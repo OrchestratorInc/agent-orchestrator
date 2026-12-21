@@ -1907,34 +1907,49 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				continue
 			}
 			known := domain.PullRequest{
-				URL:          firstNonEmpty(pr.URL, pr.HTMLURL),
-				SessionID:    sr.session.ID,
-				Number:       pr.Number,
-				Draft:        pr.Draft,
-				SourceBranch: pr.SourceBranch,
-				TargetBranch: pr.TargetBranch,
-				HeadSHA:      pr.HeadSHA,
-				Author:       strings.TrimSpace(pr.Author),
-				Provider:     repo.Provider,
-				Host:         repo.Host,
-				Repo:         repoFullName(repo),
-				ProviderID:   pr.ProviderID,
-				UpdatedAt:    now,
+				URL:               firstNonEmpty(pr.URL, pr.HTMLURL),
+				HTMLURL:           firstNonEmpty(pr.HTMLURL, pr.URL),
+				SessionID:         sr.session.ID,
+				Number:            pr.Number,
+				Title:             pr.Title,
+				Draft:             pr.Draft,
+				SourceBranch:      pr.SourceBranch,
+				TargetBranch:      pr.TargetBranch,
+				HeadSHA:           pr.HeadSHA,
+				BaseSHA:           pr.BaseSHA,
+				Author:            strings.TrimSpace(pr.Author),
+				AuthorAvatarURL:   pr.AuthorAvatarURL,
+				Provider:          repo.Provider,
+				Host:              repo.Host,
+				Repo:              repoFullName(repo),
+				ProviderID:        pr.ProviderID,
+				ProviderState:     pr.ProviderState,
+				CreatedAtProvider: pr.CreatedAtProvider,
+				UpdatedAtProvider: pr.UpdatedAtProvider,
+				UpdatedAt:         now,
 			}
-			// The open baseline below would overwrite a stored PR's final state.
-			if pr.Merged || pr.Closed {
-				row, stored, err := o.store.FindPR(ctx, known)
-				if err != nil {
-					o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
-					if markRepoFailed != nil {
-						markRepoFailed(repo)
+			row, stored, err := o.store.FindPR(ctx, known)
+			if err != nil {
+				o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
+				if markRepoFailed != nil {
+					markRepoFailed(repo)
+				}
+				continue
+			}
+			if stored {
+				reopened := pr.Merged && row.Closed && row.SessionID == sr.session.ID
+				if ((!pr.Merged && !pr.Closed) || reopened) && row.SessionID == sr.session.ID {
+					key := keyForTrackedPR(row, repo)
+					listedPRs[key] = true
+					subjects[key] = &subject{
+						session: sr.session,
+						repo:    repo,
+						branch:  sr.branch,
+						known:   row,
+						hasPR:   true,
 					}
 				}
-				// Reopened and merged since the last poll: track it again, as a reopen would.
-				reopened := row.Closed && pr.Merged && row.SessionID == sr.session.ID
-				if err != nil || (stored && !reopened) {
-					continue
-				}
+				continue
 			}
 			// Persist the discovered PR as an open baseline row immediately, before
 			// the refresh/lifecycle pass runs. A session can own several PRs, and a
@@ -2553,7 +2568,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		HeadFromFork:             obs.PR.HeadFromFork,
 		HeadIsDefaultBranch:      obs.PR.HeadIsDefaultBranch,
 		HeadSHA:                  obs.PR.HeadSHA,
-		Title:                    obs.PR.Title,
+		Title:                    firstNonEmpty(obs.PR.Title, local.Title),
 		Additions:                obs.PR.Additions,
 		Deletions:                obs.PR.Deletions,
 		ChangedFiles:             obs.PR.ChangedFiles,

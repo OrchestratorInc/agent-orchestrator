@@ -150,7 +150,7 @@ export type HarnessInUse = {
  * advisory is that check's result once an install was requested, so a failed
  * update names the release it actually tried.
  */
-export type HarnessUpdateStart = { job?: InstallJob; error?: string; advisory?: AgentUpdateAdvisory; inUse?: HarnessInUse };
+export type HarnessUpdateStart = { job?: InstallJob; error?: string; advisory?: AgentUpdateAdvisory; inUse?: HarnessInUse; /** An install request went out, whatever came back. */ sent?: boolean };
 
 /**
  * The sessions an update must wait for, when the advisory says it cannot run
@@ -195,6 +195,7 @@ export function useStartHarnessUpdate(hostId?: string) {
 		/** Checked after the click-time probe, e.g. so an unmounted page starts nothing. */
 		canStart?: () => boolean;
 	}): Promise<HarnessUpdateStart> => {
+		let sent = false;
 		try {
 			const key = updateAdvisoryQueryKey(agentId, hostId);
 			await queryClient.cancelQueries({ queryKey: key });
@@ -203,19 +204,37 @@ export function useStartHarnessUpdate(hostId?: string) {
 			// No longer behind: the refreshed advisory already shows why.
 			if (!hasConfirmedHarnessUpdate(fresh) || canStart?.() === false) return {};
 			if (maintenanceMethodId(fresh) !== methodId) return { error: t("settings.harness.updateMethodChanged", { agent: agentLabel(agentId) }) };
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
+			sent = true;
+			const { data, error } = await trackInstallRequest(clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install", {
 				params: { path: { agent: agentId } },
 				body: { method: methodId, operation: "update", expectedVersion: fresh.latestVersion },
-			});
+			}));
 			const inUse = harnessInUseFromError(error);
-			if (inUse) return { inUse };
-			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh };
+			if (inUse) return { inUse, advisory: fresh, sent };
+			if (error || !data) return { error: apiErrorMessage(error, t("settings.harness.updateFailed")), advisory: fresh, sent };
 			queryClient.setQueryData<InstallJob[]>(installJobsQueryKeyForHost(hostId), (current) => upsertInstallJob(current, data));
-			return { job: data, advisory: fresh };
+			return { job: data, advisory: fresh, sent };
 		} catch (error) {
-			return { error: error instanceof Error ? error.message : t("settings.harness.updateFailed") };
+			return { error: error instanceof Error ? error.message : t("settings.harness.updateFailed"), sent };
 		}
 	}, [hostId, queryClient, t]);
+}
+
+const pendingInstallRequests = new Set<symbol>();
+
+/** Marks an install request as in flight until it settles, before its job reaches the shared list. */
+export async function trackInstallRequest<T>(request: Promise<T>): Promise<T> {
+	const token = Symbol("install-request");
+	pendingInstallRequests.add(token);
+	try {
+		return await request;
+	} finally {
+		pendingInstallRequests.delete(token);
+	}
+}
+
+export function installRequestPending(): boolean {
+	return pendingInstallRequests.size > 0;
 }
 
 export function maintenanceMethodId(advisory?: AgentUpdateAdvisory): string {

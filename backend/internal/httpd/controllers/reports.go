@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,7 +20,7 @@ type ReportService interface {
 }
 
 type reportProjectReader interface {
-	ListProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+	ListProject(context.Context, domain.ProjectID, ...domain.SessionID) ([]domain.ReportRecord, error)
 }
 
 type reportEscalator interface {
@@ -67,15 +66,14 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "REPORT_PROJECT_REQUIRED", "Project id is required", nil)
 		return
 	}
-	records, err := reader.ListProject(r.Context(), projectID)
+	var sessions []domain.SessionID
+	for _, id := range r.URL.Query()["sessionId"] {
+		sessions = append(sessions, domain.SessionID(id))
+	}
+	records, err := reader.ListProject(r.Context(), projectID, sessions...)
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_LIST_FAILED", "Unable to list reports")
 		return
-	}
-	if sessions := r.URL.Query()["sessionId"]; len(sessions) > 0 {
-		records = slices.DeleteFunc(records, func(rec domain.ReportRecord) bool {
-			return !slices.Contains(sessions, string(rec.SessionID))
-		})
 	}
 	response := ListReportsResponse{Reports: make([]ReportResponse, len(records)), RecordsDeliveredTurn: true}
 	for i, record := range records {

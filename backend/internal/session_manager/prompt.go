@@ -44,11 +44,15 @@ type systemPromptConfig struct {
 	Project               promptProject
 	OrchestratorSessionID string
 	ParentSessionID       string
-	ProjectRules          string
-	OrchestratorRules     string
-	V2                    bool
-	Identity              string
-	IdentityFile          string
+	HasParent             bool
+	Automation            bool
+	// StartedByUser marks a worker the user started themselves.
+	StartedByUser     bool
+	ProjectRules      string
+	OrchestratorRules string
+	V2                bool
+	Identity          string
+	IdentityFile      string
 	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
@@ -132,17 +136,21 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		parentID := strings.TrimSpace(cfg.ParentSessionID)
+		hasParent := cfg.HasParent || parentID != ""
 		v2Worker := cfg.V2 && orchestratorID != "" && (parentID == "" || parentID == orchestratorID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, cfg.V2, v2Worker))
+		// A task the user started reports even while no orchestrator runs, so
+		// one started later still gets its reports on its next turn.
+		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn))
 		if orchestratorID != "" {
-			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
+			sections = append(sections, workerOrchestratorPrompt(orchestratorID, usersOwn))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
 		}
 		subagents := subagentsPrompt(cfg.Chat)
 		if v2Worker {
-			subagents = v2WorkerSubagentsPrompt(cfg.Chat)
+			subagents = v2WorkerSubagentsPrompt(cfg.Chat, usersOwn)
 		}
 		sections = append(sections, subagents, workerContainerLabelPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
@@ -535,6 +543,8 @@ type workerScope struct {
 	reportsTo string
 	// v2Reports: the worker reports to an Orchestrator V2 orchestrator, which takes done, blocked and waiting only.
 	v2Reports bool
+	// usersOwn: the user started this V2 worker, so its reports reach the orchestrator on its next turn without waking it.
+	usersOwn bool
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -551,7 +561,7 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, v2, v2Reports bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string, hasParent, isAutomation, v2, v2Reports, usersOwn bool) string {
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
@@ -559,16 +569,23 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID st
 			stopWhen = "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 		}
 	}
+	if usersOwn {
+		finalReport, stopWhen = "tell the human the outcome and send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
+	}
 	reportsTo := "the active project orchestrator"
 	if parentID != "" {
 		reportsTo = "the session that started you (`" + parentID + "`)"
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
+	} else if !hasOrchestrator && (hasParent || isAutomation) {
+		reportsTo = "Orchestrator"
+		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report" //nolint:gosec // Prompt text, not a credential.
 	}
 	return workerPromptText(workerScope{
 		owner:       "project",
-		reports:     true,
+		reports:     hasOrchestrator || parentID != "" || hasParent || isAutomation || usersOwn,
 		reportsTo:   reportsTo,
 		v2Reports:   v2Reports,
+		usersOwn:    usersOwn,
 		links:       true,
 		localOnly:   strings.TrimSpace(project.Repo) == "",
 		finalReport: finalReport,
@@ -591,12 +608,17 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 ` + s.parallelHelp),
 	}
 	if s.reports && s.v2Reports {
+		intro, wakes := "Report to "+s.reportsTo+" only when it matters.", " It wakes the orchestrator."
+		if s.usersOwn {
+			intro = "The user started this task themselves, so give results and questions to them in your reply. Also send a report at the points below: the orchestrator gets it with its next turn, so it knows what you did, but it is not woken by it unless the user asked it to watch this task."
+			wakes = ""
+		}
 		sections = append(sections, `## Worker Reports
 
-Report to `+s.reportsTo+` only when it matters. Every report needs a state and `+"`"+`--note <text>`+"`"+`:
+`+intro+` Every report needs a state and `+"`"+`--note <text>`+"`"+`:
 
-- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized. It wakes the orchestrator. This does not end the session.
-- When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`. It wakes the orchestrator.
+- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized.`+wakes+` This does not end the session.
+- When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`.`+wakes+`
 - When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
 - When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
 - When you wait on another PR to merge or another session to finish, run `+"`"+`ao session set-blockers --pr <N|url> --session <id>`+"`"+` instead of writing "waiting on #N" in a note. Your card then says what it waits on, and the waits clear themselves when the PR merges or closes or the session ends; `+"`"+`--clear`+"`"+` drops them sooner. Orchestrator keeps them in memory only, so set them again after it restarts.
@@ -693,12 +715,16 @@ Orchestrator's built-in reviewer, an isolated reviewer agent, reviews implementa
 Never spawn, or ask the orchestrator to spawn, a separate worker session to review your PR, and do not review it yourself instead. An Orchestrator approval is not a GitHub approval: it does not satisfy required reviews or branch protection, and it never authorizes merging. Do not try to approve your own PR or work around branch protection; tell the human what is still required.`
 }
 
-func workerOrchestratorPrompt(orchestratorID string) string {
+func workerOrchestratorPrompt(orchestratorID string, usersOwn bool) string {
+	when := "Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:"
+	if usersOwn {
+		when = "The user started this task themselves, so bring blockers and decisions to them. Message the orchestrator only when the user asks you to:"
+	}
 	return fmt.Sprintf(`## Orchestrator Agent Coordination
 
 An active orchestrator session exists for this project.
 
-Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:
+`+when+`
 
 `+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
@@ -758,9 +784,12 @@ func subagentsPrompt(chat bool) string {
 }
 
 // v2WorkerSubagentsPrompt is subagentsPrompt for a V2 orchestrator's worker: only the orchestrator starts workers.
-func v2WorkerSubagentsPrompt(chat bool) string {
+func v2WorkerSubagentsPrompt(chat, usersOwn bool) string {
 	text := subagentsPrompt(chat)
 	i := strings.LastIndex(text, "For work that needs its own branch and pull request")
+	if usersOwn {
+		return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, tell the user."
+	}
 	return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, say so in a --blocked report."
 }
 

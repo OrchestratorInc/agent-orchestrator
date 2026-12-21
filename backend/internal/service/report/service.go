@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -127,6 +128,11 @@ func (s *Service) asks(ctx context.Context, session domain.SessionRecord, target
 	if target != "" {
 		return domain.ReportForOrchestrator, target, nil
 	}
+	// A task the user started brings its questions to them: the orchestrator
+	// only reads its reports on a turn it takes anyway.
+	if session.StartedByUser && input.For == "" {
+		return domain.ReportForUser, "", nil
+	}
 	lister, ok := s.store.(sessionLister)
 	if !ok {
 		return domain.ReportForUser, "", nil
@@ -185,8 +191,9 @@ func (s *Service) Escalate(ctx context.Context, id domain.SessionID) error {
 
 // ListProject returns persisted report facts ordered by created_at then id,
 // with each report's outputs in persisted position order. It never claims,
-// acknowledges, schedules, or otherwise mutates report delivery state.
-func (s *Service) ListProject(ctx context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
+// acknowledges, schedules, or otherwise mutates report delivery state. Naming
+// sessions reads only their reports.
+func (s *Service) ListProject(ctx context.Context, projectID domain.ProjectID, sessions ...domain.SessionID) ([]domain.ReportRecord, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("report: store is required")
 	}
@@ -195,13 +202,26 @@ func (s *Service) ListProject(ctx context.Context, projectID domain.ProjectID) (
 	}
 	reader, ok := s.store.(interface {
 		ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+		ListReportsBySession(context.Context, domain.SessionID) ([]domain.ReportRecord, error)
 	})
 	if !ok {
 		return nil, errors.New("report: project reader is required")
 	}
-	reports, err := reader.ListReportsByProject(ctx, projectID)
-	if err != nil {
-		return nil, err
+	var reports []domain.ReportRecord
+	if len(sessions) == 0 {
+		all, err := reader.ListReportsByProject(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		reports = all
+	}
+	slices.Sort(sessions)
+	for _, id := range slices.Compact(sessions) {
+		own, err := reader.ListReportsBySession(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, slices.DeleteFunc(own, func(r domain.ReportRecord) bool { return r.ProjectID != projectID })...)
 	}
 	sort.SliceStable(reports, func(i, j int) bool {
 		if reports[i].CreatedAt.Equal(reports[j].CreatedAt) {
@@ -412,8 +432,9 @@ func (s *Service) routineOrchestrator(ctx context.Context, worker domain.Session
 // keeps every state and has blocked read as needs_input. The scope matches the worker prompt and the worker guard:
 // a worker reporting to no other worker, in a project with a live orchestrator.
 func (s *Service) stateForMode(ctx context.Context, input CreateInput, worker domain.SessionRecord, target domain.SessionID) (CreateInput, error) {
+	// A task the user started keeps V2 states even with no orchestrator running, as its prompt teaches.
 	v2 := target == "" && s.mode != nil && s.mode(ctx).WithDefault() == domain.OrchestratorModeV2 &&
-		worker.ProjectID != "" && s.orchestrated != nil && s.orchestrated(ctx, worker.ProjectID)
+		worker.ProjectID != "" && (worker.StartedByUser || s.orchestrated != nil && s.orchestrated(ctx, worker.ProjectID))
 	if input.WaitingFor != 0 {
 		if !v2 || input.State != domain.ReportWaiting {
 			return input, apierr.Invalid("REPORT_WAITING_FOR_INVALID", "--for goes only with --waiting, in Orchestrator V2", nil)

@@ -348,6 +348,13 @@ func (c *conn) deliver(f frame) {
 	ch <- f
 }
 
+// replyAck is a handler result that needs the outcome of writing its reply.
+// answer unwraps payload for the JSON reply and reports the write result.
+type replyAck interface {
+	payload() any
+	replyWritten(error)
+}
+
 // answer runs the server-request handler and writes the reply. It runs on its
 // own goroutine so a slow decision (a user staring at an approval card) does not
 // stall the read loop and starve streaming deltas.
@@ -365,13 +372,21 @@ func (c *conn) answer(req serverRequest) {
 	close(finished)
 	cancel()
 
+	ack, _ := result.(replyAck)
+	if ack != nil {
+		result = ack.payload()
+	}
 	reply := map[string]any{"id": req.ID}
 	if err != nil {
 		reply["error"] = rpcError{Code: -32000, Message: err.Error()}
 	} else {
 		reply["result"] = result
 	}
-	if werr := c.write(reply); werr != nil {
+	werr := c.write(reply)
+	if ack != nil {
+		ack.replyWritten(werr)
+	}
+	if werr != nil {
 		c.log.Error("failed to answer app-server request", "method", req.Method, "error", werr)
 	}
 }

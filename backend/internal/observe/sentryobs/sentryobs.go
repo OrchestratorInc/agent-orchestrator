@@ -46,9 +46,8 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
-// fullRate is set for nightly builds: every install sends non-fatal errors,
-// tagged at rate 1, through the nightly key's daily rate limit
-// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+// fullRate: nightly and stable (and RC) installs all send non-fatal errors at
+// rate 1, within the per-install daily caps.
 var fullRate atomic.Bool
 
 // plan is the install's AO Cloud plan, as the desktop last reported it
@@ -362,7 +361,7 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
-	fullRate.Store(channel == "nightly")
+	fullRate.Store(channel == "nightly" || channel == "stable")
 	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil

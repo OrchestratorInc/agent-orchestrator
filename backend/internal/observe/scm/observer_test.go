@@ -4636,3 +4636,82 @@ func TestDiscoverSubjects_StandaloneSessionKeepsItsTrackedPRs(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverNewPRsPreservesTitleAndDoesNotOverwriteStoredPR(t *testing.T) {
+	now := time.Unix(10_000, 0).UTC()
+	repoKey := prKey(testRepo, 0)
+	listed := ports.SCMPRObservation{
+		ProviderID:   "PR_42",
+		URL:          "https://github.com/o/r/pull/42",
+		HTMLURL:      "https://github.com/o/r/pull/42",
+		Number:       42,
+		Title:        "Fix PR row status",
+		SourceBranch: "feat",
+		TargetBranch: "main",
+		HeadSHA:      "sha42",
+		HeadRepo:     "o/r",
+		BaseRepo:     "o/r",
+		Author:       "alice",
+	}
+
+	t.Run("preserves title on newly discovered PR when refresh fails", func(t *testing.T) {
+		store := testStoreWithSession()
+		provider := &fakeProvider{
+			openPRs:  map[string][]ports.SCMPRObservation{repoKey: {listed}},
+			fetchErr: errors.New("rate limited"),
+		}
+		obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.writes) == 0 {
+			t.Fatal("expected discovery baseline write")
+		}
+		for i, w := range store.writes {
+			if w.pr.Title != "Fix PR row status" {
+				t.Fatalf("write[%d] title = %q, want %q", i, w.pr.Title, "Fix PR row status")
+			}
+		}
+		if len(provider.fetchBatches) != 1 || len(provider.fetchBatches[0]) != 1 || provider.fetchBatches[0][0].Number != 42 {
+			t.Fatalf("refresh not attempted for listed PR: %#v", provider.fetchBatches)
+		}
+	})
+
+	t.Run("does not overwrite an already-stored PR with a bare baseline", func(t *testing.T) {
+		store := testStoreWithSession()
+		existing := domain.PullRequest{
+			URL:          listed.URL,
+			HTMLURL:      listed.HTMLURL,
+			SessionID:    "p-1",
+			Number:       42,
+			Title:        "Fix PR row status",
+			CI:           domain.CIPassing,
+			Mergeability: domain.MergeMergeable,
+			SourceBranch: "feat",
+			TargetBranch: "main",
+			HeadSHA:      "sha42",
+			Provider:     "github",
+			Host:         "github.com",
+			Repo:         "o/r",
+			ProviderID:   "PR_42",
+		}
+		store.prs["p-1"] = []domain.PullRequest{existing}
+		provider := &fakeProvider{
+			openPRs: map[string][]ports.SCMPRObservation{repoKey: {listed}},
+		}
+		obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+		sessionRepos := []sessionRepo{{session: store.sessions[0], repo: testRepo, headNames: map[string]struct{}{"o/r": {}}, branch: "feat"}}
+		subjects := map[string]*subject{}
+		guards := map[string]repoGuardState{repoKey: {}}
+
+		listedPRs, _ := obs.discoverNewPRs(context.Background(), sessionRepos, subjects, guards, now, nil)
+
+		if len(store.writes) != 0 {
+			t.Fatalf("expected no baseline write for already-stored PR, got %d", len(store.writes))
+		}
+		key := keyForTrackedPR(existing, testRepo)
+		if subjects[key] == nil || !listedPRs[key] {
+			t.Fatalf("expected existing PR to be queued for refresh under key %q", key)
+		}
+	})
+}

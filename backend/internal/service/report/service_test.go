@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,24 @@ func (f *fakeStore) GetReport(_ context.Context, id string) (domain.ReportRecord
 }
 func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
 	return append([]domain.ReportRecord(nil), f.reports...), nil
+}
+
+func (f *fakeStore) ListReportsBySession(_ context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
+	return slices.DeleteFunc(slices.Clone(f.reports), func(r domain.ReportRecord) bool { return r.SessionID != id }), nil
+}
+
+func TestListProjectOfNamedSessions(t *testing.T) {
+	at := time.Date(2026, 9, 15, 1, 2, 3, 0, time.UTC)
+	st := &fakeStore{reports: []domain.ReportRecord{
+		{ID: "late", SessionID: "w1", ProjectID: "ao", CreatedAt: at.Add(time.Second)},
+		{ID: "early", SessionID: "w2", ProjectID: "ao", CreatedAt: at},
+		{ID: "other-worker", SessionID: "w3", ProjectID: "ao", CreatedAt: at},
+		{ID: "other-project", SessionID: "w4", ProjectID: "else", CreatedAt: at},
+	}}
+	got, err := New(Deps{Store: st}).ListProject(context.Background(), "ao", "w1", "w4", "w2", "w1")
+	if err != nil || len(got) != 2 || got[0].ID != "early" || got[1].ID != "late" {
+		t.Fatalf("reports = %+v, err = %v", got, err)
+	}
 }
 
 func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
@@ -243,6 +262,31 @@ func TestCreateAsksTheProjectsOrchestratorUnlessTheQuestionIsTheUsers(t *testing
 	st := &askingStore{fakeStore: fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}}
 	if _, err := New(Deps{Store: st}).Create(context.Background(), CreateInput{SessionID: "ao-7", State: domain.ReportCheckpoint, Note: "half way", For: domain.ReportForUser}); err == nil {
 		t.Fatal("--for on a checkpoint was accepted")
+	}
+}
+
+// A task the user started brings its questions to them (#12030): its reports
+// do not wake the orchestrator, so asking it would leave the question waiting
+// half an hour. --for orchestrator still asks the orchestrator.
+func TestCreateAsksTheUserForATaskTheyStarted(t *testing.T) {
+	orchestrator := domain.SessionRecord{ID: "ao-orch", ProjectID: "ao", Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+	for _, tc := range []struct {
+		input CreateInput
+		want  domain.ReportAudience
+		asked domain.SessionID
+	}{
+		{CreateInput{State: domain.ReportNeedsInput, Note: "A or B?"}, domain.ReportForUser, ""},
+		{CreateInput{State: domain.ReportNeedsInput, Note: "A or B?", For: domain.ReportForOrchestrator}, domain.ReportForOrchestrator, "ao-orch"},
+	} {
+		st := &askingStore{fakeStore: fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker, StartedByUser: true}}, sessions: []domain.SessionRecord{orchestrator}}
+		tc.input.SessionID = "ao-7"
+		r, err := New(Deps{Store: st}).Create(context.Background(), tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Audience != tc.want || r.AudienceSessionID != tc.asked {
+			t.Fatalf("for %q: audience = %q %q, want %q %q", tc.input.For, r.Audience, r.AudienceSessionID, tc.want, tc.asked)
+		}
 	}
 }
 
