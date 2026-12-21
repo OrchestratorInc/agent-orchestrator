@@ -2420,7 +2420,6 @@ const ProjectItem = memo(function ProjectItem({
 									actionsVisible={projectActionsVisible}
 									buttonClassName={projectIsDragging ? "!cursor-grabbing" : undefined}
 									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
-									count={sessions.length}
 									data-project-label-row=""
 									expanded={expanded}
 									// The group names the project once, so its rows show only their branch.
@@ -2777,7 +2776,6 @@ function OrchestratorsSection({
 
 function SidebarGroupHeader({
 	label,
-	count,
 	expanded,
 	onToggle,
 	toggleLabel,
@@ -2794,7 +2792,6 @@ function SidebarGroupHeader({
 	...rest
 }: {
 	label: string;
-	count: number;
 	expanded: boolean;
 	onToggle: () => void;
 	toggleLabel?: string;
@@ -2834,14 +2831,7 @@ function SidebarGroupHeader({
 				{icon}
 				<span className="min-w-0 truncate" data-group-label="">{label}</span>
 				{marks}
-				<span className="flex shrink-0 items-center gap-0.5 text-passive">
-					{count > 0 ? (
-						<span className="invisible tabular-nums group-hover/group-header:visible" data-group-count="">
-							{count}
-						</span>
-					) : null}
-					<ChevronDown aria-hidden="true" className={cn("size-icon-sm", !expanded && "-rotate-90")} />
-				</span>
+				<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-passive", !expanded && "-rotate-90")} />
 			</Pressable>
 			{children ? (
 				<div
@@ -3426,7 +3416,6 @@ function ScratchpadSection({
 				{/* Labelled like the project groups below, so these rows read as one group too. */}
 				{/* Its group label is a project's: the same header, opening and shutting the list. */}
 				<SidebarGroupHeader
-					count={sessions.length}
 					data-scratchpad-label=""
 					expanded={!collapsed}
 					label={t("remote.standalone")}
