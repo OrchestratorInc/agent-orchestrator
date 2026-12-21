@@ -202,6 +202,7 @@ type AppSetting struct {
 	NotificationsRevamp               bool
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
+	StandaloneDefault                 string
 }
 
 type Automation struct {
@@ -598,6 +599,8 @@ type OrchestratorFollowUp struct {
 	RelatedRef         string
 	Attempts           int64
 	MaxAttempts        int64
+	PRSeen             string
+	Outcome            string
 }
 
 type OrchestratorRoutineRun struct {

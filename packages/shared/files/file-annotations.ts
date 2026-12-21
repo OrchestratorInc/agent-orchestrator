@@ -13,6 +13,8 @@ export type FileAnnotationTarget = {
 	previousPath?: string;
 	side: "file" | "old" | "new";
 	line?: number;
+	/** The last line of a range of lines, from `line`: a note on an artifact's selected lines. */
+	endLine?: number;
 	oldLine?: number;
 	newLine?: number;
 	lineKind?: "context" | "add" | "del";

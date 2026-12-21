@@ -6275,6 +6275,17 @@ paths:
   /api/v1/dictation/stream:
     get:
       operationId: streamDictation
+      parameters:
+      - description: Force the recognizer's language, a BCP-47 tag such as de or pt-BR.
+          Omit to follow the app language and the engine's own detection.
+        in: query
+        name: language
+        schema:
+          description: Force the recognizer's language, a BCP-47 tag such as de or
+            pt-BR. Omit to follow the app language and the engine's own detection.
+          type:
+          - "null"
+          - string
       responses:
         "101":
           description: Switching Protocols
@@ -6311,6 +6322,16 @@ paths:
         schema:
           description: Replay events after a non-negative sequence, or use latest
             to start at the current head. Last-Event-ID overrides latest on reconnect.
+          type:
+          - "null"
+          - string
+      - description: Set to 1 to also stream live assistant chat_delta frames without
+          advancing the CDC cursor.
+        in: query
+        name: deltas
+        schema:
+          description: Set to 1 to also stream live assistant chat_delta frames without
+            advancing the CDC cursor.
           type:
           - "null"
           - string
@@ -22220,7 +22241,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Choose which models one harness's pickers offer
+      summary: Choose one harness's offered models and default model
       tags:
       - settings
   /api/v1/settings/notifications-revamp:
@@ -22443,6 +22464,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Turn sharing the user's skills with every agent on or off
+      tags:
+      - settings
+  /api/v1/settings/standalone-default:
+    put:
+      operationId: updateStandaloneDefault
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStandaloneDefaultRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose the default agent and model for sessions without a project
       tags:
       - settings
   /api/v1/settings/version-refresh:
@@ -23143,6 +23201,64 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Cancel an unclaimed speculative task worktree
+      tags:
+      - projects
+  /api/v1/task-preparations/{token}/agent:
+    delete:
+      operationId: stopTaskAgent
+      parameters:
+      - description: Opaque speculative task-worktree token.
+        in: path
+        name: token
+        required: true
+        schema:
+          description: Opaque speculative task-worktree token.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop the agent started for an unsent task and keep its worktree
+      tags:
+      - projects
+    put:
+      operationId: setTaskAgent
+      parameters:
+      - description: Opaque speculative task-worktree token.
+        in: path
+        name: token
+        required: true
+        schema:
+          description: Opaque speculative task-worktree token.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTaskAgentRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start the selected agent in a prepared task's worktree before it is
+        sent
       tags:
       - projects
   /api/v1/telemetry/identity:
@@ -25251,6 +25367,17 @@ components:
       - file
       - partSize
       - parts
+      type: object
+    ArtifactTotals:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        files:
+          type: integer
+      required:
+      - files
+      - bytes
       type: object
     ArtifactVersionResponse:
       properties:
@@ -30736,6 +30863,11 @@ components:
           maximum: 10
           minimum: 1
           type: integer
+        pr:
+          description: Watch this GitHub pull request, as owner/repo#12 or its link,
+            instead of a worker.
+          maxLength: 300
+          type: string
         relatedRef:
           description: The notification, question or digest item a user follow-up
             is about.
@@ -30744,7 +30876,8 @@ components:
         state:
           description: Report state to watch for (silent fires when the worker stops
             mid-task without reporting); on a timer with workerId, the state that
-            closes it early; with user, the user event to watch for.
+            closes it early; with user, the user event to watch for; with pr, the
+            PR event to watch for.
           enum:
           - checkpoint
           - blocked
@@ -30756,6 +30889,11 @@ components:
           - user_replied
           - question_answered
           - user_returned
+          - addressed
+          - review_requested
+          - new_commits
+          - ci_finished
+          - closed
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -30964,6 +31102,8 @@ components:
           type: boolean
         orchestratorId:
           type: string
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
         workerId:
           type: string
       required:
@@ -31265,6 +31405,8 @@ components:
           type: string
         installed:
           type: boolean
+        languageControl:
+          type: boolean
         languages:
           items:
             type: string
@@ -31281,6 +31423,7 @@ components:
       - downloadBytes
       - installed
       - available
+      - languageControl
       type: object
     DictationRequest:
       properties:
@@ -31290,6 +31433,7 @@ components:
           - select
           - delete
           - cancel
+          - unload
           type: string
         model:
           type: string
@@ -31298,14 +31442,24 @@ components:
       type: object
     DictationStatus:
       properties:
+        arch:
+          type: string
+        compute:
+          type: string
         error:
           type: string
         installing:
           type: string
+        loaded:
+          type: boolean
         models:
           items:
             $ref: '#/components/schemas/DictationModel'
           type: array
+        platform:
+          type: string
+        platformReason:
+          type: string
         preparing:
           type: boolean
         progressDone:
@@ -31320,6 +31474,8 @@ components:
           type: string
         stage:
           type: string
+        supported:
+          type: boolean
       required:
       - selected
       - models
@@ -31330,6 +31486,12 @@ components:
       - error
       - recording
       - preparing
+      - platform
+      - arch
+      - supported
+      - platformReason
+      - compute
+      - loaded
       type: object
     DomainActivity:
       properties:
@@ -31826,6 +31988,11 @@ components:
           - user_replied
           - question_answered
           - user_returned
+          - addressed
+          - review_requested
+          - new_commits
+          - ci_finished
+          - closed
           type: string
         fireMode:
           enum:
@@ -31847,7 +32014,11 @@ components:
           type: string
         maxAttempts:
           type: integer
+        outcome:
+          description: What happened on the PR when its watch fired.
+          type: string
         relatedRef:
+          description: What a user follow-up is about, or the watched PR as owner/repo#12.
           type: string
         state:
           type: string
@@ -31863,6 +32034,7 @@ components:
           enum:
           - worker
           - user
+          - pr
           type: string
         targetSessionId:
           type: string
@@ -32026,6 +32198,12 @@ components:
       type: object
     HarnessDefault:
       properties:
+        defaultEffort:
+          maxLength: 64
+          type: string
+        defaultModel:
+          maxLength: 256
+          type: string
         disabledModels:
           items:
             type: string
@@ -33439,6 +33617,10 @@ components:
       type: object
     MoveExportResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         changes:
           type: integer
         handoffNote:
@@ -33548,6 +33730,10 @@ components:
       type: object
     MovePreviewResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         branch:
           type: string
         changes:
@@ -33733,6 +33919,14 @@ components:
           type: string
         objective:
           type: string
+        objectiveRules:
+          type: string
+        objectiveTemplate:
+          type: string
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
         setUp:
           type: boolean
         v2Marked:
@@ -33750,8 +33944,14 @@ components:
           type: boolean
         objective:
           type: string
+        objectiveRules:
+          type: string
         orchestratorId:
           type: string
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
         setUp:
           type: boolean
       required:
@@ -33804,6 +34004,8 @@ components:
           type: string
         name:
           type: string
+        objectiveManaged:
+          type: boolean
         onlyIfChanged:
           type:
           - "null"
@@ -35859,6 +36061,8 @@ components:
           type:
           - "null"
           - string
+        objectiveManaged:
+          type: boolean
         onlyIfChanged:
           type: boolean
         paused:
@@ -37534,6 +37738,8 @@ components:
       properties:
         archive:
           $ref: '#/components/schemas/DomainSessionTransferArchive'
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
         bundle:
@@ -37878,6 +38084,10 @@ components:
           type:
           - "null"
           - string
+        morningBrief:
+          type:
+          - "null"
+          - boolean
         name:
           type:
           - "null"
@@ -37886,6 +38096,18 @@ components:
           type:
           - "null"
           - string
+        objectiveRules:
+          type:
+          - "null"
+          - string
+        prWatch:
+          type:
+          - "null"
+          - boolean
+        prWatchLimit:
+          type:
+          - "null"
+          - integer
         setUp:
           type:
           - "null"
@@ -38094,6 +38316,43 @@ components:
       - key
       - record
       type: object
+    SetTaskAgentRequest:
+      properties:
+        accountId:
+          maxLength: 128
+          type: string
+        agent:
+          type: string
+        approvalMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
+        autoCompactWindow:
+          enum:
+          - 200k
+          - 500k
+          - 1m
+          - "off"
+          type: string
+        effort:
+          maxLength: 64
+          type:
+          - "null"
+          - string
+        fastMode:
+          type: boolean
+        mode:
+          enum:
+          - tui
+          - chat
+          type: string
+        model:
+          maxLength: 256
+          type: string
+      type: object
     SetTurnAutoResumeRequest:
       properties:
         enabled:
@@ -38196,6 +38455,11 @@ components:
             ~/.codex that their agent does not load itself, inside Orchestrator only.
             A running session follows at its next resume.
           type: boolean
+        standaloneDefault:
+          $ref: '#/components/schemas/StandaloneDefault'
+          description: The agent, model and effort a session without a project starts
+            with when the spawn names none (Settings, Agents). An empty agent leaves
+            the client's last-used agent in place.
         trackerIntakeEnabled:
           type: boolean
         versionRefresh:
@@ -38203,6 +38467,7 @@ components:
             release instead of running the old one until they happen to restart.
           type: boolean
       required:
+      - standaloneDefault
       - defaultSessionMode
       - chatHarnesses
       - client
@@ -38972,6 +39237,17 @@ components:
       required:
       - sessionId
       - paths
+      type: object
+    StandaloneDefault:
+      properties:
+        agent:
+          type: string
+        effort:
+          maxLength: 64
+          type: string
+        model:
+          maxLength: 256
+          type: string
       type: object
     StartAgentAccountLoginRequest:
       properties:
@@ -39915,6 +40191,16 @@ components:
       type: object
     UpdateHarnessDefaultRequest:
       properties:
+        defaultEffort:
+          maxLength: 64
+          type:
+          - "null"
+          - string
+        defaultModel:
+          maxLength: 256
+          type:
+          - "null"
+          - string
         disabledModels:
           items:
             type: string
@@ -40057,6 +40343,19 @@ components:
           - boolean
       required:
       - enabled
+      type: object
+    UpdateStandaloneDefaultRequest:
+      properties:
+        agent:
+          type: string
+        effort:
+          maxLength: 64
+          type: string
+        model:
+          maxLength: 256
+          type: string
+      required:
+      - agent
       type: object
     UpdateVersionRefreshRequest:
       properties:

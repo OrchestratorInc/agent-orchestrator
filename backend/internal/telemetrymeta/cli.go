@@ -65,7 +65,7 @@ func CLIActorType(actorType, commandPath string) string {
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
 		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
-		"ao orchestrator routine pause", "ao orchestrator routine resume":
+		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules":
 		return "agent"
 	}
 	return "system"
@@ -93,6 +93,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao account show":                           {},
 	"ao account switch":                         {},
 	"ao agent":                                  {},
+	"ao agent default":                          {},
+	"ao agent default clear":                    {},
+	"ao agent default set":                      {},
+	"ao agent default standalone":               {},
 	"ao agent ls":                               {},
 	"ao automation":                             {},
 	"ao automation create":                      {},

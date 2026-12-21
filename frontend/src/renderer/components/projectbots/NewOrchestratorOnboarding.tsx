@@ -106,7 +106,7 @@ function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
-			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
+			<BotMascot animation="choice" color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
 			<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				<span className="shrink-0 text-control font-medium text-foreground">{t(objective.title)}</span>
 				<span className="truncate text-control text-muted-foreground">{t(objective.subtitle)}</span>
@@ -144,7 +144,7 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
 					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot color={botLookToken(color, character)} className="h-6 w-7" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-6 w-7" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -226,7 +226,12 @@ export function NewOrchestratorOnboarding() {
 			// Placement and Back are locked once it is made, so a retry always finds it here.
 			let projectId = made?.id;
 			if (!projectId) {
-				projectId = await (cloud ? createCloud : createLocal).mutateAsync({ name: shownName.trim(), color: look, objective: objectiveText });
+				projectId = await (cloud ? createCloud : createLocal).mutateAsync({
+					name: shownName.trim(),
+					color: look,
+					objective: objectiveText,
+					...(objective ? { objectiveTemplate: objective.id } : {}),
+				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
 			}
@@ -247,7 +252,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, startChat, t]);
 
 	if (step === "repos") {
 		return (

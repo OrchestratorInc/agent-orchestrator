@@ -4,7 +4,7 @@ vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn().mockResolvedV
 
 import type { CloudCpSession } from "../lib/cloud-cp/types";
 import { toKanbanColumn } from "../types/workspace";
-import { toCloudWorkspaceSession } from "./useWorkspaceQuery";
+import { toCloudWorkspace, toCloudWorkspaceSession } from "./useWorkspaceQuery";
 
 const cloudSession = (over: Partial<CloudCpSession> = {}): CloudCpSession => ({
 	id: "s-1",
@@ -49,5 +49,15 @@ describe("cloud session Kanban placement", () => {
 		const mapped = map(cloudSession({ kanbanColumn: "shipping", displayStatus: "Shipping" }));
 		expect(mapped.kanbanColumn).toBeUndefined();
 		expect(toKanbanColumn(mapped.kanbanColumn, mapped.status)).toBe("building");
+	});
+});
+
+describe("a Cloud project in Orchestrator V2", () => {
+	it("marks only the orchestrator's session, and only in V2", () => {
+		const rows = [cloudSession({ id: "orch", kind: "orchestrator" }), cloudSession()];
+		const marks = (orchestratorMode: "v1" | "v2") =>
+			toCloudWorkspace({ id: "p-1", displayName: "Project", orchestratorMode } as never, rows, "org-1").sessions.map((session) => session.cloud?.orchestratorV2);
+		expect(marks("v2")).toEqual([true, undefined]);
+		expect(marks("v1")).toEqual([undefined, undefined]);
 	});
 });

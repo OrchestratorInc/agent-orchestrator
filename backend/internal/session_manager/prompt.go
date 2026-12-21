@@ -53,9 +53,14 @@ type systemPromptConfig struct {
 	V2                bool
 	Identity          string
 	IdentityFile      string
-	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
+	// Objective is an orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
+	// ObjectiveRules is how a V2 orchestrator works toward it; stale ones were written for an earlier objective.
+	ObjectiveRules string
+	PRWatch        bool
+	// PRWatchLimit is how many different PRs it may watch at once.
+	PRWatchLimit int
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -125,7 +130,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 				sections = append(sections, "## Your Rules\n"+rules)
 			}
 			if objective := strings.TrimSpace(cfg.Objective); objective != "" {
-				sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
+				sections = append(sections, objectiveV2Prompt(cfg))
 			}
 			break
 		}
