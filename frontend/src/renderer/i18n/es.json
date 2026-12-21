@@ -2769,7 +2769,7 @@
 	"shell.sessions": "Sesiones",
 	"shell.orchestrators": "Orquestadores",
 	"shell.globalOrchestrator": "Todos los proyectos",
-	"shell.globalOrchestratorHint": "Un orquestador para cada proyecto",
+	"shell.globalOrchestratorHint": "Un orquestador compartido para todos los proyectos",
 	"shell.orchestratorsOptions": "Opciones de orquestadores",
 	"shell.sortBy": "Ordenar por",
 	"shell.sortRecent": "Recientes",

@@ -3260,7 +3260,7 @@
 	"shell.sessions": "Сессии",
 	"shell.orchestrators": "Оркестраторы",
 	"shell.globalOrchestrator": "Все проекты",
-	"shell.globalOrchestratorHint": "Один оркестратор на все проекты",
+	"shell.globalOrchestratorHint": "Один общий оркестратор на все проекты",
 	"shell.orchestratorsOptions": "Параметры оркестраторов",
 	"shell.sortBy": "Сортировка",
 	"shell.sortRecent": "Недавние",

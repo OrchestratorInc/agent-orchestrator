@@ -3305,7 +3305,7 @@
 	"shell.sessions": "Sessions",
 	"shell.orchestrators": "Orchestrators",
 	"shell.globalOrchestrator": "All projects",
-	"shell.globalOrchestratorHint": "One orchestrator for every project",
+	"shell.globalOrchestratorHint": "One shared orchestrator across all projects",
 	"shell.orchestratorsOptions": "Orchestrator options",
 	"shell.resizeSections": "Resize Orchestrators and Standalone sessions",
 	"shell.sortBy": "Sort by",

@@ -245,7 +245,9 @@ func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
 
 func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID domain.ProjectID) (string, error) {
 	mode := m.orchestratorMode(ctx)
-	if mode != domain.OrchestratorModeV2 {
+	if mode != domain.OrchestratorModeV2 || projectID == "" {
+		// The global orchestrator's V2 key hashes no identity, matching what
+		// orchestratorV2Prompt recorded for it at dispatch.
 		return orchestratorPromptKey(mode, nil), nil
 	}
 	project, err := m.loadProject(ctx, projectID)
@@ -381,7 +383,7 @@ func (m *Manager) refreshOrchestratorPromptsInBackground(projectID domain.Projec
 }
 
 func liveOrchestratorChat(rec domain.SessionRecord) bool {
-	return rec.Kind == domain.KindOrchestrator && rec.ProjectID != "" && !rec.IsTerminated &&
+	return rec.Kind == domain.KindOrchestrator && !rec.IsTerminated &&
 		rec.HibernatedAt == nil && rec.Activity.State != domain.ActivityExited &&
 		domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 }

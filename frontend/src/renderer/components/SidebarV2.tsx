@@ -1202,6 +1202,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenEntry={openListEntry}
 								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
+								standaloneWorkspace={standaloneWorkspace}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
 								places={orchestratorPlaces}
@@ -1609,15 +1610,28 @@ function GlobalOrchestratorRow({
 	detailed,
 	active,
 	busy,
+	session,
 	onOpen,
 }: {
 	detailed: boolean;
 	active: boolean;
+	/** The open request itself; the session's own activity never disables the row. */
 	busy: boolean;
+	/** The global orchestrator session, when one exists, for its activity and unread presence. */
+	session?: WorkspaceSession;
 	onOpen: () => void;
 }) {
 	const { t } = useTranslation();
 	const label = t("shell.globalOrchestrator");
+	const indicator = session ? getSessionRowIndicator(session) : null;
+	const working = indicator === "working" || indicator === "fixing_ci";
+	const readKey = session ? sessionReadKey(session) : "";
+	const readUntil = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
+	const updatedAt = session ? Date.parse(session.updatedAt) : Number.NaN;
+	const unread = Boolean(session && !active && Number.isFinite(updatedAt) && updatedAt > readUntil);
+	const activityText = indicator
+		? t(indicator === "attention" ? attentionLabelKey(session?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
+		: null;
 	return (
 		<div className={cn("group/orch-global relative flex items-center", detailed ? "h-12" : "h-8")} data-global-orchestrator-row="">
 			<Tooltip>
@@ -1639,12 +1653,23 @@ function GlobalOrchestratorRow({
 					>
 						<NavRowHighlight active={active} />
 						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
-							{busy ? <LoaderCircle className="size-icon-md animate-spin" /> : <Globe className="size-icon-md" />}
+							{busy || working ? (
+								<LoaderCircle className="size-icon-md animate-spin" />
+							) : indicator === "input" || indicator === "attention" || indicator === "ready" || indicator === "review" || indicator === "merged" ? (
+								<SessionMarkerIcon marker={indicator} />
+							) : (
+								<Globe className="size-icon-md" />
+							)}
 						</span>
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
 							<span className="truncate">{label}</span>
-							{detailed ? <span className="truncate text-caption text-passive">{t("shell.globalOrchestratorHint")}</span> : null}
+							{detailed ? <span className="truncate text-caption text-passive">{activityText ?? t("shell.globalOrchestratorHint")}</span> : null}
 						</span>
+						{unread ? (
+							<span className="relative z-[1] shrink-0">
+								<ReplyBadge reply="unread" surface="sidebar" />
+							</span>
+						) : null}
 					</Pressable>
 				</TooltipTrigger>
 				<TooltipContent side="right">{t("shell.globalOrchestratorHint")}</TooltipContent>
@@ -1715,6 +1740,7 @@ function OrchestratorsSection({
 	places,
 	remoteHosts,
 	remoteProjects,
+	standaloneWorkspace,
 	selection,
 	activeSessionId,
 	onOpenSettings,
@@ -1729,6 +1755,8 @@ function OrchestratorsSection({
 	remoteHosts: readonly RemoteHost[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
+	/** This computer's projectless sessions, kept out of `projects`: the global orchestrator lives here. */
+	standaloneWorkspace?: WorkspaceSummary;
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
 	activeSessionId?: string;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
@@ -1890,23 +1918,38 @@ function OrchestratorsSection({
 				localAddable[0]);
 	// The global orchestrator is projectless, so it rides in the standalone
 	// workspace's sessions; its row is active while its page is open.
-	const globalOrchestrator = useMemo(() => {
-		// Local only: the row spawns and navigates on this machine, so a
-		// remote host's projectless orchestrator must not light it up.
-		const standalone = allProjects.find((project) => project.id === STANDALONE_WORKSPACE_ID && !project.hostId);
-		return standalone ? newestActiveOrchestrator(standalone.sessions) : undefined;
-	}, [allProjects]);
+	const globalOrchestrator = useMemo(
+		() => (standaloneWorkspace ? newestActiveOrchestrator(standaloneWorkspace.sessions) : undefined),
+		[standaloneWorkspace],
+	);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [globalSpawning, setGlobalSpawning] = useState(false);
+	// The open request owns navigation only while the route it started from
+	// is still showing and this section is still mounted (the same check
+	// useProjectOrchestratorAction applies): picking another session
+	// meanwhile must not be overridden when the ensure lands.
+	const routeKey = useRouterState({ select: (state) => state.location.pathname + state.location.searchStr });
+	const routeRef = useRef(routeKey);
+	routeRef.current = routeKey;
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 	const openGlobalOrchestrator = useCallback(async () => {
 		if (globalSpawning) return;
+		const startRoute = routeRef.current;
 		setGlobalSpawning(true);
 		try {
 			const sessionId = await spawnOrchestrator("", "sidebar");
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
-			void navigate(sessionNavigateTarget(undefined, sessionId));
+			if (mountedRef.current && routeRef.current === startRoute) {
+				void navigate(sessionNavigateTarget(undefined, sessionId));
+			}
 		} catch (err) {
 			console.error("Failed to spawn global orchestrator:", err);
 			showGlobalToast(t("shell.globalOrchestrator"), err instanceof Error ? err.message : t("shell.couldNotSpawn"), "error");
@@ -1972,6 +2015,7 @@ function OrchestratorsSection({
 								active={Boolean(globalOrchestrator && globalOrchestrator.id === activeSessionId)}
 								busy={globalSpawning}
 								detailed={detailed}
+								session={globalOrchestrator}
 								onOpen={() => void openGlobalOrchestrator()}
 							/>
 							{starter ? (

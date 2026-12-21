@@ -2710,7 +2710,7 @@
 	"shell.sessions": "Sitzungen",
 	"shell.orchestrators": "Orchestratoren",
 	"shell.globalOrchestrator": "Alle Projekte",
-	"shell.globalOrchestratorHint": "Ein Orchestrator für jedes Projekt",
+	"shell.globalOrchestratorHint": "Ein gemeinsamer Orchestrator für alle Projekte",
 	"shell.orchestratorsOptions": "Orchestrator-Optionen",
 	"shell.sortBy": "Sortieren nach",
 	"shell.sortRecent": "Zuletzt aktiv",
