@@ -693,8 +693,11 @@ type Level = {
 
 type Geometry = {
 	ring: Flat[];
-	/** Each ring point's outward direction, to pull the bevel's rings in along. */
-	normals: Flat[];
+	/**
+	 * How each ring point moves per unit of the bevel's inset: inward along its
+	 * outward direction, scaled down at tight corners so the faces never fold over.
+	 */
+	pull: Flat[];
 	/** Half the body's width at a height, so hands at the sides hug each shape's own edge. */
 	halfAt: (y: number) => number;
 	bottom: number;
@@ -714,10 +717,24 @@ function geometryOf(shape: BodyShape): Geometry {
 	const { w, h } = shape;
 	const ring = resample(outline(shape));
 	const edges = ring.map((a, i) => outward(a, ring[(i + 1) % RING]));
-	const normals = ring.map((_, i): Flat => {
+	// The radius of the outline's curve at each point: the turn between its two edges over their length.
+	const radius = ring.map((p, i) => {
+		const [a, c] = [edges[(i + RING - 1) % RING], edges[i]];
+		const turn = Math.acos(clamp(a[0] * c[0] + a[1] * c[1], -1, 1));
+		const [before, after] = [ring[(i + RING - 1) % RING], ring[(i + 1) % RING]];
+		const length = (Math.hypot(p[0] - before[0], p[1] - before[1]) + Math.hypot(after[0] - p[0], after[1] - p[1])) / 2;
+		return turn > 1e-6 ? length / turn : Infinity;
+	});
+	// A ring pulled in further than a corner's radius folds over itself, so near a
+	// tight corner (the tightest within four points, to ease in) the bevel reaches
+	// in only 0.8 of that radius. Every body's corners still roll in at least 5.8.
+	const pull = ring.map((_, i): Flat => {
 		const [a, c] = [edges[(i + RING - 1) % RING], edges[i]];
 		const length = Math.hypot(a[0] + c[0], a[1] + c[1]) || 1;
-		return [(a[0] + c[0]) / length, (a[1] + c[1]) / length];
+		let tightest = Infinity;
+		for (let d = -4; d <= 4; d++) tightest = Math.min(tightest, radius[(i + d + RING) % RING]);
+		const reach = Math.min(1, (0.8 * tightest) / BEVEL);
+		return [((a[0] + c[0]) / length) * reach, ((a[1] + c[1]) / length) * reach];
 	});
 	const level = ({ stride, steps }: { stride: number; steps: number }): Level => {
 		const strips: Flat[] = [];
@@ -738,7 +755,7 @@ function geometryOf(shape: BodyShape): Geometry {
 	const footX = Math.min(12, w * 0.19);
 	const geometry: Geometry = {
 		ring,
-		normals,
+		pull,
 		halfAt: (y) => {
 			let half = 0;
 			for (const [px, py] of ring) if (Math.abs(py - y) < 3) half = Math.max(half, Math.abs(px));
@@ -817,7 +834,7 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	// Rings around the body along the bevel, each pulled in by its inset and set at its depth.
 	const ringAt = (inset: number, z: number, step: number) => {
 		const out: [number, number, number][] = [];
-		for (let i = 0; i < RING; i += step) out.push(at(g.ring[i][0] - g.normals[i][0] * inset, g.ring[i][1] - g.normals[i][1] * inset, z));
+		for (let i = 0; i < RING; i += step) out.push(at(g.ring[i][0] - g.pull[i][0] * inset, g.ring[i][1] - g.pull[i][1] * inset, z));
 		return out;
 	};
 	const rings = level.profile.map(([inset, z]) => ringAt(inset, z, level.stride));
