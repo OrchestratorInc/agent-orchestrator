@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	DndContext,
 	KeyboardSensor,
@@ -193,6 +193,7 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -1805,6 +1806,17 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openProjectNewTask = () =>
+		openNewTask({
+			projectId: workspace.id,
+			hostId: workspace.hostId,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			localWorkspaces: [workspace],
+			navigate,
+			requestNewTask,
+		});
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	// Keep completed PR sessions reachable while their runtime still exists.
 	// Only termination removes a worker from the sidebar; archived sessions stay
@@ -2463,7 +2475,7 @@ const ProjectItem = memo(function ProjectItem({
 														aria-label={t("shell.openNewAgent")}
 														className={ROW_ACTION_BUTTON_CLASS}
 														disabled={isProjectRestarting}
-														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+														onClick={openProjectNewTask}
 														type="button"
 													>
 														<Plus aria-hidden="true" />
@@ -2789,6 +2801,15 @@ function ScratchpadSection({
 }) {
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openStandaloneNewTask = () =>
+		openNewTask({
+			projectId: STANDALONE_WORKSPACE_ID,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			navigate,
+			requestNewTask,
+		});
 	const visibleSessions = useMemo(
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
@@ -2898,7 +2919,7 @@ function ScratchpadSection({
 													data-telemetry-id="sidebar.project_new_session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
-													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+													onClick={openStandaloneNewTask}
 													type="button"
 												>
 													<Plus aria-hidden="true" />
@@ -2913,7 +2934,7 @@ function ScratchpadSection({
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent className="min-w-44">
-					<ContextMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
+					<ContextMenuItem onSelect={openStandaloneNewTask}>
 						<Plus aria-hidden="true" />
 						{t("shell.openNewAgent")}
 					</ContextMenuItem>

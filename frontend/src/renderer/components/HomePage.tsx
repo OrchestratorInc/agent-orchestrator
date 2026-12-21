@@ -8,6 +8,7 @@ import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
+import { openNewTask } from "../lib/open-new-task";
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -247,7 +248,7 @@ function HomePageContent() {
 								<HomeActionCard
 									icon={<MessageSquarePlus />}
 									label={t("home.newStandaloneAgent")}
-									onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+									onClick={() => openNewTask({ projectId: STANDALONE_WORKSPACE_ID, navigate, requestNewTask })}
 								/>
 							)}
 						</div>
@@ -267,7 +268,7 @@ function HomePageContent() {
 											if (session) recordManualWorkerOpen(session.id);
 											session
 												? void navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } })
-												: requestNewTask(STANDALONE_WORKSPACE_ID);
+												: openNewTask({ projectId: STANDALONE_WORKSPACE_ID, navigate, requestNewTask });
 											return;
 										}
 										openProject(project.id);
@@ -286,7 +287,7 @@ function HomePageContent() {
 					mode="choose"
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
-					onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateStandaloneAgent={() => openNewTask({ projectId: STANDALONE_WORKSPACE_ID, navigate, requestNewTask })}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					sourceSignal={sourceSignal}

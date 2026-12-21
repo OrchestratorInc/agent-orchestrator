@@ -191,9 +191,12 @@ describe("createEventTransport", () => {
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", payload: { conversationId: "remote-conversation" } }));
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "closed", payload: { conversationId: "closed-conversation" } }));
 		remoteA.emit("review_run_updated", JSON.stringify({ sessionId: "same", payload: { reviewId: "review-1", conversationId: "review-conversation" } }));
-		// Conversation events refresh only the open chat, not the host's lists.
+		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", type: "session_updated", payload: { id: "same", sessionId: "same", reviewId: "review-2", reviewSurface: true, reviewerHandleId: "" } }));
+		// Conversation and review-surface events refresh only their target caches, not the host's lists.
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a", "same"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-2"] }, { cancelRefetch: false });
 		await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("same")));
 		expect(remoteGetMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("closed"));
 		remoteA.emit("pr_updated", JSON.stringify({ sessionId: "same", payload: { id: "pr-1" } }));
@@ -753,6 +756,80 @@ describe("createEventTransport", () => {
 		}
 	});
 
+	it("refreshes the session's reviews on review-surface and reviewer-config CDC", () => {
+		vi.useFakeTimers();
+		try {
+			const surfaceClient = fakeQueryClient();
+			const disconnectSurface = createEventTransport(surfaceClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 8,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						sessionId: "worker-1",
+						reviewId: "review-1",
+						reviewSurface: true,
+						harness: "codex",
+						reviewerHandleId: "",
+						reviewerActivityState: "idle",
+						interfaceMode: "tui",
+						isArchived: false,
+					},
+					createdAt: "2026-12-20T21:55:00Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["reviewer-conversation", "review-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["conversation", "worker-1"],
+			}, { cancelRefetch: false });
+			disconnectSurface();
+
+			const configClient = fakeQueryClient();
+			const disconnectConfig = createEventTransport(configClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 9,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						activity: "idle",
+						isTerminated: false,
+						autoReviewEnabled: true,
+						reviewerHarness: "claude-code",
+						reviewerConfigChanged: true,
+					},
+					createdAt: "2026-12-20T21:55:01Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			disconnectConfig();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("invalidates editor-handoff readiness for a durable session update", () => {
 		vi.useFakeTimers();
 		try {
@@ -1067,6 +1144,9 @@ describe("createEventTransport", () => {
 		expect(subscribeApiBaseUrlMock).toHaveBeenCalledTimes(1);
 		const onBaseUrlChange = subscribeApiBaseUrlMock.mock.calls[0][0] as () => void;
 		const first = cdcSources()[0];
+		first.readyState = 1;
+		first.onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:4555");
 		onBaseUrlChange();
@@ -1074,6 +1154,11 @@ describe("createEventTransport", () => {
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
 		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&deltas=1");
+		expect(getEventsConnectionState()).toBe("idle");
+
+		cdcSources()[1].readyState = 1;
+		cdcSources()[1].onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {
