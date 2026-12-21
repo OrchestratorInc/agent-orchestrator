@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
@@ -966,7 +967,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 			...(clearCloud ? [clearCloud()] : []),
 			...remoteAll.hosts.map(async (host) => {
 				await clearRemoteNotifications(host.hostId, queryClient).catch((error: unknown) => {
-					throw new Error(`${host.label}: ${error instanceof Error ? error.message : t("notify.couldNotClearAll")}`);
+					const message = error instanceof Error ? error.message : t("notify.couldNotClearAll");
+					throw new AoError("REMOTE_NOTIFICATIONS_CLEAR_FAILED", `${host.label}: ${message}`, { cause: error });
 				});
 				setRemoteOlderPages((current) => ({ ...current, [host.hostId]: [] }));
 			}),
