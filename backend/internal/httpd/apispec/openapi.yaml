@@ -17353,6 +17353,52 @@ paths:
         note to move it to AO Cloud
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move/local-files:
+    get:
+      operationId: listSessionMoveLocalFiles
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersMoveLocalFilesResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the files outside a session's worktree that a move to Orchestrator
+        Cloud can copy, and why a secret or large one stays
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/preview:
     get:
       operationId: previewSessionMove
@@ -28468,6 +28514,72 @@ components:
       - agentSessionId
       - projectDir
       - transcriptGzip
+      type: object
+    ControllersMoveLocalFile:
+      properties:
+        artifactPath:
+          description: Where it goes in the Cloud session's artifact folder; empty
+            when it cannot go.
+          type: string
+        displayPath:
+          description: The path with the home folder written as ~.
+          type: string
+        excluded:
+          description: 'Why it stays on this computer: secret, too_large, unreadable
+            or invalid_path.'
+          type: string
+        path:
+          description: The file's absolute path on this computer.
+          type: string
+        size:
+          format: int64
+          type: integer
+        use:
+          description: 'How the session named it: its agent edited or read it, ran
+            a command with it, or it was named in the task or conversation.'
+          enum:
+          - edited
+          - read
+          - command
+          - mentioned
+          type: string
+      required:
+      - path
+      - displayPath
+      - artifactPath
+      - size
+      - use
+      type: object
+    ControllersMoveLocalFileLimits:
+      properties:
+        fileBytes:
+          format: int64
+          type: integer
+        files:
+          type: integer
+        totalBytes:
+          format: int64
+          type: integer
+      required:
+      - fileBytes
+      - totalBytes
+      - files
+      type: object
+    ControllersMoveLocalFilesResponse:
+      properties:
+        files:
+          items:
+            $ref: '#/components/schemas/ControllersMoveLocalFile'
+          type: array
+        limits:
+          $ref: '#/components/schemas/ControllersMoveLocalFileLimits'
+        omitted:
+          description: Files found past the most the list holds.
+          type: integer
+      required:
+      - files
+      - omitted
+      - limits
       type: object
     ControllersMoveRefusal:
       properties:

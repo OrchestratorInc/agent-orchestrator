@@ -5961,6 +5961,31 @@ type MoveArtifactFile struct {
 	Registered bool      `json:"registered" description:"The agent registered the file, or a bundle that holds it, as a deliverable."`
 }
 
+// MoveLocalFilesResponse lists the files outside a session's worktree that a
+// move to Orchestrator Cloud can copy into the Cloud session's artifacts.
+type MoveLocalFilesResponse struct {
+	Files   []MoveLocalFile     `json:"files"`
+	Omitted int                 `json:"omitted" description:"Files found past the most the list holds."`
+	Limits  MoveLocalFileLimits `json:"limits"`
+}
+
+// MoveLocalFile is one file outside the worktree that the session named.
+type MoveLocalFile struct {
+	Path         string `json:"path" description:"The file's absolute path on this computer."`
+	DisplayPath  string `json:"displayPath" description:"The path with the home folder written as ~."`
+	ArtifactPath string `json:"artifactPath" description:"Where it goes in the Cloud session's artifact folder; empty when it cannot go."`
+	Size         int64  `json:"size"`
+	Use          string `json:"use" enum:"edited,read,command,mentioned" description:"How the session named it: its agent edited or read it, ran a command with it, or it was named in the task or conversation."`
+	Excluded     string `json:"excluded,omitempty" description:"Why it stays on this computer: secret, too_large, unreadable or invalid_path."`
+}
+
+// MoveLocalFileLimits are how much a move copies.
+type MoveLocalFileLimits struct {
+	FileBytes  int64 `json:"fileBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+	Files      int   `json:"files"`
+}
+
 // MoveExportResponse is the pushed session: the manifest and handoff note
 // AO Cloud starts it from.
 type MoveExportResponse struct {

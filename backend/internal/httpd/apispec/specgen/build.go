@@ -6099,6 +6099,18 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/local-files", id: "listSessionMoveLocalFiles", tag: "sessions",
+			summary:    "List the files outside a session's worktree that a move to Orchestrator Cloud can copy, and why a secret or large one stays",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveLocalFilesResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/move/targets", id: "listSessionMoveTargets", tag: "sessions",
 			summary:    "List the projects here a session from Orchestrator Cloud could move into, and why one cannot",
 			pathParams: []any{controllers.MoveTargetsQuery{}},

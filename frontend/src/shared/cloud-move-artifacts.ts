@@ -6,6 +6,8 @@ export interface MoveArtifactFile {
 	size: number;
 	modifiedAt?: string;
 	registered?: boolean;
+	/** A file from outside the session's worktree, read from this absolute path; path is under local-files/. */
+	localPath?: string;
 }
 
 export interface CloudMoveArtifactFile extends MoveArtifactFile {

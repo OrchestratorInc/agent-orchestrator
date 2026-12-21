@@ -5706,6 +5706,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/move/local-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the files outside a session's worktree that a move to Orchestrator Cloud can copy, and why a secret or large one stays */
+        get: operations["listSessionMoveLocalFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/move/preview": {
         parameters: {
             query?: never;
@@ -9669,6 +9686,36 @@ export interface components {
              * @description The transcript, gzipped and base64-encoded.
              */
             transcriptGzip: string;
+        };
+        ControllersMoveLocalFile: {
+            /** @description Where it goes in the Cloud session's artifact folder; empty when it cannot go. */
+            artifactPath: string;
+            /** @description The path with the home folder written as ~. */
+            displayPath: string;
+            /** @description Why it stays on this computer: secret, too_large, unreadable or invalid_path. */
+            excluded?: string;
+            /** @description The file's absolute path on this computer. */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * @description How the session named it: its agent edited or read it, ran a command with it, or it was named in the task or conversation.
+             * @enum {string}
+             */
+            use: "edited" | "read" | "command" | "mentioned";
+        };
+        ControllersMoveLocalFileLimits: {
+            /** Format: int64 */
+            fileBytes: number;
+            files: number;
+            /** Format: int64 */
+            totalBytes: number;
+        };
+        ControllersMoveLocalFilesResponse: {
+            files: components["schemas"]["ControllersMoveLocalFile"][];
+            limits: components["schemas"]["ControllersMoveLocalFileLimits"];
+            /** @description Files found past the most the list holds. */
+            omitted: number;
         };
         ControllersMoveRefusal: {
             code: string;
@@ -36283,6 +36330,65 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSessionMoveLocalFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersMoveLocalFilesResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

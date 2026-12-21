@@ -24,7 +24,8 @@ import type {
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { pinnedTargetUrl } from "./cloud-cp-proxy";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
-import { CloudShareError, openResolved, resolveShareFile, VERSIONS_DIR } from "./cloud-share";
+import { contentHoldsSecret, secretPathKind } from "./cloud-folder-push";
+import { CloudShareError, openResolved, resolveShareFile, VERSIONS_DIR, type ResolvedShareFile } from "./cloud-share";
 
 const API = "/api/cloud/v1/orgs";
 const CHUNK = 256 * 1024;
@@ -43,6 +44,40 @@ const ANSWER_MS = 5 * 60_000;
 /** Free space kept on the disk the files download to. */
 const SPACE_MARGIN = 256 * 1024 * 1024;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Where a file from outside the session's worktree goes in its Cloud artifacts. */
+export const LOCAL_FILES_DIR = "local-files/";
+/** The largest file from outside the worktree a move copies; the daemon lists larger ones as staying. */
+export const MAX_LOCAL_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_SECRET_CHECK_BYTES = 1024 * 1024;
+
+/**
+ * A file from outside the session's worktree, checked again here before any
+ * of it is read: the daemon chose it, and a secret or an oversized file is
+ * refused whatever the renderer asks.
+ */
+export async function resolveLocalFile(file: MoveArtifactFile): Promise<ResolvedShareFile> {
+	const localPath = file.localPath ?? "";
+	if (!path.isAbsolute(localPath) || localPath.includes("\0") || !file.path.startsWith(LOCAL_FILES_DIR)) {
+		throw new CloudShareError("invalid_file", "Not a file this move copies.");
+	}
+	let realPath: string;
+	try {
+		realPath = await fs.realpath(localPath);
+	} catch {
+		throw new CloudShareError("file_missing", "The file is no longer available.");
+	}
+	const kinds = [secretPathKind(localPath), secretPathKind(realPath)];
+	if (kinds.includes("secret")) throw new CloudShareError("secret", "The file holds credentials.");
+	const stat = await fs.stat(realPath);
+	if (!stat.isFile()) throw new CloudShareError("invalid_file", "Only files can be copied.");
+	if (stat.size > MAX_LOCAL_FILE_BYTES) throw new CloudShareError("too_large", "The file is over the size limit.");
+	if (kinds.includes("content")) {
+		const holdsSecret = stat.size > MAX_SECRET_CHECK_BYTES || contentHoldsSecret(realPath, await fs.readFile(realPath, "utf8"));
+		if (holdsSecret) throw new CloudShareError("secret", "The file holds credentials.");
+	}
+	return { realPath, name: path.basename(realPath), relativePath: file.path, size: stat.size, dev: stat.dev, ino: stat.ino };
+}
 
 export interface MoveArtifactsDeps {
 	controlPlaneUrl: ControlPlaneUrlResolver;
@@ -160,6 +195,7 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 	async function upload(input: MoveArtifactsUpload, { signal, onProgress }: RunOptions): Promise<MoveArtifactsUploaded> {
 		const left: MoveArtifactLeft[] = [];
 		const leave = (file: MoveArtifactFile, reason: string) => left.push({ path: file.path, size: file.size, reason });
+		const resolve = (file: MoveArtifactFile) => (file.localPath ? resolveLocalFile(file) : resolveShareFile(deps.dataDir(), input.sessionId, file.path));
 		// The agent's deliverables first, should there be more files than an import takes.
 		const ordered = [...input.files].sort((a, b) => Number(b.registered ?? false) - Number(a.registered ?? false));
 		type Entry = { file: MoveArtifactFile; size: number; sha256: string; mtimeMs: number };
@@ -179,8 +215,7 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 		const read = async (file: MoveArtifactFile): Promise<boolean> => {
 			entries.delete(keyOf(file.path));
 			try {
-				const resolved = await resolveShareFile(deps.dataDir(), input.sessionId, file.path);
-				const handle = await openResolved(resolved);
+				const handle = await openResolved(await resolve(file));
 				try {
 					const stat = await handle.stat();
 					const hash = createHash("sha256");
@@ -234,8 +269,7 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 		};
 
 		const send = async (entry: Entry, progress: Progress): Promise<void> => {
-			const resolved = await resolveShareFile(deps.dataDir(), input.sessionId, entry.file.path);
-			const handle = await openResolved(resolved);
+			const handle = await openResolved(await resolve(entry.file));
 			const guard = stallGuard(signal);
 			let counted = 0;
 			try {
@@ -337,6 +371,7 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 		const left: MoveArtifactLeft[] = [];
 		const files: MoveArtifactsDownloaded["files"] = [];
 		const leave = (file: MoveArtifactFile, reason: string) => left.push({ path: file.path, size: file.size, reason });
+		const resolve = (file: MoveArtifactFile) => (file.localPath ? resolveLocalFile(file) : resolveShareFile(deps.dataDir(), input.sessionId, file.path));
 
 		const names = new Set<string>();
 		const wanted: CloudMoveArtifactFile[] = [];
@@ -490,7 +525,8 @@ function transferInput(value: unknown, ids: string[]): Record<string, unknown> {
 	const input = record(value);
 	const invalid = ["requestId", "orgId", "sessionId", ...ids].some((name) => typeof input[name] !== "string" || !ID.test(input[name] as string)) ||
 		typeof input.baseUrl !== "string" || typeof input.account !== "string" || input.account === "" || !Array.isArray(input.files) ||
-		input.files.some((file) => typeof record(file).path !== "string" || !Number.isSafeInteger(record(file).size));
+		input.files.some((file) => typeof record(file).path !== "string" || !Number.isSafeInteger(record(file).size) ||
+			(record(file).localPath !== undefined && typeof record(file).localPath !== "string"));
 	if (invalid) throw new AoError("CLOUD_MOVE_ARTIFACTS_INVALID", "Not a session's artifact files.");
 	return input;
 }

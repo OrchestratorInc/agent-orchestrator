@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
 // SessionMover moves sessions between this machine and AO Cloud.
@@ -44,6 +45,7 @@ func (c *SessionMovesController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/move/export", c.export)
 	r.Get("/sessions/{sessionId}/move/transcript", c.transcript)
 	r.Get("/sessions/{sessionId}/move/artifacts", c.artifacts)
+	r.Get("/sessions/{sessionId}/move/local-files", c.localFiles)
 	r.Get("/sessions/move/targets", c.targets)
 	r.Post("/sessions/move/import", c.importMove)
 	r.Post("/sessions/{sessionId}/move/complete", c.complete)
@@ -82,6 +84,34 @@ func (c *SessionMovesController) transcript(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MoveTranscriptResponse{AgentSessionID: out.AgentSessionID, TranscriptGzip: out.Gzip, SidecarGzip: out.SidecarGzip, SidecarOmitted: out.SidecarOmitted})
+}
+
+type localFileMover interface {
+	MoveLocalFiles(ctx context.Context, id domain.SessionID) (sessionmove.LocalFiles, error)
+}
+
+func (c *SessionMovesController) localFiles(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(localFileMover)
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/move/local-files")
+		return
+	}
+	found, err := svc.MoveLocalFiles(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := MoveLocalFilesResponse{
+		Files:   make([]MoveLocalFile, 0, len(found.Files)),
+		Omitted: found.Omitted,
+		Limits:  MoveLocalFileLimits{FileBytes: sessionmove.LocalFileMaxBytes, TotalBytes: sessionmove.LocalFilesMaxBytes, Files: sessionmove.LocalFilesMaxCount},
+	}
+	for _, file := range found.Files {
+		out.Files = append(out.Files, MoveLocalFile{
+			Path: file.Path, DisplayPath: file.DisplayPath, ArtifactPath: file.ArtifactPath, Size: file.Size, Use: string(file.Use), Excluded: file.Excluded,
+		})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
 func (c *SessionMovesController) artifacts(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
@@ -21,6 +21,7 @@ import type { CloudCpBillingSummary } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { artifactUploader } from "../lib/move-artifacts";
+import { chosenLocalFiles, defaultLocalFileSelection } from "../lib/move-local-files";
 import { repoKey } from "../lib/repo-key";
 import type { WorkspaceSession } from "../types/workspace";
 
@@ -156,6 +157,34 @@ export function useSessionMove(session: WorkspaceSession) {
 		// Reopening the dialog must not show the last preview while it reloads.
 		gcTime: 0,
 	});
+	// Files outside the worktree the session named, which the move can copy
+	// into the Cloud session's artifacts: read from this computer only.
+	const localFilesEnabled = sourceHost === LOCAL_HOST && offering.features.includes(CLOUD_ARTIFACTS_FEATURE);
+	const localFilesQuery = useQuery({
+		queryKey: ["move-local-files", sourceHost, session.id],
+		queryFn: async () => {
+			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/local-files", {
+				params: { path: { sessionId: session.id } },
+			});
+			if (failure || !data) throw apiErrorException(failure, "Could not list the files outside the worktree");
+			return data;
+		},
+		enabled: localFilesEnabled,
+		retry: false,
+		gcTime: 0,
+	});
+	const [localChoice, setLocalChoice] = useState<Set<string>>();
+	const localFiles = localFilesEnabled ? localFilesQuery.data : undefined;
+	const localSelected = useMemo(
+		() => localChoice ?? (localFiles ? defaultLocalFileSelection(localFiles.files, localFiles.limits) : new Set<string>()),
+		[localChoice, localFiles],
+	);
+	const toggleLocalFile = (path: string, on: boolean) => {
+		const next = new Set(localSelected);
+		if (on) next.add(path);
+		else next.delete(path);
+		setLocalChoice(next);
+	};
 	const signedIn = Boolean(cloudClient && org);
 	// Signed in to Cloud, but its organization is not read yet (or could not
 	// be): no sign-in to offer, only a wait, or a retry.
@@ -188,7 +217,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	// session only after the agent stopped and the branch was pushed. A summary
 	// that cannot be read refuses nothing here; Cloud still decides.
 	const billingPending = offering.selfServeBilling && billing.isPending && !billing.isError;
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || billingPending);
+	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || billingPending || (localFilesEnabled && localFilesQuery.isPending));
 	// The repository's default branch: the daemon resolves it from origin when
 	// the project only knows it as "auto", which Cloud would take literally.
 	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
@@ -279,12 +308,13 @@ export function useSessionMove(session: WorkspaceSession) {
 		if (!target.projectId && options.projectId) createdProject.current = options.projectId;
 		const projectId = target.projectId || createdProject.current || "";
 		if (step === undefined) {
-			const copying = copiesArtifacts && artifacts?.files !== 0 && !saved;
+			const copying = copiesArtifacts && (artifacts?.files !== 0 || localSelected.size > 0) && !saved;
 			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
 		}
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
+		const localChosen = localFiles && !saved ? chosenLocalFiles(localFiles.files, localSelected) : [];
 		try {
 			const moved = await moveSession(
 				{
@@ -292,6 +322,7 @@ export function useSessionMove(session: WorkspaceSession) {
 					moveId,
 					target: { ...target, projectId },
 					...(artifacts ? { artifacts } : {}),
+					...(localChosen.length > 0 ? { localFiles: localChosen } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(hostLabel ? { sourceLabel: hostLabel } : {}),
 				},
@@ -314,7 +345,7 @@ export function useSessionMove(session: WorkspaceSession) {
 						});
 					},
 					...(copiesArtifacts
-						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress }) }
+						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress, localFiles: localChosen }) }
 						: {}),
 					...(carriesTranscript
 						? {
@@ -355,6 +386,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, needsPlan, repo, repoName, project, newProject, branch,
 		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, start,
+		/** Files outside the worktree the move can copy, which of them it copies, and a way to change that. */
+		localFiles, localSelected, toggleLocalFile,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

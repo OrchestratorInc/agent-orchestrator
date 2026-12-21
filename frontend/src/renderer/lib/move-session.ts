@@ -2,6 +2,7 @@ import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
+import { withLocalFilesNote, type MoveLocalFileChoice } from "./move-local-files";
 import { repoKey } from "./repo-key";
 
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
@@ -49,7 +50,9 @@ export type MoveWarning =
 			reason: string;
 	  }
 	/** With no files, they could not be counted. */
-	| ({ kind: "artifacts" } & MoveArtifacts);
+	| ({ kind: "artifacts" } & MoveArtifacts)
+	/** Files from outside the worktree that were chosen and did not copy, by the path the person knows. */
+	| { kind: "localFiles"; paths: string[] };
 
 export interface MoveResult {
 	projectId: string;
@@ -169,6 +172,8 @@ export interface MoveCloudRequest {
 	agentWasRunning?: boolean;
 	/** The id the artifact files upload under: kept across tries, so a retry sends only what is missing. */
 	artifactImportId?: string;
+	/** The chosen files from outside the worktree that did not copy, for an attempt that does not export again. */
+	localFilesLeft?: string[];
 }
 
 /** Cloud refused a move's export because it could not save the latest conversation. */
@@ -271,6 +276,8 @@ export async function moveSession(
 		moveId?: string;
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
+		/** Files from outside the worktree the person chose; uploadArtifacts copies them with the artifacts. */
+		localFiles?: readonly Pick<MoveLocalFileChoice, "displayPath" | "artifactPath">[];
 	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
@@ -414,7 +421,8 @@ export async function moveSession(
 		}
 		// Files that could be neither counted nor copied are said without a number.
 		const stayed = artifacts?.files ? artifacts : artifacts || !deps.uploadArtifacts ? undefined : { files: 0, bytes: 0 };
-		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : warnings;
+		const left: MoveWarning[] = stayed ? [...warnings, { kind: "artifacts", ...stayed }] : [...warnings];
+		if (state.localFilesLeft?.length) left.push({ kind: "localFiles", paths: state.localFilesLeft });
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
@@ -458,21 +466,28 @@ export async function moveSession(
 	artifacts = exported.data.artifacts ?? (artifacts?.files ? artifacts : undefined);
 	// Not a reason to stop the move: what does not arrive stays here and is named.
 	let artifactImportId: string | undefined;
+	const localFiles = input.localFiles ?? [];
+	let localCopied: typeof localFiles = [];
 	if (!state.current) {
 		// Without a count there may still be files, so the upload looks for itself.
-		if (deps.uploadArtifacts && artifacts?.files !== 0) {
+		if (deps.uploadArtifacts && (artifacts?.files !== 0 || localFiles.length > 0)) {
 			deps.onStep?.("artifacts");
 			// The move's own id, which the export recorded: a reload mid-upload goes on with the same import.
 			state.artifactImportId ??= moveId;
 			try {
 				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
 				artifactImportId = uploaded.importId;
-				artifacts = leftArtifacts(uploaded.left);
+				const localPaths = new Set(localFiles.map((file) => file.artifactPath));
+				const notCopied = new Set(uploaded.left.map((file) => file.path));
+				artifacts = leftArtifacts(uploaded.left.filter((file) => !localPaths.has(file.path)));
+				localCopied = artifactImportId ? localFiles.filter((file) => !notCopied.has(file.artifactPath)) : [];
 			} catch {
 				// Nothing is known to have arrived, so all of them stay.
 			}
 		}
 		state.artifacts = artifacts;
+		const copied = new Set(localCopied);
+		state.localFilesLeft = localFiles.filter((file) => !copied.has(file)).map((file) => file.displayPath);
 	}
 	deps.onStep?.("import");
 	const sameAgent = target.harness === cloudHarness(m.harness);
@@ -492,7 +507,8 @@ export async function moveSession(
 		kind: "worker",
 		harness: target.harness,
 		displayName: clipCodeUnits(m.displayName || target.harness, 100),
-		prompt: exported.data.handoffNote,
+		// The Cloud agent is told where each copied file is now.
+		prompt: withLocalFilesNote(exported.data.handoffNote, localCopied),
 		branch: m.branch,
 		interfaceMode: inChat && target.chat ? "chat" : "tui",
 		...(sameAgent && m.model ? { model: m.model } : {}),

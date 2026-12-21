@@ -19,6 +19,7 @@ import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { artifactDownloader } from "../lib/move-artifacts";
 import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { localFileCopyable, localFileFits, localFileSelectionTotals, type MoveLocalFile, type MoveLocalFileLimits } from "../lib/move-local-files";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -28,6 +29,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { formatBytes } from "./ReadOnlyFileView";
 import { LAST_CLONE_DESTINATION_KEY } from "./CloneRepositoryDialog";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -65,7 +67,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, localFiles, localSelected, toggleLocalFile } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -172,7 +174,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
 							/>
 						) : null
-					) : (
+					) : null}
+					{step === undefined && ready && !saved && !access && localFiles && localFiles.files.length > 0 ? (
+						<LocalFilesPicker files={localFiles.files} omitted={localFiles.omitted} limits={localFiles.limits} selected={localSelected} onToggle={toggleLocalFile} />
+					) : null}
+					{step !== undefined ? (
 						<MoveStepList
 							steps={steps}
 							step={step}
@@ -185,7 +191,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									? t("move.step.project", { repo: repoName })
 									: t(`move.step.${candidate as Exclude<MoveStep, "clone" | "project">}`, { branch })}
 						/>
-					)}
+					) : null}
 					{error ? (
 						<div role="alert" className="space-y-1 text-destructive">
 							<p>{(error instanceof MoveError && moveErrorText(error.code)) || error.message}</p>
@@ -297,6 +303,63 @@ function MoveNotes({ host, agentWorking, changes, untracked, withheld, artifacts
 				</li>
 			))}
 		</ul>
+	);
+}
+
+/**
+ * The files outside the repository the session read, changed or named, each
+ * with why it was found: the ticked ones are copied once to the Cloud
+ * session's artifacts. Secrets and files over the size limit are listed,
+ * unticked, with why they stay, and a file that would go past the total limit
+ * cannot be ticked until another is unticked.
+ */
+function LocalFilesPicker({ files, omitted, limits, selected, onToggle }: {
+	files: MoveLocalFile[];
+	omitted: number;
+	limits: MoveLocalFileLimits;
+	selected: ReadonlySet<string>;
+	onToggle: (path: string, on: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const totals = localFileSelectionTotals(files, selected);
+	const copyable = files.filter(localFileCopyable);
+	return (
+		<section className="flex flex-col gap-1.5" aria-labelledby="move-local-files-title" data-testid="move-local-files">
+			<h3 id="move-local-files-title" className="text-control font-medium text-foreground">{t("move.localFiles")}</h3>
+			<p className="text-xs text-muted-foreground">{t("move.localFilesHint")}</p>
+			<ul className="settings-thin-scrollbar flex max-h-48 flex-col gap-1 overflow-y-auto">
+				{files.map((file) => {
+					const checked = selected.has(file.path) && localFileCopyable(file);
+					const blocked = !localFileCopyable(file) || (!checked && !localFileFits(file, totals, limits));
+					const id = `move-local-file-${file.path}`;
+					const why = file.excluded
+						? t(`move.localStays.${file.excluded as "secret" | "too_large" | "unreadable" | "invalid_path"}`, { size: formatBytes(limits.fileBytes) })
+						: !file.artifactPath
+							? t("move.localStays.invalid_path")
+							: blocked
+								? t("move.localStays.overTotal")
+								: undefined;
+					return (
+						<li key={file.path} className="flex items-start gap-2">
+							<Checkbox id={id} className="mt-0.5" checked={checked} disabled={blocked} onCheckedChange={(next) => onToggle(file.path, next === true)} />
+							<div className="min-w-0 flex-1">
+								<label htmlFor={id} className="block break-all font-mono text-xs text-foreground">{file.displayPath}</label>
+								<p className={cn("text-caption", file.excluded ? "text-warning" : "text-muted-foreground")}>
+									{t(`move.localUse.${file.use}`)} · {formatBytes(file.size)}
+									{why ? ` · ${why}` : null}
+								</p>
+							</div>
+						</li>
+					);
+				})}
+			</ul>
+			{omitted > 0 ? <p className="text-caption text-muted-foreground">{t("move.localFilesMore", { number: omitted })}</p> : null}
+			{copyable.length > 0 ? (
+				<p className="text-caption text-muted-foreground" data-testid="move-local-files-summary">
+					{t("move.localFilesSummary", { selected: totals.count, size: formatBytes(totals.bytes), files: limits.files, fileSize: formatBytes(limits.fileBytes), totalSize: formatBytes(limits.totalBytes) })}
+				</p>
+			) : null}
+		</section>
 	);
 }
 

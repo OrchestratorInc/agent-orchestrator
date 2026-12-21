@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -52,7 +53,7 @@ var movePoll = time.Second
 
 func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	var to, project string
-	var afterTurn, stopTurn, noWait, status, cancel, asJSON bool
+	var afterTurn, stopTurn, noWait, status, cancel, localFiles, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "move <id> --to <machine>",
 		Short: "Move a session to another of your machines",
@@ -77,6 +78,8 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 				}
 				_, err := fmt.Fprintf(out, "cancelled the move of %s; it stays here\n", id)
 				return err
+			case localFiles:
+				return ctx.listMoveLocalFiles(cmd.Context(), out, id, asJSON)
 			case status:
 				var res hostMoveResponse
 				if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/move", &res); err != nil {
@@ -100,6 +103,7 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the move starts")
 	cmd.Flags().BoolVar(&status, "status", false, "Show where the last move of this session stands")
 	cmd.Flags().BoolVar(&cancel, "cancel", false, "Stop a move waiting for its turn, or keep an unfinished one here")
+	cmd.Flags().BoolVar(&localFiles, "local-files", false, "List the files outside the worktree a move to Orchestrator Cloud copies, and the ones that stay")
 	ctx.bindJSON(cmd, &asJSON)
 	cmd.MarkFlagsMutuallyExclusive("after-turn", "stop-turn")
 	return cmd
@@ -133,6 +137,64 @@ func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to,
 		move = res.Move
 	}
 	return c.reportMove(ctx, out, id, move, asJSON)
+}
+
+type moveLocalFilesResponse struct {
+	Files []struct {
+		Path         string `json:"path"`
+		DisplayPath  string `json:"displayPath"`
+		ArtifactPath string `json:"artifactPath"`
+		Size         int64  `json:"size"`
+		Use          string `json:"use"`
+		Excluded     string `json:"excluded,omitempty"`
+	} `json:"files"`
+	Omitted int `json:"omitted"`
+	Limits  struct {
+		FileBytes  int64 `json:"fileBytes"`
+		TotalBytes int64 `json:"totalBytes"`
+		Files      int   `json:"files"`
+	} `json:"limits"`
+}
+
+var localFileStays = map[string]string{
+	"secret": "a secret", "too_large": "over the size limit", "unreadable": "cannot be read", "invalid_path": "a name Orchestrator Cloud cannot store",
+}
+
+func (c *commandContext) listMoveLocalFiles(ctx context.Context, out io.Writer, id string, asJSON bool) error {
+	var res moveLocalFilesResponse
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(id)+"/move/local-files", &res); err != nil {
+		return err
+	}
+	if asJSON {
+		return writeJSON(out, res)
+	}
+	if len(res.Files) == 0 {
+		_, err := fmt.Fprintln(out, "no files outside the worktree")
+		return err
+	}
+	var copied, bytes int64
+	for _, file := range res.Files {
+		line := fmt.Sprintf("%-9s %9s  %s", file.Use, humanBytes(file.Size), file.DisplayPath)
+		switch {
+		case file.Excluded != "":
+			line += "  (stays: " + cmp.Or(localFileStays[file.Excluded], file.Excluded) + ")"
+		case copied >= int64(res.Limits.Files) || bytes+file.Size > res.Limits.TotalBytes:
+			line += "  (stays: over the total limit)"
+		default:
+			copied++
+			bytes += file.Size
+			line += "  -> " + file.ArtifactPath
+		}
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(out, "%d files, %s, would copy to the Cloud session's artifacts (at most %d files, %s each, %s in all); the app's Move dialog chooses which\n",
+		copied, humanBytes(bytes), res.Limits.Files, humanBytes(res.Limits.FileBytes), humanBytes(res.Limits.TotalBytes))
+	if err == nil && res.Omitted > 0 {
+		_, err = fmt.Fprintf(out, "%d more not listed\n", res.Omitted)
+	}
+	return err
 }
 
 // matchingProject is the destination's one project with the repository of projectID here.
