@@ -9,6 +9,7 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
 vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("react-native", () => ({
+	Pressable: "Pressable",
 	StyleSheet: { create: (styles: unknown) => styles },
 	Text,
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -45,6 +46,16 @@ describe("ConversationTitle", () => {
 		const [lead] = childrenOf(element);
 		expect(lead.type).toBe("OrchestratorFace");
 		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 24 });
+	});
+
+	it("names a worker's V2 orchestrator under the title, and opens it on a tap", () => {
+		const onOpen = vi.fn();
+		const element = ConversationTitle({ title: "Fix flaky test", subtitle: "app", harness: "codex", owner: { name: "QA", look: "teal.tuner", onOpen } }) as unknown as Element;
+		expect(element.type).toBe("Pressable");
+		expect(element.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Fix flaky test, by QA, Codex", accessibilityHint: "Opens QA" });
+		(element.props.onPress as () => void)();
+		expect(onOpen).toHaveBeenCalled();
+		expect(textsOf(element)).toEqual(["Fix flaky test", "by QA"]);
 	});
 
 	// The bar shows the state as a dot only; the word is for screen readers.

@@ -107,6 +107,7 @@ import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchest
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { useOrchestratorMode } from "../orchestratorMode";
 import { useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
@@ -187,6 +188,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
 	const { scheme } = useThemeState();
+	const ownerOf = useWorkerOwners(currentHostId);
 	const orchestratorChat = useMemo(() => ({
 		v2: Boolean(orchestratorLink) && orchestratorMode === "v2",
 		tint: orchestratorFace ? botBubbleHex(orchestratorFace.look, scheme) : undefined,
@@ -637,6 +639,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Every PR the worker raised, as a chip over the composer: one opens its
 	// review, several open a list of them. An orchestrator has none.
 	const workerSession = "projectName" in session ? undefined : session;
+	// A worker a V2 orchestrator started names it under the title, which goes back to its chat.
+	const workerOwner = workerSession ? ownerOf(workerSession) : undefined;
+	const ownerSessionId = workerOwner ? workerSession?.parentSessionId : undefined;
+	const headerOwner = useMemo(() => (workerOwner && ownerSessionId ? {
+		name: workerOwner.name,
+		look: workerOwner.look,
+		onOpen: () => router.push({ pathname: "/session/[id]", params: { id: ownerSessionId, projectId: session.projectId, hostId: currentHostId ?? undefined } }),
+	} : undefined), [currentHostId, ownerSessionId, router, session.projectId, workerOwner]);
 	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
@@ -688,12 +698,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						harness={headerHarness}
 						state={headerState}
 						face={orchestratorFace?.look}
+						owner={headerOwner}
 					/>
 				);
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerState, navigation, orchestratorFace?.look, projectName, title, t]);
+	}, [goBack, headerHarness, headerOwner, headerState, navigation, orchestratorFace?.look, projectName, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,

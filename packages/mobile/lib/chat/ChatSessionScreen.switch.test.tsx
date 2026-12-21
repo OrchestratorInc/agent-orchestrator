@@ -127,6 +127,7 @@ vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
 	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
+vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }) }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
