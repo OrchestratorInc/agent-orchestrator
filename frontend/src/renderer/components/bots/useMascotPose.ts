@@ -193,9 +193,11 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 					window.clearTimeout(timer);
 					let index = 0;
 					const next = () => {
-						const frame = index < frames.length ? frames[index][1] : rest;
-						current = frame;
-						setPose(gaze === rest ? frame : { ...frame, ...gaze });
+						// Done: back to what the move interrupted, the thinking pose or the loop, else rest.
+						if (index === frames.length && busy) current = thinking;
+						else if (index === frames.length && (animate || blinking)) return idle();
+						else current = index < frames.length ? frames[index][1] : rest;
+						setPose(gaze === rest ? current : { ...current, ...gaze });
 						if (index < frames.length) timer = window.setTimeout(next, frames[index++][0]);
 					};
 					next();

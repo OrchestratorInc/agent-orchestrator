@@ -9,7 +9,8 @@ import {
 	type MascotGaze,
 	type MascotMode,
 	type MascotRig,
-	quietFor,
+	PLAY_LENGTH,
+	restFor,
 	settle,
 	snap,
 } from "../../lib/bot-mascot-rig";
@@ -86,10 +87,12 @@ function tick() {
 		player.last = now;
 		applyTarget(rig, aimMascot(rig, player.mode, now, player.gaze));
 		integrate(rig.s, seconds);
-		const still = player.mode === "quiet" && settle(rig.s);
+		// `quiet`, `show` and `idle` faces settle between moves; a playing one keeps drawing until its play is done.
+		const sleeps = player.mode === "quiet" || player.mode === "show" || player.mode === "idle";
+		const still = sleeps && now - rig.playAt >= PLAY_LENGTH && settle(rig.s);
 		if (!still || !player.still) drawMascot(rig, now);
 		player.still = still;
-		const wait = still ? quietFor(rig, now) : 0;
+		const wait = still ? restFor(rig, player.mode, now) : 0;
 		if (wait > 0) rest = Math.min(rest, wait);
 		else moving = true;
 	}

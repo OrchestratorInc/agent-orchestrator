@@ -338,6 +338,8 @@ interface Item {
 	back: boolean;
 	band?: boolean;
 	hand?: "l" | "r";
+	/** What the hand holds, stretched along its length as the face turns; the mitten keeps its shape. */
+	hold?: SVGGElement | null;
 	piece?: Piece;
 }
 export interface MascotRig {
@@ -433,8 +435,8 @@ function markup(def: Character): string {
 			'<g data-part="front">' +
 			(def.band ? item('<path fill="none" stroke="var(--K)" stroke-width="4.5" stroke-linecap="round"/>') : "") +
 			def.pieces.map((piece) => item(piece.html)).join("") +
-			item((def.l ?? "") + HAND) +
-			item((def.r ?? "") + HAND) +
+			item(`<g data-part="hold">${def.l ?? ""}</g>${HAND}`) +
+			item(`<g data-part="hold">${def.r ?? ""}</g>${HAND}`) +
 			"</g></g>",
 	);
 }
@@ -445,7 +447,7 @@ export function buildMascot(el: SVGSVGElement, character: BotCharacter, instrume
 	const all = <T extends Element>(part: string) => [...el.querySelectorAll<T>(`[data-part="${part}"]`)];
 	const groups = all<SVGGElement>("item");
 	const kinds: Omit<Item, "el" | "back">[] = [...(def.band ? [{ band: true }] : []), ...def.pieces.map((piece) => ({ piece })), { hand: "l" }, { hand: "r" }];
-	const items = kinds.map<Item>((kind, i) => ({ ...kind, el: groups[i], back: false }));
+	const items = kinds.map<Item>((kind, i) => ({ ...kind, el: groups[i], back: false, hold: kind.hand ? groups[i].querySelector<SVGGElement>('[data-part="hold"]') : undefined }));
 	const lids = all<SVGPathElement>("lid");
 	for (const lid of lids) lid.setAttribute("stroke-width", small ? "6" : "3.6");
 	const rig: MascotRig = {
@@ -567,7 +569,7 @@ const LOOKS = [
 	[0, 0],
 ];
 const HOP_LENGTH = 900;
-const PLAY_LENGTH = 2900;
+export const PLAY_LENGTH = 2900;
 const clamp = (x: number, low = 0, high = 1) => Math.min(high, Math.max(low, x));
 
 // The wall clock, so a face that mounts again carries on mid-loop and two faces of one bot agree.
@@ -613,7 +615,7 @@ export function aimMascot(rig: MascotRig, mode: MascotMode, now: number, gaze: M
 			u = at - start;
 		}
 	}
-	if (mode !== "quiet") T.sy = 1 + 0.014 * Math.sin(clock / 700);
+	if (mode !== "quiet" && mode !== "show" && mode !== "idle") T.sy = 1 + 0.014 * Math.sin(clock / 700);
 	if (move === "blink") {
 		const at = u % (routine ? 1750 : blinkEvery(rig));
 		if (at >= 480 && at < 620) T.open = 0.06;
@@ -668,6 +670,44 @@ export function quietFor(rig: MascotRig, now: number): number {
 	const every = blinkEvery(rig);
 	const at = clockOf(rig, now) % every;
 	return at < 480 ? 480 - at : at < 620 ? 620 - at : every - at + 480;
+}
+
+/** How long a settled `show` or `idle` face can sleep before its routine changes what it aims at. */
+export function restFor(rig: MascotRig, mode: MascotMode, now: number): number {
+	if (mode === "quiet") return quietFor(rig, now);
+	if (now - rig.hopAt < HOP_LENGTH || now - rig.playAt < PLAY_LENGTH) return 0;
+	const routine = mode === "show" ? SHOW : IDLE;
+	const at = (mode === "show" ? now - rig.since : clockOf(rig, now)) % routine.length;
+	let move: Move = "blink";
+	let start = 0;
+	let end = routine.length;
+	for (const [from, next] of routine.moves) {
+		if (at < from) {
+			end = from;
+			break;
+		}
+		move = next;
+		start = from;
+	}
+	const u = at - start;
+	// The next of `marks` within each `every` ms of the move, else the start of the next round.
+	const until = (every: number, marks: number[]) => {
+		const x = u % every;
+		return (marks.find((mark) => x < mark) ?? every) - x;
+	};
+	const within =
+		move === "blink"
+			? until(1750, [480, 620])
+			: move === "look"
+				? until(500, [])
+				: move === "smile" || move === "squint"
+					? until(2600, [400, 1460])
+					: move === "hop"
+						? until(1400, [110, 320, 380])
+						: move === "turn"
+							? until(Number.POSITIVE_INFINITY, [300, 1500, 2900])
+							: until(PLAY_LENGTH, [220, 2620]);
+	return Math.max(1, Math.min(within, end - at));
 }
 
 export function applyTarget(rig: MascotRig, T: Target) {
@@ -734,7 +774,7 @@ export function drawMascot(rig: MascotRig, now: number) {
 	};
 	rig.body.setAttribute(
 		"transform",
-		`translate(0 ${f(s.by.x)}) translate(50 80) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 -80)`,
+		`translate(0 ${f(s.by.x)}) translate(50 55) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 -55)`,
 	);
 	// The body's outline only changes as it turns or tips, which most frames do not.
 	const shape = `${s.yaw.x.toFixed(3)}:${pitch.toFixed(3)}`;
@@ -822,15 +862,20 @@ export function drawMascot(rig: MascotRig, now: number) {
 			x = s[`${h}x`].x;
 			y = s[`${h}y`].x;
 			z = s[`${h}z`].x;
-			angle = s[`${h}a`].x;
-			if (h === "r" && rig.buzz) angle += Math.sin(now * 0.13) * 0.12 * rig.buzz;
+			let turned = s[`${h}a`].x;
+			if (h === "r" && rig.buzz) turned += Math.sin(now * 0.13) * 0.12 * rig.buzz;
+			// As #12031's figure does: the held piece's sideways reach narrows by cos(yaw) and flips behind.
+			const across = Math.sin(turned) * co;
+			const along = Math.cos(turned);
+			angle = Math.atan2(across, along);
+			item.hold?.setAttribute("transform", `scale(1 ${f(Math.max(0.05, Math.hypot(across, along)))})`);
 		} else {
 			const piece = item.piece!;
 			[x, y, z] = piece.at;
 			ox = x;
 			oy = y;
 			if (piece.tool) angle = s.tool.x;
-			if (piece.flat) scale = Math.max(0.12, Math.abs(co));
+			if (piece.flat) scale = (co < 0 ? -1 : 1) * Math.max(0.12, Math.abs(co));
 			y += pitch * 1.5;
 		}
 		const [X, Y, Z] = V(x - 50, y, z > 0 ? z * 0.68 : z);
