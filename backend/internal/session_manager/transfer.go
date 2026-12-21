@@ -274,7 +274,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if rec.Kind == domain.KindOrchestrator {
 		branch = ""
 	}
-	renames, _ := m.store.ListRepositoryRenames(ctx)
+	renames, err := m.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
+	}
 	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
 		TransferID:      transferID,
