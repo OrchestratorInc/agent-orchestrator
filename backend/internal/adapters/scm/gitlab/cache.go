@@ -293,6 +293,15 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 	}
 }
 
+func (c *cache) dropChangedCommitChecksGuard(host, repo, headSHA, etag string) {
+	key := commitGuardKey(host, repo, headSHA)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.commitGuard[key].lastETag != etag {
+		delete(c.commitGuard, key)
+	}
+}
+
 func repoGuardInterval(unchangedStreak int, empty bool) time.Duration {
 	if unchangedStreak <= 0 {
 		return 0

@@ -425,8 +425,7 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
-	h := sha256.Sum256(resp.Body)
-	newETag := hex.EncodeToString(h[:])
+	newETag := pipelineBodyETag(resp.Body)
 	if p.cache != nil {
 		terminal, ok := classifyPipelineGuardBody(resp.Body)
 		p.cache.recordCommitChecksGuard(repo.Host, repo.Repo, headSHA, etag, newETag, terminal, ok)
@@ -435,6 +434,11 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 		ETag:        newETag,
 		NotModified: etag == newETag,
 	}, nil
+}
+
+func pipelineBodyETag(body []byte) string {
+	h := sha256.Sum256(body)
+	return hex.EncodeToString(h[:])
 }
 
 func isEmptyJSONList(body []byte) bool {
@@ -698,6 +702,9 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 	resp, err := hc.doGET(ctx, path, q)
 	if err != nil {
 		return ports.SCMCIObservation{}, errors.Errorf("fetch pipelines: %w", err)
+	}
+	if p.cache != nil {
+		p.cache.dropChangedCommitChecksGuard(repo.Host, repo.Repo, headSHA, pipelineBodyETag(resp.Body))
 	}
 
 	var pipelines []restPipeline

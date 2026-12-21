@@ -542,6 +542,48 @@ func TestRepoPRListGuard_DetectsMergeBelowNewestOpenMR(t *testing.T) {
 	}
 }
 
+func TestCommitChecksGuard_FullRefreshSeeingNewPipelineEndsBackoff(t *testing.T) {
+	var hits atomic.Int32
+	payload := `[{"id":1,"status":"success"}]`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v4/projects/myorg%2Fapp/pipelines", func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = fmt.Fprint(w, payload)
+	})
+	mux.HandleFunc("/api/v4/projects/myorg%2Fapp/pipelines/", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[]`)
+	})
+	_, p := testServer(t, mux)
+	clock := &syntheticClock{t: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
+	p.cache.now = clock.now
+	repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "app", Repo: "myorg/app"}
+	ctx := context.Background()
+
+	first, err := p.CommitChecksGuard(ctx, repo, "sha", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		payload  string
+		wantHits int32
+	}{
+		{`[{"id":1,"status":"success"}]`, 0},
+		{`[{"id":2,"status":"running"}]`, 1},
+	} {
+		payload = step.payload
+		if _, err := p.fetchCI(ctx, repo, "sha"); err != nil {
+			t.Fatal(err)
+		}
+		before := hits.Load()
+		if _, err := p.CommitChecksGuard(ctx, repo, "sha", first.ETag); err != nil {
+			t.Fatal(err)
+		}
+		if got := hits.Load() - before; got != step.wantHits {
+			t.Fatalf("after a refresh saw %s: guard sent %d requests, want %d", step.payload, got, step.wantHits)
+		}
+	}
+}
+
 func TestCommitChecksGuard_ForgetsCommitsNoLongerPolled(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v4/projects/myorg%2Fapp/pipelines", func(w http.ResponseWriter, _ *http.Request) {
