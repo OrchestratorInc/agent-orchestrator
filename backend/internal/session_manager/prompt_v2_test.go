@@ -78,10 +78,10 @@ func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *t
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", true, true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", false, false, true, true, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
 	}
 }
