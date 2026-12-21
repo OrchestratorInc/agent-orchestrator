@@ -1526,6 +1526,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
+		controller.freshEmptyArtifacts = cfg.ProviderConversationID == "" && !cfg.ForkFirstStart && cfg.ForkHandoffNote == ""
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error

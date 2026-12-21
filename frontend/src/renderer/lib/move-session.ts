@@ -1,4 +1,5 @@
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
+import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
 import { repoKey } from "./repo-key";
@@ -412,7 +413,7 @@ export async function moveSession(
 		projectId,
 		kind: "worker",
 		harness: target.harness,
-		displayName: (m.displayName || target.harness).slice(0, 100),
+		displayName: clipCodeUnits(m.displayName || target.harness, 100),
 		prompt: exported.data.handoffNote,
 		branch: m.branch,
 		interfaceMode: inChat && target.chat ? "chat" : "tui",

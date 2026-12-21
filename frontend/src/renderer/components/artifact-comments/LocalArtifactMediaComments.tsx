@@ -51,10 +51,11 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
  * comments show as numbered pins (on a video, badges on its seek bar), and a
  * pin opens its comment, in or out of comment mode. Esc leaves comment mode.
  */
-export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError, onStale, positionKey, queue, src, title }: {
+export function LocalArtifactMediaComments({ active, crossOrigin, kind, onDraftOpenChange, onError, onStale, positionKey, queue, src, title }: {
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	kind: "image" | "video";
+	onDraftOpenChange?: (open: boolean) => void;
 	onError?: () => void;
 	onStale?: () => void;
 	positionKey?: string;
@@ -70,6 +71,12 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	useLayoutEffect(() => {
 		pickedRef.current = picked;
 	}, [picked]);
+	useEffect(() => {
+		onDraftOpenChange?.(Boolean(picked));
+	}, [onDraftOpenChange, picked]);
+	useEffect(() => () => {
+		onDraftOpenChange?.(false);
+	}, [onDraftOpenChange]);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);

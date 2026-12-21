@@ -263,7 +263,6 @@ type SerializedComposerTokenNode = Spread<
 	SerializedLexicalNode
 >;
 
-const COMPOSER_TEXT = "px-[7px] py-1 text-body! leading-6";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
@@ -1702,10 +1701,11 @@ export const ComposerEditor = forwardRef<
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
+	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				COMPOSER_TEXT,
+				composerText,
 				"text-muted-foreground",
 				suggestion
 					? cn("whitespace-pre-wrap break-words", restingHeight)
@@ -1721,7 +1721,7 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -1756,7 +1756,7 @@ export const ComposerEditor = forwardRef<
 							className={cn(
 								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
 								restingHeight,
-								COMPOSER_TEXT,
+								composerText,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								dictating && "caret-transparent",

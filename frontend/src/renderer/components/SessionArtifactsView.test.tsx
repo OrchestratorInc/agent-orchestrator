@@ -1051,7 +1051,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("menuitem", { name: "Version history" })).not.toBeInTheDocument();
 	});
 
-	it("opens the artifact in a modal, keeping the same viewer, until Escape", async () => {
+	it("opens the artifact in full screen, keeping the same viewer, until Escape", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		const viewer = screen.getByTestId("artifact-view");
@@ -1060,9 +1060,10 @@ describe("SessionArtifactsView", () => {
 
 		const overlay = screen.getByRole("dialog", { name: "notes.md" });
 		expect(overlay.parentElement).toBe(document.body);
+		expect(overlay).toHaveClass("inset-0");
 		expect(within(overlay).getByTestId("artifact-view")).toBe(viewer);
 		expect(overlay.contains(document.activeElement)).toBe(true);
-		expect(within(overlay).getByRole("button", { name: "Close" })).toBeInTheDocument();
+		expect(within(overlay).getByRole("button", { name: "Return to panel" })).toBeInTheDocument();
 
 		await userEvent.keyboard("{Escape}");
 
@@ -1234,41 +1235,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
 	});
 
-	it("opens in a dismissible modal without taking the window full screen and closes when clicking outside", async () => {
-		const action = vi.spyOn(aoBridge.menu, "action").mockResolvedValue(undefined);
-		renderView(<SessionArtifactsView session={session()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		const viewer = screen.getByTestId("artifact-view");
-
-		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
-
-		const dialog = screen.getByRole("dialog", { name: "notes.md" });
-		expect(dialog).not.toHaveClass("inset-0");
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		const dragStart = vi.spyOn(aoBridge.window, "dragStart");
-		const dragMove = vi.spyOn(aoBridge.window, "dragMove");
-		const dragEnd = vi.spyOn(aoBridge.window, "dragEnd");
-		const backdrop = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-		fireEvent.pointerDown(backdrop, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
-		fireEvent.pointerMove(backdrop, { button: 0, clientX: 40, clientY: 10, pointerId: 1 });
-		fireEvent.pointerUp(backdrop, { button: 0, clientX: 40, clientY: 10, pointerId: 1 });
-		expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
-		expect(dragStart).toHaveBeenCalledTimes(1);
-		expect(dragMove).toHaveBeenCalledTimes(1);
-		expect(dragEnd).toHaveBeenCalledTimes(1);
-		dragStart.mockRestore();
-		dragMove.mockRestore();
-		dragEnd.mockRestore();
-
-		fireEvent.pointerDown(backdrop, { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
-		fireEvent.pointerUp(backdrop, { button: 0, clientX: 12, clientY: 11, pointerId: 2 });
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-		expect(screen.getByTestId("artifact-view")).toBe(viewer);
-		expect(action).not.toHaveBeenCalled();
-		action.mockRestore();
-	});
-
-	it("hides the back button inside the modal and shows it again when returned to the panel", async () => {
+	it("hides the back button in full screen and shows it again when returned to the panel", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
@@ -1276,13 +1243,13 @@ describe("SessionArtifactsView", () => {
 		const dialog = screen.getByRole("dialog", { name: "notes.md" });
 		expect(within(dialog).queryByRole("button", { name: "Back to artifacts" })).not.toBeInTheDocument();
 
-		await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Return to panel" }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
-	it("keeps the modal open and interactive when interacting with a portaled artifact comment composer", async () => {
+	it("keeps full screen open and interactive when interacting with a portaled artifact comment composer", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
