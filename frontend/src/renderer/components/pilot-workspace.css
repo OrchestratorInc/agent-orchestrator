@@ -85,6 +85,10 @@
 .pilot-group-form input { width: 100%; min-width: 0; }
 .pilot-group-form > div { display: flex; }
 .pilot-agent-groups .pilot-group-form button { width: auto; padding: 5px; }
+.pilot-update { display: grid; gap: 4px; margin-top: 8px; }
+.pilot-update > button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 5px; }
+.pilot-update > small { overflow-wrap: anywhere; }
+.pilot-rail footer .pilot-update span { min-height: auto; }
 .pilot-rail footer { border-top: 1px solid var(--border); padding: 10px 6px 0; font-size: 12px; }
 .pilot-rail footer span { min-height: 30px; }
 .pilot-rail footer span > :last-child { margin-left: auto; }
