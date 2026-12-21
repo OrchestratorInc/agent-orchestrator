@@ -20,7 +20,10 @@ for (const file of files) {
 }
 const exists = path => files.has(path) || dirs.has(path);
 const read = path => readFileSync(path, 'utf8');
-const scripts = new Set([...files].filter(file => posix.basename(file) === 'package.json').flatMap(file => Object.keys(JSON.parse(read(file)).scripts ?? {})));
+const packageScripts = new Map([...files].filter(file => posix.basename(file) === 'package.json').map(file => [posix.dirname(file), Object.keys(JSON.parse(read(file)).scripts ?? {})]));
+const allScripts = [...packageScripts.values()].flat();
+// A Markdown link's destination, in angle brackets or with balanced parentheses, and its optional title.
+const LINK = /\]\(\s*(?:<([^>]+)>|((?:[^\s()<>]|\([^\s()]*\))+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
 
 function isIgnored(path) {
   return spawnSync('git', ['check-ignore', '-q', '--no-index', '--', path]).status === 0;
@@ -84,13 +87,18 @@ for (const file of [...files].filter(path => path.endsWith('.md') && !NOT_DOCS.t
   prose(read(file)).forEach(({ line, code }, index) => {
     if (!code) {
       const text = line.replace(/`[^`]*`/g, '');
-      const targets = [...text.matchAll(/\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g), ...text.matchAll(/\b(?:src|href)="([^"]+)"/g), ...text.matchAll(/^\[[^\]]+\]:\s+(\S+)/g)];
+      const targets = [
+        ...[...text.matchAll(LINK)].map(([link, angled, plain]) => [link, angled ?? plain]),
+        ...text.matchAll(/\b(?:src|href)="([^"]+)"/g),
+        ...text.matchAll(/^\[[^\]]+\]:\s+(\S+)/g),
+      ];
       for (const [, target] of targets) report(index, target, linkProblem(file, target));
     }
     if (HISTORY.test(file)) return;
     if (!code) for (const [, token] of line.matchAll(/`([^`\s]+)`/g)) report(index, token, pathProblem(file, token));
-    for (const [, name] of line.matchAll(/\bnpm (?:--prefix \S+ )?run ([a-z][\w:-]*)/g)) {
-      if (!scripts.has(name)) report(index, name, `npm script does not exist: ${name}`);
+    for (const [, prefix, name] of line.matchAll(/\bnpm (?:--prefix[ =](\S+) )?run ([a-z][\w:-]*)/g)) {
+      const scripts = packageScripts.get(posix.join(prefix ?? '', '.').replace(/\/$/, ''));
+      if (!(prefix && scripts ? scripts : allScripts).includes(name)) report(index, name, `npm script does not exist: ${name}${prefix ? ` in ${prefix}` : ''}`);
     }
   });
 }

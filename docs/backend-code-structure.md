@@ -76,9 +76,9 @@ Do not copy those imports into new code.
 **An HTTP route**
 
 1. Put the behavior in a `service/*` package.
-2. Add the controller method in `internal/httpd/controllers/`, with its shapes in `dto.go`.
-3. Register the operation in `internal/httpd/apispec/specgen/build.go`.
-4. Run `npm run api` from the repo root, then `go test ./internal/httpd/...`.
+2. Add the controller method in `internal/httpd/controllers/`, with its shapes in `dto.go`, and mount it in the controller's `Register` method. Wire a new controller into `internal/httpd/api.go`.
+3. Add the operation to `internal/httpd/apispec/specgen/build.go`.
+4. From the repo root, run `npm run api`, then `cd backend && go test ./internal/httpd/...`.
 
 **A product resource**
 

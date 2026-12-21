@@ -28,6 +28,7 @@ npx vitest run src/renderer/design-system-guard.test.ts        # any class or co
 npm run typecheck                                              # needs several GB of memory
 npm run lint:design
 npm test                                                       # full Vitest suite
+npx playwright install chromium                                # once per machine, before the next line
 npm run typecheck:e2e && npm run test:e2e:renderer             # when e2e/ or a primary flow changes
 ```
 
