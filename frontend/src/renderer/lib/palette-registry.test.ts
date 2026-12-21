@@ -94,14 +94,15 @@ describe("palette registry", () => {
 
 	it("names a row's page beside it and keeps page keywords on the page row", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false });
-		const logins = items.find((item) => item.id === "setting:harness-logins");
-		expect(logins?.title).toBe("Agent logins");
-		expect(logins?.subtitle).toBe(t("settings.harness"));
-		expect(logins?.action).toEqual({ kind: "open-settings-section", section: "harness", focus: t("settings.harness.viewLabel") });
+		const tailscale = items.find((item) => item.id === "setting:use-tailscale");
+		expect(tailscale?.title).toBe("Use Tailscale");
+		expect(tailscale?.subtitle).toBe(t("settings.mobile"));
+		expect(tailscale?.action).toEqual({ kind: "open-settings-section", section: "mobile", focus: t("mobile.useTailscale.label") });
 		// Accounts live on the Harness page, so an accounts search lands there.
 		expect(filterCommands(items, "codex accounts")[0]?.action).toMatchObject({ kind: "open-settings-section", section: "harness" });
 		// API keys are set from a harness's Account, so a key search lands there too.
-		expect(filterCommands(items, "api key")[0]?.action).toMatchObject({ kind: "open-settings-section", section: "harness" });
+		for (const query of ["api key", "agent login"]) expect(filterCommands(items, query)[0]?.id).toBe("setting:harness");
+		for (const query of ["tailnet", "tls"]) expect(filterCommands(items, query)[0]?.id).toBe("setting:use-tailscale");
 		expect(filterCommands(items, "pair phone")[0]?.id).toBe("setting:mobile");
 		expect(filterCommands(items, "color theme")[0]?.id).toBe("setting:color-theme");
 		expect(filterCommands(items, "dark mode")[0]?.id).toBe("setting:theme");

@@ -2647,7 +2647,6 @@
 	"settings.harness.cloudNotConnected": "Не подключено",
 	"settings.harness.cloudEndpointReady": "Готово на вашем эндпоинте",
 	"settings.harness.viewCloud": "Облако",
-	"settings.harness.viewLabel": "Вход в аккаунты агентов",
 	"settings.harness.openLogin": "Открыть вход",
 	"settings.harness.openSetup": "Открыть настройку",
 	"settings.harness.loginOpened": "Вход открыт",

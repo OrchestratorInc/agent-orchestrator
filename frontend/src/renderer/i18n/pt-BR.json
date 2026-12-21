@@ -4121,7 +4121,6 @@
 	"settings.harness.cloudNotConnected": "Não conectado",
 	"settings.harness.cloudEndpointReady": "Pronto no seu endpoint personalizado",
 	"settings.harness.viewCloud": "Nuvem",
-	"settings.harness.viewLabel": "Logins de agentes",
 	"settings.harness.openLogin": "Open login",
 	"settings.harness.openSetup": "Open setup",
 	"settings.harness.loginOpened": "Login opened",

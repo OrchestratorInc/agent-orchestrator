@@ -2570,7 +2570,6 @@
 	"settings.harness.cloudNotConnected": "Bağlı değil",
 	"settings.harness.cloudEndpointReady": "Özel uç noktanızla hazır",
 	"settings.harness.viewCloud": "Cloud",
-	"settings.harness.viewLabel": "Ajan oturum açma bilgileri",
 	"settings.harness.openLogin": "Oturumu aç",
 	"settings.harness.openSetup": "Kurulumu aç",
 	"settings.harness.loginOpened": "Oturum açıldı",

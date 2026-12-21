@@ -4030,7 +4030,6 @@
 	"settings.harness.cloudNotConnected": "未接続",
 	"settings.harness.cloudEndpointReady": "カスタムエンドポイントで利用可能",
 	"settings.harness.viewCloud": "クラウド",
-	"settings.harness.viewLabel": "エージェントのログイン",
 	"settings.harness.openLogin": "Open login",
 	"settings.harness.openSetup": "Open setup",
 	"settings.harness.loginOpened": "Login opened",

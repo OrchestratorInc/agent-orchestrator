@@ -4030,7 +4030,6 @@
 	"settings.harness.cloudNotConnected": "Nicht verbunden",
 	"settings.harness.cloudEndpointReady": "Bereit über deinen eigenen Endpunkt",
 	"settings.harness.viewCloud": "Cloud",
-	"settings.harness.viewLabel": "Agenten-Anmeldungen",
 	"settings.harness.openLogin": "Open login",
 	"settings.harness.openSetup": "Open setup",
 	"settings.harness.loginOpened": "Login opened",

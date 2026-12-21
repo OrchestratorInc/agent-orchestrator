@@ -4090,7 +4090,6 @@
 	"settings.harness.cloudNotConnected": "未连接",
 	"settings.harness.cloudEndpointReady": "已可通过自定义端点使用",
 	"settings.harness.viewCloud": "云端",
-	"settings.harness.viewLabel": "智能体登录",
 	"settings.harness.openLogin": "Open login",
 	"settings.harness.openSetup": "Open setup",
 	"settings.harness.loginOpened": "Login opened",
