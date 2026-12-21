@@ -386,12 +386,11 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 	},
 	// Closer: an octagon that brings a { and a } together and shuts them, done.
 	crash: {
-		shape: { w: 62, h: 62, kind: "soft", sides: 8, crisp: 11 },
-		half: true,
+		shape: { w: 62, h: 62, kind: "soft", sides: 8, crisp: 20 },
 		pieces: [],
 		l: BRACE(1),
 		r: BRACE(-1),
-		rest: (t) => hands(t, [9, 60, 0, 0], [91, 60, 0, 0]),
+		rest: (t) => hands(t),
 		play: (phase, t, kick) => {
 			if (phase < 0.36) {
 				hands(t, [5, 44, 0, -0.15], [95, 44, 0, 0.15]);
