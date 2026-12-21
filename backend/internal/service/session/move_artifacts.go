@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -259,35 +258,28 @@ func sameContent(ctx context.Context, from, to *os.Root, name string) error {
 	return nil
 }
 
-// copyMovedArtifact is for a disk without hard links. The file appears whole,
-// under its name only once it is complete.
-func copyMovedArtifact(ctx context.Context, from, to *os.Root, name string) (err error) {
+// copyMovedArtifact is for a disk without hard links. It creates the file under
+// its own name, since a rename could replace one the agent made meanwhile. What
+// a crash leaves half written differs from the download, so it counts as missing.
+func copyMovedArtifact(ctx context.Context, from, to *os.Root, name string) error {
 	source, err := from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	part := filepath.Join(filepath.Dir(name), ".ao-part-"+rand.Text())
-	output, err := to.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	output, err := to.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = to.Remove(part)
-		}
-	}()
 	_, err = io.Copy(output, contextReader{ctx, source})
 	if err := errors.Join(err, output.Close()); err != nil {
+		_ = to.Remove(name)
 		return err
 	}
 	if info, statErr := source.Stat(); statErr == nil {
-		_ = to.Chtimes(part, info.ModTime(), info.ModTime())
+		_ = to.Chtimes(name, info.ModTime(), info.ModTime())
 	}
-	if _, err = to.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
-		return errors.Join(fs.ErrExist, err)
-	}
-	return to.Rename(part, name)
+	return nil
 }
 
 // contextReader stops a copy once its context is done.

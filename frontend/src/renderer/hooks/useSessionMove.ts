@@ -19,7 +19,7 @@ import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
-import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, cloudHarness, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { artifactUploader } from "../lib/move-artifacts";
 import { repoKey } from "../lib/repo-key";
 import type { WorkspaceSession } from "../types/workspace";
@@ -298,7 +298,10 @@ export function useSessionMove(session: WorkspaceSession) {
 				{
 					source: clientForSessionHost(sourceHost),
 					cloud: cloudClient,
-					onStep: setStep,
+					onStep: (next) => {
+						setSteps((current) => stepsReaching(current, next));
+						setStep(next);
+					},
 					onProjectCreated: (id) => {
 						createdProject.current = id;
 					},

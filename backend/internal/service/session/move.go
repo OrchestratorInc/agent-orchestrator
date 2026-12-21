@@ -347,13 +347,17 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	if rec, found, err := s.replayClientRequest(ctx, in.MoveID, hash); err != nil {
 		return MoveImportOutcome{}, err
 	} else if found {
+		// Before the session is read, so the reply lists the files placed now.
+		missing, warnings := s.placeMovedArtifacts(ctx, rec, in)
 		sess, err := s.toSession(ctx, rec)
+		if err != nil {
+			return MoveImportOutcome{}, err
+		}
+		s.clearMovedArtifacts(ctx, in, missing)
 		// Only a placement recorded after the spawn counts: a crash or a failed
 		// write in between leaves the source's copy in place.
 		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
-		missing, warnings := s.placeMovedArtifacts(ctx, rec, in)
-		s.clearMovedArtifacts(ctx, in, missing)
-		return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, err
+		return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, nil
 	}
 	project, found, err := s.store.GetProject(ctx, string(in.ProjectID))
 	if err != nil {

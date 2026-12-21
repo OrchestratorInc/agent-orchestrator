@@ -692,6 +692,20 @@ it("copies the artifact files to a Cloud that takes them, and names the ones tha
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ artifactImportId: upload.mock.calls[0]![0].importId });
 });
 
+it("shows the copy of a file made after the preview, and uploads it under the recorded move's id", async () => {
+	cloud.features = ["session.branch", "session.artifactImport"];
+	daemon.artifacts = { data: { files: [{ path: "late.html", size: 5 }] } };
+	const exportPath = "/api/v1/sessions/{sessionId}/move/export";
+	daemon.posts = { ...moveReplies, [exportPath]: { data: { ...moveReplies[exportPath].data, artifacts: { files: 1, bytes: 5 } } } };
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 0, bytes: 0 } } };
+	const upload = vi.spyOn(aoBridge.cloudMove, "uploadArtifacts").mockImplementation(() => new Promise(() => {}));
+	renderDialog({ ...session, moveStarted: "m-recorded" } as WorkspaceSession);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("Copy its artifact files")).toBeTruthy();
+	await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({ importId: "m-recorded" })));
+});
+
 it("warns before the move when the sidecar folder is over Cloud's upload limit", async () => {
 	cloud.features = ["session.branch", "session.transcriptImport"];
 	daemon.preview = { data: { branch: "feat/x", changes: [], transcript: { bytes: 2048, sidecarUnavailable: "too_large" } } };
@@ -885,6 +899,16 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("1 artifact file (1.0 MB) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file. clip.mp4"));
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
+	});
+
+	it("shows the copy of a file made after the preview", async () => {
+		const exportedNow = await cloud.exportSessionMove();
+		cloud.exportSessionMove.mockResolvedValue({ ...exportedNow, artifacts: { complete: true, files: [{ path: "late.html", size: 5, sha256: "a" }] } });
+		vi.spyOn(aoBridge.cloudMove, "downloadArtifacts").mockImplementation(() => new Promise(() => {}));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("Copy its artifact files")).toBeTruthy();
 	});
 
 	it("shows what moves, then opens the session here and deletes the Cloud one", async () => {

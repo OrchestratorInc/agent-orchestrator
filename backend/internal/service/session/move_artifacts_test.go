@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,10 +67,10 @@ func TestImportMovePlacesTheArtifacts(t *testing.T) {
 		Artifacts: []MoveImportArtifact{
 			{Path: "site/index.html", Registered: true}, {Path: "Logo.icon/icon.json", Registered: true}, {Path: "cut-01.mp4"},
 			{Path: "Part.icon/a.json", Registered: true}, {Path: "Part.icon/b.json"},
-			{Path: "../outside.txt"}, {Path: "never-arrived.pdf"}, {Path: "linked/out.txt"},
+			{Path: "../outside.txt"}, {Path: "late.pdf", Registered: true}, {Path: "linked/out.txt"},
 		},
 	}
-	wantMissing := []string{"../outside.txt", "never-arrived.pdf", "linked/out.txt"}
+	wantMissing := []string{"../outside.txt", "late.pdf", "linked/out.txt"}
 	for _, attempt := range []string{"first", "replay"} {
 		out, err := svc.ImportMove(context.Background(), in)
 		if err != nil || !slices.Equal(out.ArtifactsMissing, wantMissing) {
@@ -91,6 +92,16 @@ func TestImportMovePlacesTheArtifacts(t *testing.T) {
 		t.Fatalf("a file was placed outside the session: %v", entries)
 	}
 
+	// The reply lists a file that this very try placed.
+	write(staged, "late.pdf", "pdf")
+	out, err := svc.ImportMove(context.Background(), in)
+	if err != nil || slices.Contains(out.ArtifactsMissing, "late.pdf") {
+		t.Fatalf("missing %q, err %v; want late.pdf placed", out.ArtifactsMissing, err)
+	}
+	if !slices.ContainsFunc(out.Session.ArtifactFiles, func(file domain.SessionArtifactFile) bool { return file.Path == "late.pdf" && file.Registered }) {
+		t.Fatalf("the reply does not list late.pdf: %v", out.Session.ArtifactFiles)
+	}
+
 	// A file of the same name with other content is kept, and the moved one is
 	// not taken as placed.
 	if err := os.Remove(filepath.Join(dir, "site", "index.html")); err != nil {
@@ -105,8 +116,8 @@ func TestImportMovePlacesTheArtifacts(t *testing.T) {
 	}
 }
 
-// On a disk without hard links, a file is copied under a temporary name that
-// cannot be another artifact's, and never over a file that is there.
+// On a disk without hard links, a file is copied, never over one that is there,
+// and a copy that stops leaves nothing behind.
 func TestCopyMovedArtifactKeepsTheOtherFiles(t *testing.T) {
 	from, to, err := openMovedArtifacts(t.TempDir(), t.TempDir())
 	if err != nil {
@@ -127,6 +138,14 @@ func TestCopyMovedArtifactKeepsTheOtherFiles(t *testing.T) {
 	}
 	if err := copyMovedArtifact(context.Background(), from, to, "report"); err == nil {
 		t.Fatal("copied over a file that was there")
+	}
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	if err := from.WriteFile("clip", []byte("clip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyMovedArtifact(stopped, from, to, "clip"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled copy: %v", err)
 	}
 	entries, _ := os.ReadDir(to.Name())
 	part, _ := to.ReadFile("report.ao-part")

@@ -23,6 +23,11 @@ export const CLOUD_ARTIFACTS_FEATURE = "session.artifactImport";
 
 export type MoveStep = "project" | "clone" | "stop" | "export" | "artifacts" | "import" | "complete";
 
+/** The dialog's steps once step runs: the preview may have missed files made just before the agent stopped. */
+export function stepsReaching(steps: MoveStep[], step: MoveStep): MoveStep[] {
+	return step !== "artifacts" || steps.includes(step) ? steps : steps.flatMap((item) => (item === "import" ? [step, item] : [item]));
+}
+
 /** A number of artifact files, such as the ones a move left behind. */
 export interface MoveArtifacts {
 	files: number;
@@ -380,7 +385,7 @@ export async function moveSession(
 				state.key = crypto.randomUUID();
 				state.artifacts = undefined;
 				// Expired or already used: the files upload again under another id.
-				if (errorCode(failure) === "artifact_import_not_found") state.artifactImportId = undefined;
+				if (errorCode(failure) === "artifact_import_not_found") state.artifactImportId = crypto.randomUUID();
 				return rollback("import", failure, "Could not start the session in the cloud", pushed);
 			}
 			throw new MoveError(
@@ -457,7 +462,8 @@ export async function moveSession(
 		// Without a count there may still be files, so the upload looks for itself.
 		if (deps.uploadArtifacts && artifacts?.files !== 0) {
 			deps.onStep?.("artifacts");
-			state.artifactImportId ??= crypto.randomUUID();
+			// The move's own id, which the export recorded: a reload mid-upload goes on with the same import.
+			state.artifactImportId ??= moveId;
 			try {
 				const uploaded = await deps.uploadArtifacts(state.artifactImportId);
 				artifactImportId = uploaded.importId;
