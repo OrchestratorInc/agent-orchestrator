@@ -186,7 +186,7 @@ export function useMascotPose(sidebar: boolean, large: boolean, busy: boolean, a
 		const start = () => {
 			stop();
 			if (reduced.matches || document.hidden || !visible) {
-				setPose(rest);
+				setPose(reduced.matches ? { ...rest } : rest);
 				return;
 			}
 			// A paused face rests, not frozen mid-turn or with its eyes shut.
