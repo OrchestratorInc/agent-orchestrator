@@ -134,6 +134,10 @@ function connectionFooter(): { drawn: boolean; modifiers: Modifier[] } {
 	return result;
 }
 
+function connectionFooterText(): unknown {
+	return renderer!.root.findAllByType("Section" as never)[1].props.footer.props.children;
+}
+
 describe("ManualConnectSheet on iOS", () => {
 	it("labels every field for VoiceOver and hides the password", () => {
 		render();
@@ -319,6 +323,50 @@ describe("ManualConnectSheet on iOS", () => {
 		expect(field("manual-connect-password").type).toBe("TextField");
 		act(() => renderer!.root.findByProps({ label: "Hide password" }).props.onPress());
 		expect(field("manual-connect-password").type).toBe("SecureField");
+	});
+
+	it("hands a new pairing's connection, with the machine's id, to onConnected", async () => {
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "192.168.1.30");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ host: "192.168.1.30", password: "pw", hostId: "host-new" }));
+	});
+
+	it("hands an edit nothing: the machine was paired before", async () => {
+		const { onConnected } = render({ editingHost: paired });
+		await type("manual-connect-password", "new");
+		await act(async () => confirm().props.onPress());
+		expect(onConnected).toHaveBeenCalledWith();
+	});
+
+	// Each step waits out its own 12 s bound on an address that never answers:
+	// identity, then the password check, about half a minute before the footer.
+	it("says it reached nothing as soon as the identity probe times out", async () => {
+		const { TimeoutError } = await import("./request");
+		fixtures.probeIdentity.mockRejectedValueOnce(new TimeoutError());
+		fixtures.pair.mockClear();
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "10.9.9.9");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.ping).not.toHaveBeenCalled();
+		expect(fixtures.pair).not.toHaveBeenCalled();
+		expect(onConnected).not.toHaveBeenCalled();
+		expect(connectionFooterText()).toMatch(/^Reached nothing at 10\.9\.9\.9:3011\./);
+	});
+
+	it("still checks the password when the address answered identity with an error", async () => {
+		fixtures.probeIdentity.mockRejectedValueOnce(new Error("identity probe returned 404"));
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "192.168.1.30");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.ping).toHaveBeenCalledOnce();
+		expect(onConnected).toHaveBeenCalledOnce();
 	});
 
 	it("offers Local Network settings when a LAN address does not answer", async () => {

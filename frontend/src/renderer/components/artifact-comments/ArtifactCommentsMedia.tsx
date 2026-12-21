@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
+import { MediaContextMenu } from "../MediaContextMenu";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
@@ -36,6 +37,16 @@ const regionStyle = (region: ArtifactCommentRegion) => ({ left: percent(region.x
 const pinStyle = (region: ArtifactCommentRegion) => (isPointRegion(region) ? { left: percent(region.x), top: percent(region.y) } : regionStyle(region));
 
 const PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-background bg-logo-accent px-1 hover:bg-logo-accent-bright text-caption leading-none font-semibold text-logo-accent-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+// An unsent note's marks, in the chat annotation's look: the primary badge, cornered toward its place.
+const NOTE_PIN = "pointer-events-auto absolute flex h-5 min-w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full rounded-bl-none border-2 border-background bg-primary px-1 hover:bg-primary/90 text-caption leading-none font-medium text-primary-foreground tabular-nums shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+
+/** The marks' colors: a published thread's (the logo accent) or an unsent note's (as a chat annotation). */
+const TONES = {
+	thread: { pin: PIN, selected: "ring-2 ring-logo-accent ring-offset-1", border: "border-logo-accent", fill: "bg-logo-accent/15" },
+	// Light pins; the open one is blue.
+	note: { pin: NOTE_PIN, selected: "bg-logo-accent text-logo-accent-foreground hover:bg-logo-accent-bright", border: "border-primary", fill: "bg-primary/15" },
+} as const;
+export type ArtifactCommentsMediaTone = keyof typeof TONES;
 
 /** How long a media URL is used for seeking before a fresh one is fetched (its view token lasts 10 minutes). */
 const URL_FRESH_FOR = 8 * 60_000;
@@ -83,11 +94,12 @@ const ignore = () => undefined;
  * workspace's (without comments), so opening comments keeps the player and
  * the moment it was at.
  */
-export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, positionKey, src, title }: {
+export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onStale, positionKey, src, title }: {
 	/** False while the viewer is mounted but hidden: the video then doesn't start, and pauses if playing. */
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
 	onError?: () => void;
+	onStale?: () => boolean | void;
 	positionKey?: string;
 	src: string;
 	title: string;
@@ -100,6 +112,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 			kind="video"
 			onError={onError}
 			onSelect={ignore}
+			onStale={onStale}
 			onSelection={ignore}
 			picked={null}
 			positionKey={positionKey}
@@ -111,7 +124,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, posit
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, picked, positionKey, selected, selectedKeys, source, src, threads, title }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, focused = null, kind, onError, onPick, onSelect, onSelection, onShown, onStale, picked, positionKey, selected, selectedKeys, source, src, threads, title, tone: toneName = "thread", pinText }: {
 	kind: "image" | "video";
 	/** A video: the anchor key of the thread open in the popover; the frame outlines only its box. */
 	focused?: string | null;
@@ -136,6 +149,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	crossOrigin?: "anonymous" | "use-credentials";
 	/** The file failed to load (after a fresh view token, when it has a source). */
 	onError?: () => void;
+	/** Asks for a fresh link after a failed right-click action; without it, a source's own refresh does. */
+	onStale?: () => boolean | void;
 	/** A video: where it was is kept under this key, and it opens there. */
 	positionKey?: string;
 	/**
@@ -148,8 +163,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	 * like the app's VideoPlayer. Pausing it turns this off.
 	 */
 	autoPlay?: boolean;
+	/** The marks' colors: a published thread's by default, or an unsent note's. */
+	tone?: ArtifactCommentsMediaTone;
+	/** What a place's pin reads, by its anchor key, in place of its count: a note's number in its file's card. */
+	pinText?: (anchorKey: string) => string | undefined;
 }) {
 	const { t } = useTranslation();
+	const tone = TONES[toneName];
 	const rootRef = useRef<HTMLDivElement>(null);
 	const imageRef = useRef<HTMLImageElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
@@ -438,7 +458,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						<span
 							aria-hidden="true"
 							className={cn(
-								"pointer-events-none absolute border-2 border-logo-accent bg-logo-accent/15",
+								"pointer-events-none absolute border-2", tone.border, tone.fill,
 								isPointRegion(region) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 							)}
 							data-testid="artifact-comments-frame-highlight"
@@ -448,12 +468,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					);
 				}
 				const isSelected = group.path === selected && !pickedHere;
-				const count = group.openCount > 99 ? "99+" : String(group.openCount);
+				const numbered = pinText?.(group.path);
+				const count = numbered ?? (group.openCount > 99 ? "99+" : String(group.openCount));
 				const stop = (event: ReactPointerEvent) => event.stopPropagation();
 				const pin = (
 					<Pressable
-						aria-label={markerLabel(group)}
-						className={cn("text-center", PIN, !isPointRegion(region) && "top-0 left-full", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+						// A note's pin shows its number, as a chat annotation's badge does, and is named so.
+						aria-label={numbered === undefined ? markerLabel(group) : t("chat.annotation.badge", { number: numbered })}
+						className={cn("text-center", tone.pin, !isPointRegion(region) && "top-0 left-full", isSelected && tone.selected)}
+						data-artifact-note-pin={numbered === undefined ? undefined : ""}
 						data-selection-target={isSelected && isPointRegion(region) ? "" : undefined}
 						key={group.path}
 						onClick={() => onSelect(group.path)}
@@ -468,7 +491,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				if (isPointRegion(region)) return pin;
 				return (
 					<span
-						className={cn("pointer-events-none absolute rounded-sm border-[1.5px] border-logo-accent", isSelected && "border-2 bg-logo-accent/15")}
+						className={cn("pointer-events-none absolute rounded-sm border-[1.5px]", tone.border, isSelected && cn("border-2", tone.fill))}
 						data-selection-target={isSelected ? "" : undefined}
 						key={group.path}
 						style={regionStyle(region)}
@@ -481,7 +504,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				<span
 					aria-hidden="true"
 					className={cn(
-						"pointer-events-none absolute border-2 border-dashed border-logo-accent bg-logo-accent/15",
+						"pointer-events-none absolute border-2 border-dashed", tone.border, tone.fill,
 						isPointRegion(draftRegion) ? "size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full" : "rounded-sm",
 					)}
 					data-selection-target={drag ? undefined : ""}
@@ -492,8 +515,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		</div>
 	) : null;
 
+	// Menus portal to <body>, which a fullscreen element hides; a shared link's file is not offered for saving.
+	const withMediaMenu = (node: ReactElement) => (
+		<MediaContextMenu canSave={!source} cors={crossOrigin !== undefined} disabled={fullscreen} kind={kind} label={title} onStale={onStale ?? source?.refresh} src={src}>{node}</MediaContextMenu>
+	);
+
 	if (kind === "image") {
-		return (
+		return withMediaMenu(
 			<div className="relative h-full w-full bg-background" ref={rootRef}>
 				<img
 					alt={title}
@@ -565,10 +593,17 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		? artifactCommentTimelinePoints(groups, duration).map((point) => {
 			const isSelected = !pickedHere && point.groups.some((group) => highlighted.has(group.path));
 			const first = point.groups[0]!;
+			// Markers show their notes' lowest number, which a press opens first, with a + when more share the moment.
+			const numbers = pinText ? point.groups.flatMap((group) => pinText(group.path) ?? [])
+				.sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)) : [];
 			return (
 				<Pressable
-					aria-label={t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
-					className={cn("text-center", PIN, "top-1/2", isSelected && "ring-2 ring-logo-accent ring-offset-1")}
+					aria-label={numbers.length > 0
+						? t("chat.annotation.badge", { number: numbers.join(", ") })
+						: t("artifactComments.timelinePoint", { time: formatArtifactCommentTime(point.time), n: point.count })}
+					className={cn("text-center", tone.pin, "top-1/2", isSelected && tone.selected)}
+					// A note pin, so a second press closes its thread instead of reopening it.
+					data-artifact-note-pin={numbers.length > 0 ? "" : undefined}
 					data-selected={isSelected ? "" : undefined}
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
@@ -579,12 +614,12 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					type="button"
 				>
 					{/* Like a text page's marker: how many comments are at this moment. */}
-					{point.count > 99 ? "99+" : point.count}
+					{numbers.length > 0 ? `${numbers[0]!.replace(/\+$/, "")}${numbers.length > 1 || numbers[0]!.endsWith("+") ? "+" : ""}` : point.count > 99 ? "99+" : point.count}
 				</Pressable>
 			);
 		})
 		: null;
-	return (
+	return withMediaMenu(
 		<div
 			className="@container flex h-full w-full flex-col bg-background"
 			data-video-player=""

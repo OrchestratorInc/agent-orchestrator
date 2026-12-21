@@ -11,7 +11,7 @@ import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } 
 import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
@@ -114,6 +114,36 @@ function setPlistDisplayName(plistPath: string, name: string): void {
 	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(`Setting macOS display name failed: ${result.stderr}`);
+}
+
+function runHelperBuild(script: string, arch: string, label: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [path.resolve(script), "--arch", arch], { stdio: "inherit" });
+		child.on("error", reject);
+		child.on("close", (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(`${label} failed (${code ?? signal})`));
+		});
+	});
+}
+
+function macHelpersPresent(arch: string): boolean {
+	const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x86_64" : undefined;
+	if (!cpu) return false;
+	const binaries = [
+		"update-helper/ao-update-progress",
+		"wake-helper/ao-wake",
+		"dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
+	];
+	if (!binaries.every((rel) => existsSync(path.resolve(rel)))) return false;
+	for (const rel of binaries) {
+		const check = spawnSync("lipo", ["-archs", path.resolve(rel)], { encoding: "utf8" });
+		if (check.status !== 0 || !check.stdout.trim().split(/\s+/).includes(cpu)) return false;
+	}
+	const seal = spawnSync("codesign", ["--verify", "--strict", path.resolve("dictation-helper/Orchestrator.app")], {
+		stdio: "ignore",
+	});
+	return seal.status === 0;
 }
 
 export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
@@ -277,15 +307,13 @@ const config: ForgeConfig = {
 		prePackage: async (_forgeConfig, platform, arch) => {
 			await prepareNativeDependencies(platform as NodeJS.Platform, arch);
 			if (platform === "darwin") {
-				const helperBuild = spawnSync(process.execPath, [path.resolve("scripts/build-update-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (helperBuild.error) throw helperBuild.error;
-				if (helperBuild.status !== 0) throw new Error("macOS update helper build failed");
-                const wakeBuild = spawnSync(process.execPath, [path.resolve("scripts/build-wake-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-                if (wakeBuild.error) throw wakeBuild.error;
-                if (wakeBuild.status !== 0) throw new Error("macOS wake helper build failed");
-				const dictationBuild = spawnSync(process.execPath, [path.resolve("scripts/build-dictation-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (dictationBuild.error) throw dictationBuild.error;
-				if (dictationBuild.status !== 0) throw new Error("macOS dictation helper build failed");
+				if (process.env.AO_MAC_HELPERS_CACHED !== "1" || !macHelpersPresent(arch)) {
+					await Promise.all([
+						runHelperBuild("scripts/build-update-helper.mjs", arch, "macOS update helper build"),
+						runHelperBuild("scripts/build-wake-helper.mjs", arch, "macOS wake helper build"),
+						runHelperBuild("scripts/build-dictation-helper.mjs", arch, "macOS dictation helper build"),
+					]);
+				}
 			}
 			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
 			const yml = [
@@ -416,9 +444,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),

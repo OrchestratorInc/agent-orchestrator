@@ -29,6 +29,7 @@ import {
 	updateAdvisoryQueryKey,
 	upsertInstallJob,
 	useHarnessUpdates,
+	trackInstallRequest,
 	useStartHarnessUpdate,
 	versionLabel,
 	type AgentUpdateAdvisory,
@@ -65,6 +66,7 @@ import { HarnessHealthTab } from "./HarnessHealthTab";
 import { HarnessConnectorsPanel } from "./HarnessConnectorsPanel";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessStatusDot, useWideLayout, type HarnessDetailTab } from "./harness-ui";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
+import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 import { SessionImportPanel } from "./SessionImportPanel";
@@ -561,10 +563,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!result.job) return false;
 				data = result.job;
 			} else {
-				const response = await client.POST("/api/v1/agents/{agent}/install", {
+				const response = await trackInstallRequest(client.POST("/api/v1/agents/{agent}/install", {
 					params: { path: { agent: agentId } },
 					body: { method, operation },
-				});
+				}));
 				if (response.error || !response.data) return fail(apiErrorMessage(response.error, t("settings.harness.startFailed")));
 				data = response.data;
 			}
@@ -879,9 +881,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const authPlan = agentAuthPlans.get(agentId);
+		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
 		// too, as adding an account does: it is the harness's, not an account's.
-		const customEndpoint = details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
+		const customEndpoint = details.isInstalled ? authPlan?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
@@ -891,14 +895,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
 				agentId={agentId}
-				methods={agentAuthPlans.get(agentId)?.methods ?? []}
+				methods={authPlan?.methods ?? []}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
-				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
 					onChanged: async () => {
@@ -998,6 +1003,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				</div>
 			) : null}
 
+			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
+			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
 				{split || !selectedDetails ? (
 					<div className={cn("flex w-full flex-col", split
