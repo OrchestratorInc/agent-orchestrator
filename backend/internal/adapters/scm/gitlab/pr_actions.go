@@ -57,6 +57,9 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 	if mr.State != want {
 		return errors.Errorf("%w: merge request state is %q, want %q", ports.ErrSCMRejected, mr.State, want)
 	}
+	if p.cache != nil {
+		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
+	}
 	return nil
 }
 
@@ -105,6 +108,9 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 	body := note.Body
 	if body == "" {
 		body = request.Body
+	}
+	if p.cache != nil {
+		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return ports.SCMCommentResult{
 		ID:        strconv.Itoa(note.ID),

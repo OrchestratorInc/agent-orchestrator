@@ -2140,7 +2140,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// merge queue place moves either guard, so without this read such a
 			// PR would never refresh.
 			last := o.Cache.LastPRFetchAt[key]
-			if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
+			if last.IsZero() || now.Sub(last) > o.maxPRSnapshotAge(s) {
 				candidate = true
 			}
 		}

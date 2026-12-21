@@ -90,5 +90,8 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 	if mergeSHA == "" {
 		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: merge response missing commit sha")
 	}
+	if p.cache != nil {
+		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
+	}
 	return ports.SCMMergeResult{MergeCommitSHA: mergeSHA}, nil
 }

@@ -55,6 +55,9 @@ func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 		}
 		return err
 	}
+	if p.cache != nil {
+		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
+	}
 	return nil
 }
 
@@ -85,6 +88,9 @@ func (p *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMRev
 			return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return err
+	}
+	if p.cache != nil {
+		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return nil
 }
