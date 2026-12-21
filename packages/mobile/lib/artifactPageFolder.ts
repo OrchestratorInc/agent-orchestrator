@@ -1,0 +1,217 @@
+import { Directory, File, Paths } from "expo-file-system";
+import { useEffect, useState } from "react";
+import { inlineArtifactPage, LOCAL_PAGE_LIMITS, type ArtifactAssetLoader } from "./artifactPageInliner";
+import { localAssetName, MAX_PAGE_FOLDERS_BYTES, PAGE_FOLDERS_DIRECTORY, PAGE_MANIFEST, pageFolderEntry, pageManifestCurrent, parsePageManifest, type PageManifest } from "./artifactPageFolderModel";
+import { artifactCacheEvictions, type CachedArtifactFile } from "./artifacts";
+import type { ArtifactsBackend } from "./artifactsBackend";
+
+/**
+ * An HTML artifact page kept on the phone with the files it links beside it,
+ * for the viewer: the web view loads the page from its folder and its images
+ * and media from the copies there, by themselves. Nothing the page links is
+ * ever held as text in the app. Writing them into the page as `data:` URIs
+ * made a page of screenshots and a video tens of megabytes of text, copied
+ * several times over on its way into the web view (the Android one as UTF-16
+ * Java strings), and the app ran out of memory and closed; the desktop never
+ * had that problem because its web view reads each file itself.
+ *
+ * The files are downloaded by the platform (File.downloadFileAsync) with the
+ * connection's credential, as a PDF or an image is (artifactDownload.ts). A
+ * page loaded from a folder needs no cookie, so Android's sandboxed preview
+ * pages (which lose theirs) show their images too.
+ */
+
+/** A kept page: its folder, and the page with its links pointed at the copies there. */
+export type LocalPage = { folder: string; html: string };
+
+const building = new Map<string, Promise<LocalPage>>();
+/** Folders a mounted viewer page is showing, which eviction leaves alone. */
+const shown = new Map<string, number>();
+
+function root(): Directory {
+	const directory = new Directory(Paths.cache, PAGE_FOLDERS_DIRECTORY);
+	if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
+	return directory;
+}
+
+/**
+ * The page at `path`, kept on the phone. `version` (the page's modified time)
+ * keeps one build per version of the page; `versionOf` gives each linked
+ * file's, so a kept page whose files the agent rewrote is built again. Without
+ * a version the page is built afresh each time (a file the session does not
+ * list, or a saved version: `html` gives that page's own text).
+ */
+export function localArtifactPage({ backend, sessionId, path, version, versionOf, html }: {
+	backend: ArtifactsBackend;
+	sessionId: string;
+	path: string;
+	version?: string;
+	versionOf: (path: string) => string | undefined;
+	/** The page's text, when it is not the file as it is now (a saved version). */
+	html?: () => Promise<string>;
+}): Promise<LocalPage> {
+	const fresh = !version;
+	const entry = pageFolderEntry(backend.key, sessionId, path, version || `fresh-${Date.now()}-${Math.random()}`);
+	if (!fresh) {
+		const kept = keptPage(entry.name, versionOf);
+		if (kept) return Promise.resolve(kept);
+	}
+	const inFlight = building.get(entry.name);
+	if (inFlight) return inFlight;
+	const task = (async () => {
+		const parent = root();
+		const partial = new Directory(parent, `${entry.name}.part`);
+		if (partial.exists) partial.delete();
+		partial.create({ intermediates: true, idempotent: true });
+		try {
+			const page = await (html ? html() : backend.page(sessionId, path));
+			const files: Record<string, string> = {};
+			const loader = folderLoader(backend, sessionId, partial, versionOf, files);
+			const result = await inlineArtifactPage(page, path, loader, sessionId, LOCAL_PAGE_LIMITS);
+			const manifest: PageManifest = { v: 1, html: result.html, files };
+			new File(partial, PAGE_MANIFEST).writeSync(JSON.stringify(manifest));
+			// Renamed into place once whole: an interrupted build never leaves a page
+			// that names files it does not have.
+			const target = new Directory(parent, entry.name);
+			if (target.exists && !shown.has(entry.name)) target.delete();
+			if (!target.exists) partial.rename(entry.name);
+			else partial.delete();
+			prune(parent, entry);
+			return { folder: target.uri, html: result.html };
+		} catch (cause) {
+			try { if (partial.exists) partial.delete(); } catch { /* left for the next prune */ }
+			throw cause;
+		}
+	})().finally(() => building.delete(entry.name));
+	building.set(entry.name, task);
+	return task;
+}
+
+/** A page already kept for this version whose files are all as they are now. */
+function keptPage(name: string, versionOf: (path: string) => string | undefined): LocalPage | undefined {
+	try {
+		const folder = new Directory(root(), name);
+		const file = new File(folder, PAGE_MANIFEST);
+		if (!file.exists) return undefined;
+		const manifest = parsePageManifest(file.textSync());
+		return manifest && pageManifestCurrent(manifest, versionOf) ? { folder: folder.uri, html: manifest.html } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Copies the files a page links into its folder, by the platform's download,
+ * and names each copy for the page to load. A file the machine says is over
+ * the limit is not downloaded; one that turns out over it is deleted.
+ * Stylesheets and scripts are small text, read and written into the page.
+ */
+function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Directory, versionOf: (path: string) => string | undefined, files: Record<string, string>): ArtifactAssetLoader {
+	const text = backend.assetLoader(sessionId).text;
+	return {
+		text,
+		asset: async (path, maxBytes) => {
+			try {
+				const declared = backend.size ? await backend.size(sessionId, path) : undefined;
+				if (declared !== undefined && declared > maxBytes) return { uri: "", bytes: declared };
+				const source = backend.streamSource(sessionId, path, versionOf(path));
+				if (!source) return undefined;
+				const name = localAssetName(path);
+				const copy = await File.downloadFileAsync(source.uri, new File(folder, name), { headers: source.headers ?? {}, idempotent: true });
+				const bytes = copy.size ?? 0;
+				if (bytes > maxBytes) {
+					copy.delete();
+					return { uri: "", bytes };
+				}
+				files[path] = versionOf(path) ?? "";
+				return { uri: name, bytes, local: true };
+			} catch {
+				// Missing, refused or cut off: the page keeps the reference as written.
+				return undefined;
+			}
+		},
+	};
+}
+
+/**
+ * Applies artifactCacheEvictions to the kept pages: the page's other versions,
+ * then the least recently built others while over the cap. A page a viewer is
+ * showing stays, and so does one being built.
+ */
+function prune(parent: Directory, keep: { prefix: string; name: string }): void {
+	try {
+		const folders = parent.list().filter((item): item is Directory => item instanceof Directory);
+		const facts: CachedArtifactFile[] = folders.map((folder) => {
+			const info = folder.info();
+			return { name: folder.name, size: info.size ?? 0, modified: info.modificationTime ?? 0 };
+		});
+		const busy = (name: string) => shown.has(name) || building.has(name);
+		const evicted = new Set(artifactCacheEvictions(facts, keep, busy, MAX_PAGE_FOLDERS_BYTES));
+		for (const folder of folders) if (evicted.has(folder.name)) folder.delete();
+	} catch {
+		// Kept pages that cannot be listed or trimmed now are trimmed after the next build.
+	}
+}
+
+/**
+ * The file the web view opens: the kept page with AO's theme as it is now,
+ * written beside its files (named for its contents, so a page already showing
+ * is never rewritten under it). Undefined when the folder has gone (the OS
+ * cleared the cache): the caller builds the page again.
+ */
+export function localPageFile(page: LocalPage, html: string): string | undefined {
+	try {
+		const folder = new Directory(page.folder);
+		if (!folder.exists) return undefined;
+		const { name } = pageFolderEntry("", "", "view", html);
+		const file = new File(folder, `view-${name}.html`);
+		if (!file.exists) file.writeSync(html);
+		return file.uri;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Keeps a page's folder through eviction while a viewer shows it. */
+function holdFolder(folder: string): () => void {
+	const name = new Directory(folder).name;
+	shown.set(name, (shown.get(name) ?? 0) + 1);
+	return () => {
+		const count = (shown.get(name) ?? 1) - 1;
+		if (count > 0) shown.set(name, count);
+		else shown.delete(name);
+	};
+}
+
+/**
+ * The viewer's page, kept on the phone (see localArtifactPage). `failed` asks
+ * the caller to fall back to the page's URL. `attempt` builds it again (the
+ * folder went while it was shown).
+ */
+export function useLocalArtifactPage({ enabled, backend, sessionId, path, version, versionOf, attempt = 0 }: {
+	enabled: boolean;
+	backend: ArtifactsBackend | null | undefined;
+	sessionId: string;
+	path: string;
+	version?: string;
+	versionOf: (path: string) => string | undefined;
+	attempt?: number;
+}): { page?: LocalPage; failed: boolean } {
+	const key = `${backend?.key ?? ""}|${sessionId}|${path}|${version ?? ""}|${attempt}`;
+	const [state, setState] = useState<{ key: string; page?: LocalPage; failed: boolean }>({ key: "", failed: false });
+	const active = enabled && Boolean(backend);
+	useEffect(() => {
+		if (!active || !backend) return;
+		let live = true;
+		localArtifactPage({ backend, sessionId, path, version, versionOf })
+			.then((page) => { if (live) setState({ key, page, failed: false }); })
+			.catch(() => { if (live) setState({ key, failed: true }); });
+		return () => { live = false; };
+		// versionOf changes with every artifact list; a file's change reaches `version` or the next open.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [active, backend, key, path, sessionId, version]);
+	const folder = active && state.key === key ? state.page?.folder : undefined;
+	useEffect(() => folder ? holdFolder(folder) : undefined, [folder]);
+	if (!active || state.key !== key) return { failed: false };
+	return { page: state.page, failed: state.failed };
+}
