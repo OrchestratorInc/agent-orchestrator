@@ -95,4 +95,7 @@ func TestServiceListStuckDeliveriesAndEvents(t *testing.T) {
 	if len(events) != 1 || st.lastFilter.Limit != MaxDeliveryEventsLimit {
 		t.Fatalf("events=%+v lastFilter=%+v", events, st.lastFilter)
 	}
+	if got := ClassifyDeliveryCause(domain.ReportRecord{LastError: "orchestrator cannot take reports right now: session: composer has an unsent draft"}); got != "orchestrator_busy" {
+		t.Fatalf("ClassifyDeliveryCause(unsent draft) = %q, want orchestrator_busy", got)
+	}
 }

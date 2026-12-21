@@ -49,7 +49,10 @@ func (s *Service) ListStuckDeliveries(ctx context.Context) ([]domain.StuckReport
 	if err != nil {
 		return nil, domain.ReportDeliverySummary{}, err
 	}
-	recipients := s.resolveProjectRecipients(ctx, rows)
+	recipients, err := s.resolveProjectRecipients(ctx, rows)
+	if err != nil {
+		return nil, domain.ReportDeliverySummary{}, err
+	}
 	return GroupStuckDeliveries(rows, recipients, now), summary, nil
 }
 
@@ -71,11 +74,11 @@ func (s *Service) ListDeliveryEvents(ctx context.Context, filter domain.ReportDe
 	return reader.ListReportDeliveryEvents(ctx, filter)
 }
 
-func (s *Service) resolveProjectRecipients(ctx context.Context, rows []domain.ReportRecord) map[domain.ProjectID]string {
+func (s *Service) resolveProjectRecipients(ctx context.Context, rows []domain.ReportRecord) (map[domain.ProjectID]string, error) {
 	recipients := map[domain.ProjectID]string{}
 	sessionReader, ok := s.store.(projectSessionsReader)
 	if !ok {
-		return recipients
+		return recipients, nil
 	}
 	seen := map[domain.ProjectID]bool{}
 	for _, row := range rows {
@@ -85,16 +88,13 @@ func (s *Service) resolveProjectRecipients(ctx context.Context, rows []domain.Re
 		seen[row.ProjectID] = true
 		sessions, err := sessionReader.ListSessions(ctx, row.ProjectID)
 		if err != nil {
-			continue
+			return nil, errors.Errorf("list project %s sessions for delivery recipients: %w", row.ProjectID, err)
 		}
-		for _, sess := range sessions {
-			if sess.Kind == domain.KindOrchestrator && !sess.IsTerminated {
-				recipients[row.ProjectID] = string(sess.ID)
-				break
-			}
+		if orch, ok := newestOrchestrator(sessions); ok {
+			recipients[row.ProjectID] = string(orch.ID)
 		}
 	}
-	return recipients
+	return recipients, nil
 }
 
 type stuckGroupKey struct {
@@ -188,7 +188,10 @@ func ClassifyDeliveryCause(row domain.ReportRecord) string {
 	switch {
 	case strings.Contains(lower, "no active orchestrator"):
 		return "no_active_orchestrator"
-	case strings.Contains(lower, "orchestrator is busy") || strings.Contains(lower, "busy"):
+	case strings.Contains(lower, "orchestrator is busy") ||
+		strings.Contains(lower, "orchestrator cannot take reports right now") ||
+		strings.Contains(lower, "unsent draft") ||
+		strings.Contains(lower, "busy"):
 		return "orchestrator_busy"
 	case strings.Contains(lower, "unacknowledged") || strings.Contains(lower, "not observed") || strings.Contains(lower, "message queue"):
 		return "unacknowledged_delivery"

@@ -145,7 +145,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// conversation_messages_cdc_* fire only on inserts or revision changes, neither of which repair writes.
 	// report_delivery_events_no_update allows representation-only non-UTC to UTC
 	// occurred_at repair; report_delivery_events_no_delete never fires on updates.
-	const reviewed = "2b5a7f842d791dc456b24f5f964770a9c88cc62ee9773fc4157366dc5580968f"
+	const reviewed = "7293ebcab03fab330084ff0752cc5655aa64b24afc6131c5b66a3efe03744808"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
@@ -159,6 +159,9 @@ func TestReportDeliveryEventsAppendOnlyAllowsTimestampRepair(t *testing.T) {
 	}
 	if _, err := db.Exec(`UPDATE report_delivery_events SET reason = 'tampered' WHERE report_id = 'rpt_1'`); err == nil {
 		t.Fatal("expected semantic UPDATE on report_delivery_events to abort")
+	}
+	if _, err := db.Exec(`UPDATE report_delivery_events SET occurred_at = '2030-01-01 00:00:00 +0000 UTC' WHERE report_id = 'rpt_1'`); err == nil {
+		t.Fatal("expected changed-instant UPDATE on non-UTC occurred_at to abort")
 	}
 	if _, err := db.Exec(`DELETE FROM report_delivery_events WHERE report_id = 'rpt_1'`); err == nil {
 		t.Fatal("expected DELETE on report_delivery_events to abort")

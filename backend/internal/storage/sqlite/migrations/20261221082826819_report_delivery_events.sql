@@ -34,7 +34,7 @@ SELECT
     COALESCE(NULLIF(last_error, ''), COALESCE(filter_reason, '')),
     COALESCE(acknowledged_at, claimed_at, created_at)
 FROM reports
-ORDER BY created_at, id;
+ORDER BY COALESCE(acknowledged_at, claimed_at, created_at), id;
 
 CREATE TRIGGER report_delivery_events_no_update
 BEFORE UPDATE ON report_delivery_events
@@ -46,7 +46,36 @@ WHEN OLD.id <> NEW.id
   OR OLD.to_state <> NEW.to_state
   OR OLD.cause <> NEW.cause
   OR OLD.reason <> NEW.reason
-  OR NOT (CAST(OLD.occurred_at AS TEXT) NOT LIKE '%+0000 UTC' AND CAST(NEW.occurred_at AS TEXT) LIKE '%+0000 UTC')
+  OR NOT (
+      CAST(OLD.occurred_at AS TEXT) NOT LIKE '% +0000 UTC'
+      AND CAST(NEW.occurred_at AS TEXT) LIKE '% +0000 UTC'
+      AND abs(
+          COALESCE(
+              CASE
+                  WHEN instr(CAST(OLD.occurred_at AS TEXT), ' +') > 0 THEN
+                      julianday(
+                          substr(CAST(OLD.occurred_at AS TEXT), 1, instr(CAST(OLD.occurred_at AS TEXT), ' +') - 1)
+                          || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' +') + 1, 3)
+                          || ':'
+                          || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' +') + 4, 2)
+                      )
+                  WHEN instr(CAST(OLD.occurred_at AS TEXT), ' -') > 0 THEN
+                      julianday(
+                          substr(CAST(OLD.occurred_at AS TEXT), 1, instr(CAST(OLD.occurred_at AS TEXT), ' -') - 1)
+                          || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' -') + 1, 3)
+                          || ':'
+                          || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' -') + 4, 2)
+                      )
+                  ELSE julianday(CAST(OLD.occurred_at AS TEXT))
+              END,
+              -1e9
+          )
+          - COALESCE(
+              julianday(substr(CAST(NEW.occurred_at AS TEXT), 1, instr(CAST(NEW.occurred_at AS TEXT), ' +0000 UTC') - 1)),
+              1e9
+          )
+      ) < 1e-9
+  )
 BEGIN
     SELECT RAISE(ABORT, 'report_delivery_events is append-only');
 END;

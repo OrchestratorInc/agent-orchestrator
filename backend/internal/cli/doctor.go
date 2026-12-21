@@ -435,7 +435,7 @@ func (c *commandContext) checkReportDeliveries(ctx context.Context) ([]doctorChe
 				Level:   doctorWarn,
 				Section: doctorSectionDeliveries,
 				Name:    "failed-delivery",
-				Message: fmt.Sprintf("%s -> %s: %s; %d delivery(ies) from %s failed after %s (inspect: `ao report log --report %s`)", group.ProjectID, group.Recipient, cause, group.Deliveries, workers, age, group.ReportID),
+				Message: fmt.Sprintf("%s -> %s: %s; %d delivery(ies) from %s failed; oldest report is %s old (inspect: `ao report log --report %s`)", group.ProjectID, group.Recipient, cause, group.Deliveries, workers, age, group.ReportID),
 			})
 			continue
 		}
