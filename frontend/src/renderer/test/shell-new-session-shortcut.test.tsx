@@ -2200,6 +2200,20 @@ describe("shell session deep links", () => {
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenNthCalledWith(2, destination));
 	});
 
+	it("keeps a pending Chat open when Electron delivers an unsupported session route", async () => {
+		const url = "ao://sessions/proj-cloud/sess-cloud";
+		const session = { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" };
+		const click = await renderCloudChat(vi.fn(async () => ({ session })), url);
+		await act(async () => {
+			click(url);
+			emitSessionDeepLink("ao-app://sessions/proj-cloud/other/kill");
+		});
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
+		});
+	});
+
 	it("refuses a mismatched or denied Cloud Chat lookup", async () => {
 		const url = "ao://sessions/proj-cloud/sess-cloud";
 		const getSession = vi.fn()
