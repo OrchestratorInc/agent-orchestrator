@@ -5576,4 +5576,66 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 		expect(delegated()[1]).toMatchObject({ projectId: "proj-b", agent: "codex" });
 		expect(delegated()[1]).not.toHaveProperty("effort");
 	});
+
+	it("validates untouched project effort against a switched project's model and restores it on a compatible model", async () => {
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-high", label: "Model High", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-low", label: "Model Low", efforts: ["low"] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-b") {
+				return { data: { status: "ok", project: { id: "proj-b", config: { worker: { agent: "codex", agentConfig: { model: "model-low", effort: "high" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-a", config: { worker: { agent: "codex", agentConfig: { model: "model-high", effort: "high" } } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			launched = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.effort.value).toBe("high"));
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		expect(launched.launchSnapshot().effort).toBe("low");
+
+		view.rerender(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-high"));
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+
+		act(() => launched.model.onModelChange("model-high"));
+		expect(launched.model.value).toBe("model-high");
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		act(() => launched.model.onModelChange("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		await act(async () => { await launched.launch("Run on low-effort model"); });
+		expect(delegated()[0]).toMatchObject({ projectId: "proj-b", effort: "low" });
+	});
 });

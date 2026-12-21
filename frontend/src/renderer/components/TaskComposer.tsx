@@ -1136,7 +1136,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
 	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
 	const defaultEffortSupported =
-		(!modelTouched && !effortFromPreference) ||
 		!effortModel ||
 		effortModel.efforts === undefined ||
 		effortModel.efforts.includes(defaultEffortForSelectedAgent);
