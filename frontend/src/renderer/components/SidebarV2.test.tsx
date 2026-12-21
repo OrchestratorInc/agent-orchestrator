@@ -174,6 +174,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return {
 		...actual,
 		useNavigate: () => navigateMock,
+		useRouter: () => ({
+			state: {
+				get location() {
+					return { pathname: mockLocation.pathname, search: {} };
+				},
+			},
+		}),
 		useParams: () => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
@@ -753,7 +760,11 @@ describe("Sessions view menu (group by, density)", () => {
 		await user.click(screen.getByRole("button", { name: "New session" }));
 		// No menu to choose from: the chat page's picker changes the project.
 		expect(screen.queryByRole("menu")).toBeNull();
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("opens a projectless new chat from the Sessions + when no project was last used", async () => {
@@ -761,7 +772,11 @@ describe("Sessions view menu (group by, density)", () => {
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		await user.click(screen.getByRole("button", { name: "New session" }));
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: STANDALONE_WORKSPACE_ID });
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("leads the Orchestrators + menu with New project", async () => {

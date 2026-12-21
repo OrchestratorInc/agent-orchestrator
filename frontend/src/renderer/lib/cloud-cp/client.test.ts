@@ -28,6 +28,8 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.steerTurn("org", "session", "turn", { text: "change course" }, { idempotencyKey: "stable-steer-id" });
 		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toBeInstanceOf(Headers);
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
+		// The sender's time zone rides along, so a routine added for them runs in it.
+		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("X-AO-Timezone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
 		expect(fetchImpl.mock.calls[1]?.[0]).toContain("/turns/turn/steer");
 		expect(((fetchImpl.mock.calls[1]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-steer-id");
 	});
