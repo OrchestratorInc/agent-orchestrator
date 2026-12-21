@@ -167,8 +167,9 @@ describe("createCloudDesktopProxy", () => {
 			expect(own.status).toBe(200);
 			expect(own.headers.get("access-control-allow-origin")).toBe(renderer);
 
-			const noOrigin = await fetch(`${endpoint!.httpUrl}/stats`);
-			expect(noOrigin.status).toBe(200);
+			// An <img> or a navigation from a page in the Browser panel sends no Origin.
+			const noOrigin = await fetch(`${endpoint!.httpUrl}/screenshot`);
+			expect(noOrigin.status).toBe(403);
 
 			const foreign = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: "https://evil.example" } });
 			expect(foreign.status).toBe(403);

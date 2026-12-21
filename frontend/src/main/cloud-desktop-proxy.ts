@@ -19,8 +19,10 @@ export type CloudDesktopProxyOptions = {
 	routeTimeoutsMs?: Partial<Record<"stats" | "start" | "screenshot" | "v/desktop", number>>;
 	/**
 	 * The app renderer's origin. When set, only it may call the proxy: CORS
-	 * answers name it instead of `*`, a POST or stream upgrade from any other
-	 * origin is refused, and a GET may come from it or carry no Origin.
+	 * answers name it instead of `*`, and a request or stream upgrade from any
+	 * other origin, or with none, is refused. The panel's requests always carry
+	 * it, being cross-origin to 127.0.0.1; an `<img>` or a navigation from a page
+	 * in the Browser panel carries none.
 	 */
 	rendererOrigin?: string;
 };
@@ -103,13 +105,7 @@ export function createCloudDesktopProxy(
 	const routeTimeoutsMs = { ...DEFAULT_ROUTE_TIMEOUTS_MS, ...options?.routeTimeoutsMs };
 	const rendererOrigin = options?.rendererOrigin;
 	const allowOrigin = rendererOrigin ?? "*";
-	// GETs may omit Origin (a same-origin-less fetch); POSTs and upgrades must
-	// name the renderer.
-	const originAllowed = (origin: string | undefined, method: string | undefined): boolean => {
-		if (!rendererOrigin) return true;
-		if (origin === undefined) return method === "GET";
-		return origin === rendererOrigin;
-	};
+	const originAllowed = (origin: string | undefined): boolean => !rendererOrigin || origin === rendererOrigin;
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let current: Promise<RunningProxy> | undefined;
 	const sessionTokens = new Map<string, string>();
@@ -153,7 +149,7 @@ export function createCloudDesktopProxy(
 			const found = parsePath(req.url);
 			const allowed = found && ((req.method === "GET" && ALLOWED_GET_TAILS.test(found.tail)) || (req.method === "POST" && found.tail === "start"));
 			if (!found || !allowed) return answerJson(res, 404, "unknown cloud desktop path");
-			if (!originAllowed(req.headers.origin, req.method)) return answerJson(res, 403, "cloud desktop origin mismatch");
+			if (!originAllowed(req.headers.origin)) return answerJson(res, 403, "cloud desktop origin mismatch");
 
 			let proxied: ClientRequest | undefined;
 			let aborted = false;
@@ -218,7 +214,7 @@ export function createCloudDesktopProxy(
 		const handleUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
 			const found = parsePath(req.url);
 			if (!found || found.tail !== "ws/desktop") return void socket.destroy();
-			if (!originAllowed(req.headers.origin, "UPGRADE")) return void socket.destroy();
+			if (!originAllowed(req.headers.origin)) return void socket.destroy();
 			const token = await bearer();
 			if (!token || socket.destroyed) return void socket.destroy();
 
