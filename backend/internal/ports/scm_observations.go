@@ -432,6 +432,11 @@ func SCMMergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci,
 		out.State = string(domain.MergeBlocked)
 		addBlocker("blocked_by_provider")
 	}
+	// UNSTABLE outranks draft / CI / review (doc.go rule 3, and the
+	// mergeabilityFromGraphQL sibling): GitHub reports UNSTABLE when the PR
+	// *is* mergeable but a non-required check failed or is pending. Such a PR
+	// also has a FAILURE rollup (-> ci == failing), so leaving this below the
+	// blockers downgraded every genuinely-mergeable UNSTABLE PR to blocked.
 	if state == "UNSTABLE" {
 		out.State = string(domain.MergeUnstable)
 		return out
