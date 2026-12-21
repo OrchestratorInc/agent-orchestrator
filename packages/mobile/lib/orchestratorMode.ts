@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 // Which way each paired machine shows its projects: as projects ("v1") or as
 // Orchestrator V2 orchestrators ("v2"). It is the machine's own setting, set on
@@ -109,6 +109,13 @@ async function readSavedModes(): Promise<void> {
 export function useOrchestratorMode(hostId: string | null | undefined): OrchestratorMode {
 	useSyncExternalStore(subscribe, () => version, () => version);
 	return orchestratorModeFor(hostId);
+}
+
+/** Every machine's mode, re-rendering when any changes. */
+export function useOrchestratorModes(): (hostId: string | null | undefined) => OrchestratorMode {
+	const at = useSyncExternalStore(subscribe, () => version, () => version);
+	// A new function per change, so a memo keyed on it rebuilds.
+	return useMemo(() => (hostId: string | null | undefined) => orchestratorModeFor(hostId), [at]);
 }
 
 /** Tests only. */
