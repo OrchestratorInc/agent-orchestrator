@@ -1989,7 +1989,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}
 			// Cloud's list changes when the provider releases models, with nothing here to notice: let a person ask again.
 			alwaysShowRefresh={cloudCatalogAgent}
-			refreshedAt={cloudCatalogAgent && !localCatalogInUse ? cloudModelCatalogQuery.dataUpdatedAt : undefined}
+			// The list on show: an endpoint's models are its connection's, not the harness catalog's.
+			refreshedAt={!cloudCatalogAgent || localCatalogInUse ? undefined : endpointId ? customModels.dataUpdatedAt : cloudModelCatalogQuery.dataUpdatedAt}
 			allowNativeSelection={isCloudProject}
 			footer={cloudModelSource}
 			modelHint={orchestratorModelHint}

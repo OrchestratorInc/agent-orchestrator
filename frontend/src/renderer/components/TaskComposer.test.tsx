@@ -4898,6 +4898,43 @@ it("starts a Cloud task on the agent's saved endpoint without a login of its own
 		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "claude-code", modelConnectionId: "endpoint-1" });
 	});
 
+it("clears a failed endpoint refresh only when the endpoint's own list is read again", async () => {
+		const queryClient = cloudFixture("claude-code", {}, []);
+		const customKey = [...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId];
+		const endpointList = () => ({
+			connections: [{
+				id: "endpoint-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
+				listStatus: "unsupported", models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
+				harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		queryClient.setQueryData(customKey, endpointList());
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "opus", displayName: "Opus", default: true }]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const picker = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(picker).toHaveTextContent("kimi-k3"));
+		await userEvent.click(picker);
+		// The test client has no endpoint refresh, so this one fails.
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh models" }));
+		expect(await screen.findByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
+		// A read of the harness's own catalog is not a read of the endpoint's list.
+		await act(async () => {
+			queryClient.setQueriesData({ queryKey: ["cloud-agent-models"] }, () => accountCatalog([{ id: "opus", displayName: "Opus", default: true }]));
+			// Query observers hear of a cache write on the next timer tick.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(screen.getByRole("menuitem", { name: /Retry refresh/ })).toBeInTheDocument();
+		await act(async () => {
+			queryClient.setQueryData(customKey, endpointList());
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
+	});
+
 it("opens a Codex endpoint task on the endpoint's default model, and a replay keeps the endpoint it ran on", async () => {
 		const queryClient = cloudFixture("codex", {}, []);
 		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudUserId, h.cloudOrgId], {
