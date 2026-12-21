@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activityStepLabel, fileBasename, liveStepText, stepTense } from "../../../shared/chat/activity-summary";
-import { urlHost } from "../../../shared/chat/url-host";
+import { parseUrlHost, readsHostAsSpec, urlHost } from "../../../shared/chat/url-host";
 import { stepOutcome } from "./stepOutcome";
 import type { ConversationActivity } from "./types";
 
@@ -45,8 +45,10 @@ describe("step labels on the phone", () => {
 	});
 });
 
-describe("urlHost", () => {
-	it("reads a host as URL.host does, without React Native's URL", () => {
+// `urlHost` is `URL.host` where the runtime has it (Node, so here, and the
+// desktop); `parseUrlHost` is what the phone runs. Both must read the same.
+describe.each([["urlHost", urlHost], ["parseUrlHost", parseUrlHost]] as const)("%s", (_name, urlHost) => {
+	it("reads a host as URL.host does", () => {
 		expect(urlHost("https://user:pw@Example.com/a?b#c")).toBe("example.com");
 		// The userinfo runs to the authority's last `@`, as `URL` reads it.
 		expect(urlHost("http://a@b@evil.com/")).toBe("evil.com");
@@ -71,6 +73,37 @@ describe("urlHost", () => {
 		expect(urlHost("https://example.com:00443/a")).toBe("example.com");
 		expect(urlHost("https://example.com:08443/a")).toBe("example.com:8443");
 		expect(urlHost("https://example.com:70000/a")).toBeUndefined();
+	});
+
+	it("decodes a host's escapes and refuses what a domain may not hold, as URL does", () => {
+		expect(urlHost("https://%65xample.com/a")).toBe("example.com");
+		expect(urlHost("http://a b/x")).toBeUndefined();
+		expect(urlHost("http://a%20b/x")).toBeUndefined();
+		expect(urlHost("http://a|b/x")).toBeUndefined();
+		expect(urlHost("http://%zz/x")).toBeUndefined();
+	});
+});
+
+describe("which URL reads the host", () => {
+	it("trusts this runtime's URL and not React Native's loose one", () => {
+		expect(readsHostAsSpec(URL)).toBe(true);
+		// React Native 0.88's URL.host, as react-native/Libraries/Blob/URL.js has it.
+		class ReactNativeUrl {
+			constructor(private readonly url: string) {}
+			get host(): string {
+				const hostMatch = this.url.match(/^https?:\/\/(?:[^@]+@)?([^:/?#]+)/);
+				const portMatch = this.url.match(/:(\d+)(?=[/?#]|$)/);
+				return hostMatch ? hostMatch[1] + (portMatch ? `:${portMatch[1]}` : "") : "";
+			}
+		}
+		expect(readsHostAsSpec(ReactNativeUrl as unknown as typeof URL)).toBe(false);
+	});
+});
+
+describe("an international host", () => {
+	it("is URL's punycode where URL has a host, and its own letters on the phone", () => {
+		expect(urlHost("https://bücher.example/x")).toBe("xn--bcher-kva.example");
+		expect(parseUrlHost("https://bücher.example/x")).toBe("bücher.example");
 	});
 });
 
