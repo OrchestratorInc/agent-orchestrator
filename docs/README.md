@@ -21,6 +21,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [architecture.md](architecture.md)                     | Current backend model, package layout, status derivation, persistence/CDC, and load-bearing rules.                    |
 | [scm-observer.md](scm-observer.md)                     | SCM subsystem: polling pipeline, durable-state invariants, PR identity model, and the rename/transfer design.         |
 | [backend-code-structure.md](backend-code-structure.md) | Package ownership rules for the Go backend: domain, services, ports, adapters, storage, HTTP, CLI, and daemon wiring. |
+| [state-machines/README.md](state-machines/README.md)   | Inventory of the daemon's state machines, and TLA+ models of the riskiest ones.                                       |
 | [cli/README.md](cli/README.md)                         | CLI commands and daemon control surface.                                                                              |
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
 | [bots-retirement.md](bots-retirement.md)               | What the bots retirement removes, what to save before upgrading, and how to recreate a bot as an Orchestrator V2 project. |
