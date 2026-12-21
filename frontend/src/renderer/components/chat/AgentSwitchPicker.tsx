@@ -11,7 +11,7 @@ import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, u
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
-import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
+import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
@@ -353,6 +353,11 @@ export function AgentModelPicker({
 	// where the caller, like a new chat in a Cloud project, names no view.
 	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
+	const uncheckedTargets = useMemo(() => !readiness || choices || terminal ? [] : chatTargets.filter((id) => {
+		const agent = readiness.find((candidate) => candidate.id === id);
+		return id !== currentHarness && (!agent || agent.installation.state === "unknown" || agent.authentication.state === "unknown");
+	}), [chatTargets, choices, currentHarness, readiness, terminal]);
+	useEnsureAgentReadiness({ agentIds: uncheckedTargets, enabled: open && uncheckedTargets.length > 0, hostId });
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
 	const lastModels = useLastModels();

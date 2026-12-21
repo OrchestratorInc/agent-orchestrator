@@ -474,7 +474,10 @@ type Service struct {
 	// updateWhileRunningDisabled forces every update to wait for sessions.
 	updateWhileRunningDisabled bool
 	// managedRoot holds AO's versioned harness installs; "" turns them off.
-	managedRoot string
+	managedRoot                string
+	managedReleasesPrunedEmpty bool
+	managedReleasesPrunedAt    time.Time
+	now                        func() time.Time
 	// releases tracks the managed release each session launch runs.
 	releases ManagedReleaseStore
 	// invalidateBinary makes a harness adapter resolve its executable again.
@@ -547,12 +550,6 @@ func (s *Service) SetOnSucceeded(callback func(Target)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onSucceeded = callback
-}
-
-// New returns a Service backed by explicit host-operation ports. The daemon
-// supplies their concrete adapter; core service code never invokes os/exec.
-func New(executables ports.ExecutableFinder, commands ports.CommandRunner) *Service {
-	return NewWithDeps(executables, commands, Deps{})
 }
 
 // NewWithDeps returns a Service with durable harness-job and verification

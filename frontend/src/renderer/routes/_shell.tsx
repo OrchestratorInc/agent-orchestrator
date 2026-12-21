@@ -31,12 +31,14 @@ import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
+import { SidebarToastProvider } from "../components/SidebarToastSlot";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { chatDraftDialogCopy, flushAndGetWindowChatDraftRisks } from "../lib/chat-draft-boundary";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
@@ -75,7 +77,8 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
-import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, getApiDaemonStatus, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
@@ -121,6 +124,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
@@ -171,19 +175,23 @@ export const Route = createFileRoute("/_shell")({
 	// children); pairs with the router's defaultPreload: "intent" so a hovered
 	// nav target is warm before the click.
 	loader: async ({ context }) => {
-		await refreshDaemonStatus().catch(() => undefined);
+		const liveReady =
+			!usesPreviewWorkspaceData &&
+			getApiDaemonStatus().state === "ready" &&
+			hasTrustedApiBaseUrl() &&
+			getEventsConnectionState() === "connected";
+		if (!liveReady) {
+			await refreshDaemonStatus().catch(() => undefined);
+		}
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
-		// A first run mounts straight onto the onboarding, which waits for the
-		// project list itself: don't hold its first frame on the fetch.
 		if (useUiStore.getState().firstRunLaunch) return;
-		// Fresh on navigation, but deduped: a hover preload followed by its click,
-		// or a quick run of navigations, shares one /projects + /sessions fetch
-		// instead of one each. Mutations and CDC events invalidate regardless.
-		// A refetch of the same key (e.g. a session's refreshWorkspaces while this
-		// navigation loads) cancels this fetch. The newer fetch warms the same
-		// cache, so a cancellation must not fail the whole shell match.
+		const errored = context.queryClient.getQueryState?.(workspaceQueryKey)?.status === "error";
+		if (liveReady && !errored) {
+			const cached = context.queryClient.getQueryData?.(workspaceQueryKey);
+			if (cached !== undefined) return cached;
+		}
 		return context.queryClient
-			.fetchQuery({ ...workspaceQueryOptions, staleTime: SHELL_LOADER_STALE_MS })
+			.fetchQuery({ ...workspaceQueryOptions, staleTime: errored ? 0 : SHELL_LOADER_STALE_MS })
 			.catch((error: unknown) => {
 				if (isCancelledError(error)) return undefined;
 				throw error;
@@ -346,7 +354,6 @@ const macTrafficLightBand = hidesShellTopbar();
  */
 const ShellCenter = memo(function ShellCenter({
 	isSessionRoute,
-	isHomeRoute,
 	isNewChatRoute,
 	selfFramedCenterPanel,
 	startingOrchestrator,
@@ -356,7 +363,6 @@ const ShellCenter = memo(function ShellCenter({
 	startingHarness,
 }: {
 	isSessionRoute: boolean;
-	isHomeRoute: boolean;
 	isNewChatRoute: boolean;
 	selfFramedCenterPanel: boolean;
 	startingOrchestrator: boolean;
@@ -375,15 +381,14 @@ const ShellCenter = memo(function ShellCenter({
 		<div className={startingOrchestrator ? "absolute inset-0 invisible pointer-events-none" : "contents"} inert={startingOrchestrator || undefined}><Outlet /></div>
 		{startingChat ? <CenterPanelShell notifications>{startingChat}</CenterPanelShell> : null}
 	</>;
-	// Pages own their header content; the panel owns the shared workspace controls,
-	// so every page carries the bell except the welcome start page.
+	// Pages own their header content; the panel owns the shared workspace controls.
 	if (selfFramedCenterPanel) return selfFramedOutlet;
 	return (
 		<CenterPanelShell
 			className={panelClassName}
-			notifications={!isHomeRoute || startingOrchestrator}
-			// The home and unsent new chat pages have no top bar, so their panel takes the band back.
-			topbar={pageHasTopbar({ isHomeRoute, isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
+			notifications
+			// The unsent new chat page (Home too) has no top bar, so its panel takes the band back.
+			topbar={pageHasTopbar({ isNewChatRoute: isNewChatRoute && !newChatSending, startingOrchestrator })}
 		>
 			<ShellOutlet startingChat={startingChat} />
 		</CenterPanelShell>
@@ -489,8 +494,9 @@ function ShellLayout() {
 			preloadXtermTerminal();
 			preloadOrchestratorStartingChat();
 			preloadSessionView();
+			void router.preloadRoute?.({ to: "/new" })?.catch(() => undefined);
 		});
-	}, [daemonIsReady]);
+	}, [daemonIsReady, router]);
 	// Keyed by the daemon that waited out its launch, so a replacement is not
 	// checked on its first render, before the cleanup below resets the flag.
 	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
@@ -592,7 +598,7 @@ function ShellLayout() {
 		.flatMap((workspace) => workspace.sessions)
 		.find((session) => session.id === routeParams.sessionId && session.hostId === routeParams.hostId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
-	const canOpenBrowserLink = linkSession?.kind === "worker" && sessionIsActive(linkSession);
+	const canOpenBrowserLink = linkSession?.kind === "worker" && !linkSession.cloud && sessionIsActive(linkSession);
 	useEffect(() => {
 		document.addEventListener("click", handleModifierLinkClick);
 		return () => document.removeEventListener("click", handleModifierLinkClick);
@@ -744,12 +750,11 @@ function ShellLayout() {
 				}
 			});
 	}, [queryClient, scopedProjectId]);
-	// The root route is the intentionally minimal home surface, regardless of
-	// whether projects have already been registered.
+	// Home is the New session page with its recents.
 	const isHomeRoute = routeKind === "home";
 	// The new chat page is a session that does not exist yet, so it takes the
 	// session frame and the session view replaces it without the chrome moving.
-	const isNewChatRoute = routeKind === "new";
+	const isNewChatRoute = routeKind === "new" || isHomeRoute;
 	// The new chat page keeps its host in the search, not the path.
 	const newChatHost = useRouterState({
 		select: (state) => (isNewChatRoute ? (state.location.search as { host?: string }).host : undefined),
@@ -769,9 +774,9 @@ function ShellLayout() {
 	// rounded center panel. Settings owns its complete frame and remains
 	// self-framed.
 	const selfFramedCenterPanel = isSettingsRoute;
-	// macOS, home and settings reserve only the traffic-light band above the sidebar;
+	// macOS and settings reserve only the traffic-light band above the sidebar;
 	// other routes reserve a full toolbar row.
-	const trafficLightBand = isHomeRoute || selfFramedCenterPanel || macTrafficLightBand;
+	const trafficLightBand = selfFramedCenterPanel || macTrafficLightBand;
 	const restartingProjectIds = useUiStore((state) => state.restartingProjectIds);
 	const setProjectRestarting = useUiStore((state) => state.setProjectRestarting);
 	const orchestratorReplacementErrors = useUiStore((state) => state.orchestratorReplacementErrors);
@@ -1475,27 +1480,26 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-session", (handler) => aoBridge.app.onNewSessionShortcut(handler), () => {
-			// On the new chat page, stay with the project and host it shows.
-			if (newChatHost) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
-				return;
-			}
-			if (isNewChatRoute) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID);
-				return;
-			}
-			if (routeParams.hostId) {
-				if (routeParams.projectId) requestNewTask(routeParams.projectId, routeParams.hostId);
-				else requestNewTask(STANDALONE_WORKSPACE_ID, routeParams.hostId);
-				return;
-			}
-				if (scopedProjectId) {
-					requestNewTask(scopedProjectId);
-				} else {
-					requestNewTask(lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				if (newChatHost) {
+					requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
+					return;
 				}
+				if (routeParams.hostId) {
+					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
+					return;
+				}
+				const targetProject = isNewChatRoute
+					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
+					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				openNewTask({
+					projectId: targetProject,
+					isNewChatRoute,
+					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
+					navigate,
+					requestNewTask,
+				});
 			}),
-		[isNewChatRoute, newChatHost, newChatProject, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
@@ -1523,6 +1527,25 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const resolveQuitConfirm = useCallback((confirmed: boolean) => {
 		setIsQuitConfirmOpen(false);
 		aoBridge.app.resolveQuitConfirm(confirmed);
+	}, []);
+	useEffect(
+		() =>
+			aoBridge.app.onChatDraftFlushRequest?.((requestId) => {
+				const risks = flushAndGetWindowChatDraftRisks();
+				aoBridge.app.resolveChatDraftFlush?.(requestId, risks, chatDraftDialogCopy(risks));
+			}),
+		[],
+	);
+	useEffect(() => {
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			const risks = flushAndGetWindowChatDraftRisks();
+			if (risks.length === 0) return;
+			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	}, []);
 
 	// A folder was dropped on the app's taskbar icon/shortcut (main process,
@@ -1769,6 +1792,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
@@ -1877,7 +1901,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							{/* Board/session routes render inside the same inset box the welcome board and settings paint for themselves, so every screen sits within the app's outer boundary. */}
 							<ShellCenter
 								isSessionRoute={Boolean(routeParams.sessionId) || isNewChatRoute}
-								isHomeRoute={isHomeRoute}
 								isNewChatRoute={isNewChatRoute}
 								selfFramedCenterPanel={selfFramedCenterPanel}
 								startingOrchestrator={openingOrchestrator}
@@ -1927,6 +1950,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				</div>
 				</TerminalCacheProvider>
 				</>) : quitConfirmDialog}
+			</SidebarToastProvider>
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

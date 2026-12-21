@@ -3,6 +3,19 @@ import { createInterface } from "node:readline";
 import { app, ipcMain, type WebContents } from "electron";
 import type { DictationAuthorization, DictationEvent, DictationMessage } from "../shared/dictation";
 
+/** A plain BCP-47 tag; anything else is dropped rather than passed to the helper. */
+const languageTag = /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*$/;
+
+/** The helper's arguments for a start request; exported for its test. */
+export function dictationHelperArgs(options?: unknown): string[] {
+	const args: string[] = [];
+	const parsed = typeof options === "object" && options !== null ? (options as { onDeviceOnly?: unknown; language?: unknown }) : {};
+	if (parsed.onDeviceOnly === true) args.push("--on-device-only");
+	const language = typeof parsed.language === "string" ? parsed.language.trim() : "";
+	if (language && language.length <= 35 && languageTag.test(language)) args.push("--language", language);
+	return args;
+}
+
 // One dictation at a time, run by the native helper and streamed to the surface
 // that started it: the shell renderer, or a browser page's annotation composer
 // (see `isAllowedSender`). Returns `stop`, which finishes a running dictation
@@ -95,14 +108,12 @@ export function registerDictationIpc(
 		if (process.platform !== "darwin" || !isAllowedSender(event.sender)) return false;
 		const sender = event.sender;
 		const runId = typeof run === "number" && Number.isSafeInteger(run) ? run : 0;
-		const onDeviceOnly =
-			typeof options === "object" && options !== null && (options as { onDeviceOnly?: unknown }).onDeviceOnly === true;
 		const previous = helper;
 		// Another surface's dictation ends here; tell it, since the helper it was
 		// listening to goes quiet. Within one renderer the new owner ends the old one.
 		if (previous && owner && owner !== sender && !owner.isDestroyed())
 			owner.send("dictation:event", { type: "superseded", run: ownerRun } satisfies DictationMessage);
-		const child = spawn(helperPath, onDeviceOnly ? ["--on-device-only"] : [], { stdio: ["pipe", "pipe", "ignore"] });
+		const child = spawn(helperPath, dictationHelperArgs(options), { stdio: ["pipe", "pipe", "ignore"] });
 		helper = child;
 		owner = sender;
 		ownerRun = runId;

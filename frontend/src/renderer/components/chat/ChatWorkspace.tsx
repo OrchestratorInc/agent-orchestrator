@@ -1,5 +1,4 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
@@ -51,6 +50,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useReducer,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -64,6 +64,7 @@ import {
 	type Ref,
 	type WheelEvent as ReactWheelEvent,
 } from "react";
+import { registerChatSurface } from "../../lib/chat-context-bus";
 import { createPortal } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
@@ -98,8 +99,10 @@ import {
 	markChatInlineEditDeliveryAccepted,
 	prepareChatInlineEditDelivery,
 	activateChatDraftScope,
+	inspectChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
+	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
 	subscribeChatDraftRuntime,
@@ -122,6 +125,7 @@ import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEd
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { SEND_REJECTION_CODES } from "../../lib/composer-send-failure";
+import { artifactCommentsHost, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import type { components } from "../../../api/schema";
 import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
@@ -190,6 +194,7 @@ import {
 	TurnCommandRuns,
 	BotEraLook,
 	BubbleReplies,
+	HideSubagentLaunches,
 	ChatHostId,
 	FirstNewMessage,
 	TimeStampedMessages,
@@ -274,9 +279,27 @@ import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { UsageLimitNotice } from "./UsageLimitNotice";
 import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
+import {
+	ArtifactNotesCards,
+	openArtifactNote,
+	releaseCarriedArtifactComments,
+	remarkCarriedArtifactComments,
+	settleCarriedArtifactComments,
+	setCarriedByMessage,
+	type CarriedByMessage,
+	forgetCarriedByMessage,
+	readCarriedByMessage,
+	heldArtifactNoteIds,
+	artifactNoteSignatures,
+	unchangedArtifactNoteIds,
+	provideLiveArtifactMessages,
+	takeSessionArtifactComments,
+	useSessionArtifactNotes,
+	type CarriedArtifactComments,
+	type SessionArtifactNotes,
+} from "./ArtifactNotesCards";
 import { AgentSwitchCoachmark } from "./AgentSwitchCoachmark";
 import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
-import { ArtifactCommentsChip, releaseCarriedArtifactComments, remarkCarriedArtifactComments, settleCarriedArtifactComments, takeFocusedArtifactComments, useFocusedArtifactComments, type CarriedArtifactComments } from "./ArtifactCommentsChip";
 import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
@@ -876,13 +899,15 @@ export interface ChatWorkspaceProps {
 }
 
 type ChatWorkspaceActivation =
-	| { key: string; state: "active" }
-	| { key: string; state: "failed"; reason: "obsolete" | "storage" };
+	| { key: string; attempt: number; state: "active" }
+	| { key: string; attempt: number; state: "failed"; reason: "obsolete" | "storage" };
 
 function OfflineRemoteTerminal() {
 	const { t } = useTranslation();
 	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">{t("remote.hostOffline")}</div>;
 }
+
+const NO_ARTIFACT_NOTES: readonly SessionArtifactNotes[] = [];
 
 /**
  * Do not mount any renderer draft owner until the daemon incarnation has
@@ -893,39 +918,67 @@ function OfflineRemoteTerminal() {
  */
 export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const { snapshot, session, draftOwner, uiSessionId = draftOwner?.sessionId ?? snapshot.sessionId } = props;
+	const draftSessionId = draftOwner?.sessionId ?? uiSessionId;
+	const draftIncarnation = draftOwner?.incarnation ?? session?.createdAt ?? uiSessionId;
 	const draftScope = useMemo<ChatDraftScope>(
-		() => draftOwner ?? ({
-			sessionId: uiSessionId,
-			// Live surfaces carry the daemon-created session timestamp. Snapshot-only
-			// fixtures retain the legacy logical scope for deterministic previews.
-			incarnation: session?.createdAt ?? uiSessionId,
-		}),
-		[draftOwner, session?.createdAt, uiSessionId],
+		() => ({ sessionId: draftSessionId, incarnation: draftIncarnation }),
+		[draftIncarnation, draftSessionId],
 	);
 	const scopeKey = chatDraftScopeKey(draftScope);
-	const [activation, setActivation] = useState<ChatWorkspaceActivation>();
+	const arbitrate = Boolean(session?.createdAt || draftOwner);
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [committedActivation, setCommittedActivation] = useState<ChatWorkspaceActivation>();
 	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
-	useLayoutEffect(() => {
-		// Snapshot-only previews have no daemon session incarnation to arbitrate.
-		// Their legacy logical scope remains isolated to fixture/demo surfaces.
-		if (!session?.createdAt && !draftOwner) {
-			setActivation({ key: scopeKey, state: "active" });
-			return;
+	const initialActivation = useMemo(() => {
+		void activationAttempt;
+		if (!arbitrate) return { state: "active" as const };
+		const inspection = inspectChatDraftScope(draftScope);
+		if (inspection.state === "needs-claim") {
+			const result = activateChatDraftScope(draftScope);
+			return result.ok
+				? { state: "active" as const }
+				: { state: "failed" as const, reason: result.reason };
 		}
+		return inspection;
+	}, [activationAttempt, arbitrate, draftScope]);
+
+	const matchedCommitted =
+		committedActivation?.key === scopeKey && committedActivation.attempt === activationAttempt
+			? committedActivation
+			: undefined;
+
+	useLayoutEffect(() => {
+		if (!arbitrate || matchedCommitted || initialActivation.state !== "needs-replacement") return;
 		const result = activateChatDraftScope(draftScope);
 		if (!result.ok) {
-			setActivation({ key: scopeKey, state: "failed", reason: result.reason });
+			setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "failed", reason: result.reason });
 			return;
 		}
 		if (result.replaced) purgeFileAttachmentsForSession(draftScope.sessionId);
-		setActivation({ key: scopeKey, state: "active" });
-	}, [activationAttempt, draftOwner, draftScope, scopeKey, session?.createdAt]);
+		setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "active" });
+	}, [activationAttempt, arbitrate, draftScope, initialActivation.state, matchedCommitted, scopeKey]);
 
-	const obsolete = activation?.key === scopeKey && activation.state === "failed" && activation.reason === "obsolete";
-	if (activation?.key !== scopeKey || obsolete) {
+	const activation = matchedCommitted
+		? matchedCommitted
+		: initialActivation.state === "needs-replacement"
+			? undefined
+			: initialActivation;
+
+	if (!activation) {
+		return (
+			<section
+				aria-label="Chat"
+				className="cursor-chat-surface flex h-full min-h-0 flex-col [font-size:var(--chat-font-size)]"
+				data-session-mode={snapshot.mode}
+				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
+			/>
+		);
+	}
+
+	const obsolete = activation.state === "failed" && activation.reason === "obsolete";
+	if (obsolete) {
 		return (
 			<section
 				aria-label="Chat"
@@ -933,13 +986,11 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 				data-session-mode={snapshot.mode}
 				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
 			>
-				{obsolete ? (
-					<div className="max-w-lg rounded-lg border border-border bg-card p-4">
-						<p className="text-xs text-foreground" role="alert">
-							This Chat view belongs to an older session incarnation. Reopen the current session to continue.
-						</p>
-					</div>
-				) : null}
+				<div className="max-w-lg rounded-lg border border-border bg-card p-4">
+					<p className="text-xs text-foreground" role="alert">
+						This Chat view belongs to an older session incarnation. Reopen the current session to continue.
+					</p>
+				</div>
 			</section>
 		);
 	}
@@ -1161,6 +1212,8 @@ function ChatWorkspaceContent({
 }) {
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
+	// The session's own chat is here for as long as it is mounted, so its artifacts bring no chat box of their own.
+	useLayoutEffect(() => primarySessionSurface ? registerChatSurface(uiSessionId) : undefined, [primarySessionSurface, uiSessionId]);
 	const activeRemoteHostId = remoteHostId ?? session?.hostId;
  const fileNavigationGeneration=useRef(0);
  useEffect(()=>{fileNavigationGeneration.current++;return ()=>{fileNavigationGeneration.current++}},[snapshot.sessionId,activeRemoteHostId,workspaceActiveTabKey]);
@@ -1177,8 +1230,17 @@ function ChatWorkspaceContent({
 		!entry.rolledBack && entry.state !== "queued" && entry.state !== "cancelled",
 	);
 	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
-	// The open artifact's unsent comments, which go along with the next message.
-	const artifactComments = useFocusedArtifactComments(snapshot.sessionId);
+	// Only the session's own chat takes notes: a reviewer's chat shares its session id.
+	const notesHere = primarySessionSurface;
+	const sessionNotes = useSessionArtifactNotes(snapshot.sessionId, activeRemoteHostId);
+	const artifactNotes = notesHere ? sessionNotes : NO_ARTIFACT_NOTES;
+	const notesHostRef = useRef(activeRemoteHostId);
+	notesHostRef.current = activeRemoteHostId;
+	// A file renamed while no view of it is open: its notes take the name it has now.
+	const notedArtifacts = notesHere ? session?.artifactFiles : undefined;
+	useEffect(() => {
+		if (notedArtifacts) useArtifactCommentsStore.getState().follow(snapshot.sessionId, activeRemoteHostId, notedArtifacts);
+	}, [activeRemoteHostId, notedArtifacts, snapshot.sessionId]);
 	const chatLogin = useChatLogin({
 		snapshot,
 		retryable: retryableTurns,
@@ -1579,6 +1641,7 @@ function ChatWorkspaceContent({
 		const result = writeChatQueuedEdit(draftScope, edit, expectedRevision, undefined,
 			previous?.expectedRevision === expectedRevision ? previous?.written : undefined);
 		setQueueDraftError(result.ok ? undefined : "chat.draft.queueSaveLocalFailed");
+		setChatDraftBoundary(draftScope.sessionId, "queued-edit", result.ok ? undefined : "persistence-failed");
 		if (result.ok) {
 			const retired = queueEditRef.current;
 			unprovenQueueWrite.current = undefined;
@@ -1640,31 +1703,117 @@ function ChatWorkspaceContent({
 	const tourAwaitedIds = useRef(new Set<string>());
 	// Keep the dispatch target with this composer instance while attachment staging
 	// awaits. A newer queue editor must not redirect an older ordinary send.
-	// The open artifact's comments each chat message carries, by its client message id. A retry
-	// or recovery under that id resolves the same comments with the same text, so none reaches
-	// the agent twice, and comments added in between wait for the next message.
-	const carriedByMessage = useRef(new Map<string, { carried: CarriedArtifactComments; typed: string }>());
+	// Messages the composer still keeps hold their notes; undefined when the saved draft cannot be read.
+	const liveMessageIds = useCallback((): Set<string> | undefined => {
+		if (!draftPersistenceAvailable) return new Set();
+		const read = loadChatSessionDraft(draftScope);
+		if (!read.ok) return undefined;
+		const kept = read.draft;
+		return new Set([kept.composer.delivery?.clientMessageId, kept.unsent?.clientMessageId].filter((id): id is string => Boolean(id)));
+	}, [draftPersistenceAvailable, draftScope]);
+	// The messages the chat shows arrived, as of this render: pruning settles their notes.
+	const arrivedMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
+	const forgottenCarriedRef = useRef(forgottenCarried);
+	// Bumped when what holds notes changes in ways the notes do not show, so Send is worked out again.
+	const [heldNotesVersion, refreshHeldNotes] = useReducer((count: number) => count + 1, 0);
+	const pruneCarried = useCallback((sessionId: string) => {
+		// Without saved drafts the composer keeps no message to tell live: prune nothing.
+		if (!draftPersistenceAvailable) return;
+		const live = liveMessageIds();
+		if (!live) return;
+		const host = artifactCommentsHost(notesHostRef.current) ?? "";
+		const saved = readCarriedByMessage();
+		const gone = Object.entries(saved)
+			.filter(([id, entry]) => entry.sessionId === sessionId && (artifactCommentsHost(entry.hostId) ?? "") === host && !live.has(id))
+			.map(([id]) => id);
+		// A message let go because it arrived settles its notes, whether this or the arrival effect runs first.
+		for (const id of gone) {
+			if (arrivedMessageIdsRef.current.has(id)) settleCarriedArtifactComments(saved[id]!.carried, saved[id]!.sent);
+			// Kept for an undo of a discard, which brings the message back as it was.
+			else {
+				// One Undo brought back without its notes goes again: what it first carried is still what it holds.
+				const earlier = forgottenCarriedRef.current.get(id);
+				const entry = saved[id]!;
+				forgottenCarriedRef.current.set(id, earlier?.restored ? { entry: earlier.entry, notes: earlier.notes } : { entry, notes: entry.sent ? new Map(Object.entries(entry.sent)) : artifactNoteSignatures(entry.carried.ids) });
+			}
+		}
+		forgetCarriedByMessage(gone);
+		if (gone.length > 0) refreshHeldNotes();
+	}, [draftPersistenceAvailable, liveMessageIds]);
+	// Without saved drafts, no message can be told live: each saved one holds its notes.
+	const heldNoteIds = useCallback((sessionId: string) => heldArtifactNoteIds(sessionId, notesHostRef.current, draftPersistenceAvailable ? liveMessageIds() : undefined), [draftPersistenceAvailable, liveMessageIds]);
+	// A note changed elsewhere (its pin's box) asks the same of this chat.
+	useEffect(() => {
+		if (!notesHere || !draftPersistenceAvailable) return;
+		return provideLiveArtifactMessages(snapshot.sessionId, activeRemoteHostId, liveMessageIds);
+	}, [activeRemoteHostId, draftPersistenceAvailable, liveMessageIds, notesHere, snapshot.sessionId]);
+	// Frees what a discarded message held and works out again what Send can take.
+	const onUnsentChange = useCallback(() => {
+		if (notesHere && draftPersistenceAvailable) {
+			// Undo restores a message's notes only if each is still free and unchanged, or the agent could get it twice.
+			const live = liveMessageIds();
+			const saved = readCarriedByMessage();
+			const held = heldArtifactNoteIds(snapshot.sessionId, notesHostRef.current, live);
+			for (const [id, forgotten] of forgottenCarriedRef.current) {
+				const { entry, notes } = forgotten;
+				if (!live?.has(id) || forgotten.restored) continue;
+				forgottenCarriedRef.current.delete(id);
+				if (saved[id]) continue;
+				const free = new Set(unchangedArtifactNoteIds(notes));
+				const kept = entry.carried.ids.filter((noteId) => free.has(noteId) && !held.has(noteId));
+				const intact = kept.length === entry.carried.ids.length;
+				// Its retry may already have arrived, so it carries only notes still free and unchanged.
+				setCarriedByMessage(id, intact ? entry : { ...entry, carried: { ids: kept, text: entry.carried.text } });
+				// Without them it may still arrive as first sent: then the notes it carried are settled.
+				if (!intact) forgottenCarriedRef.current.set(id, { ...forgotten, restored: true });
+			}
+		}
+		if (!notesHere) return;
+		pruneCarried(snapshot.sessionId);
+		refreshHeldNotes();
+	}, [draftPersistenceAvailable, liveMessageIds, notesHere, pruneCarried, snapshot.sessionId]);
+	// Recomputed on notes or heldNotesVersion changes, not every render: it reads saved state.
+	const editingQueued = Boolean(queueEdit);
+	const sendableNotes = useMemo(() => {
+		if (editingQueued || artifactNotes.length === 0) return false;
+		const held = heldNoteIds(snapshot.sessionId);
+		return artifactNotes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- heldNotesVersion marks a change to what it reads.
+	}, [artifactNotes, editingQueued, heldNoteIds, heldNotesVersion, snapshot.sessionId]);
 	const carryComments = useCallback((sessionId: string | undefined, typed: string, messageId: string | undefined): CarriedArtifactComments | null => {
-		const earlier = messageId ? carriedByMessage.current.get(messageId) : undefined;
-		if (earlier && earlier.typed === typed) {
+		if (!notesHere) return null;
+		const earlier = messageId ? readCarriedByMessage()[messageId] : undefined;
+		// A retry carries only what its first attempt did: that attempt may have arrived.
+		if (earlier) {
+			// Sends the notes' text again even once settled: a changed message under its id would be refused.
+			if (earlier.typed !== typed || earlier.carried.text === typed) return null;
 			remarkCarriedArtifactComments(earlier.carried);
 			return earlier.carried;
 		}
 		if (!sessionId) return null;
-		const carried = takeFocusedArtifactComments(sessionId, typed);
-		if (carried && messageId) carriedByMessage.current.set(messageId, { carried, typed });
+		pruneCarried(sessionId);
+		// Notes a message still awaiting its outcome carried wait for that message's retry, not this one.
+		const carried = takeSessionArtifactComments(sessionId, notesHostRef.current, typed, undefined, heldNoteIds(sessionId));
+		// Saved even with no notes, so a retry under this id carries none.
+		const host = artifactCommentsHost(notesHostRef.current);
+		const sent = carried ? Object.fromEntries(artifactNoteSignatures(carried.ids)) : undefined;
+		if (messageId) setCarriedByMessage(messageId, { carried: carried ?? { ids: [], text: typed }, typed, sessionId, ...(host ? { hostId: host } : {}), ...(sent ? { sent } : {}) });
 		return carried;
-	}, []);
+	}, [heldNoteIds, notesHere, pruneCarried]);
 	/**
 	 * What became of the message carrying `carried`: accepted settles them; refused (never
 	 * delivered) puts them back for any message; unknown puts them back but keeps them tied to
 	 * the message, for its retry or recovery to resolve.
 	 */
 	const settleCarried = useCallback((messageId: string | undefined, carried: CarriedArtifactComments, outcome: "accepted" | "refused" | "unknown") => {
-		if (outcome === "accepted") settleCarriedArtifactComments(carried);
+		if (outcome === "accepted") settleCarriedArtifactComments(carried, messageId ? readCarriedByMessage()[messageId]?.sent : undefined);
 		else releaseCarriedArtifactComments(carried);
-		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
-	}, []);
+		if (outcome === "unknown" || !messageId) return;
+		const saved = outcome === "accepted" && draftPersistenceAvailable ? readCarriedByMessage()[messageId] : undefined;
+		// The composer may still retry it: keep its text, without notes, until it lets go (pruneCarried).
+		if (saved) setCarriedByMessage(messageId, { ...saved, carried: { ids: [], text: saved.carried.text } });
+		else forgetCarriedByMessage([messageId]);
+	}, [draftPersistenceAvailable]);
 	// A message sent instead of an answer cancels the bot's open question (by request id) once accepted.
 	const openQuestionRequestId = useStableCallback(() => questionInChat?.requestId);
 	const cancelOpenQuestion = useStableCallback(async (requestId: string | undefined) => {
@@ -1741,10 +1890,12 @@ function ChatWorkspaceContent({
 			if (wasConversationEmpty.current && composerBoxRef.current) {
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
-			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
-			// The open artifact's unsent comments go in this message, ahead of the text, so the
-			// agent reads them, and what was typed about them, in one turn.
+			// Unsent comments go ahead of the text so the agent reads them and the typed text in one turn.
+			const retry = Boolean(clientMessageId && readCarriedByMessage()[clientMessageId]);
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			// Sent for its notes alone, which have since gone or are held: there is nothing to send.
+			if (!carried && !text.trim() && !attachments?.length && !excerpts?.length && !fileReferences?.length && !mentions?.length) return SENT_OUTSIDE_TRANSCRIPT;
+			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
 			const openQuestion = openQuestionRequestId();
@@ -1754,7 +1905,9 @@ function ChatWorkspaceContent({
 					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
 					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
 			} catch (error) {
-				if (carried) settleCarried(clientMessageId, carried, "unknown");
+				// A first attempt the daemon refused was never delivered; any other failure may have been.
+				const refused = !retry && (SEND_REJECTION_CODES as readonly string[]).includes(apiErrorCode(error) ?? "");
+				if (carried) settleCarried(clientMessageId, carried, refused ? "refused" : "unknown");
 				throw error;
 			}
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
@@ -1852,13 +2005,14 @@ function ChatWorkspaceContent({
 			tourAwaitedIds.current.add(id);
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
-			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(sessionId, text, id);
-			const steerText = carried && !recoverOnly ? carried.text : text;
+			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
+			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
+			const steerText = carried ? carried.text : text;
 			const target = recoverOnly ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
-					{ clientMessageId: id, text, createdAt: new Date().toISOString(), ...target },
+					{ clientMessageId: id, text: steerText, createdAt: new Date().toISOString(), ...target },
 				]);
 			}
 			let steeredId = id;
@@ -1933,6 +2087,32 @@ function ChatWorkspaceContent({
 		[snapshot.items],
 	);
 	const acceptedClientMessageIds = useStableSet(acceptedClientMessageIdsNow);
+	arrivedMessageIdsRef.current = acceptedClientMessageIds;
+	// A message the chat shows arrived, though its send had no answer: its notes are sent.
+	useEffect(() => {
+		if (!notesHere) return;
+		const saved = readCarriedByMessage();
+		const arrived = [...acceptedClientMessageIds].filter((id) => id in saved);
+		for (const id of arrived) settleCarriedArtifactComments(saved[id]!.carried, saved[id]!.sent);
+		// One the composer still holds may be recovered: keep its text, without notes (pruneCarried lets it go).
+		const live = liveMessageIds();
+		const kept = (id: string) => !live || live.has(id);
+		for (const id of arrived) {
+			if (kept(id)) setCarriedByMessage(id, { ...saved[id]!, carried: { ids: [], text: saved[id]!.carried.text } });
+		}
+		forgetCarriedByMessage(arrived.filter((id) => !kept(id)));
+		// One discarded before it showed arrived sent its notes too: those still as it carried them go.
+		for (const [id, { notes }] of forgottenCarriedRef.current) {
+			if (!acceptedClientMessageIds.has(id)) continue;
+			forgottenCarriedRef.current.delete(id);
+			// Settled even while another send carries one: that send's refusal must not bring it back.
+			settleCarriedArtifactComments({ ids: unchangedArtifactNoteIds(notes, true), text: "" });
+		}
+	}, [acceptedClientMessageIds, liveMessageIds, notesHere]);
+	// Frees notes of messages a closed chat left; runs after the arrival effect, which settles arrived ones.
+	useEffect(() => {
+		if (notesHere) pruneCarried(snapshot.sessionId);
+	}, [notesHere, pruneCarried, snapshot.sessionId]);
 	// Tell the tour once the chat holds something this composer sent, whether
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
@@ -2184,6 +2364,12 @@ function ChatWorkspaceContent({
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
 	const { t } = useTranslation();
+	// Reads saved state: a new function on each heldNotesVersion change redraws the composer's strip.
+	const unsentContextLabel = useCallback((clientMessageId: string) => {
+		const count = readCarriedByMessage()[clientMessageId]?.carried.ids.length ?? 0;
+		return count > 0 ? t("browser.annotationCount", { count }) : undefined;
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- heldNotesVersion marks a change to what it reads.
+	}, [t, heldNotesVersion]);
 	// A reroute describes the model it was recorded against; once the user picks a
 	// different model it no longer says anything about the next turn.
 	const currentModelReroute =
@@ -2209,6 +2395,7 @@ function ChatWorkspaceContent({
 		[questionInChat, snapshot.harness, onResolveInput, questionSuperseded],
 	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
+	const hasTurn = Boolean(turn);
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
@@ -2236,7 +2423,7 @@ function ChatWorkspaceContent({
 					configOptions={configOptions ?? []}
 					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
 					configPending={configOptionPending}
-					autoSelectEffortOnOpen={!hasVisibleItems && !turn}
+					autoSelectEffortOnOpen={!hasVisibleItems && !hasTurn}
 					error={configOptionError}
 					// Turn settings require a live controller even while messages can queue.
 				// A background resume keeps the controls visible with their last values.
@@ -2283,7 +2470,7 @@ function ChatWorkspaceContent({
 			session?.cloud,
 			snapshot.controller.state,
 			hasVisibleItems,
-			turn,
+			hasTurn,
 			stableModelReroute,
 			stableSettings,
 			compactsAt,
@@ -2329,8 +2516,8 @@ function ChatWorkspaceContent({
 		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
 	);
 	const composerContextChip = useMemo(
-		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),
-		[artifactComments],
+		() => (artifactNotes.length > 0 ? <ArtifactNotesCards entries={artifactNotes} onOpen={openArtifactNote} /> : undefined),
+		[artifactNotes],
 	);
 	const composerApproval = useMemo(
 		() =>
@@ -2516,8 +2703,6 @@ function ChatWorkspaceContent({
 	const composerBoxRef = useRef<HTMLDivElement>(null);
 	const wasConversationEmpty = useRef(conversationEmpty);
 	const [welcomeLeaving, setWelcomeLeaving] = useState(false);
-	// The open welcome stack's height, so wrapped sample prompts get their room too.
-	const [welcomeRoom, setWelcomeRoom] = useState(0);
 	const composerCenteredTopRef = useRef<number | null>(null);
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
@@ -2695,8 +2880,15 @@ function ChatWorkspaceContent({
 		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
 		: null;
 
+	const fileAnnotationContext = useMemo<FileAnnotationContextValue | undefined>(
+		() => fileReferenceDelivery === "text" && !fileAnnotationResolver
+			? undefined
+			: { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver },
+		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
+	);
+
 	return (
- <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
+ <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
 			ref={surfaceRef}
 			data-chat-find-scope=""
@@ -2948,7 +3140,7 @@ function ChatWorkspaceContent({
 							ref={composerDockRef}
 							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
-							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
+							style={conversationEmpty ? { paddingTop: "max(6.5rem, var(--welcome-room, 0px))" } : undefined}
 						>
 							<div
 								data-empty={conversationEmpty || undefined}
@@ -2996,7 +3188,6 @@ function ChatWorkspaceContent({
 											kind={welcomeKind}
 											unavailable={newWorkDisabled || pendingInPlaceStart}
 											onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
-											onRoom={setWelcomeRoom}
 										/>
 									) : null}
 									{welcomeLeaving ? (
@@ -3028,6 +3219,9 @@ function ChatWorkspaceContent({
 										notice={composerNotice}
 										trayBand={composerTrayBand}
 										contextChip={composerContextChip}
+										contextSendable={sendableNotes}
+										unsentContextLabel={notesHere ? unsentContextLabel : undefined}
+										onUnsentChange={onUnsentChange}
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
@@ -4114,14 +4308,12 @@ const MARKER_REAIM_MAX_FRAMES = 30;
  * Whether the minimap, in the timeline's gutter, would sit over the
  * centered text column: the chat is too narrow for both.
  */
-function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left" | "right"): boolean {
+function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
 	const trackRect = track.getBoundingClientRect();
 	const contentRect = content.getBoundingClientRect();
 	// Not laid out yet: nothing on screen to overlap.
 	if (!trackRect.width || !contentRect.width) return false;
-	return side === "left"
-		? contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX
-		: trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
+	return contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX;
 }
 
 /**
@@ -4277,7 +4469,6 @@ export function Timeline({
 	onFindRequestHandled?: ChatWorkspaceProps["onFindRequestHandled"];
 }) {
 	useTelemetrySurface("chat");
-	const minimapSide = useModularSidebarEnabled() ? "left" : "right";
 	const findSurface = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pauseFindFollow = useRef<() => void>(() => {});
@@ -4616,6 +4807,9 @@ export function Timeline({
 	const inlineEditSendBlocked =
 		inlineEditPending || (acceptedEditClearFailed && !durableInlineEditDelivery);
 
+	const snapshotRef = useRef(snapshot);
+	snapshotRef.current = snapshot;
+
 	const captureTranscriptSelection = useCallback((event?: Event) => {
 		if ((event?.target as Element | null)?.closest?.("[data-chat-selection-actions], [data-chat-annotation-marker]")) return;
 		// In a chat drawn as bubbles a right-click (or Control-click) opens the message's
@@ -4668,7 +4862,8 @@ export function Timeline({
 			return;
 		}
 		const selectedRange = selection.getRangeAt(0).cloneRange();
-		const message = snapshot.items.find(item => item.kind === "message" && item.id === messageId);
+		const currentSnapshot = snapshotRef.current;
+		const message = currentSnapshot.items.find(item => item.kind === "message" && item.id === messageId);
 		if (!message || message.kind !== "message") { drop(); return; }
 		let captured;
 		try { captured = captureExcerptSnapshot(annotationBody(source), selectedRange, message.text); }
@@ -4681,7 +4876,7 @@ export function Timeline({
 		const next = {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId,
 				revision,
 				text,
@@ -4695,7 +4890,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous && previous.excerpt.messageId === messageId &&
 			previous.excerpt.revision === revision && previous.excerpt.text === text && selectionRangesEqual(previous.range, selectedRange)
 			? previous : next);
-	}, [excerptsEnabled, snapshot]);
+	}, [excerptsEnabled]);
 	const captureFrameSelection = useCallback((event: MessageEvent) => {
 		const posted = readRenderSelection(event.data);
 		const text = posted?.text;
@@ -4707,7 +4902,8 @@ export function Timeline({
 			return;
 		}
 		const activityId = frame.closest<HTMLElement>("[data-chat-activity-id]")?.dataset.chatActivityId;
-		const activity = snapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
+		const currentSnapshot = snapshotRef.current;
+		const activity = currentSnapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
 		if (!activity || document.activeElement !== frame) return;
 		const range = document.createRange();
 		range.selectNode(frame);
@@ -4715,7 +4911,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous?.frame?.element === frame && previous.excerpt.text === text ? previous : {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId: activity.id,
 				revision: activity.revision,
 				text,
@@ -4725,11 +4921,12 @@ export function Timeline({
 			range,
 			frame: { element: frame, first: posted.first, extent: posted.extent },
 		});
-	}, [snapshot]);
+	}, []);
 	useEffect(() => {
 		if (!excerptsEnabled) return;
 		const capture = (event: Event) => captureTranscriptSelection(event);
 		const selectionChanged = () => {
+			if (!dismissedSelection.current) return;
 			const current = window.getSelection();
 			if (!current || current.isCollapsed || !current.rangeCount || !selectionRangesEqual(current.getRangeAt(0), dismissedSelection.current?.range)) dismissedSelection.current = null;
 		};
@@ -5011,7 +5208,7 @@ export function Timeline({
 		const crowdsText = () => {
 			const track = scrollTrack.current;
 			const content = scrollContent.current;
-			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content, minimapSide));
+			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
 		};
 		setCrowded(crowdsText());
 		const node = scroller.current;
@@ -5031,7 +5228,7 @@ export function Timeline({
 		return () => {
 			observer.disconnect();
 		};
-	}, [minimapEnabled, minimapSide]);
+	}, [minimapEnabled]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
 	const retryableTurns = useMemo(
@@ -5592,6 +5789,8 @@ export function Timeline({
 		: undefined;
 	// Read by syncScrollLayout (a stable callback) so the initial snap only latches
 	// once real conversation content exists (history can load after the chat opens).
+	const groupsRef = useRef(groups);
+	groupsRef.current = groups;
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
@@ -5605,7 +5804,15 @@ export function Timeline({
 	const bubbleChatRows = useContext(BubbleReplies);
 	const paddedRows = Boolean(eraLook ? eraLook.bubbles : bubbleChatRows);
 	const turnGap = paddedRows ? 0 : CHAT_TURN_GAP;
-	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
+	const groupKeysRef = useRef<string[]>([]);
+	const groupKeys = useMemo(() => {
+		const prev = groupKeysRef.current;
+		if (prev.length === groups.length && prev.every((key, index) => key === groups[index]!.key)) return prev;
+		const next = groups.map(groupKey);
+		groupKeysRef.current = next;
+		return next;
+	}, [groups]);
+	const virtualItemKey = useCallback((index: number) => groupKeys[index]!, [groupKeys]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
 		const node = instance.scrollElement;
 		// Hidden (Settings over the page) is not a resize: keep the size it left with.
@@ -6095,7 +6302,7 @@ export function Timeline({
 		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
 			const tops: number[] = [];
 			if (virtualized) {
-				groups.forEach((group, index) => {
+				groupsRef.current.forEach((group, index) => {
 					const row = virtualizer.measurementsCache[index];
 					if (!groupHasHumanPrompt(group) || !row) return;
 					tops.push(row.start);
@@ -6157,7 +6364,7 @@ export function Timeline({
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
 			return sameMarkers ? { ...next, markers: current.markers } : next;
 		});
-	}, [virtualized, virtualizer, groups]);
+	}, [virtualized, virtualizer]);
 
 	/**
 	 * Size the trailing spacer so scrolling to the bottom parks the latest human
@@ -6174,7 +6381,7 @@ export function Timeline({
 			"[data-chat-scroll-anchor]",
 		);
 		const anchor = anchors && anchors.length > 0 ? anchors[anchors.length - 1] : null;
-		const lastPromptIndex = groups.findLastIndex(groupHasHumanPrompt);
+		const lastPromptIndex = groupsRef.current.findLastIndex(groupHasHumanPrompt);
 		const virtualAnchor = virtualized && lastPromptIndex >= 0 ? virtualizer.measurementsCache[lastPromptIndex] : undefined;
 		// A just-appended turn is measured in steps: the virtualizer learns its real height
 		// before the DOM does, so for a moment the rendered content still carries the
@@ -6184,19 +6391,21 @@ export function Timeline({
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
 		// A bubbles chat adds a message under the last one, as a messaging app does; it
 		// does not lift the newest prompt to the top of the view with room under it.
+		const padHeight = pad.offsetHeight;
 		const nextHeight = !followsBubbles && (virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
-					contentHeightWithoutSpacer: node.scrollHeight - pad.offsetHeight,
+					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
 					anchorOffset:
 						virtualAnchor?.start ?? (anchor!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
 					topInset: promptTopInset(node.clientHeight),
 				})
 			: 0;
-		if (Math.abs(pad.offsetHeight - nextHeight) > 0.5) {
-			pad.style.height = `${nextHeight}px`;
+		const nextStyle = `${nextHeight}px`;
+		if (Math.abs(padHeight - nextHeight) > 0.5 && pad.style.height !== nextStyle) {
+			pad.style.height = nextStyle;
 		}
-	}, [virtualized, virtualizer, groups, followsBubbles]);
+	}, [virtualized, virtualizer, followsBubbles]);
 
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
@@ -6617,8 +6826,8 @@ export function Timeline({
 		const content = scrollContent.current;
 		const mutations = new MutationObserver(() => { anchorGeometry.current = null; });
 		if (content) mutations.observe(content, {
-			subtree: true, childList: true, characterData: true, attributes: true,
-			attributeFilter: ["class", "style", "hidden", "open", "data-chat-scroll-anchor"],
+			subtree: true, childList: true, attributes: true,
+			attributeFilter: ["hidden", "open", "data-chat-scroll-anchor"],
 		});
 		contentMutations.current = mutations;
 		return () => {
@@ -7419,7 +7628,7 @@ export function Timeline({
 					role="scrollbar"
 					data-testid="chat-conversation-minimap"
 					data-crowded={minimapCrowdedRef.current}
-					data-minimap-side={minimapSide}
+					data-minimap-side="left"
 					tabIndex={minimapEnabled && !minimapCrowdedRef.current ? 0 : -1}
 					aria-hidden={minimapCrowdedRef.current}
 				aria-label="Conversation scrollbar"
@@ -7445,8 +7654,7 @@ export function Timeline({
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
-						"group/scroll absolute inset-y-3 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
-						minimapSide === "left" ? "left-1" : "right-1",
+						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
 							? "opacity-100"
@@ -7467,7 +7675,7 @@ export function Timeline({
 						role="tooltip"
 						className={cn(
 							"chat-scroll-preview pointer-events-none absolute z-20 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)",
-							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
+							"left-full ml-3",
 						)}
 						style={{
 							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,
@@ -7771,6 +7979,7 @@ const TurnGroup = memo(function TurnGroup({
 	const endedSpawns = useContext(EndedSpawnsContext);
 	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
 	const bubbleReplies = useContext(BubbleReplies);
+	const hideSubagents = useContext(HideSubagentLaunches);
 	const openSubagent = useContext(OpenSubagentContext);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
@@ -7918,6 +8127,7 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
 		if (run.kind === "subagents") {
+			if (hideSubagents) return null;
 			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
 			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
 			return (
@@ -10144,6 +10354,9 @@ function outlivingAction(item: ConversationItem, dropped: ReadonlySet<string>): 
 	return detached;
 }
 
+// Forgotten by pruning, kept while the app runs so Undo can restore its notes or a late arrival settle them.
+const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: ReadonlyMap<string, string>; restored?: true }>();
+
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
 
@@ -10284,7 +10497,7 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void }) {
 	const promptSet = kind === "chat" ? undefined : WELCOME_PROMPTS[kind];
 	const showPrompts = promptsAllowed && promptSet !== undefined;
 	const promptsOpen = showPrompts && promptsWanted;
@@ -10302,19 +10515,22 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 	// stack's full room is known from the first frame even when a restored draft
 	// keeps the prompts hidden, and it never changes as typing hides or shows them.
 	// The composer keeps that room above it, so it stays put.
+	const stackRef = useRef<HTMLDivElement>(null);
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const leadRef = useRef<HTMLDivElement>(null);
 	const ghostRef = useRef<HTMLUListElement>(null);
-	const [promptsHeight, setPromptsHeight] = useState(0);
 	useLayoutEffect(() => {
 		const heading = headingRef.current;
 		const ghost = ghostRef.current;
 		const leadBox = leadRef.current;
+		const stack = stackRef.current;
+		const dock = stack?.closest<HTMLElement>(".cursor-chat-composer-dock") ?? null;
 		if (!heading) return;
 		const measure = () => {
 			const ghostHeight = ghost?.offsetHeight ?? 0;
-			setPromptsHeight(ghostHeight);
-			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
+			const room = (leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight;
+			stack?.style.setProperty("--welcome-prompts-height", `${ghostHeight}px`);
+			dock?.style.setProperty("--welcome-room", `${room}px`);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
@@ -10323,8 +10539,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		if (leadBox) observer.observe(leadBox);
 		return () => {
 			observer.disconnect();
+			dock?.style.removeProperty("--welcome-room");
 		};
-	}, [hasLead, onRoom, showPrompts]);
+	}, [hasLead, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => (promptSet?.prompts ?? []).map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
@@ -10343,8 +10560,8 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 		</li>
 	));
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
+		<div ref={stackRef} className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:pointer-events-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0">{lead}</div> : null}
 			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
@@ -10356,11 +10573,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 				// The `/` and `@` menus open where the heading stands, so it steps aside for them.
 				// Anchored on the composer box alone: a group-has variant would restyle the app
 				// on every DOM change (style-invalidation.test.ts).
-				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
+				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box][data-suggest-open]>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
 			</Heading>
-			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
+			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? "var(--welcome-prompts-height, 0px)" : 0 }} />
 			{showPrompts ? (
 				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
 					{chips()}
@@ -10371,11 +10588,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts: promptsAllowed 
 					<motion.div
 						key="welcome-prompts"
 						className="pointer-events-auto absolute inset-x-0 bottom-0"
-						initial={{ opacity: 0, y: promptsHeight }}
+						initial={{ opacity: 0, y: "100%" }}
 						// Rise with the heading, on the heading's curve, fading in a little behind it.
 						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.slow, delay: 0.06, ease: EASE_OUT } } }}
 						// Sink with the heading; the fade finishes before they reach the composer.
-						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
+						exit={{ opacity: 0, y: "100%", transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
 						<ul aria-label={promptSet ? t(promptSet.label) : undefined} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}

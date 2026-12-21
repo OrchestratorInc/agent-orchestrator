@@ -1061,6 +1061,23 @@ export async function getArtifactSize(cfg: ServerConfig, sessionId: string, path
 	}
 }
 
+/**
+ * The machine's stamp for an artifact (its ETag: size and modified time), which
+ * changes whenever the file does: for a file the session does not list, whose
+ * version the list would give. One byte is asked for, as getArtifactSize does.
+ */
+export async function getArtifactStamp(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string | undefined> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	try {
+		const res = await req(cfg, route, { ...init, headers: { Range: "bytes=0-0" } });
+		return res.headers.get("etag")?.trim() || undefined;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 416) return undefined;
+		throw cause;
+	}
+}
+
 /** The URL the app reads one artifact's bytes from, with the Bearer header (see artifactFilesPath). */
 export function artifactBytesUrl(cfg: ServerConfig, sessionId: string, path: string): string | undefined {
 	const route = artifactFilesPath(sessionId, path);

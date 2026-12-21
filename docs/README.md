@@ -1,4 +1,4 @@
-# agent-orchestrator rewrite docs
+# Agent Orchestrator docs
 
 Agent Orchestrator runs as a long-running Go backend daemon
 (`backend/`) plus an Electron + TypeScript frontend (`frontend/`). The backend
@@ -8,10 +8,9 @@ state, terminal streaming, and CDC/event infrastructure.
 Start with [architecture.md](architecture.md) for the current backend model and
 [cli/README.md](cli/README.md) for the CLI surface.
 
-## Reference docs
+Coding agents start at [AGENTS.md](../AGENTS.md): repo map, checks and hard rules.
 
-Gemini CLI setup, permission mapping, and current capability limits are documented
-in [gemini-cli.md](gemini-cli.md).
+## Reference docs
 
 | Doc                                                    | What it covers                                                                                                        |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
@@ -25,6 +24,16 @@ in [gemini-cli.md](gemini-cli.md).
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
 | [bots-retirement.md](bots-retirement.md)               | What the bots retirement removes, what to save before upgrading, and how to recreate a bot as an Orchestrator V2 project. |
 | [development.md](development.md)                       | Prerequisites, build steps, running tests, and troubleshooting for local development.                                 |
+| [daemon-environment.md](daemon-environment.md)         | How the desktop app resolves the login-shell environment for the daemon it starts. |
+| [adr/](adr/)                                           | Decision records: why a boundary exists. |
+| [harness-version-refresh.md](harness-version-refresh.md) | Moving idle terminals to a newly installed agent CLI version, and which adapters support it. |
+| [performance/file-viewer.md](performance/file-viewer.md) | File viewer performance contract. |
+| [cloud-project-settings.md](cloud-project-settings.md) | Cloud project settings in the desktop app. |
+| [stay-awake-physical-tests.md](stay-awake-physical-tests.md) | Manual acceptance tests for Stay Awake on real Macs. |
+| [onboarding-recovery-testing.md](onboarding-recovery-testing.md) | How to test clone onboarding recovery. |
+| [../frontend/docs/desktop-release.md](../frontend/docs/desktop-release.md) | Desktop build, signing and release. |
+| [harnesses/acp-bindings.md](harnesses/acp-bindings.md) | Every ACP Chat binding: launch shape, permission mapping and limits. |
+| [gemini-cli.md](gemini-cli.md)                         | Gemini CLI setup, permission mapping, and current limits. |
 | [harnesses/unreal-agent.md](harnesses/unreal-agent.md) | Built-in Unreal Agent Chat setup, provider environment, persistence, and current limits.                              |
 | [harnesses/mimo-code.md](harnesses/mimo-code.md)       | MiMo Code TUI setup, permissions, activity hooks, exact restore, and current limits.                                 |
 | [harnesses/deepseek-harness.md](harnesses/deepseek-harness.md) | DeepSeek Harness Chat over ACP, headless task mode, credentials, and current limits.                        |
