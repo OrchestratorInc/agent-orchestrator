@@ -292,12 +292,9 @@ func (m *Manager) StartInterfaceTransition(
 		Policy: policy, HistoryPolicy: historyPolicy, Phase: domain.SessionInterfaceTransitionRequested,
 		NativeConversationID: nativeID, DegradedKind: degradedKind, CreatedAt: now, UpdatedAt: now,
 	}
-	transition, created, err := m.claimInterfaceTransition(ctx, store, pending, expectedPredecessorID)
+	transition, err := m.claimInterfaceTransition(ctx, store, pending, expectedPredecessorID)
 	if err != nil {
-		return domain.SessionInterfaceTransition{}, err
-	}
-	if !created {
-		return transition, ErrInterfaceTransitionInProgress
+		return transition, err
 	}
 	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
 		return domain.SessionInterfaceTransition{}, err
@@ -305,32 +302,52 @@ func (m *Manager) StartInterfaceTransition(
 	return transition, nil
 }
 
-func (m *Manager) claimInterfaceTransition(ctx context.Context, store interfaceTransitionStore, pending domain.SessionInterfaceTransition, expectedPredecessorID string) (domain.SessionInterfaceTransition, bool, error) {
-	// Serialize the durable claim with admission of Retry start.
-	m.agentOpMu.Lock()
-	defer m.agentOpMu.Unlock()
+// claimInterfaceTransition excludes new resumes for this session from the workspace recheck through the durable claim.
+func (m *Manager) claimInterfaceTransition(
+	ctx context.Context,
+	store interfaceTransitionStore,
+	pending domain.SessionInterfaceTransition,
+	expectedPredecessorID string,
+) (domain.SessionInterfaceTransition, error) {
 	id := pending.SessionID
-	rec, found, err := m.store.GetSession(ctx, id)
+	m.agentOpMu.Lock()
+	m.transitionClaims[id]++
+	resuming := m.agentOperations[id] == agentOperationResume
+	m.agentOpMu.Unlock()
+	defer func() {
+		m.agentOpMu.Lock()
+		m.transitionClaims[id]--
+		if m.transitionClaims[id] == 0 {
+			delete(m.transitionClaims, id)
+		}
+		m.agentOpMu.Unlock()
+	}()
+
+	rec, err := m.getRecord(ctx, id)
 	if err != nil {
-		return domain.SessionInterfaceTransition{}, false, err
+		return domain.SessionInterfaceTransition{}, err
 	}
-	if !found {
-		return domain.SessionInterfaceTransition{}, false, ErrNotFound
-	}
-	if rec.ProvisionState == domain.SessionProvisionFailed && m.agentOperations[id] == agentOperationResume {
-		return domain.SessionInterfaceTransition{}, false, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceProvisioning, id)
+	if rec.ProvisionState == domain.SessionProvisionFailed && resuming {
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceProvisioning, id)
 	}
 	if err := interfaceWorkspaceNotReady(rec, id); err != nil {
-		return domain.SessionInterfaceTransition{}, false, err
+		return domain.SessionInterfaceTransition{}, err
 	}
+	var transition domain.SessionInterfaceTransition
+	var created bool
 	if expectedPredecessorID == "" {
-		return store.CreateSessionInterfaceTransition(ctx, pending)
+		transition, created, err = store.CreateSessionInterfaceTransition(ctx, pending)
+	} else {
+		var matched bool
+		transition, created, matched, err = store.CreateSessionInterfaceTransitionAfter(ctx, pending, expectedPredecessorID)
+		if err == nil && !matched {
+			return domain.SessionInterfaceTransition{}, ErrInterfaceProviderHistoryRecoveryUnavailable
+		}
 	}
-	transition, created, predecessorMatched, err := store.CreateSessionInterfaceTransitionAfter(ctx, pending, expectedPredecessorID)
-	if err == nil && !predecessorMatched {
-		return domain.SessionInterfaceTransition{}, false, ErrInterfaceProviderHistoryRecoveryUnavailable
+	if err == nil && !created {
+		return transition, ErrInterfaceTransitionInProgress
 	}
-	return transition, created, err
+	return transition, err
 }
 
 // launchInterfaceTransition fences a Chat source and starts the handoff worker

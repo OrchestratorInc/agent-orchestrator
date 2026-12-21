@@ -574,6 +574,7 @@ type Manager struct {
 	statusVerificationLimit     time.Duration
 	startupChatRetryDelays      []time.Duration
 	agentOpMu                   sync.Mutex
+	transitionClaims            map[domain.SessionID]int
 	agentOperations             map[domain.SessionID]agentOperationKind
 	// launchStartWait bounds the wait to see a new supervised launch alive.
 	launchStartWait time.Duration
@@ -1112,6 +1113,7 @@ func New(d Deps) *Manager {
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
 		backgroundContext:              d.BackgroundContext,
 		startupBackgroundReconcileDone: make(chan struct{}),
+		transitionClaims:               make(map[domain.SessionID]int),
 		agentOperations:                make(map[domain.SessionID]agentOperationKind),
 		launchStartWait:                3 * time.Second,
 		nativeRestoreProofWait:         60 * time.Second,

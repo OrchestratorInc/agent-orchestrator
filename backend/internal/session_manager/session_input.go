@@ -210,6 +210,10 @@ func (m *Manager) admitAgentOperation(ctx context.Context, id domain.SessionID, 
 				continue
 			}
 		}
+		if kind == agentOperationResume && m.transitionClaims[id] > 0 {
+			m.agentOpMu.Unlock()
+			return ErrInterfaceTransitionInProgress
+		}
 		m.agentOperations[id] = kind
 		drained = m.inputDrained[id]
 		m.agentOpMu.Unlock()

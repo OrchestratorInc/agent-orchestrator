@@ -2482,7 +2482,7 @@ func mapSessionError(err error) error {
 			"The current terminal launch has not confirmed that it owns the stored native conversation yet", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceWorkspaceProvisioning):
 		return apierr.Conflict("WORKSPACE_PROVISIONING",
-			"The session is still starting; switch interfaces once setup finishes", nil)
+			"This session is still starting. Switch interfaces once setup finishes.", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceWorkspaceUnavailable):
 		return apierr.Conflict("WORKSPACE_UNAVAILABLE",
 			"The session's workspace was never set up; retry its start before switching interfaces", nil)

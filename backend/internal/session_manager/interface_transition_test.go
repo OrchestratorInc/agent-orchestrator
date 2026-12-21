@@ -3553,3 +3553,71 @@ func TestInterfaceTransitionRefusesRetryStartWithLiveController(t *testing.T) {
 		t.Fatalf("after retry: state=%q err=%v; want ready", ready.ProvisionState, err)
 	}
 }
+
+func TestTransitionClaimResumeAdmission(t *testing.T) {
+	const id = "session-1"
+	for _, path := range []string{"switch", "account"} {
+		start := func(ctx context.Context, m *Manager) (domain.SessionInterfaceTransition, error) {
+			if path == "account" {
+				return m.StartAccountTransition(ctx, id, "acct-b", domain.SessionInterfaceTransitionDrain)
+			}
+			return m.StartInterfaceTransition(ctx, id, domain.SessionModeTUI,
+				domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
+		}
+		t.Run(path+"/ready during wake", func(t *testing.T) {
+			m, store, _, _, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+			rec := store.sessions[id]
+			rec.ProvisionState = domain.SessionProvisionReady
+			store.sessions[id] = rec
+			if err := m.beginAgentResume(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			tr, err := start(t.Context(), m)
+			m.endAgentResume(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			awaitTransition(t, store, tr.ID)
+		})
+		t.Run(path+"/blocked write", func(t *testing.T) {
+			m, store, _, _, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+			rec := store.sessions[id]
+			rec.ProvisionState = domain.SessionProvisionFailed
+			store.sessions[id] = rec
+			store.beforeCreate = func(domain.SessionInterfaceTransition) {
+				done := make(chan error, 1)
+				go func() {
+					release, ok := m.AcquireSessionInput("other")
+					if !ok {
+						done <- errors.New("unrelated input refused")
+						return
+					}
+					release()
+					if err := m.beginKillOperation(t.Context(), "other"); err != nil {
+						done <- err
+						return
+					}
+					m.endAgentOperation("other", agentOperationKill)
+					done <- m.beginAgentResume(t.Context(), id)
+				}()
+				select {
+				case err := <-done:
+					if !errors.Is(err, ErrInterfaceTransitionInProgress) {
+						t.Fatalf("admission during claim = %v, want transition in progress", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("blocked storage stalled admission")
+				}
+			}
+			tr, err := start(t.Context(), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			awaitTransition(t, store, tr.ID)
+			if err := m.beginAgentResume(t.Context(), id); err != nil {
+				t.Fatalf("claim leaked: %v", err)
+			}
+			m.endAgentResume(id)
+		})
+	}
+}
