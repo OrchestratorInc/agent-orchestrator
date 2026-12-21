@@ -5,7 +5,7 @@ import { cloudEnsureChatResult, cloudProjectRepo, orchestratorTargetKey } from "
 import { createCloudCpClient } from "../../lib/cloud-cp";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { CloudRepoPickerDialog, cloudRepoAccount, cloudRepoChoice } from "../bots/CloudRepoSources";
-import { isProjectBotWorkspace } from "./ProjectBotsSidebar";
+import { isProjectBotWorkspace, showsInV2 } from "./ProjectBotsSidebar";
 import { orchestratorTargetOf } from "./ProjectBotView";
 
 // A cloud project is an orchestrator in Orchestrator V2 the same way a local one
@@ -24,6 +24,20 @@ describe("cloud orchestrators", () => {
 		expect(isProjectBotWorkspace(project({ kind: "cloud", cloudOrgId: "org-1", identity: bot, standaloneAgent: true }))).toBe(false);
 		expect(isProjectBotWorkspace(project({ kind: "cloud", cloudOrgId: "org-1", identity: bot, shared: { fromOrgName: "Other" } as WorkspaceSummary["shared"] }))).toBe(false);
 		expect(isProjectBotWorkspace(project({ identity: bot }))).toBe(true);
+	});
+
+	it("shows a Cloud project its creator switched to V2 as V2 for everyone, whatever their own mode", () => {
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v2" }), "v1")).toBe(true);
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v1" }), "v1")).toBe(false);
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v1" }), "v2")).toBe(true);
+		expect(showsInV2(project({}), "v1")).toBe(false);
+	});
+
+	it("shows a whole project shared from another organization as an orchestrator once its creator switched it to V2", () => {
+		const guest = { kind: "cloud", cloudOrgId: "org-1", identity: bot, shared: { wholeProject: {} } } as const;
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v2" }))).toBe(true);
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v1" }))).toBe(false);
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v2", shared: { sessions: { s1: {} } } }))).toBe(false);
 	});
 
 	it("targets the control plane for a cloud project and the daemon otherwise", () => {

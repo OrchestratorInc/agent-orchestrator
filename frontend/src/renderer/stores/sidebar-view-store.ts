@@ -17,6 +17,8 @@ export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-o
 export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
+const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
+export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
 const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
@@ -122,7 +124,24 @@ type SidebarViewState = {
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
 	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
+	/**
+	 * The most height, in px, the Orchestrators section takes once the divider
+	 * under it has been dragged; Sessions takes the rest. Null: the two share the
+	 * sidebar on their own.
+	 */
+	orchestratorsHeight: number | null;
+	setOrchestratorsHeight: (height: number | null) => void;
+	notificationsHeight: number | null;
+	setNotificationsHeight: (height: number | null) => void;
 };
+
+function normalizeHeight(height: unknown): number | null {
+	return typeof height === "number" && Number.isFinite(height) && height >= 1 ? Math.round(height) : null;
+}
+
+function readHeight(key: string): number | null {
+	return normalizeHeight(read(key));
+}
 
 /**
  * The sidebar's view choices, kept in this app only (Electron's userData lives
@@ -212,5 +231,17 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 			write(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY, nextActivity);
 		}
 		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity });
+	},
+	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
+	setNotificationsHeight: (height) => {
+		const next = normalizeHeight(height);
+		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, next);
+		set({ notificationsHeight: next });
+	},
+	orchestratorsHeight: readHeight(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY),
+	setOrchestratorsHeight: (height) => {
+		const next = normalizeHeight(height);
+		write(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY, next);
+		set({ orchestratorsHeight: next });
 	},
 }));

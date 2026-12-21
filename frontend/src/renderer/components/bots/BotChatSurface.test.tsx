@@ -4,12 +4,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const state = vi.hoisted(() => ({ cloud: undefined as object | undefined }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[] }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
 }));
+vi.mock("../../hooks/useSwitchHistoryRead", () => ({
+	readsSessionChatHistory: (session?: { cloud?: object }) => !session?.cloud,
+	useHistoryReadHold: (sessionId?: string) => {
+		state.held.push(sessionId);
+		return state.hold;
+	},
+}));
 vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: null }) }));
+vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: state.presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
 	PageTopbar: ({ lead }: { lead: ReactNode }) => <header>{lead}</header>,
@@ -47,6 +55,8 @@ function show(record?: object) {
 describe("BotChatSurface", () => {
 	beforeEach(() => {
 		state.cloud = undefined;
+		state.hold = "none";
+		state.held = [];
 		window.localStorage.clear();
 		resetBotSetupCache();
 	});
@@ -62,6 +72,14 @@ describe("BotChatSurface", () => {
 		expect(chat).toHaveAttribute("data-hide-startup", "false");
 	});
 
+	it("leaves a Cloud chat's opening to the orchestrator in Orchestrator V2, and counts its reader as present", () => {
+		state.cloud = { orgId: "org-1", orchestratorV2: true };
+		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
+		expect(chat).toBeEmptyDOMElement();
+		expect(chat).toHaveAttribute("data-hide-startup", "false");
+		expect(state.presence).toHaveBeenLastCalledWith("org-1", "home-1", true);
+	});
+
 	it("opens a Cloud chat made in the onboarding on a plain hello, with no record of the answer", () => {
 		state.cloud = { orgId: "org-1" };
 		const chat = show({ page: true, repos: { names: ["web"] }, done: true });
@@ -70,6 +88,27 @@ describe("BotChatSurface", () => {
 		expect(screen.getByTestId("greeting")).toHaveAttribute("data-plain");
 		expect(chat).toContainElement(screen.getByTestId("ready"));
 		expect(screen.queryByTestId("records")).not.toBeInTheDocument();
+	});
+
+	it("waits for the chat's history before drawing it, so it opens on its final transcript", () => {
+		state.hold = "blank";
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(state.held).toContain("home-1");
+	});
+
+	it("shows the page's loading state when the history read runs long", () => {
+		state.hold = "loading";
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("chat")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toBeInTheDocument();
+	});
+
+	it("does not hold a Cloud chat, which reads through its own path", () => {
+		state.cloud = { orgId: "org-1" };
+		show();
+		expect(state.held.every((id) => id === undefined)).toBe(true);
 	});
 
 	it("keeps the answers in the chat of an orchestrator whose setup was asked there", () => {
