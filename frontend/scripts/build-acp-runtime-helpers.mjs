@@ -543,10 +543,11 @@ export function patchClaudeDeferredAuthProbe(adapterPath) {
 		throw new Error("claude-agent-acp no longer matches AO's deferred auth probe patch");
 	}
 	const withPrompt = source.replace(promptPattern, (_match, indent) => `${useSettings}
+${indent}clearTimeout(this.aoDeferredAuthProbeTimer);
+${indent}this.aoDeferredAuthProbeTimer = undefined;
 ${indent}if (!this.authStatus.current || this.authStatus.current.kind === "none") {
 ${indent}    void this.authStatus.probe();
 ${indent}} else if (!this.aoDeferredAuthProbeDisposed) {
-${indent}    clearTimeout(this.aoDeferredAuthProbeTimer);
 ${indent}    this.aoDeferredAuthProbeTimer = setTimeout(() => {
 ${indent}        this.aoDeferredAuthProbeTimer = undefined;
 ${indent}        if (!this.aoDeferredAuthProbeDisposed) void this.authStatus.probe();

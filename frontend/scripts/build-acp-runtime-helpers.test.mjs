@@ -1044,8 +1044,12 @@ export class Agent {
 			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
 			expect(probe).toHaveBeenCalledTimes(2);
 
+			agent.authStatus.current = { kind: "account", label: "Claude Max" };
+			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
 			agent.authStatus.current = { kind: "none", label: "Not logged in" };
 			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
+			expect(probe).toHaveBeenCalledTimes(3);
+			vi.advanceTimersByTime(2000);
 			expect(probe).toHaveBeenCalledTimes(3);
 
 			const siblingProbe = vi.fn();
