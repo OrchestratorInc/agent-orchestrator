@@ -676,6 +676,10 @@ func (c *Controller) SteerOrSend(
 			return SteerOrSendResult{}, err
 		}
 	}
+	if c.needsEndpointRefresh() {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
+	}
 
 	// A provider that cannot take a prompt now, such as one with a rollback
 	// unsettled, refuses this send before the queue is claimed: the queued

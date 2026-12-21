@@ -420,6 +420,27 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	return m.getRecord(ctx, id)
 }
 
+// SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.
+func (m *Manager) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
+	m.aoMCPMu.Lock()
+	defer m.aoMCPMu.Unlock()
+	m.aoMCP = server
+}
+
+func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+	m.aoMCPMu.Lock()
+	server := m.aoMCP
+	m.aoMCPMu.Unlock()
+	if server == nil || sessionID == "" {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return server(sessionID, computerUseTarget)
+}
+
+func supportsHTTPMCP(harness domain.AgentHarness) bool {
+	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
+}
+
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the
 // daemon's own binary, which gives the agent the html_preview and html_render
 // tools, and the computer-use tools while "Let agents use this computer" is
@@ -464,9 +485,16 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envCanvas] = "1"
 	}
 	command, args := mcpServerCommand(executable)
-	return []ports.ChatMCPServerConfig{{
+	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
-	}}
+	}
+	if supportsHTTPMCP(harness) {
+		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {
+			httpCfg.Relay = &stdio
+			return []ports.ChatMCPServerConfig{httpCfg}
+		}
+	}
+	return []ports.ChatMCPServerConfig{stdio}
 }
 
 // mcpServerCommand runs the ao-mcp executable next to ao when there is one: it

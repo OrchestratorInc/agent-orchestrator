@@ -50,6 +50,9 @@ func (s *Service) watchBackgroundTasks(c *Controller) {
 		watcher.SetBackgroundTasksChanged(func() {
 			c.invalidateBackgroundTasks()
 			s.notifyBackgroundTasksChanged(c)
+			if c.needsEndpointRefresh() {
+				c.tryTriggerEndpointRefresh()
+			}
 		})
 	}
 }

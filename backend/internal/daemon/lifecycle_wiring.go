@@ -301,6 +301,7 @@ type sessionLifecycle interface {
 	RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error
 	MoveTerminalOrchestratorsToChat(ctx context.Context) error
 	SetSessionConnectors(servers func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig)
+	SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool))
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
 	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
@@ -312,6 +313,13 @@ type sessionLifecycle interface {
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
+	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
+	// again and asks each to continue; the version refresh sweep drives it.
+	ResumeAfterQuit(ctx context.Context) error
+	// NoteInterruptedWork records the sessions the last run left mid-turn and
+	// the orchestrators it left running, by a quit or a crash, for
+	// ResumeAfterQuit. It runs once at startup, before agents are marked exited.
+	NoteInterruptedWork(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)

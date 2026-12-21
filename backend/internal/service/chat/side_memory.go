@@ -432,6 +432,16 @@ func (m *memorySideStore) SideConversation(_ context.Context, id string) (domain
 	}
 	return side, nil
 }
+func (m *memorySideStore) sideByHostID(hostID string) (domain.SideConversation, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, side := range m.sides {
+		if side.ProviderHostID == hostID && side.ClosedAt == nil {
+			return side, true
+		}
+	}
+	return domain.SideConversation{}, false
+}
 func (m *memorySideStore) ListSideConversations(_ context.Context, session domain.SessionID, runID string) ([]domain.SideConversation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
