@@ -1431,6 +1431,8 @@ function SpawnPage() {
 						})}
 					/>}
 					onSpawn={(text) => { void onSpawn(text); }}
+					sendLabel={asking ? "Send" : undefined}
+					hideRunSettings={asking}
 					busy={busy}
 					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>

@@ -228,6 +228,14 @@ describe("SpawnComposer", () => {
 		expect(props.onSpawn).toHaveBeenCalledOnce();
 	});
 
+	it("names its button for an orchestrator and leaves out the run settings", async () => {
+		const root = await render(baseProps({ sendLabel: "Send", hideSettings: true }));
+		expect(primary(root).props.accessibilityLabel).toBe("Send");
+		expect(root.findAll((node) => node.children.includes("Settings"))).toHaveLength(0);
+		const plain = await render(baseProps());
+		expect(plain.findAll((node) => node.children.includes("Settings")).length).toBeGreaterThan(0);
+	});
+
 	it("starts with what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
 		const props = baseProps({ prompt: "Is there a way for it to" });
 		const field = () => renderer!.root.findByType("TextInput" as never).props;
