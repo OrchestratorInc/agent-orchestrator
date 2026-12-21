@@ -205,6 +205,9 @@ func newSubagentListCommand(ctx *commandContext) *cobra.Command {
 			if ctx.onCloud() && scope != "" {
 				filter.Set("session", scope)
 			}
+			if ctx.onCloud() && includeTerminated {
+				filter.Set("includeTerminated", "true")
+			}
 			sessions, err := ctx.fetchSubagents(cmd.Context(), filter)
 			if err != nil {
 				return err

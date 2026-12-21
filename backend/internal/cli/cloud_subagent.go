@@ -79,7 +79,7 @@ func (c *commandContext) cloudStartSubagent(ctx context.Context, payload []byte)
 		return nil, cloudRefusal("this command is not available on Orchestrator Cloud yet (POST sessions)")
 	}
 	if req.Isolation != "" {
-		return nil, cloudRefusal("--worktree is available on Orchestrator Cloud only to an agent in the session's sandbox")
+		return nil, usageError{errors.New("--worktree is available on Orchestrator Cloud only to an agent in the session's sandbox")}
 	}
 	mode, ok := cloudSubagentModes[req.ApprovalMode]
 	if !ok {
@@ -175,7 +175,11 @@ func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (
 			sessionIDs = []string{subagent.SessionID}
 		}
 	default:
-		open, err := c.cloudSessions(ctx, url.Values{"project": {query.Get("project")}, "active": {"true"}})
+		parents := url.Values{"project": {query.Get("project")}}
+		if query.Get("includeTerminated") == "" {
+			parents.Set("active", "true")
+		}
+		open, err := c.cloudSessions(ctx, parents)
 		if err != nil {
 			return out, err
 		}

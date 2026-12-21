@@ -1053,11 +1053,20 @@ func TestCloudSubagents(t *testing.T) {
 	if out, err = f.run(t, "subagent", "start", "Dig deeper", "--session", "sa1", "--json"); err != nil || !strings.Contains(out, `"parentSessionId": "sa1"`) {
 		t.Fatalf("nested start: %v %q", err, out)
 	}
-	if _, err := f.run(t, "subagent", "start", "x", "--session", "s1", "--worktree"); err == nil || !strings.Contains(err.Error(), "only to an agent in the session's sandbox") {
+	if _, err := f.run(t, "subagent", "start", "x", "--session", "s1", "--worktree"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "only to an agent in the session's sandbox") {
 		t.Fatalf("--worktree: %v", err)
 	}
 	if out, err = f.run(t, "subagent", "ls", "s1"); err != nil || !strings.Contains(out, "sa1") || !strings.Contains(out, "  sa2") || !strings.Contains(out, "working") {
 		t.Fatalf("ls: %v %q", err, out)
+	}
+	f.sessions["s9"] = cloudSessionJSON("s9", "p1", "worker", map[string]any{"isTerminated": true})
+	for _, args := range [][]string{{"subagent", "ls"}, {"subagent", "ls", "--include-terminated"}} {
+		if _, err = f.run(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.find(http.MethodGet, "/orgs/org_team/sessions/s9/subagents"); len(got) != 1 {
+		t.Fatalf("archived parent listed %d times, want only with --include-terminated", len(got))
 	}
 	subagents["sa1"]["state"], subagents["sa1"]["result"] = "done", "No bugs."
 	if out, err = f.run(t, "subagent", "wait", "sa1"); err != nil || out != "No bugs.\n" {

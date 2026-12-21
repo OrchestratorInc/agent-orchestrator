@@ -3327,12 +3327,14 @@ export function CloudSessionChatSurface({
 		client, orgId: cloud.orgId, storage: typeof window === "undefined" ? undefined : window.localStorage, toMessage: toSideMessage,
 	} : undefined, [client, cloud?.orgId, toSideMessage]);
 	const sideBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend(sideBackendOptions), [sideBackendOptions]);
-	const [cloudSubagents, setCloudSubagents] = useState<CloudCpSubagent[]>();
+	const [subagentInventory, setSubagentInventory] = useState<ReadonlyMap<string, CloudCpSubagent[]>>(() => new Map());
+	const cloudSubagents = subagentInventory.get(`${cloud?.orgId}/${session.id}`);
 	const subagentBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend({
 		...sideBackendOptions,
 		listSides: async (sessionId) => {
 			const { subagents } = await client.listSubagents(sideBackendOptions.orgId, sessionId);
-			setCloudSubagents((current) => JSON.stringify(current) === JSON.stringify(subagents) ? current : subagents);
+			const scope = `${sideBackendOptions.orgId}/${sessionId}`;
+			setSubagentInventory((current) => JSON.stringify(current.get(scope)) === JSON.stringify(subagents) ? current : new Map(current).set(scope, subagents));
 			return subagents.map(cloudSubagentSide);
 		},
 	}), [client, sideBackendOptions]);
@@ -3372,8 +3374,24 @@ export function CloudSessionChatSurface({
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const subagentsHosted = Boolean(cloud && ready && !readOnly && subagentBackend && subagentContainer !== undefined && onRevealSubagents && onSubagentsAvailableChange);
+	const [openSubagentId, setOpenSubagentId] = useState<string>();
+	const openSubagentAgent = cloudSubagents?.find((subagent) => subagent.id === openSubagentId)?.agent;
+	const otherAgent = openSubagentAgent && openSubagentAgent !== session.provider ? openSubagentAgent : undefined;
+	const subagentCatalog = useQuery({
+		queryKey: ["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", otherAgent],
+		enabled: Boolean(cloud && otherAgent),
+		staleTime: 5 * 60_000,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		retry: false,
+		queryFn: ({ signal }) => client.listUserAgentModels(cloud!.orgId, otherAgent as CloudCpAgentProvider, { signal }),
+	});
+	const subagentModels = useMemo(
+		() => otherAgent ? (subagentCatalog.data?.models ?? []).map((model) => ({ ...model, displayName: cloudModelLabel(otherAgent, model) })) : models,
+		[models, otherAgent, subagentCatalog.data],
+	);
 	const subagentChats = useIndependentSideChats(
-		session.id, models, [], stageSideAttachments, false, subagentsHosted,
+		session.id, subagentModels, [], stageSideAttachments, false, subagentsHosted,
 		(annotation) => {
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
@@ -3385,6 +3403,7 @@ export function CloudSessionChatSurface({
 		sideComposerOptions,
 		false,
 	);
+	useEffect(() => setOpenSubagentId(subagentChats.activeId), [subagentChats.activeId]);
 	const subagentSessions = useMemo(
 		() => cloudSubagents?.length ? new Map(cloudSubagents.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NO_CLOUD_SUBAGENTS,
 		[cloudSubagents],

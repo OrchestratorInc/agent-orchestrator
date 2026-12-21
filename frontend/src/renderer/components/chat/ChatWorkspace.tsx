@@ -7344,36 +7344,37 @@ export function Timeline({
 		updateScrollbar();
 	}
 
+	const subagentPanelPortal = subagentPanel?.container ? createPortal(
+		// A search match in a child's step opens the child here, so its folds read the
+		// revealed row the way the timeline's do.
+		<RevealedChatActivity.Provider value={revealedActivity}>
+		<SubagentPanel
+			subagents={subagents}
+			sessions={shownSubagentSessions}
+			openId={openSubagentId}
+			onOpen={setOpenSubagentId}
+			onBack={closeSubagent}
+			harness={snapshot.harness}
+			models={subagentPanel.models}
+			disclosureOverrides={activityDisclosureOverrides}
+			onDisclosureChange={onActivityDisclosureChange}
+			chat={subagentPanel.chat}
+		/>
+		</RevealedChatActivity.Provider>,
+		subagentPanel.container,
+	) : null;
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
 	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
-		return null;
+		return subagentPanelPortal;
 	}
 
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
 		<ChatSubagentLinks open={openSubagentSession}>
 		{!hostSubagentSessions && (hasSubagentSpawns || (hasOlder && subagentPanelEnabled)) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
-		{subagentPanel?.container ? createPortal(
-			// A search match in a child's step opens the child here, so its folds read the
-			// revealed row the way the timeline's do.
-			<RevealedChatActivity.Provider value={revealedActivity}>
-			<SubagentPanel
-				subagents={subagents}
-				sessions={shownSubagentSessions}
-				openId={openSubagentId}
-				onOpen={setOpenSubagentId}
-				onBack={closeSubagent}
-				harness={snapshot.harness}
-				models={subagentPanel.models}
-				disclosureOverrides={activityDisclosureOverrides}
-				onDisclosureChange={onActivityDisclosureChange}
-				chat={subagentPanel.chat}
-			/>
-			</RevealedChatActivity.Provider>,
-			subagentPanel.container,
-		) : null}
+		{subagentPanelPortal}
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
