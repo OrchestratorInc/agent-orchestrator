@@ -34,7 +34,25 @@ SELECT
     COALESCE(NULLIF(last_error, ''), COALESCE(filter_reason, '')),
     COALESCE(acknowledged_at, claimed_at, created_at)
 FROM reports
-ORDER BY COALESCE(acknowledged_at, claimed_at, created_at), id;
+ORDER BY
+    CASE
+        WHEN instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' +') > 0 THEN
+            julianday(
+                substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), 1, instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' +') - 1)
+                || substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' +') + 1, 3)
+                || ':'
+                || substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' +') + 4, 2)
+            )
+        WHEN instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' -') > 0 THEN
+            julianday(
+                substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), 1, instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' -') - 1)
+                || substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' -') + 1, 3)
+                || ':'
+                || substr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), instr(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT), ' -') + 4, 2)
+            )
+        ELSE julianday(CAST(COALESCE(acknowledged_at, claimed_at, created_at) AS TEXT))
+    END,
+    id;
 
 CREATE TRIGGER report_delivery_events_no_update
 BEFORE UPDATE ON report_delivery_events
@@ -54,27 +72,56 @@ WHEN OLD.id <> NEW.id
               CASE
                   WHEN instr(CAST(OLD.occurred_at AS TEXT), ' +') > 0 THEN
                       julianday(
-                          substr(CAST(OLD.occurred_at AS TEXT), 1, instr(CAST(OLD.occurred_at AS TEXT), ' +') - 1)
+                          substr(CAST(OLD.occurred_at AS TEXT), 1, 19)
                           || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' +') + 1, 3)
                           || ':'
                           || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' +') + 4, 2)
                       )
                   WHEN instr(CAST(OLD.occurred_at AS TEXT), ' -') > 0 THEN
                       julianday(
-                          substr(CAST(OLD.occurred_at AS TEXT), 1, instr(CAST(OLD.occurred_at AS TEXT), ' -') - 1)
+                          substr(CAST(OLD.occurred_at AS TEXT), 1, 19)
                           || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' -') + 1, 3)
                           || ':'
                           || substr(CAST(OLD.occurred_at AS TEXT), instr(CAST(OLD.occurred_at AS TEXT), ' -') + 4, 2)
                       )
-                  ELSE julianday(CAST(OLD.occurred_at AS TEXT))
+                  ELSE julianday(
+                      substr(CAST(OLD.occurred_at AS TEXT), 1, 19)
+                      || CASE
+                          WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 20), '+') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 20), instr(substr(CAST(OLD.occurred_at AS TEXT), 20), '+'))
+                          WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 20), '-') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 20), instr(substr(CAST(OLD.occurred_at AS TEXT), 20), '-'))
+                          WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 20), 'Z') > 0 THEN 'Z'
+                          ELSE ''
+                      END
+                  )
               END,
               -1e9
           )
           - COALESCE(
-              julianday(substr(CAST(NEW.occurred_at AS TEXT), 1, instr(CAST(NEW.occurred_at AS TEXT), ' +0000 UTC') - 1)),
+              julianday(substr(CAST(NEW.occurred_at AS TEXT), 1, 19)),
               1e9
           )
       ) < 1e-9
+      AND rtrim(
+          CASE
+              WHEN substr(CAST(OLD.occurred_at AS TEXT), 20, 1) = '.' THEN
+                  CASE
+                      WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 21), ' ') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 21), 1, instr(substr(CAST(OLD.occurred_at AS TEXT), 21), ' ') - 1)
+                      WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 21), '+') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 21), 1, instr(substr(CAST(OLD.occurred_at AS TEXT), 21), '+') - 1)
+                      WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 21), '-') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 21), 1, instr(substr(CAST(OLD.occurred_at AS TEXT), 21), '-') - 1)
+                      WHEN instr(substr(CAST(OLD.occurred_at AS TEXT), 21), 'Z') > 0 THEN substr(substr(CAST(OLD.occurred_at AS TEXT), 21), 1, instr(substr(CAST(OLD.occurred_at AS TEXT), 21), 'Z') - 1)
+                      ELSE substr(CAST(OLD.occurred_at AS TEXT), 21)
+                  END
+              ELSE ''
+          END,
+          '0'
+      ) = rtrim(
+          CASE
+              WHEN substr(CAST(NEW.occurred_at AS TEXT), 20, 1) = '.' THEN
+                  substr(substr(CAST(NEW.occurred_at AS TEXT), 21), 1, instr(substr(CAST(NEW.occurred_at AS TEXT), 21), ' +0000 UTC') - 1)
+              ELSE ''
+          END,
+          '0'
+      )
   )
 BEGIN
     SELECT RAISE(ABORT, 'report_delivery_events is append-only');
