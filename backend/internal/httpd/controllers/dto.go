@@ -1780,6 +1780,7 @@ type DelegateTaskResponse struct {
 	OK             bool             `json:"ok"`
 	WorkerID       domain.SessionID `json:"workerId"`
 	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	Session        *SessionView     `json:"session,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.

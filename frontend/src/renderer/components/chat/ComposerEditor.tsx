@@ -160,7 +160,7 @@ export type ComposerEditorHandle = {
 	 * Drop chips whose image is not in `attached` (an undo can restore a chip
 	 * after its image was removed). Typed text is never touched.
 	 */
-	pruneImages(attached: string[]): void;
+	pruneImages(attached: string[]): boolean;
 	getSnapshot(): ComposerEditorSnapshot;
 	flushPendingSnapshot(): void;
 	/** The skill and file chips in the text, so the sent message can draw them again. */
@@ -925,6 +925,18 @@ function $removeChip(chip: LexicalNode): void {
 	chip.remove();
 }
 
+function $hasStaleImageTokens(attached: string[]): boolean {
+	for (const paragraph of $getRoot().getChildren()) {
+		if (!$isElementNode(paragraph)) continue;
+		for (const child of paragraph.getChildren()) {
+			if (child instanceof ComposerTokenNode && child.__kind === "image" && !attached.includes(child.__value)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 function $removeImageTokens(remove: (path: string) => boolean): void {
 	for (const paragraph of $getRoot().getChildren()) {
 		if (!$isElementNode(paragraph)) continue;
@@ -1647,8 +1659,10 @@ const EditorBridge = forwardRef<
 				flushPendingRef.current();
 			},
 			pruneImages: (attached) => {
+				if (!editor.getEditorState().read(() => $hasStaleImageTokens(attached))) return false;
 				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
 				flushPendingRef.current();
+				return true;
 			},
 			getSnapshot: () => editor.getEditorState().read(editorSnapshot),
 			flushPendingSnapshot: () => flushPendingRef.current(),

@@ -221,6 +221,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err != nil {
 		return err
 	}
+	prep.systemPromptFile = systemPromptFile
 	releaseHarness, err := m.beginHarnessUse(spawn.Harness)
 	if err != nil {
 		return err
@@ -295,6 +296,7 @@ func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) erro
 		return err
 	}
 	prep.agent = nil
+	prep.systemPromptFile = ""
 	return nil
 }
 

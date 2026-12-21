@@ -528,7 +528,16 @@ func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.Deleg
 	if f.delegationErr != nil {
 		return sessionsvc.DelegateTaskOutcome{}, f.delegationErr
 	}
-	return sessionsvc.DelegateTaskOutcome{WorkerID: "ao-worker", OrchestratorID: "ao-orch"}, nil
+	return sessionsvc.DelegateTaskOutcome{
+		WorkerID:       "ao-worker",
+		OrchestratorID: "ao-orch",
+		Session: &domain.Session{
+			ID:        "ao-worker",
+			ProjectID: in.ProjectID,
+			Kind:      domain.KindWorker,
+			Mode:      domain.SessionModeChat,
+		},
+	}, nil
 }
 
 func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
@@ -5264,12 +5273,13 @@ func TestSessionsAPI_DelegateTask(t *testing.T) {
 		t.Fatalf("delegate = %d, want 202; body=%s", status, body)
 	}
 	var got struct {
-		OK             bool   `json:"ok"`
-		WorkerID       string `json:"workerId"`
-		OrchestratorID string `json:"orchestratorId"`
+		OK             bool                     `json:"ok"`
+		WorkerID       string                   `json:"workerId"`
+		OrchestratorID string                   `json:"orchestratorId"`
+		Session        *controllers.SessionView `json:"session"`
 	}
 	mustJSON(t, body, &got)
-	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" {
+	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" || got.Session == nil || got.Session.ID != "ao-worker" || got.Session.ProjectID != "ao" {
 		t.Fatalf("response = %#v", got)
 	}
 	if svc.delegationInput.ProjectID != "ao" || svc.delegationInput.Brief != "Fix it" || svc.delegationInput.Branch != "ao/new-task" || svc.delegationInput.RequestedAgent != domain.HarnessCursor || svc.delegationInput.Model != "sonnet-custom" || svc.delegationInput.Effort == nil || *svc.delegationInput.Effort != "high" || svc.delegationInput.RequestedMode != domain.SessionModeChat || svc.delegationInput.ApprovalMode != domain.PermissionModeBypassPermissions || svc.delegationInput.TaskPreparation != "prep-token" {
