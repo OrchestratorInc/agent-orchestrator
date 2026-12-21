@@ -102,13 +102,6 @@ type spawnFunc func(ctx context.Context, bin, workdir string, env []string) (*pr
 type versionProbeFunc func(context.Context, string) (string, error)
 type persistentConnectFunc func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
 
-type fixedCodexPlugin string
-
-func (p fixedCodexPlugin) ResolveBinary(context.Context) (string, error) { return string(p), nil }
-func (fixedCodexPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusUnknown, nil
-}
-
 // Driver opens Codex conversations over `codex app-server`.
 type Driver struct {
 	plugin         codexPlugin
@@ -132,18 +125,6 @@ func New(plugin codexPlugin, log *slog.Logger) *Driver {
 		plugin: plugin, log: log, spawn: spawnAppServer,
 		versionProbe: installedCodexVersion, persistent: true, connectHost: persistenthost.ConnectOrStart,
 	}
-}
-
-// DiscoverModels performs the same bounded app-server model/list read as a live
-// conversation without creating a provider thread.
-func DiscoverModels(ctx context.Context, binary, workdir string, env map[string]string) ([]ports.ChatModel, error) {
-	driver := New(fixedCodexPlugin(binary), slog.New(slog.DiscardHandler))
-	conv, err := driver.connect(ctx, workdir, env, "")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conv.Close() }()
-	return conv.ListModels(ctx)
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)

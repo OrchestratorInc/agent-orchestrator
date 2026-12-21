@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveSessionDialog } from "./MoveSessionDialog";
 import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import { useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { TooltipProvider } from "./ui/tooltip";
@@ -75,7 +76,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudProjectsQueryKey: ["cloud-projects"],
 	workspaceQueryOptions: { queryKey: ["workspace", "local"], queryFn: async () => daemon.localProjects },
 }));
-vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
+vi.mock("../hooks/useAgentReadinessQuery", () => ({ useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: daemon.agents } }) }));
 
 const session = {
 	id: "app-1", title: "Fix login", workspaceId: "app", workspaceName: "app", provider: "claude-code", status: "working",
@@ -287,6 +288,18 @@ describe("a session on a remote host", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 		expect(await screen.findByText("Cloud could not use its Git credentials.")).toBeTruthy();
 		expect(screen.queryByText(hostAuth)).toBeNull();
+	});
+
+	it("says the artifact files stay on that host, and offers no folder on this computer", async () => {
+		daemon.posts = moveReplies;
+		daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 12, bytes: 5 * 1024 * 1024 } } };
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+		renderDialog(remote);
+		const user = userEvent.setup();
+		expect(await screen.findByText("12 artifact files (5.0 MB) stay on Box A. They aren't available in the cloud.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText("12 artifact files (5.0 MB) stayed on Box A.")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /^Open in / })).toBeNull();
 	});
 
 	it("keeps the daemon's wording for a session on this computer", async () => {
@@ -642,6 +655,22 @@ it("keeps the dialog open and says why when the conversation could not upload", 
 	expect(navigate).not.toHaveBeenCalled();
 	await user.click(screen.getByRole("button", { name: "Open session" }));
 	expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9");
+});
+
+it("says before and after the move that the artifact files stay here", async () => {
+	daemon.posts = moveReplies;
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 12, bytes: 5 * 1024 * 1024 } } };
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	const openArtifacts = vi.spyOn(aoBridge.editorHandoff, "openArtifacts").mockResolvedValue({} as never);
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("12 artifact files (5.0 MB) stay on this computer. They aren't available in the cloud.")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("12 artifact files (5.0 MB) stayed on this computer.")).toBeTruthy();
+	// The dialog stays until the user has read it.
+	expect(navigate).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: /^Open in / }));
+	expect(openArtifacts).toHaveBeenCalledWith({ sessionId: "app-1", targetId: "file-manager" });
 });
 
 it("warns before the move when the sidecar folder is over Cloud's upload limit", async () => {

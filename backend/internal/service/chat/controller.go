@@ -186,6 +186,10 @@ type Store interface {
 	LoadSessionImportMessages(ctx context.Context, id domain.SessionID, before, limit int64) ([]domain.ConversationMessage, bool, error)
 }
 
+type assistantDeltaObserverStore interface {
+	AppendAssistantDeltaResult(ctx context.Context, conversationID, providerItemID, providerTurnID, delta, messageID string, now time.Time) (domain.AssistantDeltaResult, error)
+}
+
 // ActivityRecorder feeds derived session status.
 //
 // Chat reports activity through the SAME lifecycle reduction terminal sessions
@@ -276,9 +280,12 @@ type Controller struct {
 	onUsageLimitResetMissing func(context.Context, string, string)
 	// onTurnFinished is told each primary turn that completed, to raise the
 	// bell's "replied" notification when the user's own message started it.
-	onTurnFinished func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
-	bgCtx          context.Context
-	bgWG           sync.WaitGroup
+	onTurnFinished   func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
+	onChatDelta      func(domain.ChatDeltaEvent)
+	onUrgentWrite    func()
+	pendingLiveDelta *domain.ChatDeltaEvent
+	bgCtx            context.Context
+	bgWG             sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -4171,6 +4178,7 @@ func (c *Controller) projectUnit(
 		c.sendMu.Lock()
 	}
 	project := func() (bool, bool, error) {
+		c.pendingLiveDelta = nil
 		if coalescible(event) {
 			projected, err := c.projectDeltas(ctx, unit)
 			return projected, false, err
@@ -4184,6 +4192,11 @@ func (c *Controller) projectUnit(
 	for attempt := 0; err != nil && persistent && attempt < 3; attempt++ {
 		time.Sleep(20 * time.Millisecond)
 		projected, primaryTurn, err = project()
+	}
+	if err == nil && projected {
+		c.emitPendingLiveDelta()
+	} else {
+		c.pendingLiveDelta = nil
 	}
 	for _, committed := range unit {
 		if err == nil && persistent && committed.ProviderEventID != "" {
@@ -4524,6 +4537,28 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return nil
 
 	case ports.ChatEventMessageDelta:
+		if obs, ok := c.store.(assistantDeltaObserverStore); ok {
+			res, err := obs.AppendAssistantDeltaResult(ctx, c.conversation.ID,
+				event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
+			if err != nil {
+				return err
+			}
+			if c.reviewID == "" {
+				c.pendingLiveDelta = &domain.ChatDeltaEvent{
+					SessionID:      c.sessionID,
+					ConversationID: c.conversation.ID,
+					BranchID:       c.conversation.ActiveBranchID,
+					TurnID:         res.TurnID,
+					MessageID:      res.MessageID,
+					Sequence:       res.Sequence,
+					Revision:       res.Revision,
+					Delta:          event.Delta,
+					Streaming:      res.Streaming,
+					CreatedAt:      res.CreatedAt,
+				}
+			}
+			return nil
+		}
 		return c.store.AppendAssistantDelta(ctx, c.conversation.ID,
 			event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
 
@@ -4902,6 +4937,20 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	}
 }
 
+func (c *Controller) emitPendingLiveDelta() {
+	delta := c.pendingLiveDelta
+	c.pendingLiveDelta = nil
+	if delta == nil {
+		return
+	}
+	if c.onChatDelta != nil {
+		c.onChatDelta(*delta)
+	}
+	if delta.Revision == 0 && c.onUrgentWrite != nil {
+		c.onUrgentWrite()
+	}
+}
+
 // afterProject performs effects that intentionally live outside the SQLite
 // archive/projection transaction. Lifecycle writes touch the sessions table and
 // draining may call the provider, so either one inside the store transaction
@@ -4909,6 +4958,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, primaryTurn bool) {
 	now := c.now()
 	switch event.Kind {
+	case ports.ChatEventMessageCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 	case ports.ChatEventTurnStarted:
 		if primaryTurn {
 			c.reportActivity(ctx, domain.ActivityActive, "chat.turn.started", now)
@@ -4922,6 +4975,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			}
 		}
 	case ports.ChatEventTurnCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 		reauthRequired := errors.Is(event.Err, ports.ErrChatAuthRequired)
 		if reauthRequired && c.onAccountChanged != nil {
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)

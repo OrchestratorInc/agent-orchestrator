@@ -17,6 +17,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -2747,6 +2748,47 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("shows what a V2 orchestrator told the user at the end of a wake", () => {
+		const turnId = "11111111-1111-4111-8111-111111111111";
+		const told = (sequence: number, orchestratorMessage: unknown): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId, attempt: 1, activity: { id: `orchestrator-message:${sequence}`, kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator_message", orchestratorMessage } } },
+		});
+		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
+	it("shows a V2 orchestrator's summary, which belongs to no turn", () => {
+		const items = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { activity: { id: "orchestrator-message:digest", kind: "system", status: "completed", summary: "x", detail: {
+				event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items: ["The fix is up for review.", 3, ""] },
+			} } },
+		}]).items;
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ activityKind: "system", detail: { orchestratorMessage: { kind: "digest", text: "While you were away", items: ["The fix is up for review."] } } });
+		expect((items[0] as { turnId?: string }).turnId).toBeFalsy();
+	});
+
+	it("marks where a Cloud orchestrator's chat changed between V1 and V2", () => {
+		const line = (sequence: number, event: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { activity: { id: `${event}:${sequence}`, kind: "system", status: "completed", summary: "x", detail: { event } } },
+		});
+		const items = toSnapshot(session, [line(1, "orchestrator.v2"), line(2, "orchestrator.v1"), line(3, "other")]).items;
+		expect(items.map(orchestratorModeMarker)).toEqual(["v2", "v1"]);
+	});
+
+	it("keeps the mark of the hidden note that asks a new orchestrator to open its chat", () => {
+		const note = (origin: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "11111111-1111-4111-8111-111111111111", text: "Say hello.", origin, clientMessageId: "orchestrator-greeting:1" },
+		});
+		expect(toSnapshot(session, [note("automation")]).items[0]).toMatchObject({ origin: "automation", clientMessageId: "orchestrator-greeting:1" });
+		expect(toSnapshot(session, [note("human")]).items[0]).not.toHaveProperty("clientMessageId");
+	});
+
 	it("frames a page the control plane recorded only when it names a render of this session", () => {
 		const turnId = "11111111-1111-4111-8111-111111111111";
 		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
@@ -4963,6 +5005,27 @@ describe("CloudSessionChatSurface opening brief", () => {
 	});
 });
 
+
+describe("CloudSessionChatSurface in Orchestrator V2", () => {
+	it("names the wake turns whose prompts its filter drops, so the chat hides their raw replies", async () => {
+		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: "2026-11-02T00:00:01Z", payload });
+		cloudMocks.chatProps.mockClear();
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [
+			event(1, "chat.user_message", { text: "Hi", turnId: "mine", authorUserId: "user-1" }),
+			event(2, "chat.user_message", { text: "Why you woke: CI", turnId: "wake", origin: "automation" }),
+			event(3, "chat.assistant_delta", { turnId: "wake", itemId: "a", text: "CI is green." }),
+		], hasMore: false, nextAfter: 3 });
+		const orchestrator = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", permissionMode: "trusted", orchestratorV2: true } } as WorkspaceSession;
+		const { botChatItems } = await import("../../lib/bot-chat");
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<CloudSessionChatSurface session={orchestrator} itemFilter={botChatItems} />
+		</QueryClientProvider>);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect([...props().wakeTurnIds]).toEqual(["wake"]));
+		expect(props().snapshot.items.map((item: { turnId?: string; role?: string }) => [item.turnId, item.role])).toEqual([["mine", "user"], ["wake", "assistant"]]);
+	});
+});
 
 describe("CloudSessionChatSurface palette jump", () => {
 	const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
