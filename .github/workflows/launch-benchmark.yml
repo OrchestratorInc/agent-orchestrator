@@ -1,0 +1,193 @@
+# .github/workflows/launch-benchmark.yml
+name: Launch benchmark
+
+# Measures cold launch time of two refs on macOS, Windows and Linux runners.
+# Packages the desktop app at each ref (unsigned, no publish, no telemetry),
+# then launches both builds in turn on one runner per OS and reports the
+# median of each "launch timing" step (see frontend/src/main/launch-timing.ts)
+# in the run summary. Holds no secrets and publishes nothing.
+#
+# Reading the results: wallMs (launch to the first frame showing the
+# workspace, timed from outside the app) is the number to compare. The in-app
+# steps count from process.getCreationTime(), which on Linux runs early by a
+# fixed amount per machine (up to a second), so compare Linux steps between
+# the two builds only. The macOS arm64 runner spreads launches over about two
+# seconds; differences under ~0.5 s there need several runs to show. On
+# Windows both builds share the runner's Chromium profile: a substitute
+# USERPROFILE stops the app from starting.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Baseline ref"
+        type: string
+        default: main
+      head:
+        description: "Ref to compare against the baseline"
+        type: string
+        required: true
+      runs:
+        description: "Launches per build (the first is a warm-up and is dropped)"
+        type: string
+        default: "12"
+      reuse_run:
+        description: "Run id whose packaged builds to benchmark again (skips building)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: launch-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+  BASE_REF: ${{ inputs.base }}
+  HEAD_REF: ${{ inputs.head }}
+  RUNS: ${{ inputs.runs }}
+
+jobs:
+  build:
+    if: ${{ !inputs.reuse_run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+        side: [base, head]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: frontend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.side == 'base' && env.BASE_REF || env.HEAD_REF }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+      - name: Install product UI dependencies
+        run: npm ci
+        working-directory: packages/product-ui
+      # Same reason as build-artifacts.yml: Electron's V8 headers need clang 15+
+      # for the better-sqlite3 rebuild on Ubuntu 22.04.
+      - name: Use clang++-15 for native modules
+        if: runner.os == 'Linux'
+        run: echo "CXX=clang++-15" >> "$GITHUB_ENV"
+      - name: Package
+        run: npm run package
+      # A tarball keeps the bundle's symlinks and executable bits, which an
+      # uploaded artifact folder would drop.
+      - name: Archive packaged app
+        run: |
+          dir="$(find out -maxdepth 1 -mindepth 1 -type d -name '*-*-*' | head -n1)"
+          if [ -z "$dir" ]; then echo "no packaged app under out/" >&2; ls out; exit 1; fi
+          tar -czf app.tgz -C "$dir" .
+          echo "$(git rev-parse HEAD)" > app.sha
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}-${{ matrix.side }}
+          path: |
+            frontend/app.tgz
+            frontend/app.sha
+          retention-days: 1
+          if-no-files-found: error
+
+  bench:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/launch-benchmark.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-${{ matrix.os }}-*
+          path: builds
+          run-id: ${{ inputs.reuse_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Unpack builds
+        id: unpack
+        run: |
+          set -euo pipefail
+          for side in base head; do
+            src="builds/app-${{ matrix.os }}-$side"
+            echo "$side sha: $(cat "$src/app.sha")" >> "$GITHUB_STEP_SUMMARY"
+            case "$RUNNER_OS" in
+              macOS)
+                # Early daemon start only runs from /Applications, where the
+                # app is installed; there it also skips the move-to-Applications
+                # prompt. Distinct bundle names keep both builds side by side.
+                mkdir -p "unpack-$side"
+                tar -xzf "$src/app.tgz" -C "unpack-$side"
+                dest="/Applications/AO Bench $side.app"
+                sudo rm -rf "$dest"
+                sudo mv "unpack-$side/Agent Orchestrator.app" "$dest"
+                sudo chown -R "$(id -un)" "$dest"
+                echo "$side=$dest/Contents/MacOS/agent-orchestrator" >> "$GITHUB_OUTPUT"
+                ;;
+              Windows)
+                mkdir -p "app-$side"
+                tar -xzf "$src/app.tgz" -C "app-$side"
+                echo "$side=$(cygpath -w "$PWD/app-$side/agent-orchestrator.exe")" >> "$GITHUB_OUTPUT"
+                ;;
+              Linux)
+                mkdir -p "app-$side"
+                tar -xzf "$src/app.tgz" -C "app-$side"
+                echo "$side=$PWD/app-$side/agent-orchestrator" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          done
+      - name: Benchmark
+        env:
+          BASE_BIN: ${{ steps.unpack.outputs.base }}
+          HEAD_BIN: ${{ steps.unpack.outputs.head }}
+        run: |
+          set -euo pipefail
+          # A window opened behind others gets no frames, so the "sessions
+          # shown" mark (two animation frames) would wait for focus.
+          flags=(--flag --disable-backgrounding-occluded-windows --flag --disable-renderer-backgrounding)
+          cmd=(node .github/scripts/launch-benchmark.mjs --app "base=$BASE_BIN" --app "head=$HEAD_BIN" --runs "${RUNS:-12}" --out results.json)
+          case "$RUNNER_OS" in
+            macOS) "${cmd[@]}" "${flags[@]}" --flag --use-mock-keychain ;;
+            Linux) xvfb-run -a -s "-screen 0 1920x1080x24" "${cmd[@]}" "${flags[@]}" --flag --no-sandbox ;;
+            *) "${cmd[@]}" "${flags[@]}" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: launch-bench-${{ matrix.os }}
+          path: |
+            results.json
+            launch-bench-work/*/logs/*.log
+            launch-bench-work/*/home/.ao/data/desktop.log
+            launch-bench-work/*/home/.ao/data/daemon.log
+          retention-days: 7
+          if-no-files-found: warn

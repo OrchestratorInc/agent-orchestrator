@@ -6,8 +6,8 @@ import { fileManagerName } from "./ArtifactActionsMenu";
 import { formatBytes } from "./ReadOnlyFileView";
 import { Button } from "./ui/button";
 
-/** What a move left behind, with Cloud's reason, and a way to the artifact files it left here. */
-export function MoveWarnings({ sessionId, warnings }: { sessionId: string; warnings?: MoveWarning[] }) {
+/** What a move left behind, with Cloud's reason, and a way to the artifact files it left here. `host` names the remote computer that has them instead. */
+export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string; host?: string; warnings?: MoveWarning[] }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
 	if (!warnings?.length) return null;
@@ -17,14 +17,14 @@ export function MoveWarnings({ sessionId, warnings }: { sessionId: string; warni
 				{warnings.map((warning) => (
 					<li key={warning.kind}>
 						{warning.kind === "artifacts"
-							? t("move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes) })
+							? t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
 								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
 					</li>
 				))}
 			</ul>
-			{warnings.some((warning) => warning.kind === "artifacts") ? (
+			{!host && warnings.some((warning) => warning.kind === "artifacts") ? (
 				<div className="flex flex-wrap items-center gap-2">
 					<Button type="button" variant="secondary" size="sm" disabled={open.isPending} onClick={() => open.mutate({ sessionId, targetId: "file-manager" })}>
 						{t("editor.openInTarget", { name: fileManagerName() })}

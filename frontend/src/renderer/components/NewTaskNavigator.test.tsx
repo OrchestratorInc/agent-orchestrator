@@ -1,13 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { useNavigate } from "@tanstack/react-router";
 import { act, cleanup, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { openNewTask } from "../lib/open-new-task";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { CLOUD_CLASSIFY_WAIT_MS, NewTaskNavigator } from "./NewTaskNavigator";
 
 const { navigateMock, route, dialog, cloudLists } = vi.hoisted(() => ({
 	navigateMock: vi.fn(),
-	route: { onNewChat: false },
+	route: { onNewChat: false, entry: "entry-1" },
 	dialog: { props: undefined as { open: boolean; projectId?: string } | undefined },
 	// The Cloud lists: answered, on their first read, or not started yet (as
 	// right after start-up); and whether the person is signed in to Cloud.
@@ -22,6 +24,8 @@ function cloudList<T>(data: T) {
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
 	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => to === "/new" && route.onNewChat }),
+	useRouterState: ({ select }: { select: (state: { location: { state: { __TSR_key?: string } } }) => unknown }) =>
+		select({ location: { state: { __TSR_key: route.entry } } }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [
@@ -65,6 +69,7 @@ function renderNavigator(client = new QueryClient()) {
 beforeEach(() => {
 	navigateMock.mockReset();
 	route.onNewChat = false;
+	route.entry = "entry-1";
 	dialog.props = undefined;
 	cloudLists.state = "answered";
 	cloudLists.session = "authenticated";
@@ -200,6 +205,59 @@ describe("NewTaskNavigator", () => {
 		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(navigateMock).not.toHaveBeenCalled();
 		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
+	});
+
+	it("puts the Coder dialog away when a navigation leaves its page, and opens it again on the next request", () => {
+		const view = renderNavigator();
+		act(() => useUiStore.getState().requestNewTask("coder-1"));
+		expect(dialog.props).toMatchObject({ open: true });
+		route.entry = "entry-2";
+		view.rerender();
+		expect(dialog.props).toMatchObject({ open: false });
+		act(() => useUiStore.getState().requestNewTask("coder-1"));
+		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
+	});
+
+	it("cancels a pending Cloud request when openNewTask takes the local fast path", () => {
+		vi.useFakeTimers();
+		try {
+			const view = renderNavigator();
+			act(() => useUiStore.getState().requestNewTask("cloud-1"));
+			expect(navigateMock).toHaveBeenCalledTimes(1);
+
+			cloudLists.state = "loading";
+			view.rerender();
+			act(() => useUiStore.getState().requestNewTask("agent-1"));
+			expect(navigateMock).toHaveBeenCalledTimes(1);
+			expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "agent-1" });
+
+			act(() =>
+				openNewTask({
+					projectId: STANDALONE_WORKSPACE_ID,
+					navigate: navigateMock as unknown as ReturnType<typeof useNavigate>,
+				}),
+			);
+			expect(useUiStore.getState().newTaskRequest).toBeNull();
+			expect(navigateMock).toHaveBeenCalledTimes(2);
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: "/new",
+				search: { project: undefined, host: undefined, report: undefined },
+				replace: false,
+			});
+
+			cloudLists.state = "answered";
+			view.rerender();
+			act(() => vi.advanceTimersByTime(CLOUD_CLASSIFY_WAIT_MS));
+			expect(navigateMock).toHaveBeenCalledTimes(2);
+
+			act(() => useUiStore.getState().requestNewTask("cloud-1"));
+			expect(navigateMock).toHaveBeenCalledTimes(3);
+			expect(navigateMock).toHaveBeenLastCalledWith(
+				expect.objectContaining({ to: "/new", search: { project: "cloud-1", host: undefined } }),
+			);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("does not replay a request raised before it mounted", () => {

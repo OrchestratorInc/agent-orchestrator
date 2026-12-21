@@ -18,6 +18,7 @@ const fixtures = vi.hoisted(() => {
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
+		getArchivedSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
 		select: vi.fn(),
 		showMenu: vi.fn(),
 		push,
@@ -28,6 +29,7 @@ const fixtures = vi.hoisted(() => {
 		connection: "open" as "open" | "closed",
 		cloudSessionsLoaded: false,
 		cloudSessionsError: null as string | null,
+		error: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
 		stripOrderLoaded: true,
@@ -91,8 +93,8 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 }) }));
 vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
-	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: null, cloud: fixtures.cloud,
-	config: { hostId: "mac" },
+	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
+	config: { hostId: "mac" }, configForHost: (hostId: string) => ({ hostId }),
 	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
 	hostStates: fixtures.hostStates, notificationsUnread: fixtures.notificationsUnread,
@@ -126,8 +128,12 @@ vi.mock("./worker-board-list", async () => {
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
-vi.mock("./archive/useLatestArchivedAt", () => ({ useLatestArchivedAt: () => undefined }));
-vi.mock("./frost", () => ({ useTabBarFrost: () => ({ inset: 0, frost: null }) }));
+// Every archive page read goes through this; the screen itself must make none.
+vi.mock("./api", () => ({ getArchivedSessions: fixtures.getArchivedSessions }));
+vi.mock("./frost", () => ({
+	useTabBarFrost: () => ({ inset: 0, frost: null }),
+	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
+}));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.
 vi.mock("./largeTitle", async () => {
@@ -175,9 +181,9 @@ function choices(menu: ReactTestInstance): ReactTestInstance[] {
 function searchField(): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
 }
-/** The open search's field laying out, as it does once it has its place on the page. */
+/** The open search's spacer laying out, as it does once it has its place in the list. */
 function layOutSearch() {
-	act(() => renderer.root.findByProps({ testID: "worker-search" }).props.onLayout());
+	act(() => renderer.root.findByProps({ testID: "worker-search-spacer" }).props.onLayout());
 }
 function searchAction(): ReactTestInstance {
 	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
@@ -232,6 +238,7 @@ beforeEach(() => {
 	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
+	fixtures.error = null;
 	fixtures.cloud = null;
 	fixtures.stripOrderLoaded = true;
 	fixtures.cloudSessionsLoaded = false;
@@ -243,6 +250,7 @@ beforeEach(() => {
 	fixtures.refreshAll.mockClear();
 	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
+	fixtures.getArchivedSessions.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
 	fixtures.push.mockClear();
@@ -368,6 +376,13 @@ describe("Workers filter menu", () => {
 		expect(searchField()).toBeUndefined();
 		act(() => searchAction().props.onPress());
 		expect(searchField()!.props.autoFocus).toBe(platform === "ios");
+		// The field is pinned on the page, not in the list, so scrolling the
+		// results never takes it away; a spacer holds its place in the list.
+		const bar = renderer.root.findByProps({ testID: "worker-search" });
+		expect(Object.assign({}, ...[bar.props.style].flat(Infinity))).toMatchObject({ position: "absolute" });
+		expect(renderer.root.findByType(WorkerBoardList).findAllByProps({ testID: "worker-search" })).toHaveLength(0);
+		// Rows pass under the pinned field into a fade, not a hard edge.
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(1);
 		// The board scrolls to the field once it has its height, and only then.
 		expect(fixtures.scrollToOffset).not.toHaveBeenCalled();
 		layOutSearch();
@@ -382,6 +397,7 @@ describe("Workers filter menu", () => {
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("fix");
 		act(() => renderer.root.findByProps({ testID: "worker-search-cancel" }).props.onPress());
 		expect(searchField()).toBeUndefined();
+		expect(renderer.root.findAllByType("Frost" as never)).toHaveLength(0);
 		expect(renderer.root.findByType(WorkerBoardList).props.query).toBe("");
 		// Opened again, it starts empty.
 		act(() => searchAction().props.onPress());
@@ -749,6 +765,56 @@ describe("Workers board with every machine offline", () => {
 	});
 });
 
+// One machine paired and it isn't answering at launch: the store has no error
+// of its own yet, and the board used to say the machine was merely idle.
+describe("Workers board with its only machine offline", () => {
+	beforeEach(() => {
+		fixtures.connection = "closed";
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...OFFLINE })];
+	});
+
+	it("says it can't reach the machine and offers Retry, with no machine to switch to", async () => {
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(emptyState().props.title).toBe("Can't reach Mac");
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(0);
+		expect(renderer.root.findAllByType("EnvironmentPicker" as never)).toHaveLength(0);
+		const retry = renderer.root.findAllByType("Button" as never).find((node) => node.props.title === "Retry")!;
+		await act(async () => retry.props.onPress());
+		expect(fixtures.refreshAll).toHaveBeenCalledTimes(1);
+	});
+	it("keeps Scan beside Retry when the machine turned the phone away", () => {
+		fixtures.error = "Unauthorized";
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByType("Button" as never).map((node) => node.props.title)).toEqual(["Retry", "Scan"]);
+	});
+	it("leaves Cloud's board alone when signed in", () => {
+		fixtures.cloud = { hostId: "cloud", name: "Orchestrator Cloud", appearance: { symbol: "cloud" }, connection: "open", projects: [], sessions: [], orchestrators: [] };
+		fixtures.cloudSessionsLoaded = true;
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(renderer.root.findAllByProps({ testID: "worker-machine-status" })).toHaveLength(0);
+	});
+});
+
+describe("Workers filtered to nothing", () => {
+	it("shows every machine again from an empty machine's board", () => {
+		Object.assign(fixtures.hostStates[1], { ...CONNECTED, error: null });
+		selectWindows();
+		const showAll = renderer.root.findByType("EmptyState" as never).findByType("Button" as never);
+		expect(showAll.props.title).toBe("Show all machines");
+		act(() => showAll.props.onPress());
+		expect(selectedEnvironment()).toBe("All machines");
+	});
+	it("shows every project again from an empty project's board", () => {
+		fixtures.projects = [project("project-1", "Web", "mac", "Mac"), project("project-2", "Docs", "mac", "Mac")];
+		act(() => { renderer = create(<FleetScreen />); });
+		choose(filterMenu(), "Docs");
+		const empty = renderer.root.findByType("EmptyState" as never);
+		expect(empty.props.title).toBe("No workers in Docs");
+		act(() => empty.findByType("Button" as never).props.onPress());
+		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+	});
+});
+
 describe("Workers selected-machine reachability", () => {
 	it.each(["open", "closed"] as const)("targets the selected environment when creating work, even when %s", (connection) => {
 		fixtures.hostStates[1].connection = connection;
@@ -868,5 +934,30 @@ describe("Workers selected-machine reachability", () => {
 		selectWindows();
 		expect(renderer.root.findByType("WorkerBoardList" as never).props.sessions).toHaveLength(1);
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+	});
+});
+
+describe("Workers idle line", () => {
+	const idleLine = () => renderer.root.findByType(WorkerBoardList).props.ListEmptyComponent.props;
+
+	// A machine that pages its archive sends only counts with the poll. Nothing is
+	// read from an archive until Archive is opened, an idle board included, so the
+	// line names no finish time for it rather than reading pages to find one.
+	it("reads nothing from a paged archive while the board is idle", async () => {
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, archive: { total: 3, byProject: { "project-1": 3 } } })];
+		act(() => { renderer = create(<FleetScreen />); });
+		await act(async () => { await Promise.resolve(); });
+		expect(renderer.root.findAllByType("WorkersIdleState" as never)).toHaveLength(1);
+		expect(idleLine().lastFinishedAt).toBeUndefined();
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
+	});
+
+	// An older machine sends its archived workers with the poll: those say when.
+	it("names the newest finish a machine sent with its poll", () => {
+		const done = { ...session("done"), status: "terminated", isTerminated: true, lastEventAt: "2026-10-30T15:00:00Z" } as DashboardSession;
+		fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, sessions: [done] })];
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(idleLine().lastFinishedAt).toBe("2026-10-30T15:00:00Z");
+		expect(fixtures.getArchivedSessions).not.toHaveBeenCalled();
 	});
 });

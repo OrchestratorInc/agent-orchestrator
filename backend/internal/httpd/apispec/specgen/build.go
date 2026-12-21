@@ -217,16 +217,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAwakeState":                                     "AwakeState",
 	"DomainAwakeSettings":                                  "AwakeSettings",
 	"DomainAwakeSession":                                   "AwakeSession",
-	"DomainAwakeRule":                                      "AwakeRule",
-	"DomainAwakeCondition":                                 "AwakeCondition",
 	"DomainAwakeCapability":                                "AwakeCapability",
 	"DomainAwakeObservation":                               "AwakeObservation",
-	"DomainAwakeApplication":                               "AwakeApplication",
 	"DomainStartAwakeRequest":                              "StartAwakeRequest",
-	"ControllersAwakeIDParam":                              "AwakeIDParam",
-	"ControllersExtendAwakeRequest":                        "ExtendAwakeRequest",
-	"ControllersAwakeRulesRequest":                         "AwakeRulesRequest",
-	"ControllersAwakeDownloadsRequest":                     "AwakeDownloadsRequest",
 	"ControllersResolveFileReferenceResponse":              "ResolveFileReferenceResponse",
 	"ControllersConversationFileReferenceRequest":          "ConversationFileReferenceRequest",
 	"PortsChatFileReferenceSource":                         "ChatFileReferenceSource",
@@ -1530,8 +1523,9 @@ func computerUseOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/computer-use/status", id: "getComputerUseStatus", tag: "computer-use",
-			summary: "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
-			resps:   statusResps,
+			summary:    "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
+			pathParams: []any{controllers.ComputerUseStatusQuery{}},
+			resps:      statusResps,
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/daemon/start", id: "startComputerUseDaemon", tag: "computer-use",
@@ -4288,6 +4282,8 @@ func pushOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.PushDeviceEnvelope{}},
 				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -6541,24 +6537,14 @@ func prOperations() []operation {
 }
 
 func awakeOperations() []operation {
-	common := func(method, path, id string, body any, params []any) operation {
-		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, pathParams: params, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
+	common := func(method, path, id string, body any) operation {
+		return operation{method: method, path: path, id: id, tag: "settings", summary: "Manage desktop Stay Awake", reqBody: body, resps: []respUnit{{http.StatusOK, domain.AwakeState{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
 	}
 	return []operation{
-		common(http.MethodGet, "/api/v1/awake", "getAwake", nil, nil),
-		common(http.MethodGet, "/api/v1/awake/observations", "observeAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/end", "endAwake", nil, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPost, "/api/v1/awake/sessions/{awakeId}/extend", "extendAwake", controllers.ExtendAwakeRequest{}, []any{controllers.AwakeIDParam{}}),
-		common(http.MethodPut, "/api/v1/awake/settings", "setAwakeSettings", domain.AwakeSettings{}, nil),
-		common(http.MethodPut, "/api/v1/awake/rules", "setAwakeRules", controllers.AwakeRulesRequest{}, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/authorize", "authorizeAwakeLowPower", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/low-power/revoke", "revokeAwakeLowPower", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
-		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
-		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+		common(http.MethodGet, "/api/v1/awake", "getAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/sessions", "startAwake", domain.StartAwakeRequest{}),
+		common(http.MethodPost, "/api/v1/awake/stop", "stopAwake", nil),
+		common(http.MethodPost, "/api/v1/awake/resume", "resumeAwake", nil),
 	}
 }
 

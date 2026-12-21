@@ -43,7 +43,7 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
    ao task start "Add tests for ops.py and open a pull request" --project <project-id> --wait --json
    ```
 
-   `--project` takes the `project.id` that `ao setup` printed; without it, `ao task start` uses `AO_PROJECT_ID` or the registered project that contains the current directory. The JSON has `status`, `taskId`, `sessionIds`, `reason` and `fix`. Keep the `taskId`.
+   Use the `project.id` that `ao setup` printed. Without `--project`, `ao task start` uses `AO_PROJECT_ID` or the registered project that contains the current directory, and exits `2` when there is none. The JSON has `status`, `taskId`, `sessionIds`, `url` (opens the session in the app), `reason` and `fix`. Keep the `taskId`.
 
 4. **Wait for the result.**
 
@@ -52,6 +52,8 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
    ```
 
    It returns when the task and the workers it started have finished, and prints the orchestrator's final reply as `reply`. It waits up to 30 minutes by default; set `--timeout` for longer work. `--until done` needs a Chat orchestrator: for a task sent to a Terminal UI orchestrator it exits `2`, so poll `ao task status <task-id> --json` instead and check the session in `sessionIds` with `ao session get <session-id>`. `ao task status <task-id> --json` reads the state once: `starting`, `queued`, `running`, `done`, `failed` or `needs_input`.
+
+   To find the pull request, run `ao session get <id> --json` for each id in `sessionIds`: `session.prs[]` has each PR's `url`, `state`, `ci` and `review`. `ao session ls --json` lists workers with their `prs[]` (`number`, `ci`, `review`, `threads`) but no URL. It hides terminated sessions, and a task's workers may have ended by then; add `--include-terminated` to list them (`meta.hint` says how many were hidden).
 
 `ao setup --start "<brief>" --json` does steps 2 and 3 in one call.
 
@@ -66,7 +68,7 @@ Read this page as Markdown at [/agent-setup.md](/agent-setup.md). The complete g
 | `2` | Wrong usage or an unknown action. Fix the command; nothing ran. |
 | `3` | A person must act, for example approve something in a session. Don't start the task again. |
 | `4` | Submitted, but the wait ended before it was confirmed. **Don't start it again**; follow it with `ao task wait <task-id>`. |
-| `5` | Refused by the caller's token limit (`GRANT_REFUSED`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
+| `5` | Refused by the caller's token limit or an invalid token (`GRANT_REFUSED`, `AGENT_TOKEN_INVALID`, `SERVICE_KEY_FORBIDDEN`). Don't retry or look for another route; tell the person. `ao whoami` shows the limit. |
 | `10` | `ao setup` only: a person must act first. Read `next_actions` and show the person each command. |
 | `65` | A newer Orchestrator already migrated the database (from the daemon or `ao import`). Update `ao`; retrying cannot succeed. |
 | `75` | Another Orchestrator process holds the data directory lock (from the daemon). Retry once that process exits. |
@@ -89,13 +91,14 @@ With `--json`, a command prints one JSON value on stdout. `ao mcp`, `ao update`,
 
 | To | Run |
 | --- | --- |
-| Check the daemon | `ao status --json` (`state` is `ready` when it can take work) |
+| Check the daemon | `ao status --json` (`state` is `ready` when it can take work; otherwise `stopped`, `stale`, `unhealthy` or `not_ready`. It exits 0 in every state, so read `state`) |
 | Diagnose the machine | `ao doctor --json` |
 | List agents and their sign-in state | `ao agent ls --refresh --json` |
 | List projects | `ao project ls --json` |
 | List sessions | `ao session ls --json` (add `--all` for orchestrators, `--include-terminated` for history) |
 | Read what a session did | `ao session history <session-id>` |
-| Message a session and wait for its reply | `ao send --session <id> --message "..." --wait --json` (on an idle session; add `--steer` to redirect a working one) |
+| List workers and their PRs | `ao session ls --json` (`data[].prs[]`); `ao session get <id> --json` for PR URLs (`session.prs[].url`) |
+| Message a session and wait for its reply | `ao send --session <id> --message "..." --wait --json` (on an idle session; add `--steer` to redirect a working one); the reply is `reply` in the JSON |
 | Wait for a session | `ao session wait <session-id>` once, not a loop of `ao session get` |
 | Answer a session's question or approval | `ao session answer <session-id>` |
 | Search past sessions | `ao search "flaky login test" --json` |
@@ -143,7 +146,7 @@ Pick an agent that is installed with an `authStatus` of `authorized` or `configu
 ao project add --path /absolute/path/to/repo --worker-agent <agent-id> --orchestrator-agent <agent-id>
 ```
 
-The command prints the project ID. A path that is already registered fails with `PATH_ALREADY_REGISTERED`: use the existing project from `ao project ls`. A repository with no `origin` remote has no default branch Orchestrator can find, so set one or sessions can't start:
+The command prints the project ID. A path that is already registered fails with `PATH_ALREADY_REGISTERED`: use the existing project from `ao project ls`. A repository with no `origin` remote has no default branch Orchestrator can find, so pass `--default-branch <branch>` to `ao project add`, or set it afterwards, or sessions can't start:
 
 ```bash
 ao project set-config <project-id> --default-branch main

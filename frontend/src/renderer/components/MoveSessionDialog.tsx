@@ -64,7 +64,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, artifacts, carriesTranscript } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -160,6 +160,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
 						) : ready && !saved ? (
 							<MoveNotes
+								host={hostLabel}
 								agentWorking={agentWorking}
 								changes={changes.length}
 								untracked={untracked.map((change) => change.path)}
@@ -203,7 +204,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 					{result?.completeError ? (
 						<p role="alert" className="text-settings-label">{t("move.completeFailed")}</p>
 					) : null}
-					<MoveWarnings sessionId={session.id} warnings={result?.warnings} />
+					<MoveWarnings sessionId={session.id} host={hostLabel} warnings={result?.warnings} />
 				</div>
 				{/* The buttons sit at the text's 20px inset on the right and bottom too
 				    (Interface v2 sets confirm footers to 12px), so the dialog reads even. */}
@@ -254,7 +255,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
  * the conversation can't upload, and that the worktree is removed with its
  * ignored files (unless secret env files keep it here).
  */
-function MoveNotes({ agentWorking, changes, untracked, withheld, artifacts, tooLarge, sidecarTooLarge }: {
+function MoveNotes({ host, agentWorking, changes, untracked, withheld, artifacts, tooLarge, sidecarTooLarge }: {
+	host?: string;
 	agentWorking: boolean;
 	changes: number;
 	untracked: string[];
@@ -269,7 +271,7 @@ function MoveNotes({ agentWorking, changes, untracked, withheld, artifacts, tooL
 	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
 	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
-	if (artifacts?.files) notes.push({ key: "artifacts", text: t("move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes) }), warning: true });
+	if (artifacts?.files) notes.push({ key: "artifacts", text: t(host ? "move.noteArtifactsOnHost" : "move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes), host }), warning: true });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
 	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
