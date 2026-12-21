@@ -15,6 +15,28 @@ import { NewTaskDialog } from "./NewTaskDialog";
 
 /** How long a request waits for the Cloud lists before it goes as it is. */
 export const CLOUD_CLASSIFY_WAIT_MS = 4000;
+/** How long a New Task from Home waits for Home to hand off a starting send. */
+export const HOME_HANDOFF_WAIT_MS = 1500;
+
+/**
+ * Resolves once the new chat page has let a starting send go on in the
+ * background (it remounts, bumping newChatPageKey), or after
+ * HOME_HANDOFF_WAIT_MS: a send that has not begun its launch has nothing to hand off.
+ */
+function waitForHomeHandoff(pageKey: number): Promise<void> {
+	// ponytail: fixed wait for a send still loading its agents; an explicit "released" signal if that ever matters.
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			unsubscribe();
+			resolve();
+		};
+		const timer = setTimeout(done, HOME_HANDOFF_WAIT_MS);
+		const unsubscribe = useUiStore.subscribe((state) => {
+			if (state.newChatPageKey !== pageKey) done();
+		});
+	});
+}
 
 // Every New Task entry point (⌘N / Ctrl+Shift+N, sidebar, topbar, board, home,
 // command palette) raises the ui-store `newTaskRequest` signal. The shell is
@@ -98,8 +120,8 @@ export function NewTaskNavigator() {
 			return;
 		}
 		const onNewChat = Boolean(router.matchRoute({ to: "/new" }));
-		if (onNewChat) useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
-		void navigate({
+		const onHome = Boolean(router.matchRoute({ to: "/" }));
+		const go = () => void navigate({
 			to: "/new",
 			search: {
 				project: target === STANDALONE_WORKSPACE_ID ? undefined : target,
@@ -108,6 +130,15 @@ export function NewTaskNavigator() {
 			},
 			replace: onNewChat,
 		});
+		const { newChatSending, newChatPageKey } = useUiStore.getState();
+		if (onNewChat || onHome) useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
+		// Home is a new chat page that this move unmounts: a send it is starting must be
+		// let go (detach) before it goes, or /new would open on its unresolved launch.
+		if (onHome && newChatSending) {
+			waitForHomeHandoff(newChatPageKey).then(go);
+			return;
+		}
+		go();
 	}, [classifying, cloudOffering, cloudProjects, entry, router, navigate, newTaskRequest, queryClient, sharedWorkspaces, waitExpired]);
 
 	const handleCreated = async (sessionId: string) => {

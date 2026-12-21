@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestratorMode";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -53,6 +53,7 @@ export function HomeRecents() {
 	const mode = useOrchestratorMode();
 	const projects = useWorkspaceQuery().data;
 	const [expanded, setExpanded] = useState(false);
+	const listRef = useRef<HTMLDivElement>(null);
 	const recents = useMemo(
 		() => (projects ?? [])
 			.filter((project) => hasOrchestrator(project, mode))
@@ -62,6 +63,7 @@ export function HomeRecents() {
 		[mode, projects],
 	);
 	const avatars = useProjectAvatars(useMemo(() => recents.map(({ project }) => project), [recents]));
+	useFitColumn(listRef, recents.length > 0);
 	if (recents.length === 0) return null;
 	const shown = expanded ? recents : recents.slice(0, HOME_RECENTS_DEFAULT);
 	// V2 opens the orchestrator's own view; V1's orchestrator lives on its project page.
@@ -76,7 +78,7 @@ export function HomeRecents() {
 	};
 
 	return (
-		<div className="pt-3" data-testid="home-recents">
+		<div ref={listRef} className="overflow-y-auto pt-3" data-testid="home-recents">
 			{shown.map(({ project, at }) => {
 				const bot = isBot(project, mode);
 				return <Pressable
@@ -106,4 +108,29 @@ export function HomeRecents() {
 			) : null}
 		</div>
 	);
+}
+
+/**
+ * The composer dock does not scroll, so the list takes only the room its column
+ * has left and scrolls within it: the composer and the last row both stay in
+ * reach in a short window or under a tall draft.
+ */
+function useFitColumn(listRef: RefObject<HTMLDivElement | null>, shown: boolean) {
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		const dock = list?.closest<HTMLElement>(".cursor-chat-composer-dock");
+		const column = dock?.parentElement;
+		if (!list || !dock || !column || typeof ResizeObserver === "undefined") return;
+		const fit = () => {
+			const style = getComputedStyle(column);
+			const others = [...column.children].reduce((sum, child) => (child === dock ? sum : sum + (child as HTMLElement).offsetHeight), 0);
+			const room = column.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - others - (dock.offsetHeight - list.offsetHeight);
+			list.style.maxHeight = `${Math.max(Math.floor(room), 0)}px`;
+		};
+		const observer = new ResizeObserver(fit);
+		observer.observe(column);
+		observer.observe(dock);
+		fit();
+		return () => observer.disconnect();
+	}, [listRef, shown]);
 }

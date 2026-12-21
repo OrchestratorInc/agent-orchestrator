@@ -911,6 +911,31 @@ describe("Home (the New session page the app opens on)", () => {
 		}
 	});
 
+	it("a New Task from Home detaches an in-flight launch first, so /new opens editable, and a late refusal is still reported", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: Error) => void;
+		h.launch.mockReset().mockReturnValue(new Promise<string>((_, reject) => { refuse = reject; }));
+		const pageKey = useUiStore.getState().newChatPageKey;
+		const { unmount } = renderAt(true);
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-home")).catch((error: unknown) => error); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		// NewTaskNavigator resets Home before it navigates away.
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([{ id: "cid-home", hostKey: "local", name: "Fix the build" }]);
+		await waitFor(() => expect(useUiStore.getState().newChatPageKey).toBe(pageKey + 1));
+		unmount();
+		// The page /new opens on is not held by the launch.
+		renderAt(false);
+		expect(h.workspace?.busy).toBe(false);
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		expect(useUiStore.getState().globalToast?.title ?? useUiStore.getState().globalToasts.at(-1)?.title).toContain("Fix the build");
+	});
+
 	it("the '+' New session page has no recents", () => {
 		h.workspaces = orchestrators(5);
 		renderAt(false);
