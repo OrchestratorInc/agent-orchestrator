@@ -77,6 +77,13 @@ Use review notes for a correction to the agreed result. If the requirement chang
 If the request adds an independent result, create a separate task. Add a dependency only if one result requires the other.
 Keep the decision in the task record, even if you discuss it in chat.
 
+## Archive tasks
+
+Select **Archive** on a completed or cancelled task. You can archive a group when all its tasks are completed or cancelled.
+Select **Archived tasks** in the task filter to see archived items and select **Restore** to return them to the active view.
+Archiving a group includes its subtasks. Restore the group to restore its subtasks.
+AO retains results, history and dependency links. A completed prerequisite still satisfies its dependents after you archive it.
+
 ## Understand readiness
 
 The dependency graph and the hierarchy describe different relationships.

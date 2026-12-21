@@ -31,7 +31,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				cmd.Flags().Int(flag, 0, "Expected task revision (required)")
 			case "after", "hosts":
 				cmd.Flags().StringSlice(flag, nil, taskFlagHelp[flag])
-			case "transitive", "reverse", "ste-reviewed", "summary", "approve", "return", "unread":
+			case "transitive", "reverse", "ste-reviewed", "include-archived", "summary", "approve", "return", "unread":
 				cmd.Flags().Bool(flag, false, taskFlagHelp[flag])
 			default:
 				cmd.Flags().String(flag, "", taskFlagHelp[flag])
@@ -69,7 +69,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 						return usageError{fmt.Errorf("--%s requires a nonempty list", key)}
 					}
 					values[key] = list
-				case "approve", "return", "ste-reviewed", "summary", "transitive", "reverse", "unread":
+				case "approve", "return", "ste-reviewed", "include-archived", "summary", "transitive", "reverse", "unread":
 					b, _ := cmd.Flags().GetBool(key)
 					if b {
 						values[strings.ReplaceAll(key, "-", "_")] = true
@@ -154,8 +154,10 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("move TASK", "Change a task's parent without changing readiness", "move", id, "rev", "parent", "request-id"),
-		command("list", "List tasks in priority order", "list", nil, "state", "owner", "reviewer"),
-		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth"),
+		command("list", "List tasks in priority order", "list", nil, "state", "owner", "reviewer", "archive"),
+		command("tree [TASK]", "Show all roots or one subtree", "tree", id, "limit", "offset", "depth", "include-archived"),
+		command("archive TASK", "Archive a closed task or group", "archive", id, "rev", "request-id"),
+		command("restore TASK", "Restore an archived task or group", "restore", id, "rev", "request-id"),
 		command("show TASK", "Inspect a task and direct dependencies", "show", id),
 		command("why TASK", "Explain eligibility and blockers", "why", id),
 		command("ready", "List work this agent can start", "ready", nil, "owner"),
@@ -179,7 +181,9 @@ var taskRequired = map[string][]string{
 }
 
 var taskFlagHelp = map[string]string{
-	"limit": "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",
+	"archive":          "Show active, archived or all tasks",
+	"include-archived": "Include archived tasks in the tree",
+	"limit":            "Page size per level (1..100)", "depth": "Levels to expand (1..20)", "offset": "First child index of the requested root",
 	"definition":   "Complete JSON object with type execution (objective, inputs, implementation, deliverables, verification) or discovery (question, background, optional hypothesis, method, expected_output)",
 	"ste-reviewed": "Confirm clear, jargon-free language and ASD-STE100 review for agent-written tasks",
 	"brief":        "Group or legacy task details", "acceptance": "Completion criteria", "source": "Source link or message reference",

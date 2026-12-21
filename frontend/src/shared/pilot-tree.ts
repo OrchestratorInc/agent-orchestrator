@@ -36,6 +36,7 @@ export type PilotTask = {
 	hosts: string[];
 	execution_host: string | null;
 	owner: string | null;
+	archived_at?: string | null;
 	brief?: string | null;
 	source?: string | null;
 	acceptance?: string | null;
@@ -50,16 +51,17 @@ export type PilotTask = {
 };
 export type PilotTree = { tasks: PilotTask[]; progress: Progress; actor: string };
 export function canPlan(task: PilotTask, actor: string) {
-	return task.state === "open" && (actor === "principal" || task.creator === actor);
+	return !task.archived_at && task.state === "open" && (actor === "principal" || task.creator === actor);
 }
 export type TaskEvent = Pick<PilotTask, "title" | "revision" | "state" | "definition" | "result" | "evidence" | "feedback"> &
-	{ action: "created" | "edited" | "submitted" | "reviewed"; actor: string; created_at: string };
+	{ action: "created" | "edited" | "submitted" | "reviewed" | "archived" | "restored"; actor: string; created_at: string };
 export type TaskDetails = { history?: TaskEvent[]; task: PilotTask; dependencies: string[]; dependents: string[] };
 export type PlanFields = { definition?: TaskDefinition; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
 type Target = { id: string; revision: number };
 export type PlanChange = { requestId: string } & (
 	| ({ kind: "create"; parent: string | null; after: string[] } & PlanFields)
 	| ({ kind: "edit" } & Target & PlanFields)
+	| ({ kind: "archive" | "restore" } & Target)
 	| ({ kind: "review"; approve: boolean; body: string } & Target)
 	| ({ kind: "move"; parent: string | null } & Target)
 	| ({ kind: "add" | "remove"; prerequisite: string } & Target)

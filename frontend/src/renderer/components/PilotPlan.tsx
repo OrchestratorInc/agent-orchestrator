@@ -50,9 +50,9 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 	const saving = useRef(false);
 	const all = flatten(tree.tasks);
 	const excluded = new Set(current ? flatten([all.find(t => t.id === current.id) ?? current]).map(t => t.id) : []);
-	const groups = all.filter(t => t.summary && !excluded.has(t.id));
+	const groups = all.filter(t => t.summary && !t.archived_at && !excluded.has(t.id));
 	const candidates = all.filter(t => !t.summary && t.id !== current?.id &&
-		(after.includes(t.id) || (t.state !== "cancelled" && (t.id + " " + t.title).toLowerCase().includes(filter.trim().toLowerCase()))))
+		(after.includes(t.id) || (!t.archived_at && t.state !== "cancelled" && (t.id + " " + t.title).toLowerCase().includes(filter.trim().toLowerCase()))))
 		.sort((a, b) => Number(after.includes(b.id)) - Number(after.includes(a.id)));
 	const moved = current && parent !== (current.parent ?? "");
 	const locked = !!current && ((!reviewing && !canPlan(current, tree.actor)) ||

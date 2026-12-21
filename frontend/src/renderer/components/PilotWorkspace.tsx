@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -50,6 +50,19 @@ export function PilotMachinePicker({ host, disabled, fallback }: { host?: string
 	</div>;
 }
 
+export function filterArchive(tasks: PilotTask[], archived: boolean): PilotTask[] {
+	return tasks.flatMap(task => {
+		const children = filterArchive(task.children ?? [], archived);
+		if (Boolean(task.archived_at) !== archived && !children.length) return [];
+		return [task.summary ? { ...task, children } : task];
+	});
+}
+
+function canArchive(task: PilotTask): boolean {
+	return task.summary ? (task.children ?? []).every(canArchive) :
+		task.state === "done" || task.state === "cancelled";
+}
+
 export function filterTasks(tasks: PilotTask[], search: string, state: string): PilotTask[] {
 	const term = search.trim().toLowerCase();
 	if (!term && !state) return tasks;
@@ -62,7 +75,7 @@ export function filterTasks(tasks: PilotTask[], search: string, state: string): 
 	});
 }
 
-function TaskRow({ task, actor, plan }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void }) {
+function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
 	const [open, setOpen] = useState(Boolean(task.progress));
 	const done = task.progress ? task.progress.total > 0 && task.progress.done === task.progress.total : task.state === "done";
 	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : Circle;
@@ -75,18 +88,19 @@ function TaskRow({ task, actor, plan }: { task: PilotTask; actor: string; plan: 
 			<Status width={16} className={done ? "pilot-green" : ""} />
 			<span>
 				<span className="pilot-title">{task.title}</span>
-				<small>{task.id} · {task.priority}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
+				<small>{task.id} · {task.priority}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
 			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}</span> :
 				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
 		</button>
-		{task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
+		{!task.archived_at && task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
 		{task.state === "review" && task.reviewer === "principal" && actor === "principal" &&
 			<button aria-label={"Review " + task.id} onClick={() => plan({ edit: task })}>Review</button>}
+		{actor === "principal" && archiveAllowed(task.id) && <button disabled={busy} aria-label={(task.archived_at ? "Restore " : "Archive ") + task.id} onClick={() => archive(task)}>{task.archived_at ? "Restore" : "Archive"}</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
 		</div>
 		{open && (task.progress ? <ul>{task.children?.map(child =>
-			<TaskRow key={child.id} task={child} actor={actor} plan={plan} />)}</ul> :
+			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul> :
 			<dl><Definition definition={task.definition} />
 			{Object.entries({ Owner: task.owner ?? "Unassigned", Reviewer: task.reviewer,
 				[task.state === "done" ? "Review notes" : "Requested changes"]: task.feedback,
@@ -134,16 +148,47 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 	});
 	const [search, setSearch] = useState("");
 	const [state, setState] = useState("");
+	const [archived, setArchived] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [archiveError, setArchiveError] = useState("");
+	const pending = useRef(false);
 	const [target, plan] = useState<PlanTarget>();
 	const [saved, setSaved] = useState("");
-	const tasks = [...filterTasks(data?.tasks ?? [], search, state)].reverse();
+	const tasks = [...filterTasks(filterArchive(data?.tasks ?? [], archived), search, state)].reverse();
+	const all = (items: PilotTask[]): PilotTask[] => items.flatMap(task => [task, ...all(task.children ?? [])]);
+	const byId = new Map(all(data?.tasks ?? []).map(task => [task.id, task]));
+	const archiveAllowed = (id: string) => {
+		const task = byId.get(id);
+		if (!task) return false;
+		if (task.archived_at) return !task.parent || !byId.get(task.parent)?.archived_at;
+		return !archived && canArchive(task);
+	};
+
+	async function archive(task: PilotTask) {
+		if (pending.current) return;
+		pending.current = true;
+		setBusy(true);
+		setArchiveError("");
+		try {
+			const result = await aoBridge.remotes.changePlan({ kind: task.archived_at ? "restore" : "archive",
+				id: task.id, revision: task.revision, requestId: crypto.randomUUID() }, project);
+			if ("error" in result) setArchiveError(result.error);
+			else setSaved(task.id + (task.archived_at ? " restored" : " archived"));
+		} catch {
+			setArchiveError("Cannot confirm the change. Refresh the task list.");
+		} finally {
+			await refetch();
+			setBusy(false);
+			pending.current = false;
+		}
+	}
 	return <section className="pilot-tree" aria-label="Shared task tree">
 		<header><h2>Tasks</h2>
 			<button title="Refresh tasks" aria-label="Refresh tasks" disabled={isFetching} onClick={() => void refetch()}><RefreshCw width={15} /></button>
 			<button disabled={!data || isError} onClick={() => plan({})}><Plus width={15} /> New task</button>
 			<button disabled={!available} onClick={onNew}><Plus width={15} /> New agent</button>
 		</header>
-		{data && <div className="pilot-progress"><progress value={data.progress.done} max={data.progress.total || 1} />
+		{data && !archived && <div className="pilot-progress"><progress value={data.progress.done} max={data.progress.total || 1} />
 			{data.progress.done} of {data.progress.total} done</div>}
 		<div className="pilot-views">
 			<button aria-pressed={!graph} onClick={() => setGraph(false)}>Task tree</button>
@@ -151,16 +196,18 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		</div>
 		<div className="pilot-filters">
 			<label><Search width={15} /><input aria-label="Search tasks" placeholder="Search tasks" value={search} onChange={e => setSearch(e.target.value)} /></label>
+			<select aria-label="Task archive" value={archived ? "archived" : "active"} onChange={e => { setArchived(e.target.value === "archived"); setState(""); }}><option value="active">Active tasks</option><option value="archived">Archived tasks</option></select>
 			<select aria-label="Filter tasks" value={state} onChange={e => setState(e.target.value)}>
 				<option value="">All states</option>
 				{["open", "running", "review", "done", "cancelled"].map(s => <option key={s}>{s}</option>)}
 			</select>
 		</div>
+		{archiveError && <p role="alert">{archiveError}</p>}
 		{isError && <p role="alert">Queue unavailable. {data && "Showing the last update. "}Check Tailscale and refresh.</p>}
 		{!data && !isError && <p>Loading shared tasks…</p>}
-		{data && !tasks.length && <p>{search || state ? "No matching tasks." : "Use New task to start a plan."}</p>}
+		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
-		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} />)}</ul>}
+		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
 		{target && data && <PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={task => {
 			setSaved(task.id + " saved");
 			setSearch("");
