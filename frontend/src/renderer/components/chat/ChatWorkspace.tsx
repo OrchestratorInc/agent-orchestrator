@@ -100,6 +100,7 @@ import {
 	markChatInlineEditDeliveryAccepted,
 	prepareChatInlineEditDelivery,
 	activateChatDraftScope,
+	inspectChatDraftScope,
 	chatDraftScopeKey,
 	chatQueuedAttachmentScopeKey,
 	loadChatSessionDraft,
@@ -899,22 +900,8 @@ export interface ChatWorkspaceProps {
 }
 
 type ChatWorkspaceActivation =
-	| { key: string; state: "active" }
-	| { key: string; state: "failed"; reason: "obsolete" | "storage" };
-
-const pendingAttachmentPurgeScopes = new Map<string, string>();
-
-function resolveChatWorkspaceActivation(
-	draftScope: ChatDraftScope,
-	scopeKey: string,
-	arbitrate: boolean,
-): ChatWorkspaceActivation {
-	if (!arbitrate) return { key: scopeKey, state: "active" };
-	const result = activateChatDraftScope(draftScope);
-	if (!result.ok) return { key: scopeKey, state: "failed", reason: result.reason };
-	if (result.replaced) pendingAttachmentPurgeScopes.set(scopeKey, draftScope.sessionId);
-	return { key: scopeKey, state: "active" };
-}
+	| { key: string; attempt: number; state: "active" }
+	| { key: string; attempt: number; state: "failed"; reason: "obsolete" | "storage" };
 
 function OfflineRemoteTerminal() {
 	const { t } = useTranslation();
@@ -941,21 +928,55 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const scopeKey = chatDraftScopeKey(draftScope);
 	const arbitrate = Boolean(session?.createdAt || draftOwner);
 	const [activationAttempt, setActivationAttempt] = useState(0);
+	const [committedActivation, setCommittedActivation] = useState<ChatWorkspaceActivation>();
 	const [welcomeHeadingSeed] = useState(() => Math.random());
 	const retryDraftPersistence = useCallback(() => setActivationAttempt((attempt) => attempt + 1), []);
 
-	const activation = useMemo(() => {
+	const initialActivation = useMemo(() => {
 		void activationAttempt;
-		return resolveChatWorkspaceActivation(draftScope, scopeKey, arbitrate);
-	}, [activationAttempt, arbitrate, draftScope, scopeKey]);
+		if (!arbitrate) return { state: "active" as const };
+		const inspection = inspectChatDraftScope(draftScope);
+		if (inspection.state === "needs-claim") {
+			const result = activateChatDraftScope(draftScope);
+			return result.ok
+				? { state: "active" as const }
+				: { state: "failed" as const, reason: result.reason };
+		}
+		return inspection;
+	}, [activationAttempt, arbitrate, draftScope]);
+
+	const matchedCommitted =
+		committedActivation?.key === scopeKey && committedActivation.attempt === activationAttempt
+			? committedActivation
+			: undefined;
 
 	useLayoutEffect(() => {
-		const sessionIdToPurge = pendingAttachmentPurgeScopes.get(scopeKey);
-		if (sessionIdToPurge !== undefined) {
-			pendingAttachmentPurgeScopes.delete(scopeKey);
-			purgeFileAttachmentsForSession(sessionIdToPurge);
+		if (!arbitrate || matchedCommitted || initialActivation.state !== "needs-replacement") return;
+		const result = activateChatDraftScope(draftScope);
+		if (!result.ok) {
+			setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "failed", reason: result.reason });
+			return;
 		}
-	}, [activation, scopeKey]);
+		if (result.replaced) purgeFileAttachmentsForSession(draftScope.sessionId);
+		setCommittedActivation({ key: scopeKey, attempt: activationAttempt, state: "active" });
+	}, [activationAttempt, arbitrate, draftScope, initialActivation.state, matchedCommitted, scopeKey]);
+
+	const activation = matchedCommitted
+		? matchedCommitted
+		: initialActivation.state === "needs-replacement"
+			? undefined
+			: initialActivation;
+
+	if (!activation) {
+		return (
+			<section
+				aria-label="Chat"
+				className="cursor-chat-surface flex h-full min-h-0 flex-col [font-size:var(--chat-font-size)]"
+				data-session-mode={snapshot.mode}
+				style={{ "--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px` } as CSSProperties}
+			/>
+		);
+	}
 
 	const obsolete = activation.state === "failed" && activation.reason === "obsolete";
 	if (obsolete) {

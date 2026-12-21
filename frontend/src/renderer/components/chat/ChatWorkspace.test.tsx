@@ -10,7 +10,7 @@ import { ChatComposer } from "./ChatComposer";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
-import { Activity, Profiler, StrictMode, useState, type ComponentProps } from "react";
+import { Activity, Component, Profiler, StrictMode, useState, type ComponentProps, type ReactNode } from "react";
 import * as fileAttachments from "../../hooks/useFileAttachments";
 import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8356,6 +8356,44 @@ describe("ChatWorkspace message actions", () => {
 		} finally {
 			purgeSpy.mockRestore();
 		}
+	});
+
+	it("preserves the predecessor draft when a replacement render is discarded before commit", () => {
+		const snapshot = idleSnapshot();
+		const firstIncarnation = { ...chatSession, createdAt: "2026-08-26T10:10:00.000Z" };
+		const replacementIncarnation = { ...chatSession, createdAt: "2026-08-26T10:20:00.000Z" };
+		const firstScope = { sessionId: snapshot.sessionId, incarnation: firstIncarnation.createdAt };
+
+		const view = render(<ChatWorkspace snapshot={snapshot} session={firstIncarnation} onSend={vi.fn()} />);
+		expect(writeChatComposerText(firstScope, "unsent predecessor draft").ok).toBe(true);
+		view.unmount();
+
+		class Boundary extends Component<{ children: ReactNode }, { caught: boolean }> {
+			state = { caught: false };
+			static getDerivedStateFromError() {
+				return { caught: true };
+			}
+			render() {
+				return this.state.caught ? <div role="alert">discarded</div> : this.props.children;
+			}
+		}
+		function ThrowInRender(): ReactNode {
+			throw new Error("abort before commit");
+		}
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			render(
+				<Boundary>
+					<ChatWorkspace snapshot={snapshot} session={replacementIncarnation} onSend={vi.fn()} />
+					<ThrowInRender />
+				</Boundary>,
+			);
+			expect(screen.getByRole("alert")).toHaveTextContent("discarded");
+		} finally {
+			consoleError.mockRestore();
+		}
+
+		expect(readChatSessionDraft(firstScope).composer.text).toBe("unsent predecessor draft");
 	});
 
 	it("keeps Chat usable in memory when draft storage cannot activate", async () => {
