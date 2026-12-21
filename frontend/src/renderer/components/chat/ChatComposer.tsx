@@ -13,6 +13,7 @@ import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
+import { useLatestCallback } from "../../hooks/useStable";
 /**
  * The Chat composer.
  *
@@ -221,6 +222,8 @@ const ComposerArtifactDrop = lazy(() => loadArtifactPicker().then((module) => ({
 const ROOT_LEVEL: MenuLevel = [];
 const NO_ARTIFACT_CANDIDATES: readonly PickerArtifactCandidate[] = [];
 const NO_DROPPED_ARTIFACTS: readonly ArtifactRow[] = [];
+const NO_RETAINED_ATTACHMENTS: StoredComposerAttachment[] = [];
+const NO_COMPOSER_IMAGES: ComposerImage[] = [];
 // The artifact each attachment was read from, by attachment id, so its tile shows
 // the artifact while it attaches, once it is staged and after the composer remounts.
 const artifactAttachmentRows = new Map<string, ArtifactRow>();
@@ -723,7 +726,7 @@ export const ChatComposer = memo(function ChatComposer({
 		: draftScopeKey;
 	const boundarySessionId = draftSessionId ?? queuedDraftScope?.sessionId;
 	const [retainedAttachments, setRetainedAttachments] = useState<StoredComposerAttachment[]>(draftSeed?.attachments ?? []);
-	const visibleRetainedAttachments = editingQueuedTurnId ? retainedAttachments : [];
+	const visibleRetainedAttachments = editingQueuedTurnId ? retainedAttachments : NO_RETAINED_ATTACHMENTS;
 	// Seeded from the saved draft, so a remounted composer is not reported empty
 	// for the moment before its editor loads that text.
 	const [hasText, setHasText] = useState(() =>
@@ -1404,19 +1407,23 @@ export const ChatComposer = memo(function ChatComposer({
 	const sendConcealed = sendInFlight && !concealExpired;
 	const nextDraftHasChanged = Boolean(durableDelivery?.draft && composerRevision.current > durableDelivery.revision + 1);
 	const stripConcealed = steerInFlight && sendConcealed;
-	const stripAttachments = (stripConcealed || (sentFiles && (optimisticSend || nextDraftHasChanged)) ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
-		const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
-		const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
-		const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
-		// A cloud file's reference is no daemon path: it previews from its bytes
-		// while they are in memory, else as a file.
-		const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
-			? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
-		// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
-		const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
-			? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
-		return { file, path, preview, mediaUrl };
-	});
+	const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
+	const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
+	const hideStripAttachments = stripConcealed || (sentFiles && (optimisticSend || nextDraftHasChanged));
+	const stripAttachments = useMemo(
+		() => (hideStripAttachments ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
+			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
+			// A cloud file's reference is no daemon path: it previews from its bytes
+			// while they are in memory, else as a file.
+			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
+				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
+			// Videos, PDFs and text files preview from the staged copy once the picked file is gone.
+			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && attachmentPreviewKind(path)
+				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
+			return { file, path, preview, mediaUrl };
+		}),
+		[assetOrigin, fileAttachments.attachments, hideStripAttachments, previewSessionId, visibleRetainedAttachments],
+	);
 	// An attached artifact opens where the chat opens its own: in this session's panel,
 	// or, from another session, by its link, as an artifact link in a message does.
 	const chipSources = useContext(ComposerChipSourcesContext);
@@ -1431,8 +1438,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// both for a render, which would grow it and scroll it on.
 	const landedArtifacts = new Set([...pendingAttachments, ...stripAttachments.map(({ file }) => file)].flatMap((file) => artifactAttachmentRows.get(file.id) ?? []));
 	const artifactPreviews = [...droppedArtifacts, ...readingArtifacts, ...(previewedArtifact ? [previewedArtifact] : [])].filter((row) => !landedArtifacts.has(row));
-	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
-		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
+	const composerImages = useMemo<ComposerImage[]>(() => {
+		const images = stripAttachments.flatMap(({ file, path, preview }) =>
+			path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
+		return images.length > 0 ? images : NO_COMPOSER_IMAGES;
+	}, [stripAttachments]);
 	const controlsDisabled = Boolean(disabled || submitting);
 	const hasDraft = hasText || staged || contextReferences.length > 0 || pendingCanvasComments.length > 0;
 	useEffect(() => {
@@ -3299,6 +3309,10 @@ export const ChatComposer = memo(function ChatComposer({
 		void landed.then(() => pendingTextPastes.current.delete(landed));
 	}
 
+	const stableEditorEnter = useLatestCallback(onEditorEnter);
+	const stableEditorKeyDown = useLatestCallback(onKeyDown);
+	const stableEditorPaste = useLatestCallback(onPaste);
+
 	function acceptDroppedFiles(files: File[]): boolean {
 		if (!acceptsFiles() || files.length === 0) return false;
 		uiUsage.attachmentAdded("drop");
@@ -3786,10 +3800,10 @@ export const ChatComposer = memo(function ChatComposer({
 					activeIndex={activeIndex}
 					onChange={onEditorChange}
 					onComplete={completeFromEditor}
-					onEnter={onEditorEnter}
+					onEnter={stableEditorEnter}
 					onCompositionChange={setIsComposing}
-					onKeyDown={onKeyDown}
-					onPaste={onPaste}
+					onKeyDown={stableEditorKeyDown}
+					onPaste={stableEditorPaste}
 				/>
 
 				{attachmentError ? (

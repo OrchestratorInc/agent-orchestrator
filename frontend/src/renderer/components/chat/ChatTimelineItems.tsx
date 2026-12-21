@@ -301,6 +301,11 @@ const STREAM_FINISH_MAX_BACKLOG = 2000;
 const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+export interface StreamGraphemeCache {
+	text: string;
+	graphemes: string[];
+}
+
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
 }
@@ -329,6 +334,31 @@ function openingImmediatePrefix(graphemes: string[], threshold: number): { text:
 	return { text, count };
 }
 
+export function updateStreamGraphemes(cache: StreamGraphemeCache, nextText: string): string[] {
+	if (cache.text === nextText) return cache.graphemes;
+	if (cache.graphemes.length > 0 && nextText.startsWith(cache.text)) {
+		const suffix = nextText.slice(cache.text.length);
+		const lastCodeUnit = cache.text.charCodeAt(cache.text.length - 1);
+		const completesSurrogate =
+			lastCodeUnit >= 0xd800 &&
+			lastCodeUnit <= 0xdbff &&
+			suffix.length > 0 &&
+			suffix.charCodeAt(0) >= 0xdc00 &&
+			suffix.charCodeAt(0) <= 0xdfff;
+		if (!completesSurrogate) {
+			const seam = cache.graphemes.pop()! + suffix;
+			for (const { segment } of STREAM_GRAPHEME_SEGMENTER.segment(seam)) {
+				cache.graphemes.push(segment);
+			}
+			cache.text = nextText;
+			return cache.graphemes;
+		}
+	}
+	cache.graphemes = streamGraphemes(nextText);
+	cache.text = nextText;
+	return cache.graphemes;
+}
+
 function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) {
 	let boundary = 0;
 	let count = 0;
@@ -353,20 +383,14 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const [reducedMotion, setReducedMotion] = useState(
 		() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
 	);
-	// Set while a finished reply's last burst is still playing out.
-	const [finishing, setFinishing] = useState(false);
-	const smooth = (message.streaming || finishing) && !reducedMotion && message.text.length <= STREAM_SMOOTH_MAX_CHARS;
 	// A snapshot can first reach the renderer after the provider has already emitted
 	// text. Keep that first durable burst visible; only later deltas need smoothing.
 	const [visibleText, setVisibleText] = useState(() => message.text);
 	const visibleRef = useRef(visibleText);
 	const targetRef = useRef(message.text);
-	const targetGraphemes = useMemo(
-		() => smooth ? streamGraphemes(message.text) : [],
-		[message.text, smooth],
-	);
-	const visibleGraphemeCountRef = useRef(targetGraphemes.length);
-	const targetGraphemesRef = useRef(targetGraphemes);
+	const graphemeCacheRef = useRef<StreamGraphemeCache>({ text: "", graphemes: [] });
+	const visibleGraphemeCountRef = useRef(0);
+	const targetGraphemesRef = useRef<string[]>([]);
 	const messageIdRef = useRef(message.id);
 	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
@@ -399,7 +423,9 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const endFinishing = useCallback(() => {
 		if (!finishingRef.current) return;
 		finishingRef.current = false;
-		setFinishing(false);
+		graphemeCacheRef.current = { text: "", graphemes: [] };
+		targetGraphemesRef.current = [];
+		visibleGraphemeCountRef.current = 0;
 	}, []);
 
 	const scheduleDrain = useCallback(() => {
@@ -451,6 +477,11 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	}, [cancelDrain, endFinishing]);
 
 	useLayoutEffect(() => {
+		const resetGraphemes = () => {
+			graphemeCacheRef.current = { text: "", graphemes: [] };
+			targetGraphemesRef.current = [];
+			visibleGraphemeCountRef.current = 0;
+		};
 		if (openingDoneRef.current === null) {
 			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
 		}
@@ -461,8 +492,8 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		};
 		const showWhole = () => {
 			cancelDrain();
+			resetGraphemes();
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
 			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
@@ -470,14 +501,13 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		if (message.id !== messageIdRef.current) {
 			cancelDrain();
 			endFinishing();
+			resetGraphemes();
 			messageIdRef.current = message.id;
 			targetRef.current = message.text;
-			targetGraphemesRef.current = targetGraphemes;
 			lastGrowthAtRef.current = undefined;
 			gapMsRef.current = undefined;
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
 			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
@@ -485,7 +515,6 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 
 		const grew = message.text !== targetRef.current && message.text.startsWith(targetRef.current);
 		targetRef.current = message.text;
-		targetGraphemesRef.current = targetGraphemes;
 		// A hidden window draws no frames, so a reveal would stall and replay once the
 		// reader is back. Show what arrived now; the fade treats it as settled too.
 		if (reducedMotion || pageHidden()) {
@@ -503,9 +532,6 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			}
 			if (!finishingRef.current) {
 				finishingRef.current = true;
-				setFinishing(true);
-				// The graphemes are computed once `finishing` is set.
-				return;
 			}
 		}
 		if (adaptive && grew && message.streaming) {
@@ -528,6 +554,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		}
 		if (message.text.length > STREAM_SMOOTH_MAX_CHARS) {
 			if (frameRef.current !== undefined) cancelDrain();
+			resetGraphemes();
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
@@ -543,9 +570,17 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			}
 			return;
 		}
+		if (message.text === visibleRef.current) {
+			cancelDrain();
+			resetGraphemes();
+			endFinishing();
+			return;
+		}
+		const targetGraphemes = updateStreamGraphemes(graphemeCacheRef.current, message.text);
+		targetGraphemesRef.current = targetGraphemes;
 		if (!openingDoneRef.current) {
-			const opening = openingImmediatePrefix(targetGraphemesRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
-			if (opening.count >= targetGraphemesRef.current.length) {
+			const opening = openingImmediatePrefix(targetGraphemes, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemes.length) {
 				showWhole();
 				return;
 			}
@@ -559,15 +594,15 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
 		// different target grapheme. Reconcile that trailing fragment before using
 		// the old grapheme count, otherwise the drain can skip the merged suffix.
-		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemesRef.current);
+		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemes);
 		visibleGraphemeCountRef.current = reconciled.count;
 		if (reconciled.text !== visibleRef.current) {
 			visibleRef.current = reconciled.text;
 			setVisibleText(reconciled.text);
 		}
-		if (visibleGraphemeCountRef.current < targetGraphemesRef.current.length) scheduleDrain();
+		if (visibleGraphemeCountRef.current < targetGraphemes.length) scheduleDrain();
 		else endFinishing();
-	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain, targetGraphemes]);
+	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain]);
 
 	useEffect(
 		() => cancelDrain,

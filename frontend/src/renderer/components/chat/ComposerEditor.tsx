@@ -47,6 +47,7 @@ import {
 import {
 	createContext,
 	forwardRef,
+	memo,
 	useCallback,
 	useContext,
 	useEffect,
@@ -66,6 +67,7 @@ import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { markComposerTyping } from "./chat-entrance";
 import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
@@ -1610,7 +1612,9 @@ function FadingPlaceholder({ text }: { text: string }) {
 	);
 }
 
-export const ComposerEditor = forwardRef<
+const EMPTY_COMPOSER_IMAGES: ComposerImage[] = [];
+
+export const ComposerEditor = memo(forwardRef<
 	ComposerEditorHandle,
 	{
 		disabled?: boolean;
@@ -1655,7 +1659,7 @@ export const ComposerEditor = forwardRef<
 		menuOpen,
 		menuId,
 		activeIndex,
-		images = [],
+		images = EMPTY_COMPOSER_IMAGES,
 		savedMentions,
 		compact = false,
 		onChange,
@@ -1747,6 +1751,9 @@ export const ComposerEditor = forwardRef<
 							onCompositionStart={() => onCompositionChange(true)}
 							onCompositionEnd={() => onCompositionChange(false)}
 							onKeyDown={(event) => {
+								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
+									markComposerTyping();
+								}
 								if (!completionHandledEvents.has(event.nativeEvent)) onKeyDown(event);
 							}}
 							onPasteCapture={(event) => {
@@ -1790,4 +1797,4 @@ export const ComposerEditor = forwardRef<
 			</ComposerImages.Provider>
 		</LexicalComposer>
 	);
-});
+}));

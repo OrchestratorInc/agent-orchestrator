@@ -6,6 +6,7 @@ import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
+import { ChatComposer } from "./ChatComposer";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
 import userEvent from "@testing-library/user-event";
@@ -56,6 +57,19 @@ vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 }));
 
 const renameSessionMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const virtualizerOptionsSpy = vi.hoisted(() => ({
+	current: undefined as ((options: { getItemKey?: (index: number) => unknown }) => void) | undefined,
+}));
+vi.mock("@tanstack/react-virtual", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
+	return {
+		...actual,
+		useVirtualizer: ((options: Parameters<typeof actual.useVirtualizer>[0]) => {
+			virtualizerOptionsSpy.current?.(options);
+			return actual.useVirtualizer(options);
+		}) as typeof actual.useVirtualizer,
+	};
+});
 let restoreTimelineGeometry: (() => void) | undefined;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -5950,10 +5964,13 @@ describe("ChatWorkspace timeline", () => {
 			fireEvent.scroll(log);
 		}
 		expect(reads.reduce((total, read) => total + read.mock.calls.length, 0)).toBe(0);
-		// Same overall content height can hide a changed prompt position. Detect
-		// DOM mutations too, including those queued before the observer callback.
-		reads[0]!.mockReturnValue({ top: 1000, height: 20 } as DOMRect);
+		// Style, class, and text deltas must not churn anchor geometry when layout height holds.
 		anchors[0]!.setAttribute("style", "padding-top: 20px");
+		fireEvent.scroll(log);
+		expect(reads.reduce((total, read) => total + read.mock.calls.length, 0)).toBe(0);
+		// Structural or anchor-attribute mutations refresh positions even when overall height holds.
+		reads[0]!.mockReturnValue({ top: 1000, height: 20 } as DOMRect);
+		anchors[0]!.setAttribute("data-chat-scroll-anchor", "updated");
 		fireEvent.scroll(log);
 		expect(reads.every((read) => read.mock.calls.length > 0)).toBe(true);
 		const marker = screen.getByRole("scrollbar", { name: "Conversation scrollbar" }).querySelector<HTMLElement>("[data-chat-scroll-marker]");
@@ -6494,6 +6511,174 @@ describe("ChatWorkspace timeline", () => {
 		act(() => useUiStore.getState().setInspectorOpen("ao-long", true));
 
 		expect(commits).toHaveLength(0);
+	});
+
+	it("keeps memoized ChatComposer and selection listeners stable across streaming deltas", () => {
+		const composerSpy = vi.spyOn(
+			ChatComposer as unknown as { type: (...args: unknown[]) => unknown },
+			"type",
+		);
+		const addDocListener = vi.spyOn(document, "addEventListener");
+		const removeDocListener = vi.spyOn(document, "removeEventListener");
+		const onCompact = vi.fn(async () => undefined);
+		const onChooseSettings = vi.fn();
+		const onChooseConfigOption = vi.fn(async () => []);
+		const onOpenFileAnnotation = vi.fn();
+		const skills = [{ name: "btw", displayName: "btw", description: "Side chat", source: "AO" }];
+		const models = [{ id: "sonnet", displayName: "Sonnet", default: true }];
+		const configOptions: never[] = [];
+		const makeDeltaSnapshot = (revision: number, text: string): ConversationSnapshot => ({
+			...chatFixture,
+			turns: [
+				{
+					id: "turn-live",
+					state: "running",
+					requestedAt: "2026-09-09T00:00:00Z",
+					startedAt: "2026-09-09T00:00:00Z",
+				},
+			],
+			items: [
+				{
+					kind: "message",
+					id: "m-user",
+					turnId: "turn-live",
+					sequence: 1,
+					revision: 0,
+					role: "user",
+					origin: "human",
+					text: "Stream some text",
+					streaming: false,
+					createdAt: "2026-09-09T00:00:00Z",
+				},
+				{
+					kind: "message",
+					id: "m-assistant",
+					turnId: "turn-live",
+					sequence: 2,
+					revision,
+					role: "assistant",
+					origin: "provider",
+					text,
+					streaming: true,
+					createdAt: "2026-09-09T00:00:01Z",
+				},
+			],
+		});
+		const props = {
+			excerptsEnabled: true,
+			settingsReady: true,
+			models,
+			configOptions,
+			skills,
+			onCompact,
+			onChooseSettings,
+			onChooseConfigOption,
+			onOpenFileAnnotation,
+		};
+		try {
+			const view = render(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(1, "Hello")} />);
+			const initialComposerRenders = composerSpy.mock.calls.length;
+			expect(initialComposerRenders).toBeGreaterThan(0);
+			addDocListener.mockClear();
+			removeDocListener.mockClear();
+
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(2, "Hello world")} />);
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(3, "Hello world from streaming")} />);
+			view.rerender(<ChatWorkspace {...props} snapshot={makeDeltaSnapshot(4, "Hello world from streaming deltas")} />);
+
+			expect(composerSpy.mock.calls.length).toBe(initialComposerRenders);
+			expect(addDocListener.mock.calls.filter(([type]) => type === "selectionchange")).toHaveLength(0);
+			expect(removeDocListener.mock.calls.filter(([type]) => type === "selectionchange")).toHaveLength(0);
+		} finally {
+			composerSpy.mockRestore();
+			addDocListener.mockRestore();
+			removeDocListener.mockRestore();
+		}
+	});
+
+	it("updates virtualizer keys on equal-length branch switches while keeping virtualItemKey stable during streaming", () => {
+		stubVirtualTimelineGeometry();
+		let latestGetItemKey: ((index: number) => unknown) | undefined;
+		virtualizerOptionsSpy.current = (options) => {
+			latestGetItemKey = options.getItemKey;
+		};
+		const makeBranchSnapshot = (
+			turnIds: [string, string, string],
+			lastText: string,
+			revision = 1,
+		): ConversationSnapshot => ({
+			...chatFixture,
+			sessionId: "branch-key-session",
+			turns: turnIds.map((id, index) => ({
+				id,
+				state: index === 2 ? "running" : "completed",
+				requestedAt: `2026-09-09T00:0${index}:00Z`,
+				startedAt: `2026-09-09T00:0${index}:00Z`,
+				...(index < 2 ? { completedAt: `2026-09-09T00:0${index}:30Z` } : {}),
+			})),
+			items: turnIds.flatMap((turnId, index) => [
+				{
+					kind: "message" as const,
+					id: `${turnId}-user`,
+					turnId,
+					sequence: index * 2 + 1,
+					revision: 0,
+					role: "user" as const,
+					origin: "human" as const,
+					text: `Prompt ${turnId}`,
+					streaming: false,
+					createdAt: `2026-09-09T00:0${index}:00Z`,
+				},
+				{
+					kind: "message" as const,
+					id: `${turnId}-assistant`,
+					turnId,
+					sequence: index * 2 + 2,
+					revision: index === 2 ? revision : 0,
+					role: "assistant" as const,
+					origin: "provider" as const,
+					text: index === 2 ? lastText : `Reply ${turnId}`,
+					streaming: index === 2,
+					createdAt: `2026-09-09T00:0${index}:05Z`,
+				},
+			]),
+			latestSequence: 6,
+		});
+		try {
+			const branchA = makeBranchSnapshot(["turn-a", "turn-b", "turn-c"], "Streaming");
+			const view = render(<ChatWorkspace snapshot={branchA} />);
+			const initialKeyFn = latestGetItemKey;
+			expect(initialKeyFn).toBeTypeOf("function");
+			const initialKeys = [initialKeyFn!(0), initialKeyFn!(1), initialKeyFn!(2)];
+			expect(initialKeys).toEqual(["turn-a-1", "turn-b-3", "turn-c-5"]);
+
+			const log = screen.getByRole("log");
+			log.scrollTop = 638;
+			fireEvent.scroll(log);
+
+			view.rerender(<ChatWorkspace snapshot={makeBranchSnapshot(["turn-a", "turn-b", "turn-c"], "Streaming more text", 2)} />);
+			view.rerender(<ChatWorkspace snapshot={makeBranchSnapshot(["turn-a", "turn-b", "turn-c"], "Streaming even more text", 3)} />);
+			expect(latestGetItemKey).toBe(initialKeyFn);
+
+			const branchB = makeBranchSnapshot(["turn-a", "turn-b2", "turn-c2"], "Replacement branch", 1);
+			view.rerender(<ChatWorkspace snapshot={branchB} />);
+			expect(latestGetItemKey).not.toBe(initialKeyFn);
+			expect([latestGetItemKey!(0), latestGetItemKey!(1), latestGetItemKey!(2)]).toEqual([
+				"turn-a-1",
+				"turn-b2-3",
+				"turn-c2-5",
+			]);
+
+			log.scrollTop = 638;
+			fireEvent.scroll(log);
+			view.unmount();
+
+			render(<ChatWorkspace snapshot={branchB} />);
+			expect(screen.getByRole("log").scrollTop).toBe(638);
+			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		} finally {
+			virtualizerOptionsSpy.current = undefined;
+		}
 	});
 
 	it("keeps conversation minimap markers when the transcript fits the viewport", () => {

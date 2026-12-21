@@ -18,6 +18,7 @@ import {
 	TurnActions,
 	TurnActionsCopyOnly,
 	TurnOutcome,
+	updateStreamGraphemes,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
@@ -573,6 +574,25 @@ describe("AssistantMessage streaming", () => {
 		expect(document.querySelector("p")?.textContent).not.toBe("Corrected text");
 		drain(230);
 		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
+	});
+
+	it("cancels a pending drain when a streaming correction matches the already visible text", () => {
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening, streaming: true })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening + "bcd", streaming: true, revision: 2 })} />);
+		expect(frames.size).toBeGreaterThan(0);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening, streaming: true, revision: 3 })} />);
+		expect(frames.size).toBe(0);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening + "XYZ", streaming: true, revision: 4 })} />);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(opening + "XYZ");
 	});
 
 	it("does not force a character on high-refresh frames", () => {
@@ -1374,5 +1394,54 @@ describe("ApprovalCard outside the composer", () => {
 		expect(screen.queryByText("Command")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+	});
+});
+
+describe("updateStreamGraphemes", () => {
+	const fullGraphemes = (text: string) =>
+		Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
+
+	it("segments only the seam and appended suffix on strict growth", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const base = "a".repeat(500);
+		expect(updateStreamGraphemes(cache, base)).toEqual(fullGraphemes(base));
+
+		const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
+		const next = `${base}bc`;
+		let actual: string[];
+		try {
+			actual = updateStreamGraphemes(cache, next);
+			expect(segmentSpy).toHaveBeenCalledTimes(1);
+			expect(segmentSpy).toHaveBeenCalledWith("abc");
+		} finally {
+			segmentSpy.mockRestore();
+		}
+		expect(actual).toEqual(fullGraphemes(next));
+	});
+
+	it("preserves grapheme clusters across combining marks, ZWJ emojis, flags, surrogates, and rollbacks", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const steps = [
+			"Cafe",
+			"Cafe\u0301",
+			"Cafe\u0301 👨",
+			"Cafe\u0301 👨‍👩‍👧",
+			"Cafe\u0301 👨‍👩‍👧 🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D\uDE00",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C\uDDF8",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C\uDFFD",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D\uDCBB",
+			"Rolled back",
+		];
+		for (const step of steps) {
+			expect(updateStreamGraphemes(cache, step)).toEqual(fullGraphemes(step));
+		}
 	});
 });

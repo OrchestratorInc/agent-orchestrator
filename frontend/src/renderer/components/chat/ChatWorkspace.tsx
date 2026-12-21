@@ -2368,6 +2368,7 @@ function ChatWorkspaceContent({
 		[questionInChat, snapshot.harness, onResolveInput, questionSuperseded],
 	);
 	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
+	const hasTurn = Boolean(turn);
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
@@ -2395,7 +2396,7 @@ function ChatWorkspaceContent({
 					configOptions={configOptions ?? []}
 					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
 					configPending={configOptionPending}
-					autoSelectEffortOnOpen={!hasVisibleItems && !turn}
+					autoSelectEffortOnOpen={!hasVisibleItems && !hasTurn}
 					error={configOptionError}
 					// Turn settings require a live controller even while messages can queue.
 				// A background resume keeps the controls visible with their last values.
@@ -2442,7 +2443,7 @@ function ChatWorkspaceContent({
 			session?.cloud,
 			snapshot.controller.state,
 			hasVisibleItems,
-			turn,
+			hasTurn,
 			stableModelReroute,
 			stableSettings,
 			compactsAt,
@@ -2854,8 +2855,15 @@ function ChatWorkspaceContent({
 		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
 		: null;
 
+	const fileAnnotationContext = useMemo<FileAnnotationContextValue | undefined>(
+		() => fileReferenceDelivery === "text" && !fileAnnotationResolver
+			? undefined
+			: { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver },
+		[activeRemoteHostId, fileAnnotationResolver, fileReferenceDelivery, onOpenFileAnnotation, snapshot.sessionId],
+	);
+
 	return (
- <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
+ <FileAnnotationContext.Provider value={fileAnnotationContext}>
 		<section
 			ref={surfaceRef}
 			data-chat-find-scope=""
@@ -4778,6 +4786,9 @@ export function Timeline({
 	const inlineEditSendBlocked =
 		inlineEditPending || (acceptedEditClearFailed && !durableInlineEditDelivery);
 
+	const snapshotRef = useRef(snapshot);
+	snapshotRef.current = snapshot;
+
 	const captureTranscriptSelection = useCallback((event?: Event) => {
 		if ((event?.target as Element | null)?.closest?.("[data-chat-selection-actions], [data-chat-annotation-marker]")) return;
 		// In a chat drawn as bubbles a right-click (or Control-click) opens the message's
@@ -4830,7 +4841,8 @@ export function Timeline({
 			return;
 		}
 		const selectedRange = selection.getRangeAt(0).cloneRange();
-		const message = snapshot.items.find(item => item.kind === "message" && item.id === messageId);
+		const currentSnapshot = snapshotRef.current;
+		const message = currentSnapshot.items.find(item => item.kind === "message" && item.id === messageId);
 		if (!message || message.kind !== "message") { drop(); return; }
 		let captured;
 		try { captured = captureExcerptSnapshot(annotationBody(source), selectedRange, message.text); }
@@ -4843,7 +4855,7 @@ export function Timeline({
 		const next = {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId,
 				revision,
 				text,
@@ -4857,7 +4869,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous && previous.excerpt.messageId === messageId &&
 			previous.excerpt.revision === revision && previous.excerpt.text === text && selectionRangesEqual(previous.range, selectedRange)
 			? previous : next);
-	}, [excerptsEnabled, snapshot]);
+	}, [excerptsEnabled]);
 	const captureFrameSelection = useCallback((event: MessageEvent) => {
 		const posted = readRenderSelection(event.data);
 		const text = posted?.text;
@@ -4869,7 +4881,8 @@ export function Timeline({
 			return;
 		}
 		const activityId = frame.closest<HTMLElement>("[data-chat-activity-id]")?.dataset.chatActivityId;
-		const activity = snapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
+		const currentSnapshot = snapshotRef.current;
+		const activity = currentSnapshot.items.find((item) => item.kind === "activity" && item.id === activityId);
 		if (!activity || document.activeElement !== frame) return;
 		const range = document.createRange();
 		range.selectNode(frame);
@@ -4877,7 +4890,7 @@ export function Timeline({
 		setSelectionAction((previous) => previous?.frame?.element === frame && previous.excerpt.text === text ? previous : {
 			excerpt: {
 				id: crypto.randomUUID(),
-				conversationId: snapshot.conversationId,
+				conversationId: currentSnapshot.conversationId,
 				messageId: activity.id,
 				revision: activity.revision,
 				text,
@@ -4887,7 +4900,7 @@ export function Timeline({
 			range,
 			frame: { element: frame, first: posted.first, extent: posted.extent },
 		});
-	}, [snapshot]);
+	}, []);
 	useEffect(() => {
 		if (!excerptsEnabled) return;
 		const capture = (event: Event) => captureTranscriptSelection(event);
@@ -5755,6 +5768,8 @@ export function Timeline({
 		: undefined;
 	// Read by syncScrollLayout (a stable callback) so the initial snap only latches
 	// once real conversation content exists (history can load after the chat opens).
+	const groupsRef = useRef(groups);
+	groupsRef.current = groups;
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
@@ -5768,7 +5783,15 @@ export function Timeline({
 	const bubbleChatRows = useContext(BubbleReplies);
 	const paddedRows = Boolean(eraLook ? eraLook.bubbles : bubbleChatRows);
 	const turnGap = paddedRows ? 0 : CHAT_TURN_GAP;
-	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
+	const groupKeysRef = useRef<string[]>([]);
+	const groupKeys = useMemo(() => {
+		const prev = groupKeysRef.current;
+		if (prev.length === groups.length && prev.every((key, index) => key === groups[index]!.key)) return prev;
+		const next = groups.map(groupKey);
+		groupKeysRef.current = next;
+		return next;
+	}, [groups]);
+	const virtualItemKey = useCallback((index: number) => groupKeys[index]!, [groupKeys]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
 		const node = instance.scrollElement;
 		// Hidden (Settings over the page) is not a resize: keep the size it left with.
@@ -6258,7 +6281,7 @@ export function Timeline({
 		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
 			const tops: number[] = [];
 			if (virtualized) {
-				groups.forEach((group, index) => {
+				groupsRef.current.forEach((group, index) => {
 					const row = virtualizer.measurementsCache[index];
 					if (!groupHasHumanPrompt(group) || !row) return;
 					tops.push(row.start);
@@ -6320,7 +6343,7 @@ export function Timeline({
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
 			return sameMarkers ? { ...next, markers: current.markers } : next;
 		});
-	}, [virtualized, virtualizer, groups]);
+	}, [virtualized, virtualizer]);
 
 	/**
 	 * Size the trailing spacer so scrolling to the bottom parks the latest human
@@ -6337,7 +6360,7 @@ export function Timeline({
 			"[data-chat-scroll-anchor]",
 		);
 		const anchor = anchors && anchors.length > 0 ? anchors[anchors.length - 1] : null;
-		const lastPromptIndex = groups.findLastIndex(groupHasHumanPrompt);
+		const lastPromptIndex = groupsRef.current.findLastIndex(groupHasHumanPrompt);
 		const virtualAnchor = virtualized && lastPromptIndex >= 0 ? virtualizer.measurementsCache[lastPromptIndex] : undefined;
 		// A just-appended turn is measured in steps: the virtualizer learns its real height
 		// before the DOM does, so for a moment the rendered content still carries the
@@ -6347,19 +6370,21 @@ export function Timeline({
 		if (virtualized && renderedVirtualHeight.current !== virtualizer.getTotalSize()) return;
 		// A bubbles chat adds a message under the last one, as a messaging app does; it
 		// does not lift the newest prompt to the top of the view with room under it.
+		const padHeight = pad.offsetHeight;
 		const nextHeight = !followsBubbles && (virtualAnchor || anchor)
 			? promptSpacerHeight({
 					viewportHeight: node.clientHeight,
-					contentHeightWithoutSpacer: node.scrollHeight - pad.offsetHeight,
+					contentHeightWithoutSpacer: node.scrollHeight - padHeight,
 					anchorOffset:
 						virtualAnchor?.start ?? (anchor!.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop),
 					topInset: promptTopInset(node.clientHeight),
 				})
 			: 0;
-		if (Math.abs(pad.offsetHeight - nextHeight) > 0.5) {
-			pad.style.height = `${nextHeight}px`;
+		const nextStyle = `${nextHeight}px`;
+		if (Math.abs(padHeight - nextHeight) > 0.5 && pad.style.height !== nextStyle) {
+			pad.style.height = nextStyle;
 		}
-	}, [virtualized, virtualizer, groups, followsBubbles]);
+	}, [virtualized, virtualizer, followsBubbles]);
 
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
@@ -6780,8 +6805,8 @@ export function Timeline({
 		const content = scrollContent.current;
 		const mutations = new MutationObserver(() => { anchorGeometry.current = null; });
 		if (content) mutations.observe(content, {
-			subtree: true, childList: true, characterData: true, attributes: true,
-			attributeFilter: ["class", "style", "hidden", "open", "data-chat-scroll-anchor"],
+			subtree: true, childList: true, attributes: true,
+			attributeFilter: ["hidden", "open", "data-chat-scroll-anchor"],
 		});
 		contentMutations.current = mutations;
 		return () => {
