@@ -139,7 +139,7 @@ Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the 
 
 | Command | Purpose |
 | --- | --- |
-| `ao session ls` | List active worker sessions. Use `--all` for orchestrators and `--include-terminated` for history. |
+| `ao session ls` | List active sessions, orchestrators included. Use `--workers` for workers only and `--include-terminated` for history. |
 | `ao session get <id>` | Show one session. |
 | `ao session kill <id>` | Terminate a session. Dirty workspaces are preserved. |
 | `ao session restore <id>` | Relaunch a terminated session when recovery is supported. |

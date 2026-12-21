@@ -139,7 +139,7 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 
 	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "session", "ls", "--project", "demo")
+	}, "session", "ls", "--project", "demo", "--workers")
 	if err != nil {
 		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
@@ -147,12 +147,12 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 		t.Fatalf("output missing worker session:\n%s", out)
 	}
 	if strings.Contains(out, "demo-2") {
-		t.Fatalf("orchestrator session should be hidden without --all:\n%s", out)
+		t.Fatalf("orchestrator session should be hidden with --workers:\n%s", out)
 	}
 	if !strings.Contains(out, "1 terminated session hidden") {
 		t.Fatalf("hidden terminated hint missing:\n%s", out)
 	}
-	if !strings.Contains(out, "2 orchestrator sessions hidden. Use --all or `ao orchestrator ls` to show.") {
+	if !strings.Contains(out, "2 orchestrator sessions hidden. Omit --workers or use `ao orchestrator ls` to show.") {
 		t.Fatalf("hidden orchestrator hint missing:\n%s", out)
 	}
 	want := []string{
@@ -183,11 +183,11 @@ func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 
 	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "session", "ls", "--project", "demo")
+	}, "session", "ls", "--project", "demo", "--workers")
 	if err != nil {
 		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "1 orchestrator session hidden. Use --all or `ao orchestrator ls` to show.") {
+	if !strings.Contains(out, "1 orchestrator session hidden. Omit --workers or use `ao orchestrator ls` to show.") {
 		t.Fatalf("terminated orchestrator hint missing:\n%s", out)
 	}
 	if strings.Contains(out, "terminated session hidden") {
@@ -202,7 +202,7 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 
 	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "session", "ls", "--project", "demo", "--json")
+	}, "session", "ls", "--project", "demo", "--workers", "--json")
 	if err != nil {
 		t.Fatalf("session ls --json failed: %v\nstderr=%s", err, errOut)
 	}
@@ -366,16 +366,16 @@ func TestSessionList_ThreadCountUnknownVersusObservedZero(t *testing.T) {
 	}
 }
 
-func TestSessionList_AllIncludesOrchestratorsWithoutHiddenHint(t *testing.T) {
+func TestSessionList_DefaultIncludesOrchestratorsWithoutHiddenHint(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, _ := sessionCommandServer(t)
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "session", "ls", "--project", "demo", "--all")
+	}, "session", "ls", "--project", "demo")
 	if err != nil {
-		t.Fatalf("session ls --all failed: %v\nstderr=%s", err, errOut)
+		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
 	if !strings.Contains(out, "demo-1") || !strings.Contains(out, "demo-2") {
 		t.Fatalf("output missing worker or orchestrator session:\n%s", out)
@@ -385,7 +385,7 @@ func TestSessionList_AllIncludesOrchestratorsWithoutHiddenHint(t *testing.T) {
 		t.Fatalf("output does not distinguish worker and orchestrator roles:\n%s", out)
 	}
 	if strings.Contains(out, "orchestrator session hidden") {
-		t.Fatalf("output reports hidden orchestrators with --all:\n%s", out)
+		t.Fatalf("output reports hidden orchestrators by default:\n%s", out)
 	}
 }
 

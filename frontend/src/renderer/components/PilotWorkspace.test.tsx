@@ -75,10 +75,10 @@ it("keeps the path to a matching task without altering the source tree", () => {
 	expect(filterTasks([group], "", "review")).toEqual([]);
 });
 
-function mount(connected: boolean, host?: string, actor = "pc-worker", tasks: PilotTask[] = [group]) {
+function mount(connected: boolean, host?: string, actor = "pc-worker", tasks: PilotTask[] = [group], extra: object[] = []) {
 	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor, progress: group.progress, tasks });
 	const project = (hostId?: string) => ({ id: PILOT_PROJECT, hostId,
-		sessions: [{ id: "same", title: hostId ? "Remote chat" : "Local chat", kind: "worker", provider: "codex" }],
+		sessions: [{ id: "same", title: hostId ? "Remote chat" : "Local chat", kind: "worker", provider: "codex" }, ...(hostId ? [] : extra)],
 	}) as WorkspaceSummary;
 	render(<QueryClientProvider client={new QueryClient()}>
 		<PilotWorkspace remoteId="paired" local={[project()]} remote={[project("paired")]} connected={connected}
@@ -120,6 +120,13 @@ it("groups agents from either machine without mixing identical session IDs", asy
 	expect(layout.groups[0].collapsed).toBe(true);
 	fireEvent.click(screen.getByRole("button", { name: "Remove Build team" }));
 	expect(screen.getByText("Remote chat")).toBeTruthy();
+});
+
+it("lists orchestrator sessions in the agent list with an Orchestrator label", async () => {
+	mount(true, undefined, "pc-worker", [group], [{ id: "proj-orchestrator-1", title: "Project orchestrator", kind: "orchestrator", provider: "claude-code" }]);
+	expect(await screen.findByText("Project orchestrator")).toBeTruthy();
+	expect(screen.getByText(/Claude · Orchestrator/)).toBeTruthy();
+	expect(screen.queryByText(/Local chat.*Orchestrator/)).toBeNull();
 });
 
 it("shows one project and tree with both chats, routing new agents by host", async () => {
