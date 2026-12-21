@@ -583,21 +583,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 ` + s.parallelHelp),
 	}
 	if s.reports && s.v2Reports {
-		intro, wakes := "Report to "+s.reportsTo+" only when it matters.", " It wakes the orchestrator."
-		if s.usersOwn {
-			intro = "The user started this task themselves, so give results and questions to them in your reply. Also send a report at the points below: the orchestrator gets it with its next turn, so it knows what you did, but it is not woken by it unless the user asked it to watch this task."
-			wakes = ""
-		}
-		sections = append(sections, `## Worker Reports
-
-`+intro+` Every report needs a state and `+"`"+`--note <text>`+"`"+`:
-
-- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized.`+wakes+` This does not end the session.
-- When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`.`+wakes+`
-- When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
-- When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
-
-There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+		sections = append(sections, orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn))
 	} else if s.reports {
 		sections = append(sections, `## Worker Reports
 
