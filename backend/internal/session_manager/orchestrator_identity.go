@@ -126,11 +126,22 @@ func writeBytesAtomic(path string, data []byte) error {
 
 func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptConfig, project domain.ProjectRecord, sessionID domain.SessionID) error {
 	mode := m.orchestratorMode(ctx)
-	if mode != domain.OrchestratorModeV2 || project.ID == "" {
+	if mode != domain.OrchestratorModeV2 {
 		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
 		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
 			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+		}
+		return nil
+	}
+	if project.ID == "" {
+		// The global orchestrator gets the V2 prompt shape with no project
+		// identity or objective file behind it: there is no project-scoped
+		// orchestrator.yaml to load, and live-chat refresh skips projectless
+		// sessions, so the prompt key never needs an identity hash.
+		cfg.V2 = true
+		if sessionID != "" {
+			m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, nil))
 		}
 		return nil
 	}

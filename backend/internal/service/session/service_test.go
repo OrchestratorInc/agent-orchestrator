@@ -3177,6 +3177,77 @@ func TestTeardownProjectStopsOnKillError(t *testing.T) {
 	}
 }
 
+func TestSpawnGlobalOrchestratorCreatesProjectlessOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	// A project's own orchestrator must not satisfy the global ensure.
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{
+		manager: fc,
+		store:   st,
+		preferredAgent: func(context.Context) domain.AgentHarness {
+			return domain.HarnessClaudeCode
+		},
+	}
+
+	sess, err := svc.SpawnOrchestrator(context.Background(), "", false, "", "")
+	if err != nil {
+		t.Fatalf("SpawnOrchestrator(global): %v", err)
+	}
+	if sess.ProjectID != "" || sess.Kind != domain.KindOrchestrator {
+		t.Fatalf("global orchestrator = project %q kind %q, want projectless orchestrator", sess.ProjectID, sess.Kind)
+	}
+	if !fc.spawned || fc.spawnedCfg.ProjectID != "" || fc.spawnedCfg.Kind != domain.KindOrchestrator || fc.spawnedCfg.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("spawned cfg = %+v, want projectless orchestrator on the preferred agent", fc.spawnedCfg)
+	}
+	if len(fc.retired) != 0 {
+		t.Fatalf("project orchestrators retired = %v, want none", fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorCleanWithoutAgentKeepsExisting(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{
+		manager: fc,
+		store:   st,
+		preferredAgent: func(context.Context) domain.AgentHarness {
+			return ""
+		},
+	}
+
+	if _, err := svc.SpawnOrchestrator(context.Background(), "", true, "", ""); err == nil {
+		t.Fatal("clean global spawn without an agent succeeded, want error")
+	}
+	if len(fc.retired) != 0 {
+		t.Fatalf("retired = %v, want the working global kept when no agent can replace it", fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorEnsuresExistingProjectlessOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator}
+
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st}
+
+	sess, err := svc.SpawnOrchestrator(context.Background(), "", false, "", "")
+	if err != nil {
+		t.Fatalf("SpawnOrchestrator(global): %v", err)
+	}
+	if sess.ID != "global-1" {
+		t.Fatalf("global orchestrator = %q, want the existing projectless one", sess.ID)
+	}
+	if fc.spawned {
+		t.Fatal("ensure must not spawn a second global orchestrator")
+	}
+}
+
 func TestSpawnOrchestratorCleanRetiresActiveOrchestratorsBeforeSpawn(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
