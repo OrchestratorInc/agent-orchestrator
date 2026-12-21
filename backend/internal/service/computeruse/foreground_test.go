@@ -130,11 +130,12 @@ func TestAgentToolsHideForegroundAndCarryRules(t *testing.T) {
 		}
 		return nil, []byte("no such tool"), errors.New("exit status 1")
 	}
-	tools, err := newTestService(t, driver, "darwin").AgentTools(context.Background())
-	if err != nil || len(tools) != 2 {
-		t.Fatalf("tools = %+v, err = %v", tools, err)
+	svc := newTestService(t, driver, "darwin")
+	driverTools, err := svc.localAgentTools(context.Background())
+	if err != nil || len(driverTools) != 2 {
+		t.Fatalf("driverTools = %+v, err = %v", driverTools, err)
 	}
-	for _, tool := range tools {
+	for _, tool := range driverTools {
 		switch tool.Name {
 		case "press_key":
 			if _, ok := tool.InputSchema["properties"].(map[string]any)["delivery_mode"]; ok {
@@ -145,5 +146,16 @@ func TestAgentToolsHideForegroundAndCarryRules(t *testing.T) {
 				t.Fatalf("bring_to_front description = %q, want AO's rule", tool.Description)
 			}
 		}
+	}
+	tools, err := svc.AgentTools(context.Background())
+	if err != nil || len(tools) != 3 {
+		t.Fatalf("AgentTools = %+v, err = %v", tools, err)
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Name] = true
+	}
+	if !names["computer_use_task"] || !names["computer_use_stop"] || !names["bring_to_front"] || names["press_key"] {
+		t.Fatalf("AgentTools names = %v, want AO layer + bring_to_front without raw press_key", names)
 	}
 }

@@ -14,6 +14,7 @@ import { useResolvedTheme } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import type { InstallJob } from "./installState";
+import { ComputerUseEngineSection } from "./ComputerUseEngineSection";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -365,6 +366,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 			{current?.runsOn ? (
 				<p className="px-(--settings-row-inset) text-xs text-settings-muted">{t("settings.computerUse.runsOnElsewhere", { name: current.runsOn })}</p>
 			) : null}
+			<ComputerUseEngineSection titleHidden={titleHidden} />
 			<OtherComputersSection kind="screen" titleHidden={titleHidden} />
 
 			{/* Agents' own computer use (Claude Code's, Codex's) runs as Orchestrator,

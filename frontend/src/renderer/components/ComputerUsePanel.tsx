@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { InspectorSection, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
-import { MousePointerClick } from "@/components/app-icons";
+import { MousePointerClick, Square } from "@/components/app-icons";
+import { apiClient } from "../lib/api-client";
+import { Button } from "./ui/button";
 import { computerUseScreenshotUrl, type ComputerUseTimelineEntry } from "../hooks/useComputerUseTimeline";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
@@ -21,6 +23,44 @@ export function ComputerUsePanel({ entries, sessionId }: { entries: ComputerUseT
 	const { t } = useTranslation();
 	const now = useMinuteClock();
 	const [opened, setOpened] = useState<Screenshot | null>(null);
+	const [activeRun, setActiveRun] = useState(false);
+	const [stopping, setStopping] = useState(false);
+
+	useEffect(() => {
+		if (!apiClient?.GET) return;
+		let alive = true;
+		const poll = async () => {
+			try {
+				const { data } = await apiClient.GET("/api/v1/computer-use/sessions");
+				if (!alive || !data) return;
+				const running = data.sessions.some((s) => !s.stopped && (s.aoSessionId === sessionId || s.sessionId === sessionId));
+				setActiveRun(running);
+			} catch {
+				if (alive) setActiveRun(false);
+			}
+		};
+		void poll();
+		const timer = window.setInterval(() => void poll(), 2_000);
+		return () => {
+			alive = false;
+			window.clearInterval(timer);
+		};
+	}, [sessionId]);
+
+	const emergencyStop = async () => {
+		if (!apiClient?.POST) return;
+		setStopping(true);
+		try {
+			await apiClient.POST("/api/v1/computer-use/sessions/{sessionId}/stop", {
+				params: { path: { sessionId } },
+				body: { reason: "inspector_emergency_stop" },
+			});
+			setActiveRun(false);
+		} finally {
+			setStopping(false);
+		}
+	};
+
 	const steps = entries
 		.map((entry) => {
 			const step = computerUseStep(entry.tool, entry.arguments, !entry.ok, entry.error);
@@ -32,6 +72,15 @@ export function ComputerUsePanel({ entries, sessionId }: { entries: ComputerUseT
 
 	return (
 		<div className="scrollbar-none flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto pb-3" data-testid="computer-use-panel">
+			{activeRun ? (
+				<div className="mx-3 mt-3 flex items-center justify-between gap-2 rounded-md border border-border bg-settings-row px-2.5 py-2">
+					<span className="truncate text-xs text-foreground">{t("computerUse.activeRun")}</span>
+					<Button type="button" size="sm" variant="destructive" disabled={stopping} onClick={() => void emergencyStop()}>
+						<Square aria-hidden="true" />
+						{stopping ? t("computerUse.stopping") : t("computerUse.emergencyStop")}
+					</Button>
+				</div>
+			) : null}
 			<div className="px-3 pt-3">
 				{latest?.screenshot ? (
 					<Pressable

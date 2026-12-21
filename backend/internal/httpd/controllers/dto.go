@@ -2995,6 +2995,26 @@ type ComputerUseScreenshotParam struct {
 	Name string `path:"name" description:"Screenshot file name from a timeline entry."`
 }
 
+type ComputerUseEngineConfigResponse = computeruse.EngineConfigView
+
+type UpdateComputerUseEngineConfigRequest = computeruse.UpdateEngineConfigRequest
+
+type ComputerUseTaskRequest = computeruse.TaskRequest
+
+type ComputerUseTaskResponse = computeruse.TaskResult
+
+type ComputerUseMetricsResponse = computeruse.MetricsSummary
+
+type ComputerUseSessionsResponse struct {
+	Sessions []computeruse.SessionSnapshot `json:"sessions"`
+}
+
+type ComputerUseStopSessionRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+type ComputerUseStopSessionResponse = computeruse.StopSessionResponse
+
 // StartInstallResponse is the body of POST /api/v1/system/install/{target} (202).
 type StartInstallResponse = systeminstall.Job
 

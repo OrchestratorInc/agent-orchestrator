@@ -628,7 +628,7 @@ func TestToolReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	before := describes
 	mu.Unlock()
 	tools, err := s.AgentTools(context.Background())
-	if err != nil || len(tools) != 1 || tools[0].Name != "click" {
+	if err != nil || len(tools) < 2 || tools[0].Name != "computer_use_task" {
 		t.Fatalf("AgentTools() = %+v, %v", tools, err)
 	}
 	mu.Lock()

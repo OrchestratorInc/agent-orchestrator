@@ -465,6 +465,7 @@ func (a *API) Register(root chi.Router) {
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				computerUseTask := middleware.Timeout(max(timeout, 5*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
@@ -495,6 +496,10 @@ func (a *API) Register(root chi.Router) {
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/computer-use/call" ||
 						pattern == "/api/v1/remote-computer-use/call" {
 						computerUse.ServeHTTP(w, req)
+						return
+					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/computer-use/tasks" {
+						computerUseTask.ServeHTTP(w, req)
 						return
 					}
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/connectors/{connectorId}/test" || pattern == "/api/v1/connectors/{connectorId}/connect" ||
@@ -559,7 +564,8 @@ func (a *API) Register(root chi.Router) {
 						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/media/{mediaId}" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/hub/*" ||
-						pattern == "/api/v1/sessions/{sessionId}/device/open" {
+						pattern == "/api/v1/sessions/{sessionId}/device/open" ||
+						pattern == "/api/v1/computer-use/ws" {
 						next.ServeHTTP(w, req)
 						return
 					}
