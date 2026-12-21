@@ -1546,7 +1546,7 @@ function NotificationRowTrailing({
 				aria-label={t("notify.clearOne", { title })}
 				title=""
 				className={cn(
-					"peer absolute right-2 inset-y-0 my-auto",
+					"notification-row-clear peer absolute right-1 inset-y-0 my-auto",
 					clearing
 						? "disabled:opacity-100"
 						: "pointer-events-none opacity-0 group-hover/session-row:pointer-events-auto group-hover/session-row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",

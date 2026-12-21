@@ -1116,6 +1116,10 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	touch-action: none;
 }
 
+.notification-row-clear {
+	--radius-control: calc(var(--radius-lg) - var(--space-1));
+}
+
 .sidebar-notifications-section {
 	display: flex;
 	flex-direction: column;
