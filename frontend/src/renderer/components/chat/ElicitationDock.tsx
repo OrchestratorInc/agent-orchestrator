@@ -542,6 +542,7 @@ function FormRequest({
 				    the scroll padding wherever focus scrolls a row in. Both leave room to spare,
 				    because scroll offsets round to whole pixels. */}
 				<div
+					key={activeQuestion}
 					data-testid="elicitation-scroll-body"
 					className="chat-composer-scrollbar min-h-0 flex-1 scroll-py-2 overflow-y-auto overscroll-contain py-1"
 				>
