@@ -2131,7 +2131,7 @@ func TestSCMMergeabilityBlocksReviewRequiredAndDraft(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := mergeabilityObservation("MERGEABLE", "CLEAN", string(domain.CIPassing), tc.review, tc.draft)
+			got := ports.SCMMergeabilityFromProviderFacts("MERGEABLE", "CLEAN", string(domain.CIPassing), tc.review, tc.draft)
 			if got.State != string(domain.MergeBlocked) || got.Mergeable {
 				t.Fatalf("mergeability = %+v, want blocked and not mergeable", got)
 			}
@@ -2852,7 +2852,7 @@ func TestMergeabilityObservation_UnstableOutranksBlockers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := mergeabilityObservation(tc.mergeable, tc.state, tc.ci, tc.review, tc.draft)
+			got := ports.SCMMergeabilityFromProviderFacts(tc.mergeable, tc.state, tc.ci, tc.review, tc.draft)
 			if got.State != string(tc.want) {
 				t.Fatalf("State = %q, want %q", got.State, tc.want)
 			}

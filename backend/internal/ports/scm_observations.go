@@ -412,6 +412,58 @@ type SCMMergeabilityObservation struct {
 	Blockers []string
 }
 
+// SCMMergeabilityFromProviderFacts normalizes provider mergeability, CI, and review facts.
+func SCMMergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, review string, draft bool) SCMMergeabilityObservation {
+	state := strings.ToUpper(strings.TrimSpace(providerMergeState))
+	mergeable := strings.ToUpper(strings.TrimSpace(providerMergeable))
+	out := SCMMergeabilityObservation{State: string(domain.MergeUnknown)}
+	addBlocker := func(b string) { out.Blockers = append(out.Blockers, b) }
+	if state == "DIRTY" || mergeable == "CONFLICTING" {
+		out.State = string(domain.MergeConflicting)
+		out.Conflict = true
+		addBlocker("conflicts")
+		return out
+	}
+	if state == "BEHIND" || state == "BEHIND_BASE" {
+		out.BehindBase = true
+		addBlocker("behind_base")
+	}
+	if state == "BLOCKED" {
+		out.State = string(domain.MergeBlocked)
+		addBlocker("blocked_by_provider")
+	}
+	if state == "UNSTABLE" {
+		out.State = string(domain.MergeUnstable)
+		return out
+	}
+	if draft {
+		out.State = string(domain.MergeBlocked)
+		addBlocker("draft")
+	}
+	if ci == string(domain.CIFailing) {
+		out.State = string(domain.MergeBlocked)
+		addBlocker("ci_failing")
+	}
+	switch review {
+	case string(domain.ReviewChangesRequest):
+		out.State = string(domain.MergeBlocked)
+		addBlocker("changes_requested")
+	case string(domain.ReviewRequired):
+		out.State = string(domain.MergeBlocked)
+		addBlocker("review_required")
+	}
+	if out.State == string(domain.MergeBlocked) {
+		return out
+	}
+	if mergeable == "MERGEABLE" && (state == "CLEAN" || state == "HAS_HOOKS" || state == "") &&
+		(review == "" || review == string(domain.ReviewApproved) || review == string(domain.ReviewNone)) && !draft {
+		out.State = string(domain.MergeMergeable)
+		out.Mergeable = true
+		return out
+	}
+	return out
+}
+
 // GitHubRepository is GitHub's current identity for a repository. ID survives
 // renames and transfers; FullName is the current owner/name. OwnerAvatarURL
 // is the owner's id-based avatar on avatars.githubusercontent.com, or "".

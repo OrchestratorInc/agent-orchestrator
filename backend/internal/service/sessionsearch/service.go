@@ -829,7 +829,7 @@ func (s *Service) activityDoc(conversation domain.SessionSearchConversation, act
 			kind = domain.SessionSearchKindCommand
 		case domain.ActivityKindFileChange:
 			kind = domain.SessionSearchKindPath
-			changed := pathsFromActivityDetail(activity.Detail)
+			changed := domain.SessionSearchActivityPaths(activity.Detail)
 			// A file change is exactly the row that carries paths, so its own
 			// paths are what path: should match.
 			paths = searchableText(strings.Join(changed, "\n"))
@@ -882,64 +882,6 @@ func (s *Service) activityDoc(conversation domain.SessionSearchConversation, act
 		CreatedAt: activity.CreatedAt,
 		IndexedAt: now,
 	}, true
-}
-
-// pathsFromActivityDetail extracts the file paths from a file_change activity's
-// provider payload. It is shared by the indexer and the store's path reader.
-func pathsFromActivityDetail(detail string) []string {
-	const key = `"path"`
-	var paths []string
-	rest := detail
-	for {
-		index := strings.Index(rest, key)
-		if index < 0 {
-			return paths
-		}
-		rest = rest[index+len(key):]
-		colon := strings.IndexByte(rest, ':')
-		if colon < 0 {
-			return paths
-		}
-		rest = strings.TrimLeft(rest[colon+1:], " \t")
-		if rest == "" || rest[0] != '"' {
-			continue
-		}
-		rest = rest[1:]
-		var value strings.Builder
-		escaped := false
-		closed := false
-		for i := 0; i < len(rest); i++ {
-			character := rest[i]
-			if escaped {
-				switch character {
-				case 'n':
-					value.WriteByte('\n')
-				case 't':
-					value.WriteByte('\t')
-				default:
-					value.WriteByte(character)
-				}
-				escaped = false
-				continue
-			}
-			if character == '\\' {
-				escaped = true
-				continue
-			}
-			if character == '"' {
-				rest = rest[i+1:]
-				closed = true
-				break
-			}
-			value.WriteByte(character)
-		}
-		if !closed {
-			return paths
-		}
-		if path := strings.TrimSpace(value.String()); path != "" {
-			paths = append(paths, path)
-		}
-	}
 }
 
 // stampFingerprint renders a conversation stamp as the string stored on its

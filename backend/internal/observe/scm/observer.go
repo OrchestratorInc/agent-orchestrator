@@ -2589,7 +2589,7 @@ func failedFingerprintFromCIHash(hash string) string {
 }
 
 func mergeabilityObservationFromLocal(pr domain.PullRequest) ports.SCMMergeabilityObservation {
-	out := mergeabilityFromProviderFacts(pr.ProviderMergeable, pr.ProviderMergeStateStatus, string(pr.CI), string(pr.Review), pr.Draft)
+	out := ports.SCMMergeabilityFromProviderFacts(pr.ProviderMergeable, pr.ProviderMergeStateStatus, string(pr.CI), string(pr.Review), pr.Draft)
 	if pr.Mergeability != "" && out.State != string(pr.Mergeability) {
 		out = ports.SCMMergeabilityObservation{State: string(pr.Mergeability)}
 	} else if pr.Mergeability != "" {
@@ -2629,62 +2629,6 @@ func mergeBlockersFromLocal(pr domain.PullRequest) []string {
 		blockers = append(blockers, "blocked_by_provider")
 	}
 	return blockers
-}
-
-func mergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, review string, draft bool) ports.SCMMergeabilityObservation {
-	state := strings.ToUpper(strings.TrimSpace(providerMergeState))
-	mergeable := strings.ToUpper(strings.TrimSpace(providerMergeable))
-	out := ports.SCMMergeabilityObservation{State: string(domain.MergeUnknown)}
-	addBlocker := func(b string) { out.Blockers = append(out.Blockers, b) }
-	if state == "DIRTY" || mergeable == "CONFLICTING" {
-		out.State = string(domain.MergeConflicting)
-		out.Conflict = true
-		addBlocker("conflicts")
-		return out
-	}
-	if state == "BEHIND" || state == "BEHIND_BASE" {
-		out.BehindBase = true
-		addBlocker("behind_base")
-	}
-	if state == "BLOCKED" {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("blocked_by_provider")
-	}
-	// UNSTABLE outranks draft / CI / review (doc.go rule 3, and the
-	// mergeabilityFromGraphQL sibling): GitHub reports UNSTABLE when the PR
-	// *is* mergeable but a non-required check failed or is pending. Such a PR
-	// also has a FAILURE rollup (-> ci == failing), so leaving this below the
-	// blockers downgraded every genuinely-mergeable UNSTABLE PR to blocked.
-	if state == "UNSTABLE" {
-		out.State = string(domain.MergeUnstable)
-		return out
-	}
-	if draft {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("draft")
-	}
-	if ci == string(domain.CIFailing) {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("ci_failing")
-	}
-	switch review {
-	case string(domain.ReviewChangesRequest):
-		out.State = string(domain.MergeBlocked)
-		addBlocker("changes_requested")
-	case string(domain.ReviewRequired):
-		out.State = string(domain.MergeBlocked)
-		addBlocker("review_required")
-	}
-	if out.State == string(domain.MergeBlocked) {
-		return out
-	}
-	if mergeable == "MERGEABLE" && (state == "CLEAN" || state == "HAS_HOOKS" || state == "") &&
-		(review == "" || review == string(domain.ReviewApproved) || review == string(domain.ReviewNone)) && !draft {
-		out.State = string(domain.MergeMergeable)
-		out.Mergeable = true
-		return out
-	}
-	return out
 }
 
 func metadataSemanticHash(obs ports.SCMObservation) string {

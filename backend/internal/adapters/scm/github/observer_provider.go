@@ -808,7 +808,7 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 		},
 		Review: ports.SCMReviewObservation{Decision: review},
 	}
-	obs.Mergeability = mergeabilityObservation(providerMergeable, providerMergeState, ci, review, draft)
+	obs.Mergeability = ports.SCMMergeabilityFromProviderFacts(providerMergeable, providerMergeState, ci, review, draft)
 	return obs
 }
 
@@ -888,62 +888,6 @@ func githubFailedFingerprint(head string, checks []ports.SCMCheckObservation) st
 		parts[i] = strings.Join([]string{head, ch.Name, ch.Status, ch.Conclusion, ch.URL, ch.ProviderID}, "\x00")
 	}
 	return stableCheckFingerprint(parts)
-}
-
-func mergeabilityObservation(providerMergeable, providerMergeState, ci, review string, draft bool) ports.SCMMergeabilityObservation {
-	state := strings.ToUpper(strings.TrimSpace(providerMergeState))
-	mergeable := strings.ToUpper(strings.TrimSpace(providerMergeable))
-	out := ports.SCMMergeabilityObservation{State: string(domain.MergeUnknown)}
-	addBlocker := func(b string) { out.Blockers = append(out.Blockers, b) }
-	if state == "DIRTY" || mergeable == "CONFLICTING" {
-		out.State = string(domain.MergeConflicting)
-		out.Conflict = true
-		addBlocker("conflicts")
-		return out
-	}
-	if state == "BEHIND" || state == "BEHIND_BASE" {
-		out.BehindBase = true
-		addBlocker("behind_base")
-	}
-	if state == "BLOCKED" {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("blocked_by_provider")
-	}
-	// UNSTABLE outranks draft / CI / review (doc.go rule 3, and the
-	// mergeabilityFromGraphQL sibling): GitHub reports UNSTABLE when the PR
-	// *is* mergeable but a non-required check failed or is pending. Such a PR
-	// also has a FAILURE rollup (-> ci == failing), so leaving this below the
-	// blockers downgraded every genuinely-mergeable UNSTABLE PR to blocked.
-	if state == "UNSTABLE" {
-		out.State = string(domain.MergeUnstable)
-		return out
-	}
-	if draft {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("draft")
-	}
-	if ci == string(domain.CIFailing) {
-		out.State = string(domain.MergeBlocked)
-		addBlocker("ci_failing")
-	}
-	switch review {
-	case string(domain.ReviewChangesRequest):
-		out.State = string(domain.MergeBlocked)
-		addBlocker("changes_requested")
-	case string(domain.ReviewRequired):
-		out.State = string(domain.MergeBlocked)
-		addBlocker("review_required")
-	}
-	if out.State == string(domain.MergeBlocked) {
-		return out
-	}
-	if mergeable == "MERGEABLE" && (state == "CLEAN" || state == "HAS_HOOKS" || state == "") &&
-		(review == "" || review == string(domain.ReviewApproved) || review == string(domain.ReviewNone)) && !draft {
-		out.State = string(domain.MergeMergeable)
-		out.Mergeable = true
-		return out
-	}
-	return out
 }
 
 const (

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1322,7 +1321,7 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 		if activity.Kind != domain.ActivityKindFileChange {
 			continue
 		}
-		for _, path := range pathsFromFileChangeDetail(string(activity.Detail)) {
+		for _, path := range domain.SessionSearchActivityPaths(string(activity.Detail)) {
 			if _, ok := seen[path]; ok {
 				continue
 			}
@@ -1331,64 +1330,6 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 		}
 	}
 	return paths, nil
-}
-
-// pathsFromFileChangeDetail extracts paths without decoding unrelated provider
-// payload: the detail is provider-shaped and only the path list is contractual.
-func pathsFromFileChangeDetail(detail string) []string {
-	const key = `"path"`
-	var paths []string
-	rest := detail
-	for {
-		index := strings.Index(rest, key)
-		if index < 0 {
-			return paths
-		}
-		rest = rest[index+len(key):]
-		colon := strings.IndexByte(rest, ':')
-		if colon < 0 {
-			return paths
-		}
-		rest = strings.TrimLeft(rest[colon+1:], " \t")
-		if rest == "" || rest[0] != '"' {
-			continue
-		}
-		rest = rest[1:]
-		var value strings.Builder
-		escaped := false
-		closed := false
-		for i := 0; i < len(rest); i++ {
-			character := rest[i]
-			if escaped {
-				switch character {
-				case 'n':
-					value.WriteByte('\n')
-				case 't':
-					value.WriteByte('\t')
-				default:
-					value.WriteByte(character)
-				}
-				escaped = false
-				continue
-			}
-			if character == '\\' {
-				escaped = true
-				continue
-			}
-			if character == '"' {
-				rest = rest[i+1:]
-				closed = true
-				break
-			}
-			value.WriteByte(character)
-		}
-		if !closed {
-			return paths
-		}
-		if path := strings.TrimSpace(value.String()); path != "" {
-			paths = append(paths, path)
-		}
-	}
 }
 
 // SessionSearchConversationStamps returns one cheap aggregate per conversation:
