@@ -810,6 +810,33 @@ func TestKnownFallbackLaunchesTerminalUntilChatIsRetried(t *testing.T) {
 	}
 }
 
+func TestStaleFallbackOutcomeKeepsANewerTerminalPause(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	old := openBreakerAttempt(t, svc, intakeStart)
+	ctx, trace := sessionmanager.WithSpawnTrace(t.Context())
+	sessionmanager.NoteSpawnLaunch(ctx, domain.SessionModeTUI, false)
+	old.trace = trace
+
+	project := st.projects["mer"]
+	project.Config.Orchestrator.Harness = domain.HarnessCodex
+	st.projects["mer"] = project
+	terminal := intakeStart
+	terminal.RequestedMode = domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("spawn: %w: tmux required but not in PATH", ports.ErrRuntimePrerequisite)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), terminal)
+	}
+	svc.settleAutoSpawn(old, true, nil)
+	if _, _, _, err := svc.Spawn(t.Context(), terminal); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("Terminal start after a stale fallback success = %v, want the newer pause kept", err)
+	}
+}
+
 func TestChatPauseKeepsV2OrchestratorsInChat(t *testing.T) {
 	for _, v2 := range []bool{false, true} {
 		st := newFakeStore()
