@@ -29,8 +29,10 @@ npm run typecheck                                              # needs several G
 npm run lint:design
 npm test                                                       # full Vitest suite
 npx playwright install chromium                                # once per machine, before the next line
-npm run typecheck:e2e && npm run test:e2e:renderer             # when e2e/ or a primary flow changes
+npm run typecheck:e2e && CI=true npm run test:e2e:renderer     # when e2e/ or a primary flow changes
 ```
+
+`CI=true` stops Playwright from reusing a server that is already on port 5173, which may be another checkout's. If the port is taken, also set `AO_E2E_PORT` to a free one.
 
 ## Showing a change
 
