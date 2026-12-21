@@ -5227,5 +5227,20 @@
 	"shell.deleteCloudProjectTitle": "Удалить проект навсегда",
 	"shell.deleteCloudProjectLead": "Проект {{name}} будет удалён навсегда",
 	"shell.deleteCloudProjectConfirm": "Удалить навсегда",
-	"shell.cloudProjectDeleted": "Проект {{name}} удалён навсегда"
+	"shell.cloudProjectDeleted": "Проект {{name}} удалён навсегда",
+	"pilot.role.worker": "Исполнитель",
+	"pilot.role.planner": "Планировщик",
+	"pilot.role.orchestrator": "Оркестратор",
+	"pilot.role.heading": "Роль",
+	"pilot.role.menu": "Меню агента",
+	"pilot.role.menuFor": "Меню агента {{name}}",
+	"pilot.role.requests": "Запросы ролей",
+	"pilot.role.requested": "Запрошено: {{role}}",
+	"pilot.role.requestedBy": "Запросил {{name}}",
+	"pilot.role.approve": "Одобрить",
+	"pilot.role.deny": "Отклонить",
+	"pilot.role.approveFor": "Одобрить {{role}} для {{name}}",
+	"pilot.role.denyFor": "Отклонить {{role}} для {{name}}",
+	"pilot.role.picker": "Роль агента",
+	"pilot.role.pickerValue": "Роль агента: {{role}}"
 }

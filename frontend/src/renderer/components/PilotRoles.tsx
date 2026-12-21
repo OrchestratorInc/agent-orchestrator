@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { create } from "zustand";
 import { isSharedProject, QUEUE_ROLES, type QueueAgent, type QueueRole, type QueueRoles, type RoleChange, type RoleRequest } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
@@ -15,7 +16,11 @@ import {
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-export const ROLE_LABELS: Record<QueueRole, string> = { worker: "Worker", planner: "Planner", orchestrator: "Orchestrator" };
+/** The translated label of a queue role. */
+export function useRoleLabel() {
+	const { t } = useTranslation();
+	return (role: QueueRole) => t(`pilot.role.${role}`);
+}
 
 type Entry = { session: WorkspaceSession; host?: string };
 
@@ -49,10 +54,9 @@ export function queueRoleOf(data: QueueRoles | undefined, sessionId: string, hos
 	return { role, agent, pending: data.requests.find(item => item.agent === agent.id && item.state === "pending") };
 }
 
-/** The role label of a chat, with the session kind as the fallback. */
-export function chatRoleLabel(role: ChatRole, session: WorkspaceSession) {
-	if (role.role) return ROLE_LABELS[role.role];
-	return isOrchestratorSession(session) ? "Orchestrator" : "Worker";
+/** The role to show for a chat, with the session kind as the fallback. */
+export function chatRole(role: ChatRole, session: WorkspaceSession): QueueRole {
+	return role.role ?? (isOrchestratorSession(session) ? "orchestrator" : "worker");
 }
 
 type RoleInput = RoleChange extends infer T ? T extends unknown ? Omit<T, "requestId"> : never : never;
@@ -70,6 +74,8 @@ async function change(client: QueryClient, project: string, value: RoleInput) {
 
 /** The agent menu of one chat row. The Principal sets the role here. */
 export function PilotRoleMenu({ project, entry, title }: { project: string; entry: Entry; title: string }) {
+	const { t } = useTranslation();
+	const label = useRoleLabel();
 	const client = useQueryClient();
 	const { data } = useQueueRoles(project);
 	const [error, setError] = useState("");
@@ -89,14 +95,14 @@ export function PilotRoleMenu({ project, entry, title }: { project: string; entr
 	return <>
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<Button variant="quiet" size="icon-xs" className="pilot-role-menu" aria-label={"Agent menu for " + title} title="Agent menu" disabled={busy}>
+				<Button variant="quiet" size="icon-xs" className="pilot-role-menu" aria-label={t("pilot.role.menuFor", { name: title })} title={t("pilot.role.menu")} disabled={busy}>
 					<MoreHorizontal width={14} />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end">
-				<DropdownMenuLabel>Role</DropdownMenuLabel>
+				<DropdownMenuLabel>{t("pilot.role.heading")}</DropdownMenuLabel>
 				<DropdownMenuRadioGroup value={current.role ?? "worker"} onValueChange={value => void choose(value)}>
-					{QUEUE_ROLES.map(role => <DropdownMenuRadioItem key={role} value={role}>{ROLE_LABELS[role]}</DropdownMenuRadioItem>)}
+					{QUEUE_ROLES.map(role => <DropdownMenuRadioItem key={role} value={role}>{label(role)}</DropdownMenuRadioItem>)}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -106,6 +112,8 @@ export function PilotRoleMenu({ project, entry, title }: { project: string; entr
 
 /** Pending role requests from agents. Only the Principal's decision changes a role. */
 export function PilotRoleRequests({ project, entries }: { project: string; entries: Entry[] }) {
+	const { t } = useTranslation();
+	const label = useRoleLabel();
 	const client = useQueryClient();
 	const { data } = useQueueRoles(project);
 	const [busy, setBusy] = useState("");
@@ -124,16 +132,16 @@ export function PilotRoleRequests({ project, entries }: { project: string; entri
 		setBusy("");
 	}
 
-	return <section className="pilot-role-requests" aria-label="Role requests">
-		<small>Role requests</small>
+	return <section className="pilot-role-requests" aria-label={t("pilot.role.requests")}>
+		<small>{t("pilot.role.requests")}</small>
 		{pending.map(request => <div key={request.id} className="pilot-role-request">
-			<span><strong>{name(request.agent)}</strong> → {ROLE_LABELS[request.role]}</span>
-			<small>{request.reason}{request.requester !== request.agent && " · Requested by " + name(request.requester)}</small>
+			<span><strong>{name(request.agent)}</strong> → {label(request.role)}</span>
+			<small>{request.reason}{request.requester !== request.agent && " · " + t("pilot.role.requestedBy", { name: name(request.requester) })}</small>
 			<div>
 				<Button variant="accent" size="xs" disabled={!!busy} onClick={() => void decide(request, true)}
-					aria-label={`Approve ${ROLE_LABELS[request.role]} for ${name(request.agent)}`}>Approve</Button>
+					aria-label={t("pilot.role.approveFor", { role: label(request.role), name: name(request.agent) })}>{t("pilot.role.approve")}</Button>
 				<Button variant="ghost" size="xs" disabled={!!busy} onClick={() => void decide(request, false)}
-					aria-label={`Deny ${ROLE_LABELS[request.role]} for ${name(request.agent)}`}>Deny</Button>
+					aria-label={t("pilot.role.denyFor", { role: label(request.role), name: name(request.agent) })}>{t("pilot.role.deny")}</Button>
 			</div>
 		</div>)}
 		{error && <small role="alert">{error}</small>}
@@ -146,19 +154,21 @@ const useRoleChoice = create<{ role: QueueRole; choose: (role: QueueRole) => voi
 
 /** The role choice of the pilot new-agent form. Worker is the default. */
 export function PilotRolePicker({ disabled }: { disabled: boolean }) {
+	const { t } = useTranslation();
+	const label = useRoleLabel();
 	const { role, choose } = useRoleChoice();
 	// A new form starts with the default role.
 	useEffect(() => () => useRoleChoice.getState().choose("worker"), []);
 	return <DropdownMenu>
 		<DropdownMenuTrigger asChild>
-			<Button variant="ghost" size="xs" disabled={disabled} aria-label={"Agent role: " + ROLE_LABELS[role]} title="Agent role">
-				{ROLE_LABELS[role]}<ChevronDown width={14} />
+			<Button variant="ghost" size="xs" disabled={disabled} aria-label={t("pilot.role.pickerValue", { role: label(role) })} title={t("pilot.role.picker")}>
+				{label(role)}<ChevronDown width={14} />
 			</Button>
 		</DropdownMenuTrigger>
 		<DropdownMenuContent align="start">
-			<DropdownMenuLabel>Role</DropdownMenuLabel>
+			<DropdownMenuLabel>{t("pilot.role.heading")}</DropdownMenuLabel>
 			<DropdownMenuRadioGroup value={role} onValueChange={value => choose(value as QueueRole)}>
-				{QUEUE_ROLES.map(item => <DropdownMenuRadioItem key={item} value={item}>{ROLE_LABELS[item]}</DropdownMenuRadioItem>)}
+				{QUEUE_ROLES.map(item => <DropdownMenuRadioItem key={item} value={item}>{label(item)}</DropdownMenuRadioItem>)}
 			</DropdownMenuRadioGroup>
 		</DropdownMenuContent>
 	</DropdownMenu>;

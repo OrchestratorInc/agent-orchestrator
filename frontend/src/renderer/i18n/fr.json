@@ -5107,5 +5107,20 @@
 	"shell.deleteCloudProjectTitle": "Supprimer le projet",
 	"shell.deleteCloudProjectLead": "Cela supprimera définitivement {{name}}",
 	"shell.deleteCloudProjectConfirm": "Supprimer définitivement",
-	"shell.cloudProjectDeleted": "{{name}} supprimé définitivement"
+	"shell.cloudProjectDeleted": "{{name}} supprimé définitivement",
+	"pilot.role.worker": "Exécutant",
+	"pilot.role.planner": "Planificateur",
+	"pilot.role.orchestrator": "Orchestrateur",
+	"pilot.role.heading": "Rôle",
+	"pilot.role.menu": "Menu de l’agent",
+	"pilot.role.menuFor": "Menu de l’agent {{name}}",
+	"pilot.role.requests": "Demandes de rôle",
+	"pilot.role.requested": "{{role}} demandé",
+	"pilot.role.requestedBy": "Demandé par {{name}}",
+	"pilot.role.approve": "Approuver",
+	"pilot.role.deny": "Refuser",
+	"pilot.role.approveFor": "Approuver {{role}} pour {{name}}",
+	"pilot.role.denyFor": "Refuser {{role}} pour {{name}}",
+	"pilot.role.picker": "Rôle de l’agent",
+	"pilot.role.pickerValue": "Rôle de l’agent : {{role}}"
 }
