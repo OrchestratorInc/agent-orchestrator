@@ -95,8 +95,8 @@ type ActivitySignal struct {
 	RunningSubagentIDs *[]string
 	// UsageLimit carries a parsed rate or usage limit when a failed terminal turn
 	// stopped on one. Nil on all other signals.
-	UsageLimit *domain.SessionUsageLimit
-	AgentSessionID     string
+	UsageLimit     *domain.SessionUsageLimit
+	AgentSessionID string
 	// LatestUserPrompt and LatestAssistantUpdate are provider hook facts used
 	// to build a deterministic handoff. Lifecycle accepts them only from their
 	// main-turn event boundaries (UserPromptSubmit and Stop) under the current
