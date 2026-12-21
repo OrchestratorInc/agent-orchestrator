@@ -226,7 +226,7 @@ func (o *Observer) Poll(ctx context.Context) error {
 			o.logger.Debug("tracker intake: project in failure backoff", "project", project.ID, "until", until)
 			continue
 		}
-		if res := o.pollProject(ctx, now, project, seen); res.skipProjectBackoff {
+		if res := o.pollProject(ctx, project, seen); res.skipProjectBackoff {
 			continue
 		} else if res.failed {
 			o.backoffUntil[project.ID] = now.Add(o.failureBackoff)
@@ -244,7 +244,7 @@ type pollResult struct {
 
 // pollProject returns failed=true for conditions that should be retried after a
 // backoff window rather than logged on every poll.
-func (o *Observer) pollProject(ctx context.Context, now time.Time, project domain.ProjectRecord, seen map[domain.IssueID]bool) pollResult {
+func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord, seen map[domain.IssueID]bool) pollResult {
 	cfg := project.Config.TrackerIntake.WithDefaults()
 	if !cfg.Enabled {
 		return pollResult{}
@@ -264,8 +264,12 @@ func (o *Observer) pollProject(ctx context.Context, now time.Time, project domai
 		return pollResult{failed: true}
 	}
 	delete(o.warnedNoScope, project.ID)
-	phKey := providerHostKey{provider: repo.Provider, host: strings.ToLower(strings.TrimSpace(repo.Host))}
-	if until, cooling := o.providerBackoffUntil[phKey]; cooling && now.Before(until) {
+	host := strings.ToLower(strings.TrimSpace(repo.Host))
+	if strings.HasPrefix(host, "www.gitlab.com:") {
+		host = strings.TrimPrefix(host, "www.")
+	}
+	phKey := providerHostKey{provider: repo.Provider, host: host}
+	if until, cooling := o.providerBackoffUntil[phKey]; cooling && o.clock().UTC().Before(until) {
 		o.logger.Debug("tracker intake: provider host in rate-limit cooldown", "project", project.ID, "provider", repo.Provider, "host", repo.Host, "until", until)
 		return pollResult{skipProjectBackoff: true}
 	}

@@ -907,3 +907,41 @@ func TestPollRateLimitDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestPollProviderCooldownKeyAndClock(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	now := start
+	project := func(id, origin string) domain.ProjectRecord {
+		return domain.ProjectRecord{ID: id, RepoOriginURL: origin, Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}}
+	}
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		project("slow", "https://gitlab.internal/acme/slow.git"),
+		project("port", "https://gitlab.com:443/acme/port.git"),
+		project("alias", "https://www.gitlab.com:443/acme/alias.git"),
+	}}
+	var listed []string
+	tracker := &rateLimitedTracker{}
+	tracker.list = func() error {
+		native := tracker.repos[len(tracker.repos)-1].Native
+		listed = append(listed, native)
+		if native == "acme/slow" {
+			now = now.Add(10 * time.Second)
+			return nil
+		}
+		return hintedRateLimitError{retryAfter: 10 * time.Minute}
+	}
+	observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{Clock: func() time.Time { return now }})
+	poll := func(want string) {
+		t.Helper()
+		listed = nil
+		if err := observer.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(listed, ","); got != want {
+			t.Fatalf("listed = %q, want %q", got, want)
+		}
+	}
+	poll("acme/slow,acme/port")
+	now = start.Add(10*time.Minute + 5*time.Second)
+	poll("acme/slow,acme/port")
+}

@@ -1089,3 +1089,29 @@ func TestRateLimitSurvivesInterruptedBody(t *testing.T) {
 		t.Fatal("cooldown must be recorded before the 429 body is read")
 	}
 }
+
+func TestCooldownRecordedDuringTokenLookupBlocksRequest(t *testing.T) {
+	gate := httpkit.NewHostCooldownGate()
+	requests := 0
+	hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return nil, io.ErrUnexpectedEOF
+	})}
+	lookups := 0
+	tokens := &scmgitlab.GLabTokenSource{TokenTTL: time.Nanosecond, GLab: func(context.Context) (string, error) {
+		lookups++
+		if lookups > 1 {
+			gate.Record("gitlab.com", time.Minute, time.Time{})
+		}
+		return "tok", nil
+	}}
+	tr, err := New(Options{HTTPClient: hc, Token: tokens, Cooldown: gate})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = tr.List(ctx(), domain.TrackerRepo{Provider: domain.TrackerProviderGitLab, Native: "group/repo"}, domain.ListFilter{State: domain.ListOpen})
+	var rle *RateLimitError
+	if !errors.As(err, &rle) || !rle.IsLocalCooldown() || lookups != 2 || requests != 0 {
+		t.Fatalf("List err = %v, lookups = %d, requests = %d; want local cooldown, 2, 0", err, lookups, requests)
+	}
+}

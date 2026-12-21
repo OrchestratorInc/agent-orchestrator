@@ -400,16 +400,24 @@ func (t *Tracker) do(ctx context.Context, he hostEntry, method, path string, bod
 	return respBody, err
 }
 
+func (t *Tracker) checkCooldown(host string) error {
+	resetAt, retryAfter, cooling := t.cooldown.Check(host)
+	if !cooling {
+		return nil
+	}
+	return &RateLimitError{
+		ResetAt:       resetAt,
+		RetryAfter:    retryAfter,
+		Message:       "host cooldown active",
+		Sentinel:      ErrRateLimited,
+		LocalCooldown: true,
+	}
+}
+
 func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path string, body any) ([]byte, string, error) {
 	host := httpkit.CooldownHostFromURL(he.baseURL)
-	if resetAt, retryAfter, cooling := t.cooldown.Check(host); cooling {
-		return nil, "", &RateLimitError{
-			ResetAt:       resetAt,
-			RetryAfter:    retryAfter,
-			Message:       "host cooldown active",
-			Sentinel:      ErrRateLimited,
-			LocalCooldown: true,
-		}
+	if err := t.checkCooldown(host); err != nil {
+		return nil, "", err
 	}
 	var rdr io.Reader
 	if body != nil {
@@ -434,6 +442,9 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 
+	if err := t.checkCooldown(host); err != nil {
+		return nil, "", err
+	}
 	resp, err := t.http.Do(req)
 	if err != nil {
 		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
