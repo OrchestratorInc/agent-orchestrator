@@ -232,6 +232,8 @@ func ParseStopLimit(message string, failedAt *time.Time) (StopLimit, bool) {
 		}
 		return stopLimitWithReset(reason, sentence, limit.ResetsAt, failedAt), true
 	}
+	var fallback StopLimit
+	hasFallback := false
 	for _, candidate := range stopLimitCandidates(raw) {
 		is429 := hasHTTP429(candidate)
 		isUsage := usageLimitInMessage.MatchString(candidate)
@@ -251,9 +253,16 @@ func ParseStopLimit(message string, failedAt *time.Time) (StopLimit, bool) {
 		case !is429:
 			reason = "Rate limit reached"
 		}
-		return stopLimitWithReset(reason, candidate, nil, failedAt), true
+		limit := stopLimitWithReset(reason, candidate, nil, failedAt)
+		if limit.ResetsAt != nil || limit.ResetText != "" {
+			return limit, true
+		}
+		if !hasFallback {
+			fallback = limit
+			hasFallback = true
+		}
 	}
-	return StopLimit{}, false
+	return fallback, hasFallback
 }
 
 // ParseStopFailure recognizes a rate or usage limit from a provider StopFailure
@@ -294,10 +303,10 @@ func stopLimitCandidates(raw string) []string {
 		}
 		seen = append(seen, s)
 	}
-	add(StripErrorWrapper(raw))
 	add(jsonRPCString(raw, "message"))
 	add(jsonRPCString(raw, "details"))
 	add(jsonRPCString(raw, "error"))
+	add(StripErrorWrapper(raw))
 	return seen
 }
 

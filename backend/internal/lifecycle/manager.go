@@ -844,6 +844,8 @@ retryProjection:
 				s.LaunchID != rec.Metadata.AgentSessionIDLaunchID) ||
 			(s.Event == "session-start" && s.LaunchID != "" &&
 				s.LaunchID != rec.Metadata.AgentSessionIDLaunchID)
+	staleBeforePrompt := !resetConversationCheckpoint && s.SubagentID == "" && !s.Timestamp.IsZero() &&
+		!rec.Metadata.LatestUserPromptAt.IsZero() && s.Timestamp.Before(rec.Metadata.LatestUserPromptAt)
 	if resetConversationCheckpoint {
 		checkpoint.LatestUserPrompt = ""
 		checkpoint.LatestAssistantUpdate = ""
@@ -1055,7 +1057,7 @@ retryProjection:
 	if s.Valid && s.State != domain.ActivityExited && staleBeforeIdle {
 		s.Valid, lateSignal = false, true
 	}
-	if s.SubagentID == "" && !lateSignal && !staleBeforeIdle && !staleBeforeParent {
+	if s.SubagentID == "" && !lateSignal && !staleBeforeIdle && !staleBeforeParent && !staleBeforePrompt {
 		if s.UsageLimit != nil {
 			checkpoint.UsageLimit = s.UsageLimit
 		} else if s.Event == "user-prompt-submit" || s.Event == "stop" || s.Event == "stop-failure" ||
