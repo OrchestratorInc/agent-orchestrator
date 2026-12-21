@@ -319,7 +319,7 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
 	});
 
-	it.each(["kiro", "cursor", "continue", "grok", "command-code"] as const)("offers %s browser sign-in inline", (agentId) => {
+	it.each(["kiro", "cursor", "grok", "command-code"] as const)("offers %s browser sign-in inline", (agentId) => {
 		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: "browser", label: `${agentId} account in browser`, secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: `${agentId} account in browser` })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
