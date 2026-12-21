@@ -2222,9 +2222,9 @@ describe("shell session deep links", () => {
 		const click = await renderCloudChat(getSession, url);
 		await act(async () => { click(url); });
 		expect(useUiStore.getState().globalToast?.title).toContain("Session not found");
-		useUiStore.setState({ globalToast: null });
+		act(() => useUiStore.setState({ globalToast: null }));
 		await act(async () => { click(url); });
-		expect(useUiStore.getState().globalToast).not.toBeNull();
+		expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
@@ -2282,6 +2282,41 @@ describe("shell session deep links", () => {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-cloud", sessionId: outcome === "accepted" ? "newer" : "older" },
 		});
+	});
+
+	it.each(["allowed", "denied"])("rechecks a deferred external link when the new organization is %s access", async (access) => {
+		const url = "ao://sessions/proj-cloud/chat";
+		let finishChat: () => void;
+		const getSession = vi.fn(async (orgId: string, id: string) => {
+			if (id === "chat") await new Promise<void>((resolve) => { finishChat = resolve; });
+			if (orgId === "org-2" && access === "denied") throw new CloudCpError("forbidden", { status: 403 });
+			return { session: { id, projectId: "proj-cloud", orgId } };
+		});
+		shellMocks.state.cloudClient = { getSession };
+		shellMocks.state.cloudReady = true;
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		shellMocks.state.chatSource = "cloud";
+		shellMocks.state.chatLinks = [url];
+		const view = await renderShellWithReadyDaemon();
+		await act(async () => {
+			emitSessionDeepLink("ao-app://sessions/proj-cloud/external");
+			fireEvent.click(screen.getByRole("link", { name: url }));
+		});
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+
+		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
+		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
+		await act(async () => { finishChat(); });
+		expect(getSession.mock.calls).toEqual([["org-1", "external"], ["org-1", "chat"], ["org-2", "external"]]);
+		if (access === "denied") {
+			expect(shellMocks.navigate).not.toHaveBeenCalled();
+			expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
+		} else {
+			expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
+				to: "/projects/$projectId/sessions/$sessionId",
+				params: { projectId: "proj-cloud", sessionId: "external" },
+			});
+		}
 	});
 
 	it("drops a pending Chat lookup when the user selects a different New Chat project", async () => {
