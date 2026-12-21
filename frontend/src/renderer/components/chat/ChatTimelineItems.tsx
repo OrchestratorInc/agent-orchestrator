@@ -17,7 +17,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -298,10 +298,35 @@ const STREAM_STALL_MS = 1000;
 // landing at once; a backlog beyond this is shown whole.
 const STREAM_FINISH_SETTLE_MS = 90;
 const STREAM_FINISH_MAX_BACKLOG = 2000;
+const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+function hasOpeningVisibleChars(text: string, threshold: number): boolean {
+	let visible = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text[i]!.trim().length > 0) {
+			visible++;
+			if (visible >= threshold) return true;
+		}
+	}
+	return false;
+}
+
+function openingImmediatePrefix(graphemes: string[], threshold: number): { text: string; count: number } {
+	let visible = 0;
+	let count = 0;
+	let text = "";
+	for (const grapheme of graphemes) {
+		text += grapheme;
+		count++;
+		visible += grapheme.trim().length;
+		if (visible >= threshold) break;
+	}
+	return { text, count };
 }
 
 function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) {
@@ -343,6 +368,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const visibleGraphemeCountRef = useRef(targetGraphemes.length);
 	const targetGraphemesRef = useRef(targetGraphemes);
 	const messageIdRef = useRef(message.id);
+	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
 	const lastFrameAtRef = useRef<number | undefined>(undefined);
 	const snapshotTimerRef = useRef<number | undefined>(undefined);
@@ -424,11 +450,20 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		frameRef.current = window.requestAnimationFrame(tick);
 	}, [cancelDrain, endFinishing]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
+		if (openingDoneRef.current === null) {
+			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+		}
+		const markOpeningDone = (text: string) => {
+			if (!openingDoneRef.current && hasOpeningVisibleChars(text, STREAM_OPENING_IMMEDIATE_CHARS)) {
+				openingDoneRef.current = true;
+			}
+		};
 		const showWhole = () => {
 			cancelDrain();
 			visibleRef.current = message.text;
 			visibleGraphemeCountRef.current = targetGraphemes.length;
+			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
 		};
@@ -443,6 +478,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
 			visibleGraphemeCountRef.current = targetGraphemes.length;
+			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
 		}
@@ -495,14 +531,29 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
+				markOpeningDone(message.text);
 				setVisibleText(message.text);
 			} else if (snapshotTimerRef.current === undefined) {
 				snapshotTimerRef.current = window.setTimeout(() => {
 					snapshotTimerRef.current = undefined;
 					visibleRef.current = targetRef.current;
+					markOpeningDone(targetRef.current);
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
+			return;
+		}
+		if (!openingDoneRef.current) {
+			const opening = openingImmediatePrefix(targetGraphemesRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemesRef.current.length) {
+				showWhole();
+				return;
+			}
+			visibleRef.current = opening.text;
+			visibleGraphemeCountRef.current = opening.count;
+			markOpeningDone(opening.text);
+			setVisibleText(opening.text);
+			scheduleDrain();
 			return;
 		}
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
