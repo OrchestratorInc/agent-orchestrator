@@ -495,6 +495,46 @@ func TestTinyASRInstallDownloadsAndUnpacks(t *testing.T) {
 	}
 }
 
+func TestTinyASRRunnerPathResolution(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	wantDefault := filepath.Join(s.root, "tinyasr", "ao-tinyasr")
+	if got := s.tinyasrRunnerPath(); got != wantDefault {
+		t.Fatalf("default runner path = %q, want %q", got, wantDefault)
+	}
+	if s.tinyasrRunnerInstalled() {
+		t.Fatal("runner reported installed before any runner exists")
+	}
+	t.Setenv("AO_TINYASR_BIN", "relative/ao-tinyasr")
+	if got := s.tinyasrRunnerPath(); got != wantDefault {
+		t.Fatalf("relative AO_TINYASR_BIN = %q, want default %q", got, wantDefault)
+	}
+	runner := filepath.Join(t.TempDir(), "ao-tinyasr")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_TINYASR_BIN", runner)
+	if got := s.tinyasrRunnerPath(); got != runner {
+		t.Fatalf("absolute AO_TINYASR_BIN = %q, want %q", got, runner)
+	}
+	if s.tinyasrRunnerInstalled() {
+		t.Fatal("non-executable file reported as an installed runner")
+	}
+	if err := os.Chmod(runner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !s.tinyasrRunnerInstalled() {
+		t.Fatal("executable runner not reported installed")
+	}
+	status, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.TinyasrRunnerInstalled || status.TinyasrRunnerPath != runner {
+		t.Fatalf("status runner = installed %v path %q, want true/%q", status.TinyasrRunnerInstalled, status.TinyasrRunnerPath, runner)
+	}
+}
+
 func TestTinyASRSelectRequiresAvailability(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
@@ -517,6 +557,14 @@ func TestTinyASRSelectRequiresAvailability(t *testing.T) {
 		t.Fatalf("select error = %v, want ConflictError", err)
 	} else if !strings.Contains(err.Error(), "macOS") {
 		t.Fatalf("select error = %v, want the availability reason", err)
+	}
+	// The separate runner program must also be installed (it is not shipped
+	// with Orchestrator); a dummy executable stands in for ao-tinyasr here.
+	if err := os.MkdirAll(filepath.Dir(s.tinyasrRunnerPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.tinyasrRunnerPath(), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	s.host = hostEnv{goos: "darwin", goarch: "arm64", macOSMajor: 14}
 	if err := s.Select(context.Background(), m.id); err != nil {

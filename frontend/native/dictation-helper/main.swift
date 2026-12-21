@@ -159,70 +159,300 @@ final class Dictation {
 	}
 }
 
+/// TinyASR runs in a separate, user-installed program (`ao-tinyasr`): this
+/// helper only captures 16 kHz mono audio, pipes it to that program's stdin,
+/// and applies the recognition events it streams back. No TinyASR (GPL-3.0)
+/// code is linked into or shipped with Orchestrator (Apache-2.0); the runner
+/// is an external component the user builds and installs, found via
+/// `--tinyasr-bin`, the AO_TINYASR_BIN environment variable, in that order.
+/// See tinyasr-runner/README.md.
+///
+/// Threading: the runner's stdout is read on a reader thread, which enqueues
+/// event applies on `decodeQueue` (serial, so applies stay in stream order).
+/// `stop()` closes stdin from a detached thread, waits for the reader to
+/// drain (reader completion happens-before the finish block is enqueued, so
+/// the runner's finish events apply before the final text is read), then
+/// syncs onto `decodeQueue` to emit the end — the finish events the in-process
+/// implementation applied synchronously are therefore never lost. PCM writes
+/// to the runner are non-blocking POSIX writes: a hung runner drops audio
+/// chunks (the backlog bound drops them anyway) instead of wedging the queue.
 final class TinyASRDictation {
 	private let engine = AVAudioEngine()
 	private let packDir: String
-	private let decodeQueue = DispatchQueue(label: "ao.tinyasr.decode")
-	private var models: OpaquePointer?
-	private var session: OpaquePointer?
+	private let explicitRunner: String?
+	private let decodeQueue = DispatchQueue(label: "ao.tinyasr.decode", qos: .userInitiated)
+	private let queueLock = NSLock()
+	private var process: Process?
+	private var runnerInput: FileHandle?
+	private var runnerFD: Int32 = -1
+	private var readerDone: DispatchSemaphore?
+	private var readyArrived = false
+	private var readyError: String?
+	private var launching = false
+	private var listening = false
+	private var stopping = false
+	private var runnerLost = false
+	private var committed: [WordPiece] = []
+	private var openWords: [WordPiece] = []
+	private var tailWords: [WordPiece] = []
+	private var lastEmitted = ""
+	private var queuedSamples = 0
+	private var capturedSamples = 0
+
 	private struct WordPiece {
 		let text: String
 		let join: Bool
 	}
 
-	private var committed: [WordPiece] = []
-	private var openWords: [WordPiece] = []
-	private var tailWords: [WordPiece] = []
-	private var lastEmitted = ""
-	private var stopping = false
-	private var listening = false
-	private let queueLock = NSLock()
-	private var queuedSamples = 0
-	private var capturedSamples = 0
-
-	init(packDir: String) {
+	init(packDir: String, runnerPath: String?) {
 		self.packDir = packDir
+		self.explicitRunner = runnerPath
 	}
 
-	func load() -> String? {
-		let modelPath = packDir + "/model.tzf"
-		let vadPath = packDir + "/../silero_vad.onnx"
-		var error = [CChar](repeating: 0, count: 512)
-		let loaded = modelPath.withCString { model in
-			vadPath.withCString { vad in
-				error.withUnsafeMutableBufferPointer { tinyasr_load_file(model, vad, $0.baseAddress, $0.count) }
-			}
+	/// The installed runner's path, or nil when none is installed. The
+	/// explicit path (from the app, which knows the data directory) and the
+	/// environment override must be absolute executable files.
+	static func resolvedRunner(_ explicit: String?) -> String? {
+		var candidates: [String] = []
+		if let explicit, !explicit.isEmpty { candidates.append(explicit) }
+		if let env = getenv("AO_TINYASR_BIN"), !String(cString: env).isEmpty {
+			candidates.append(String(cString: env))
 		}
-		guard let loaded else {
-			let reason = String(cString: error)
-			return "TinyASR model failed to load: \(reason.isEmpty ? "unknown error" : reason)"
+		return candidates.first {
+			($0 as NSString).isAbsolutePath && FileManager.default.isExecutableFile(atPath: $0)
 		}
-		let paraPath = packDir + "/../tinypar.tpar"
-		if FileManager.default.fileExists(atPath: paraPath) {
-			var paraError = [CChar](repeating: 0, count: 512)
-			_ = paraPath.withCString { para in
-				paraError.withUnsafeMutableBufferPointer { tinyasr_set_para_file(loaded, para, $0.baseAddress, $0.count) }
-			}
-		}
-		let threads = Self.performanceCores()
-		if threads > 1 { tinyasr_set_threads(loaded, threads) }
-		models = loaded
-		return nil
 	}
 
-	private static func performanceCores() -> UInt32 {
-		var count: Int32 = 0
-		var size = MemoryLayout<Int32>.size
-		guard sysctlbyname("hw.perflevel0.physicalcpu", &count, &size, nil, 0) == 0, count > 0 else { return 1 }
-		return UInt32(min(count, 8))
+	static func missingRunnerMessage() -> String {
+		"TinyASR runner is not installed. Install the separate ao-tinyasr program (see Settings → Dictation), or set AO_TINYASR_BIN to its path."
+	}
+
+	/// Terminates a runner that ignores SIGTERM: wait briefly for its reader
+	/// to reach EOF, then SIGKILL, so a timeout here never orphans it.
+	private static func terminateEscalating(_ proc: Process?, readerDone done: DispatchSemaphore?) {
+		guard let proc, proc.isRunning else { return }
+		proc.terminate()
+		if done?.wait(timeout: .now() + 5) != .timedOut {
+			return
+		}
+		// A terminated process reports pid -1/0, and kill(0/-1) would signal
+		// far more than the runner: only a live pid may be SIGKILLed.
+		let pid = proc.processIdentifier
+		if pid > 0 {
+			Darwin.kill(pid, SIGKILL)
+		}
+		_ = done?.wait(timeout: .now() + 5)
+	}
+
+	/// `--tinyasr-check`: loads the model in the runner and reports whether it
+	/// answers ready. Returns an error message, or nil when ready.
+	static func runCheck(packDir: String, runnerPath: String?) -> String? {
+		guard let runner = resolvedRunner(runnerPath) else { return missingRunnerMessage() }
+		let proc = Process()
+		proc.executableURL = URL(fileURLWithPath: runner)
+		proc.arguments = [packDir, "--check"]
+		let stdout = Pipe()
+		proc.standardOutput = stdout
+		proc.standardError = FileHandle.standardError
+		let answered = DispatchSemaphore(value: 0)
+		let done = DispatchSemaphore(value: 0)
+		var outcome: String?
+		let lock = NSLock()
+		let thread = Thread {
+			var buffer = Data()
+			while let data = try? stdout.fileHandleForReading.read(upToCount: 4096), !data.isEmpty {
+				buffer.append(data)
+				while let newline = buffer.firstIndex(of: 0x0A) {
+					let line = String(data: buffer.prefix(upTo: newline), encoding: .utf8) ?? ""
+					buffer.removeSubrange(...newline)
+					guard let parsed = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+						let type = parsed["type"] as? String
+					else { continue }
+					lock.lock()
+					outcome = type == "ready" ? nil : (parsed["message"] as? String) ?? "TinyASR runner failed to load the model."
+					lock.unlock()
+					answered.signal()
+					return
+				}
+			}
+			lock.lock()
+			if outcome == nil { outcome = "TinyASR runner exited without answering." }
+			lock.unlock()
+			done.signal()
+			answered.signal()
+		}
+		do {
+			try proc.run()
+		} catch {
+			return "TinyASR runner could not start: \(error.localizedDescription)"
+		}
+		thread.start()
+		if answered.wait(timeout: .now() + 60) == .timedOut {
+			terminateEscalating(proc, readerDone: done)
+			return "TinyASR runner timed out loading the model."
+		}
+		terminateEscalating(proc, readerDone: done)
+		lock.lock()
+		defer { lock.unlock() }
+		return outcome
+	}
+
+	/// Launches the runner and waits for its ready line, so a missing or
+	/// broken runner fails before "listening" (the app then falls back to
+	/// Apple dictation). The ready line is only printed once the runner has
+	/// created its recognition session, so session-start failures also land
+	/// here. Runs on `decodeQueue`; returns an error message, or nil.
+	private func launchRunner(_ runner: String) -> String? {
+		let proc = Process()
+		proc.executableURL = URL(fileURLWithPath: runner)
+		proc.arguments = [packDir]
+		let stdin = Pipe()
+		let stdout = Pipe()
+		proc.standardInput = stdin
+		proc.standardOutput = stdout
+		proc.standardError = FileHandle.standardError
+		let ready = DispatchSemaphore(value: 0)
+		let done = DispatchSemaphore(value: 0)
+		proc.terminationHandler = { [weak self] _ in
+			done.signal()
+			guard let self else { return }
+			self.decodeQueue.async { [weak self] in
+				guard let self else { return }
+				self.queueLock.lock()
+				let unexpected = !self.stopping
+				if unexpected { self.runnerLost = true }
+				let isListening = self.listening
+				self.queueLock.unlock()
+				if unexpected, isListening {
+					fail("TinyASR runner exited unexpectedly.")
+				}
+			}
+		}
+		let thread = Thread { [weak self] in
+			guard let self else {
+				done.signal()
+				return
+			}
+			var buffer = Data()
+			while let data = try? stdout.fileHandleForReading.read(upToCount: 16384), !data.isEmpty {
+				buffer.append(data)
+				while let newline = buffer.firstIndex(of: 0x0A) {
+					let line = String(data: buffer.prefix(upTo: newline), encoding: .utf8) ?? ""
+					buffer.removeSubrange(...newline)
+					if line.hasPrefix("[") {
+						self.decodeQueue.async { [weak self] in
+							guard let self else { return }
+							self.queueLock.lock()
+							let stopping = self.stopping
+							self.queueLock.unlock()
+							self.apply(eventsJSON: line, emitPreview: !stopping)
+						}
+						continue
+					}
+					guard let parsed = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+						let type = parsed["type"] as? String
+					else { continue }
+					if type == "ready" {
+						self.queueLock.lock()
+						self.readyArrived = true
+						self.queueLock.unlock()
+						ready.signal()
+					} else if type == "error" {
+						let message = (parsed["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "TinyASR runner failed."
+						self.queueLock.lock()
+						let arrived = self.readyArrived
+						let stopping = self.stopping
+						if !arrived, self.readyError == nil { self.readyError = message }
+						self.queueLock.unlock()
+						ready.signal()
+						if arrived, !stopping {
+							fail(message)
+						}
+					}
+				}
+			}
+			self.queueLock.lock()
+			if !self.readyArrived, self.readyError == nil {
+				self.readyError = "TinyASR runner exited without answering."
+			}
+			self.queueLock.unlock()
+			ready.signal()
+			done.signal()
+		}
+		do {
+			try proc.run()
+		} catch {
+			return "TinyASR runner could not start: \(error.localizedDescription)"
+		}
+		// Non-blocking stdin: a runner that stops reading drops chunks (the
+		// backlog bound drops them anyway) instead of wedging `decodeQueue`.
+		let writeFD = stdin.fileHandleForWriting.fileDescriptor
+		let flags = fcntl(writeFD, F_GETFL, 0)
+		if flags >= 0 {
+			_ = fcntl(writeFD, F_SETFL, flags | O_NONBLOCK)
+		}
+		queueLock.lock()
+		process = proc
+		runnerInput = stdin.fileHandleForWriting
+		runnerFD = writeFD
+		readerDone = done
+		queueLock.unlock()
+		thread.start()
+		if ready.wait(timeout: .now() + 60) == .timedOut {
+			Self.terminateEscalating(proc, readerDone: done)
+			return "TinyASR runner timed out loading the model."
+		}
+		queueLock.lock()
+		defer { queueLock.unlock() }
+		return readyError
 	}
 
 	func start() {
-		guard let models else { fail("TinyASR model is not loaded.") }
-		guard let session = tinyasr_session_new(models, nil, nil, nil, 4, 0) else {
-			fail("TinyASR could not start a recognition session.")
+		guard let runner = Self.resolvedRunner(explicitRunner) else { fail(Self.missingRunnerMessage()) }
+		queueLock.lock()
+		launching = true
+		queueLock.unlock()
+		// Load off the main queue: a stop arriving during the load must be
+		// able to run (it marks `stopping`; the completion below honours it
+		// instead of starting capture nobody asked for anymore).
+		decodeQueue.async { [weak self] in
+			guard let self else { return }
+			let message = self.launchRunner(runner)
+			DispatchQueue.main.async { [weak self] in
+				guard let self else { return }
+				self.queueLock.lock()
+				let stopRequested = self.stopping
+				self.queueLock.unlock()
+				if stopRequested {
+					self.finishAfterStopDuringLaunch()
+					return
+				}
+				if let message {
+					fail(message)
+				}
+				self.queueLock.lock()
+				self.launching = false
+				self.queueLock.unlock()
+				self.beginCapture()
+			}
 		}
-		self.session = session
+	}
+
+	/// A stop arrived while the runner was loading: kill it and end empty,
+	/// exactly as a stop before listening always has.
+	private func finishAfterStopDuringLaunch() {
+		queueLock.lock()
+		let proc = process
+		let done = readerDone
+		let input = runnerInput
+		launching = false
+		queueLock.unlock()
+		try? input?.close()
+		Self.terminateEscalating(proc, readerDone: done)
+		finish(["type": "end", "text": ""], code: 0)
+	}
+
+	private func beginCapture() {
 		let input = engine.inputNode
 		let format = input.outputFormat(forBus: 0)
 		guard format.sampleRate > 0, format.channelCount > 0 else { fail("No microphone found.") }
@@ -256,14 +486,40 @@ final class TinyASRDictation {
 				return
 			}
 			guard backlog <= 160_000 else { return }
+			// 16 kHz mono Int16 little-endian PCM, the runner's stdin format.
+			var pcm = [Int16]()
+			pcm.reserveCapacity(samples.count)
+			for sample in samples {
+				let clamped = max(-1.0, min(1.0, Double(sample)))
+				pcm.append(Int16(clamped * 32767.0))
+			}
 			self.decodeQueue.async { [weak self] in
 				guard let self else { return }
 				self.queueLock.lock()
 				self.queuedSamples -= samples.count
+				let lost = self.runnerLost
+				let stopping = self.stopping
+				let fd = self.runnerFD
 				self.queueLock.unlock()
-				guard let session = self.session else { return }
-				if let json = tinyasr_session_push(session, samples, samples.count) {
-					self.apply(eventsJSON: String(cString: json))
+				// `stopping` also covers the fd being closed by stop() before
+				// this queued write runs; a reused fd must never receive PCM.
+				guard !lost, !stopping, fd >= 0 else { return }
+				// Non-blocking write: on EAGAIN the rest of this chunk is
+				// dropped, like the backlog bound above drops whole chunks.
+				// Never split an Int16 sample: a partial write is rounded
+				// down to whole samples so the PCM stream stays aligned.
+				var written = 0
+				let total = pcm.count * MemoryLayout<Int16>.size
+				while written < total {
+					// Keep every request sample-aligned: round down to whole
+					// samples, or spend one byte completing a split sample.
+					let count = written % 2 == 0 ? (total - written) & ~1 : 1
+					if count <= 0 { break }
+					let n = pcm.withUnsafeBytes { raw in
+						Darwin.write(fd, raw.baseAddress!.advanced(by: written), count)
+					}
+					if n <= 0 { break }
+					written += n
 				}
 			}
 		}
@@ -277,26 +533,58 @@ final class TinyASRDictation {
 		engine.connect(input, to: sink, format: format)
 		engine.prepare()
 		do { try engine.start() } catch { fail("Could not start the microphone.") }
+		queueLock.lock()
 		listening = true
+		let lostDuringStart = runnerLost
+		queueLock.unlock()
+		if lostDuringStart {
+			fail("TinyASR runner exited unexpectedly.")
+		}
 		emit(["type": "listening"])
 	}
 
 	func stop() {
-		guard !stopping else { return }
+		queueLock.lock()
+		guard !stopping else {
+			queueLock.unlock()
+			return
+		}
 		stopping = true
-		guard listening else {
+		let isListening = listening
+		let isLaunching = launching
+		let proc = process
+		let done = readerDone
+		let input = runnerInput
+		queueLock.unlock()
+		if isLaunching, !isListening {
+			// The launch completion on the main queue finishes the run; just
+			// make the runner die so its ready wait unblocks now.
+			proc?.terminate()
+			return
+		}
+		guard isListening else {
+			try? input?.close()
+			Self.terminateEscalating(proc, readerDone: done)
 			finish(["type": "end", "text": ""], code: 0)
 		}
 		emit(["type": "finishing"])
 		engine.stop()
 		engine.inputNode.removeTap(onBus: 0)
-		decodeQueue.async { [self] in
-			if let session, let json = tinyasr_session_finish(session) {
-				apply(eventsJSON: String(cString: json), emitPreview: false)
+		// Off `decodeQueue`: waiting there for the reader while the reader
+		// enqueues applies on the same queue would deadlock. The reader
+		// signals completion only after enqueueing every line it read, so
+		// the sync below runs after the finish events have applied.
+		Thread.detachNewThread { [weak self] in
+			guard let self else { return }
+			try? input?.close()
+			_ = done?.wait(timeout: .now() + 30)
+			Self.terminateEscalating(proc, readerDone: done)
+			self.decodeQueue.sync { [weak self] in
+				guard let self else { return }
+				var text = Self.joined(committed + openWords + tailWords)
+				if text.isEmpty { text = lastEmitted }
+				finish(["type": "end", "text": text], code: 0)
 			}
-			var text = Self.joined(committed + openWords + tailWords)
-			if text.isEmpty { text = lastEmitted }
-			finish(["type": "end", "text": text], code: 0)
 		}
 	}
 
@@ -400,15 +688,24 @@ func requestAccess(_ completion: @escaping (String?) -> Void) {
 
 let tinyasrCheckIndex = CommandLine.arguments.firstIndex(of: "--tinyasr-check")
 let tinyasrIndex = CommandLine.arguments.firstIndex(of: "--tinyasr")
+let tinyasrBinIndex = CommandLine.arguments.firstIndex(of: "--tinyasr-bin")
+let tinyasrRunnerArg: String? = tinyasrBinIndex.flatMap { index in
+	index + 1 < CommandLine.arguments.count ? CommandLine.arguments[index + 1] : nil
+}
 
 if let checkIndex = tinyasrCheckIndex, checkIndex + 1 < CommandLine.arguments.count {
-	let tiny = TinyASRDictation(packDir: CommandLine.arguments[checkIndex + 1])
-	if let message = tiny.load() {
+	if let message = TinyASRDictation.runCheck(
+		packDir: CommandLine.arguments[checkIndex + 1],
+		runnerPath: tinyasrRunnerArg
+	) {
 		finish(["type": "error", "message": message], code: 1)
 	}
 	finish(["type": "ready"], code: 0)
 } else if let tinyIndex = tinyasrIndex, tinyIndex + 1 < CommandLine.arguments.count {
-	let tiny = TinyASRDictation(packDir: CommandLine.arguments[tinyIndex + 1])
+	let tiny = TinyASRDictation(
+		packDir: CommandLine.arguments[tinyIndex + 1],
+		runnerPath: tinyasrRunnerArg
+	)
 	Thread.detachNewThread {
 		while let line = readLine() {
 			if line == "cancel" { exit(0) }
@@ -416,8 +713,10 @@ if let checkIndex = tinyasrCheckIndex, checkIndex + 1 < CommandLine.arguments.co
 		}
 		DispatchQueue.main.async { tiny.stop() }
 	}
-	if let message = tiny.load() {
-		fail(message)
+	// Fail before "listening" when no runner is installed, so the app can
+	// fall back to Apple dictation instead of starting a dead session.
+	if TinyASRDictation.resolvedRunner(tinyasrRunnerArg) == nil {
+		fail(TinyASRDictation.missingRunnerMessage())
 	}
 	AVCaptureDevice.requestAccess(for: .audio) { granted in
 		if granted {

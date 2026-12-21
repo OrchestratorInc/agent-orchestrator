@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,13 +25,8 @@ export function buildDictationHelper({ arch = process.arch } = {}) {
   mkdirSync(cache, { recursive: true });
   copyFileSync(path.join(source, "Info.plist"), path.join(bundle, "Contents", "Info.plist"));
   copyFileSync(path.join(frontend, "assets", "icon.icns"), path.join(bundle, "Contents", "Resources", "icon.icns"));
-  const tinyasrLib = path.join(source, "third_party/tinyasr/lib", cpu, "libtinyasr.a");
-  if (!existsSync(tinyasrLib)) throw new Error(`Vendored TinyASR library missing (${tinyasrLib}); see third_party/tinyasr/README.md`);
   const compile = spawnSync("xcrun", [
     "swiftc", "-target", `${cpu}-apple-macosx11.0`, "-O", path.join(source, "main.swift"),
-    "-import-objc-header", path.join(source, "tinyasr-bridge.h"),
-    "-I", path.join(source, "third_party/tinyasr/include"),
-    tinyasrLib, "-lz",
     "-module-cache-path", cache, "-o", path.join(frontend, DICTATION_HELPER_EXECUTABLE),
   ], { stdio: "inherit" });
   if (compile.error) throw compile.error;
