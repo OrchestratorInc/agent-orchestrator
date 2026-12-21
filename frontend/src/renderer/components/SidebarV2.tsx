@@ -1244,7 +1244,7 @@ export const SidebarV2 = memo(function SidebarV2({
 										<MessagesSquare aria-hidden="true" />
 									</SidebarStripButton>
 								) : null}
-								<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
+								<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} side="bottom" tabIndex={isCollapsed ? -1 : 0} />
 							</>
 						) : null}
 						<span className="flex-1" />
@@ -1615,7 +1615,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							<span className="flex-1" />
 							{footerBell}
-							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings">
+							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
 								<Settings aria-hidden="true" />
 							</SidebarStripButton>
 						</div>
@@ -3511,6 +3511,7 @@ function SidebarStripButton({
 	label,
 	active = false,
 	shortcut,
+	tooltipSide = "bottom",
 	badge = false,
 	children,
 	...props
@@ -3518,6 +3519,7 @@ function SidebarStripButton({
 	label: string;
 	active?: boolean;
 	shortcut?: AppShortcutId;
+	tooltipSide?: "top" | "bottom";
 	/** A small dot for unread things behind the button. */
 	badge?: boolean;
 	children: ReactNode;
@@ -3539,7 +3541,7 @@ function SidebarStripButton({
 					{badge ? <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-working" /> : null}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent shortcut={shortcut} side="top">{label}</TooltipContent>
+			<TooltipContent shortcut={shortcut} side={tooltipSide}>{label}</TooltipContent>
 		</Tooltip>
 	);
 }
