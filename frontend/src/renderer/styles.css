@@ -1106,6 +1106,19 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	touch-action: none;
 }
 
+.sidebar-notifications-section {
+	display: flex;
+	flex-direction: column;
+	height: 30vh;
+	min-height: 72px;
+	max-height: 50vh;
+	margin-top: var(--space-2);
+}
+
+.sidebar-notifications-section > .sidebar-section-divider {
+	-webkit-app-region: no-drag;
+}
+
 .sidebar-section-divider:focus-visible {
 	outline: none;
 }

@@ -23,6 +23,9 @@ import {
 	MessageSquare,
 	X,
 } from "@/components/app-icons";
+import { createPortal } from "react-dom";
+import { SidebarNotificationsSection } from "./SidebarSectionsSplit";
+import { useSidebarToastTarget } from "./SidebarToastSlot";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	useClearAllNotificationsMutation,
@@ -612,6 +615,8 @@ const PANEL_POSITION = {
 export function NotificationCenter({ className, placement = "topbar", size = "icon-sm", style }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const revamp = useNotificationsRevampEnabled();
+	const sidebar = useSidebarToastTarget();
+	const dock = revamp && placement === "footer" ? sidebar : null;
 	const Row = revamp ? NotificationItem : LegacyNotificationItem;
 	const CloudRow = revamp ? CloudNotificationItem : LegacyCloudNotificationItem;
 	const queryClient = useQueryClient();
@@ -1090,6 +1095,13 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		measureList();
 	}, [measureList]);
 	useLayoutEffect(measureList, [measureList, rows]);
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		if (!dock || !open || !list) return;
+		const observer = new ResizeObserver(measureList);
+		observer.observe(list);
+		return () => observer.disconnect();
+	}, [dock, open, measureList, rows]);
 	const [autoLocalPages, setAutoLocalPages] = useState(0);
 	useEffect(() => {
 		if (!open) setAutoLocalPages(0);
@@ -1142,6 +1154,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		<Button
 			aria-label={label}
 			className={cn("relative", className)}
+			aria-expanded={dock ? open : undefined}
+			onClick={dock ? () => setPanelOpen(!open) : undefined}
 			data-active={(revamp && open) || undefined}
 			data-telemetry-id={placement === "topbar" ? "topbar.notifications" : "sidebar.notifications"}
 			size={size}
@@ -1154,35 +1168,8 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		</Button>
 	);
 
-	return (
-		<Popover onOpenChange={setPanelOpen} open={open}>
-			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
-			<PopoverAnchor asChild>
-				<span className="inline-flex shrink-0" ref={anchorRef}>
-					{placement === "topbar" ? (
-						<PopoverTrigger asChild>{trigger}</PopoverTrigger>
-					) : (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
-							</TooltipTrigger>
-							{open ? null : <TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>}
-						</Tooltip>
-					)}
-				</span>
-			</PopoverAnchor>
-			<PopoverContent
-				{...PANEL_POSITION[placement]}
-				aria-label={t("notify.title")}
-				data-notifications-panel={revamp ? "" : undefined}
-				data-telemetry-surface="notifications_panel"
-				className={cn(
-					"flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 [&_button]:transition-none [&_a]:transition-none",
-					revamp ? "rounded-(--radius-overlay)" : "rounded-lg",
-					placement === "footer" && "origin-bottom",
-				)}
-				sideOffset={6}
-			>
+	const content = (
+		<>
 				<div className={revamp ? "flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1" : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -1281,7 +1268,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
 						ref={attachList}
-						className={cn("board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain", revamp && "p-1")}
+						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "p-1")}
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1408,6 +1395,53 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 					)}
 				</NotificationWorkspaceState>
 				</TooltipProvider>
+		</>
+	);
+
+	if (dock) {
+		return (
+			<>
+				<span className="inline-flex shrink-0" ref={anchorRef}>
+					<Tooltip>
+						<TooltipTrigger asChild>{trigger}</TooltipTrigger>
+						{open ? null : <TooltipContent side="top">{t("notify.title")}</TooltipContent>}
+					</Tooltip>
+				</span>
+				{open && createPortal(<SidebarNotificationsSection>{content}</SidebarNotificationsSection>, dock)}
+			</>
+		);
+	}
+
+	return (
+		<Popover onOpenChange={setPanelOpen} open={open}>
+			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
+			<PopoverAnchor asChild>
+				<span className="inline-flex shrink-0" ref={anchorRef}>
+					{placement === "topbar" ? (
+						<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+					) : (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<PopoverTrigger asChild>{trigger}</PopoverTrigger>
+							</TooltipTrigger>
+							{open ? null : <TooltipContent side={placement === "rail" ? "right" : "top"}>{t("notify.title")}</TooltipContent>}
+						</Tooltip>
+					)}
+				</span>
+			</PopoverAnchor>
+			<PopoverContent
+				{...PANEL_POSITION[placement]}
+				aria-label={t("notify.title")}
+				data-notifications-panel={revamp ? "" : undefined}
+				data-telemetry-surface="notifications_panel"
+				className={cn(
+					"flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0 [&_button]:transition-none [&_a]:transition-none",
+					revamp ? "rounded-(--radius-overlay)" : "rounded-lg",
+					placement === "footer" && "origin-bottom",
+				)}
+				sideOffset={6}
+			>
+				{content}
 			</PopoverContent>
 		</Popover>
 	);

@@ -112,6 +112,24 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
+	it("leaves bell notifications unread and keeps ordinary toasts in the expanded sidebar", () => {
+		const read = vi.fn();
+		render(
+			<SidebarToastProvider>
+				<SidebarToastSlot />
+				<GlobalToast />
+			</SidebarToastProvider>,
+		);
+		act(() => {
+			const { showGlobalToast } = useUiStore.getState();
+			showGlobalToast("Copied");
+			showGlobalToast("PR merged", undefined, { dedupeKey: "notification:pr", durationMs: 0, onDismiss: read });
+		});
+		expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+		expect(screen.getByText("Copied")).toBeInTheDocument();
+		expect(read).not.toHaveBeenCalled();
+	});
+
 	it("moves one deck between the sidebar and bottom left without restarting its timer", () => {
 		vi.useFakeTimers();
 		const shell = (expanded: boolean) => (
