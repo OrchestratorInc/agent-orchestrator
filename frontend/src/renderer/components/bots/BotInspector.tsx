@@ -1,11 +1,11 @@
 import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { useCloudCp } from "../../hooks/useCloudCp";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
-import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
@@ -29,14 +29,13 @@ import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 const NO_SESSIONS: WorkspaceSession[] = [];
 
 /**
- * A bot's page with the modular sidebar on (Developer mode) gets a session
- * page's right side: its rail is the inspector on the bot's home session
+ * A bot's page uses the inspector on the bot's home session
  * (closable tabs, the + menu, Browser, Side chat and Subagents while the chat
  * has some, and Summary, named after the bot, with the bot's details on top),
  * and the overview card stands in for it while it is closed, its rows opening
  * their tabs. The page's ?panel=true says whether the rail is open; the inspector
  * opens and closes itself through the store (its last tab closed, a background
- * task opened), so each follows the other. Off, or until the home session is
+ * task opened), so each follows the other. Until the home session is
  * read, `enabled` is false and the page keeps the bot panel alone.
  */
 export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef }: {
@@ -50,8 +49,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 }) {
-	const enabled = useModularSidebarEnabled() && home !== undefined;
-	const uiKey = enabled && home ? sessionUiKey(home.id, hostId ?? home.hostId) : "";
+	const enabled = home !== undefined;
+	const uiKey = home ? sessionUiKey(home.id, hostId ?? home.hostId) : "";
 	const storeOpen = useUiStore((state) => (enabled ? inspectorIsOpen(state.inspectorSessions, uiKey) : false));
 	const quickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
 	const connectorsOn = useUiStore((state) => state.developerMode);
@@ -112,7 +111,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
 	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
-	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
+	const sideChatsAvailable = useSideChatsAvailable(home, hostId);
 	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
 
 	// An artifact opened from Summary or the card opens in the Artifacts tab.
@@ -129,7 +128,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
 	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
 
-	if (!enabled || !home) return { enabled: false as const };
+	if (!home) return { enabled: false as const };
 	// The bot's face and name head the overview card and name the Summary tab.
 	const identity = { icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name };
 	return {
@@ -223,9 +222,12 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const previewUrl = home.previewUrl?.trim() || undefined;
 	const previewUnavailable = sessionPreviewUnavailable(home, hostId);
+	const cloudCp = useCloudCp();
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
+		cloudAgentBrowser: home.cloud && cloudCp.ready ? { baseUrl: cloudCp.baseUrl, orgId: home.cloud.orgId, sessionId: home.id } : undefined,
+		isCloudSession: Boolean(home.cloud),
 		active: panelOpen && isBrowserInspectorView(view),
 		poppedOut: false,
 		previewUnavailable,

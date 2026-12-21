@@ -1272,40 +1272,46 @@ const LIVE_DELTA_OVERLAY_MAX_SESSIONS = 16;
 const MAX_EVICTED_OVERLAY_REREADS = 2;
 const liveDeltaOverlays = new WeakMap<QueryClient, Map<string, Map<string, LiveDeltaOverlayEntry>>>();
 const liveDeltaOverlaySweepTimers = new WeakMap<QueryClient, { timer: ReturnType<typeof setTimeout>; fireAtMs: number }>();
-const evictedPendingInitialReadOverlays = new WeakMap<QueryClient, Set<string>>();
+const evictedPendingFetchOverlays = new WeakMap<QueryClient, Set<string>>();
 const liveDeltaOrigin = new WeakMap<ConversationSnapshot, ConversationSnapshot>();
 const conversationNonDeltaEpochs = new WeakMap<QueryClient, Map<string, number>>();
+interface OlderPageCommitContext {
+	client: QueryClient;
+	sessionId: string;
+	startEpoch: number;
+}
+const pendingOlderPageCommit = new WeakMap<ConversationSnapshot, OlderPageCommitContext>();
 
-function isPendingInitialRead(queryClient: QueryClient, sessionId: string): boolean {
+function isPendingConversationFetch(queryClient: QueryClient, sessionId: string): boolean {
 	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
-	return query?.state.fetchStatus === "fetching" && query.state.data === undefined;
+	return query?.state.fetchStatus === "fetching";
 }
 
-function markPendingInitialReadOverlayEvicted(queryClient: QueryClient, sessionId: string): void {
-	let sessions = evictedPendingInitialReadOverlays.get(queryClient);
+function markPendingFetchOverlayEvicted(queryClient: QueryClient, sessionId: string): void {
+	let sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions) {
 		sessions = new Set();
-		evictedPendingInitialReadOverlays.set(queryClient, sessions);
+		evictedPendingFetchOverlays.set(queryClient, sessions);
 	}
 	sessions.add(sessionId);
 }
 
-function consumeEvictedPendingInitialReadOverlay(queryClient: QueryClient, sessionId: string): boolean {
-	const sessions = evictedPendingInitialReadOverlays.get(queryClient);
+function consumeEvictedPendingFetchOverlay(queryClient: QueryClient, sessionId: string): boolean {
+	const sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions?.delete(sessionId)) return false;
-	if (sessions.size === 0) evictedPendingInitialReadOverlays.delete(queryClient);
+	if (sessions.size === 0) evictedPendingFetchOverlays.delete(queryClient);
 	return true;
 }
 
-function clearEvictedPendingInitialReadOverlay(queryClient: QueryClient, sessionId?: string): void {
+function clearEvictedPendingFetchOverlay(queryClient: QueryClient, sessionId?: string): void {
 	if (sessionId === undefined) {
-		evictedPendingInitialReadOverlays.delete(queryClient);
+		evictedPendingFetchOverlays.delete(queryClient);
 		return;
 	}
-	const sessions = evictedPendingInitialReadOverlays.get(queryClient);
+	const sessions = evictedPendingFetchOverlays.get(queryClient);
 	if (!sessions) return;
 	sessions.delete(sessionId);
-	if (sessions.size === 0) evictedPendingInitialReadOverlays.delete(queryClient);
+	if (sessions.size === 0) evictedPendingFetchOverlays.delete(queryClient);
 }
 
 function selectLiveDeltaEvictionCandidate(
@@ -1313,7 +1319,7 @@ function selectLiveDeltaEvictionCandidate(
 	bySession: Map<string, Map<string, LiveDeltaOverlayEntry>>,
 ): string | undefined {
 	for (const sessionId of bySession.keys()) {
-		if (!isPendingInitialRead(queryClient, sessionId)) return sessionId;
+		if (!isPendingConversationFetch(queryClient, sessionId)) return sessionId;
 	}
 	return bySession.keys().next().value;
 }
@@ -1368,8 +1374,8 @@ function sweepExpiredLiveDeltaOverlays(queryClient: QueryClient, now: number): n
 			const expiryMs = entry.updatedAtMs + LIVE_DELTA_OVERLAY_TTL_MS;
 			if (expiryMs < earliestExpiryMs) earliestExpiryMs = expiryMs;
 		}
-		if (expiredAny && isPendingInitialRead(queryClient, sessionId)) {
-			markPendingInitialReadOverlayEvicted(queryClient, sessionId);
+		if (expiredAny && isPendingConversationFetch(queryClient, sessionId)) {
+			markPendingFetchOverlayEvicted(queryClient, sessionId);
 		}
 		if (byMessage.size === 0) bySession.delete(sessionId);
 	}
@@ -1420,7 +1426,7 @@ function scheduleLiveDeltaOverlaySweep(queryClient: QueryClient, now: number, ea
 }
 
 export function clearLiveChatDeltas(queryClient: QueryClient, sessionId?: string): void {
-	clearEvictedPendingInitialReadOverlay(queryClient, sessionId);
+	clearEvictedPendingFetchOverlay(queryClient, sessionId);
 	const bySession = liveDeltaOverlays.get(queryClient);
 	if (!bySession) {
 		if (sessionId === undefined) cancelLiveDeltaOverlaySweep(queryClient);
@@ -1458,8 +1464,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 		const victimSessionId = selectLiveDeltaEvictionCandidate(queryClient, bySession);
 		if (victimSessionId === undefined) break;
 		bySession.delete(victimSessionId);
-		if (isPendingInitialRead(queryClient, victimSessionId)) {
-			markPendingInitialReadOverlayEvicted(queryClient, victimSessionId);
+		if (isPendingConversationFetch(queryClient, victimSessionId)) {
+			markPendingFetchOverlayEvicted(queryClient, victimSessionId);
 		}
 	}
 	if (!bySession.has(delta.sessionId)) {
@@ -1478,8 +1484,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 			const oldestKey = byMessage.keys().next().value;
 			if (oldestKey !== undefined) {
 				byMessage.delete(oldestKey);
-				if (isPendingInitialRead(queryClient, delta.sessionId)) {
-					markPendingInitialReadOverlayEvicted(queryClient, delta.sessionId);
+				if (isPendingConversationFetch(queryClient, delta.sessionId)) {
+					markPendingFetchOverlayEvicted(queryClient, delta.sessionId);
 				}
 			}
 		}
@@ -1514,8 +1520,8 @@ function recordLiveDelta(queryClient: QueryClient, delta: LiveChatDelta): void {
 		return;
 	}
 	byMessage.delete(delta.messageId);
-	if (isPendingInitialRead(queryClient, delta.sessionId)) {
-		markPendingInitialReadOverlayEvicted(queryClient, delta.sessionId);
+	if (isPendingConversationFetch(queryClient, delta.sessionId)) {
+		markPendingFetchOverlayEvicted(queryClient, delta.sessionId);
 	}
 	if (byMessage.size === 0) {
 		bySession.delete(delta.sessionId);
@@ -1639,6 +1645,7 @@ function applyLiveDeltaOverlayToPage(
 	queryClient: QueryClient,
 	sessionId: string,
 	page: ConversationSnapshot,
+	{ pruneSettled = true }: { pruneSettled?: boolean } = {},
 ): ConversationSnapshot {
 	const now = Date.now();
 	sweepExpiredLiveDeltaOverlays(queryClient, now);
@@ -1652,12 +1659,12 @@ function applyLiveDeltaOverlayToPage(
 			entry.conversationId !== next.conversationId ||
 			(entry.branchId ?? "") !== pageBranchId
 		) {
-			byMessage.delete(messageId);
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
 		const turn = entry.turnId ? next.turns.find((t) => t.id === entry.turnId) : undefined;
 		if (turn?.rolledBack) {
-			byMessage.delete(messageId);
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
 		const turnSettled = Boolean(turn && turn.state !== "running" && turn.state !== "queued");
@@ -1667,7 +1674,7 @@ function applyLiveDeltaOverlayToPage(
 		if (existingIndex >= 0) {
 			const existing = next.items[existingIndex] as ConversationMessage;
 			if (existing.revision >= entry.revision) {
-				byMessage.delete(messageId);
+				if (pruneSettled) byMessage.delete(messageId);
 				continue;
 			}
 			let mergedText: string | undefined;
@@ -1691,11 +1698,15 @@ function applyLiveDeltaOverlayToPage(
 			}
 			continue;
 		}
-		if (turnSettled && entry.sequence <= next.latestSequence) {
-			byMessage.delete(messageId);
+		if (turnSettled && entry.sequence <= page.latestSequence) {
+			if (pruneSettled) byMessage.delete(messageId);
 			continue;
 		}
-		if (entry.firstRevision === 0 && entry.sequence > next.latestSequence) {
+		if (
+			entry.firstRevision === 0 &&
+			entry.sequence > page.latestSequence &&
+			!next.items.some((item) => item.sequence === entry.sequence)
+		) {
 			const created: ConversationMessage = {
 				kind: "message",
 				id: entry.messageId,
@@ -1949,15 +1960,190 @@ function isConversationInfiniteData(value: unknown): value is InfiniteData<Conve
 	);
 }
 
+const MAX_OLDER_PAGE_RECOVERY_PASSES = 4;
+const olderPageDeltaRecoveries = new WeakMap<QueryClient, Map<string, { dirty: boolean }>>();
+
+function recoverOlderPageLiveDeltas(queryClient: QueryClient, sessionId: string): void {
+	const key = conversationQueryKey(sessionId);
+	const initial = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+	if (!initial) return;
+	if (initial.getObserversCount() === 0) {
+		initial.invalidate();
+		return;
+	}
+	let running = olderPageDeltaRecoveries.get(queryClient);
+	if (!running) olderPageDeltaRecoveries.set(queryClient, (running = new Map()));
+	const existing = running.get(sessionId);
+	if (existing) {
+		existing.dirty = true;
+		return;
+	}
+	const state = { dirty: true };
+	running.set(sessionId, state);
+	void (async () => {
+		try {
+			for (let pass = 0; pass < MAX_OLDER_PAGE_RECOVERY_PASSES && state.dirty; pass += 1) {
+				let waits = 0;
+				while (waits < MAX_OLDER_PAGE_RECOVERY_PASSES) {
+					const active = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+					if (!active) return;
+					if (active.getObserversCount() === 0) {
+						active.invalidate();
+						return;
+					}
+					if (active.state.fetchStatus !== "fetching" || !active.promise) break;
+					waits += 1;
+					await active.promise.catch(() => undefined);
+					await Promise.resolve();
+				}
+				const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!current) return;
+				if (current.getObserversCount() === 0) {
+					current.invalidate();
+					return;
+				}
+				if (current.state.fetchStatus !== "idle") {
+					current.invalidate();
+					return;
+				}
+				state.dirty = false;
+				if (current.state.isInvalidated) {
+					await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					continue;
+				}
+				const merged = await refreshLocalConversationTail(queryClient, sessionId);
+				const after = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+				if (!after) return;
+				if (after.getObserversCount() === 0) {
+					if (!merged || after.state.fetchStatus === "fetching") after.invalidate();
+					return;
+				}
+				if (after.state.fetchStatus === "fetching") {
+					state.dirty = true;
+					continue;
+				}
+				if (!merged) {
+					if (after.state.fetchStatus === "idle") {
+						await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: false });
+					} else {
+						after.invalidate();
+						return;
+					}
+				}
+			}
+			if (state.dirty) {
+				queryClient.getQueryCache().find({ queryKey: key, exact: true })?.invalidate();
+			}
+		} finally {
+			if (running.get(sessionId) === state) {
+				running.delete(sessionId);
+				if (running.size === 0) olderPageDeltaRecoveries.delete(queryClient);
+			}
+		}
+	})();
+}
+
 function shareConversationPages(oldData: unknown, newData: unknown): unknown {
-	const shared = replaceEqualDeep(oldData, newData);
-	if (!isConversationInfiniteData(newData) || !isConversationInfiniteData(shared)) return shared;
-	const newPage = newData.pages[0];
+	let candidateData = newData;
+	let commitOrigin: ConversationSnapshot | undefined;
+	let hasCommitOrigin = false;
+	let postCommit: {
+		client: QueryClient;
+		sessionId: string;
+		restoreInvalidated: boolean;
+		recover: boolean;
+	} | undefined;
+
+	if (isConversationInfiniteData(newData) && newData.pages.length > 0) {
+		const lastPage = newData.pages[newData.pages.length - 1];
+		const commit = lastPage ? pendingOlderPageCommit.get(lastPage) : undefined;
+		if (commit && lastPage) {
+			pendingOlderPageCommit.delete(lastPage);
+			for (let i = 1; i < newData.pages.length - 1; i += 1) {
+				const intermediate = newData.pages[i];
+				if (intermediate) pendingOlderPageCommit.delete(intermediate);
+			}
+			const { client, sessionId, startEpoch } = commit;
+			const newLive = newData.pages[0];
+			if (newLive) {
+				const newOrigin = liveDeltaOrigin.get(newLive) ?? newLive;
+				const oldLive = isConversationInfiniteData(oldData) ? oldData.pages[0] : undefined;
+				const oldOrigin = oldLive ? (liveDeltaOrigin.get(oldLive) ?? oldLive) : undefined;
+				const query = client.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
+				const isFetchMore = Boolean(query?.state.fetchMeta?.fetchMore);
+				const wasInvalidated = Boolean(query?.state.isInvalidated);
+				const pruneSettled = !isFetchMore && newLive === newOrigin;
+				const sameBranchAsOld = Boolean(
+					oldLive &&
+					oldOrigin &&
+					oldLive.conversationId === newLive.conversationId &&
+					(oldLive.activeBranchId ?? "") === (newLive.activeBranchId ?? ""),
+				);
+				const canPreserveOldLive = Boolean(
+					isFetchMore &&
+					sameBranchAsOld &&
+					oldLive &&
+					oldLive !== newLive &&
+					isConversationInfiniteData(oldData) &&
+					oldData.pages.length === newData.pages.length - 1 &&
+					oldLive.hasMoreBefore === newLive.hasMoreBefore &&
+					oldLive.oldestSequence === newLive.oldestSequence,
+				);
+				const nextLive = canPreserveOldLive && oldLive
+					? applyLiveDeltaOverlayToPage(client, sessionId, oldLive, { pruneSettled: false })
+					: applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled });
+				const regressed = Boolean(
+					sameBranchAsOld &&
+					oldLive &&
+					oldOrigin &&
+					(canPreserveOldLive
+						? (oldOrigin === newOrigin && conversationNonDeltaEpoch(client, sessionId) === startEpoch
+							? liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, newLive, { pruneSettled: false }))
+							: oldLive !== oldOrigin && liveDeltaRegressed(oldOrigin, oldLive, applyLiveDeltaOverlayToPage(client, sessionId, oldOrigin, { pruneSettled: false })))
+						: liveDeltaRegressed(oldOrigin, oldLive, nextLive)),
+				);
+				const evicted = consumeEvictedPendingFetchOverlay(client, sessionId);
+				if (nextLive !== newLive) {
+					candidateData = {
+						...newData,
+						pages: [nextLive, ...newData.pages.slice(1)],
+					};
+				}
+				hasCommitOrigin = true;
+				commitOrigin = canPreserveOldLive
+					? (nextLive === oldOrigin ? undefined : oldOrigin)
+					: (nextLive === newOrigin ? undefined : newOrigin);
+				const restoreInvalidated = isFetchMore && wasInvalidated;
+				const recover = evicted || regressed;
+				if (restoreInvalidated || recover) {
+					postCommit = { client, sessionId, restoreInvalidated, recover };
+				}
+			}
+		}
+	}
+
+	const shared = replaceEqualDeep(oldData, candidateData);
+	if (!isConversationInfiniteData(candidateData) || !isConversationInfiniteData(shared)) return shared;
 	const sharedPage = shared.pages[0];
-	if (!newPage || !sharedPage) return shared;
-	const origin = liveDeltaOrigin.get(newPage);
-	if (origin) liveDeltaOrigin.set(sharedPage, origin);
-	else liveDeltaOrigin.delete(sharedPage);
+	if (sharedPage) {
+		const origin = hasCommitOrigin ? commitOrigin : (candidateData.pages[0] ? liveDeltaOrigin.get(candidateData.pages[0]) : undefined);
+		if (origin) liveDeltaOrigin.set(sharedPage, origin);
+		else liveDeltaOrigin.delete(sharedPage);
+	}
+	if (postCommit) {
+		const { client, sessionId, restoreInvalidated, recover } = postCommit;
+		const key = conversationQueryKey(sessionId);
+		queueMicrotask(() => {
+			const query = client.getQueryCache().find({ queryKey: key, exact: true });
+			if (!query) return;
+			if (restoreInvalidated && query.state.data === shared) {
+				query.invalidate();
+			}
+			if (recover) {
+				recoverOlderPageLiveDeltas(client, sessionId);
+			}
+		});
+	}
 	return shared;
 }
 
@@ -1966,29 +2152,36 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
 		queryFn: async ({ client, pageParam }) => {
+			const startEpoch = !hostId ? conversationNonDeltaEpoch(client, sessionId) : 0;
 			if (!hostId && pageParam === undefined) {
-				clearEvictedPendingInitialReadOverlay(client, sessionId);
+				clearEvictedPendingFetchOverlay(client, sessionId);
 			}
 			let fetched: ConversationSnapshot;
 			try {
 				fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 				if (!hostId && pageParam === undefined) {
-					for (let attempt = 0; attempt < MAX_EVICTED_OVERLAY_REREADS && consumeEvictedPendingInitialReadOverlay(client, sessionId); attempt += 1) {
+					for (let attempt = 0; attempt < MAX_EVICTED_OVERLAY_REREADS && consumeEvictedPendingFetchOverlay(client, sessionId); attempt += 1) {
 						fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 					}
-					if (consumeEvictedPendingInitialReadOverlay(client, sessionId)) {
+					if (consumeEvictedPendingFetchOverlay(client, sessionId)) {
 						scheduleEvictedInitialReadRefresh(client, sessionId);
 					}
 				}
 			} catch (err) {
 				if (!hostId && pageParam === undefined) {
-					clearEvictedPendingInitialReadOverlay(client, sessionId);
+					clearEvictedPendingFetchOverlay(client, sessionId);
 				}
 				throw err;
 			}
 			if (!hostId && pageParam === undefined) bumpConversationNonDeltaEpoch(client, sessionId);
 			const page = !hostId && pageParam === undefined ? applyLiveDeltaOverlayToPage(client, sessionId, fetched) : fetched;
+			if (!hostId && pageParam === undefined && consumeEvictedPendingFetchOverlay(client, sessionId)) {
+				scheduleEvictedInitialReadRefresh(client, sessionId);
+			}
 			if (page !== fetched) liveDeltaOrigin.set(page, fetched);
+			if (!hostId && pageParam !== undefined) {
+				pendingOlderPageCommit.set(page, { client, sessionId, startEpoch });
+			}
 			touchConversationLru(client, sessionId, hostId);
 			return page;
 		},
