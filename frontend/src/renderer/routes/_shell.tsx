@@ -420,7 +420,6 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
 	const orchestratorV2 = useOrchestratorMode() === "v2";
 	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();

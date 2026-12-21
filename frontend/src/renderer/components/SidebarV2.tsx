@@ -3817,11 +3817,6 @@ function ProjectsNavMenu({
 	);
 }
 
-/**
- * One project in the Projects menu. Choosing it follows "Open orchestrator on
- * project click" as a project row does: the orchestrator where the project can
- * open or start one, otherwise `onOpen` (its board, or a shared agent's session).
- */
 function ProjectsNavMenuItem({
 	workspace,
 	avatarUrl,
@@ -3837,6 +3832,8 @@ function ProjectsNavMenuItem({
 	onOpen: () => void;
 	onOpenOrchestrator: (workspace: WorkspaceSummary) => void;
 }) {
+	const bot = isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+	const openBotView = useOpenProjectBotView(workspace);
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const busy = useUiStore((state) => state.restartingProjectIds.has(projectKey) || state.provisioningProjectIds.has(projectKey));
@@ -3848,9 +3845,17 @@ function ProjectsNavMenuItem({
 		&& !workspace.standaloneAgent
 		&& (!workspace.shared || Boolean(newestActiveOrchestrator(workspace.sessions)));
 	return (
-		<DropdownMenuItem onSelect={() => (opensOrchestrator ? onOpenOrchestrator(workspace) : onOpen())}>
-			<ProjectIcon avatarUrl={avatarUrl} className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-			<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+		<DropdownMenuItem onSelect={() => {
+			if (bot && connected && !busy) openBotView();
+			else if (opensOrchestrator) onOpenOrchestrator(workspace);
+			else onOpen();
+		}}>
+			{bot ? (
+				<BotMascot color={bot.color} size="xs" />
+			) : (
+				<ProjectIcon avatarUrl={avatarUrl} className="size-icon-md" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
+			)}
+			<span className="min-w-0 flex-1 truncate">{bot?.name ?? workspace.name}</span>
 			{hostLabel ? <DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut> : null}
 		</DropdownMenuItem>
 	);

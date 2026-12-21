@@ -509,6 +509,12 @@ describe("Sessions view menu (group by, density)", () => {
 		],
 	};
 	const project: WorkspaceSummary = { ...workspace, sessions: [{ ...session, lastInteractionAt: "2026-06-01T00:00:00Z" }] };
+	const botProject = (name: string): WorkspaceSummary => ({
+		...workspace,
+		name,
+		identity: { name, color: "blue", setUp: true, nameSet: true },
+	});
+
 	const flatTitles = () =>
 		Array.from(
 			screen.getByTestId("session-list-flat").querySelectorAll("[data-session-row] button[aria-label^='Open ']"),
@@ -566,15 +572,18 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
-	it("names the collapsed rail's create controls New orchestrator in Orchestrator V2", async () => {
+	it("opens bots and offers New orchestrator in the collapsed rail", async () => {
 		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+		renderSidebar({ workspaces: [botProject("Nova"), adhoc], initialOpen: false });
 		// The rail's + opens New orchestrator too, so it must not offer a project.
 		expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "Orchestrators" }));
 		expect(await screen.findByRole("menuitem", { name: "New orchestrator" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "New project" })).toBeNull();
+		await user.click(screen.getByRole("menuitem", { name: /Nova/ }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
+		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
@@ -816,12 +825,6 @@ describe("Sessions view menu (group by, density)", () => {
 		act(() => dragEnds.get("sidebar-orchestrators")?.({ active: { id: sessionUiKey("proj-1", "box-b") }, over: { id: "proj-1" } }));
 		expect(names()[0]).toContain("Release");
 		expect(names()[1]).toContain("Nova");
-	});
-
-	const botProject = (name: string): WorkspaceSummary => ({
-		...workspace,
-		name,
-		identity: { name, color: "blue", setUp: true, nameSet: true },
 	});
 
 	it("keeps orchestrator rows detailed and saves the order chosen from the Orchestrators ⋯ menu", async () => {
