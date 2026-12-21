@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { ChevronDown, ChevronRight, FolderPlus, Pencil, Trash2 } from "./app-icons";
 
 type Entry = { session: WorkspaceSession; host?: string };
@@ -92,7 +92,7 @@ export function PilotAgentGroups({ project, entries, activeId, activeHost, selec
 		return <div key={agentKey(entry)} className="pilot-agent-row">
 			<button aria-current={session.id === activeId && host === activeHost} onClick={() => select(entry)}>
 				<span>{title}</span>
-				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}</small>
+				<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}{isOrchestratorSession(session) ? " · Orchestrator" : ""}</small>
 			</button>
 			{layout.groups.length > 0 && <select aria-label={"Move " + title + " to group"} title="Move agent to group"
 				value={groupFor(entry)} onChange={event => move(entry, event.target.value)}>

@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { sortedWorkerSessions, type WorkspaceSummary } from "../types/workspace";
+import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, Maximize2, MessageSquarePlus, Minimize2, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
@@ -291,7 +291,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		void navigate({ to: "/" });
 	};
 	const online = Boolean(connected && closet);
-	const sessions = [pc, closet].flatMap(w => w ? sortedWorkerSessions(w.sessions).filter(s => !s.isTerminated)
+	const sessions = [pc, closet].flatMap(w => w ? sortedSessions(w.sessions).filter(s => !s.isTerminated)
 		.map(s => ({ session: s, host: w.hostId })) : []);
 	const chat = composing || !!activeId;
 	const newAgent = () => {

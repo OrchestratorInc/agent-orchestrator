@@ -32,7 +32,8 @@ type sessionOptions struct {
 
 type sessionListOptions struct {
 	sessionOptions
-	all               bool
+	all               bool // deprecated: orchestrators are listed by default
+	workersOnly       bool
 	includeTerminated bool
 }
 
@@ -312,7 +313,8 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	addSessionProjectFlag(f, &opts.project, "Filter by project ID")
-	f.BoolVarP(&opts.all, "all", "a", false, "Include orchestrator sessions")
+	f.BoolVarP(&opts.all, "all", "a", false, "Include orchestrator sessions (default; kept for compatibility)")
+	f.BoolVar(&opts.workersOnly, "workers", false, "Show only worker sessions")
 	f.BoolVar(&opts.includeTerminated, "include-terminated", false, "Include terminated sessions")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
@@ -752,18 +754,19 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err := c.getJSON(ctx, apiPath("sessions", params), &res); err != nil {
 		return err
 	}
+	includeOrchestrators := !opts.workersOnly
 	hiddenOrchestratorCount := 0
-	if !opts.all {
+	if !includeOrchestrators {
 		for _, sess := range res.Sessions {
 			if sess.Kind == "orchestrator" {
 				hiddenOrchestratorCount++
 			}
 		}
 	}
-	sessions := filterAndSortSessions(res.Sessions, opts.all)
+	sessions := filterAndSortSessions(res.Sessions, includeOrchestrators)
 	hiddenTerminatedCount := 0
 	if !opts.includeTerminated {
-		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, opts.all)
+		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, includeOrchestrators)
 		if err != nil {
 			return err
 		}
@@ -1288,7 +1291,7 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 		}
 	}
 	if hiddenOrchestratorCount > 0 {
-		_, err := fmt.Fprintf(out, "%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.\n", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount))
+		_, err := fmt.Fprintf(out, "%d orchestrator session%s hidden. Omit --workers or use `ao orchestrator ls` to show.\n", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount))
 		return err
 	}
 	return nil
