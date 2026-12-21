@@ -59,6 +59,8 @@ type systemPromptConfig struct {
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
+	// RepoNames are the workspace repo names and paths in AdditionalSections.
+	RepoNames []string
 }
 
 // projectRulesConfig loads standing rules text plus an optional repo-relative
@@ -110,6 +112,11 @@ The issue context above is current. Fetch comments or linked issues only if you 
 
 func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
+	words := func(text string) string { return text }
+	if cfg.V2 {
+		keep := append([]string{cfg.Project.ID, cfg.Project.Name, cfg.Project.Repo, cfg.Project.DefaultBranch, cfg.Project.Path}, cfg.RepoNames...)
+		words = func(text string) string { return v2Wording(text, keep...) }
+	}
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
@@ -141,12 +148,12 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		// A task the user started reports even while no orchestrator runs, so
 		// one started later still gets its reports on its next turn.
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn))
+		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn)))
 		if orchestratorID != "" {
-			sections = append(sections, workerOrchestratorPrompt(orchestratorID, usersOwn))
+			sections = append(sections, words(workerOrchestratorPrompt(orchestratorID, usersOwn)))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
-			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
+			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
 		}
 		subagents := subagentsPrompt(cfg.Chat)
 		if v2Worker {
@@ -154,7 +161,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		}
 		sections = append(sections, subagents, workerContainerLabelPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
-			sections = append(sections, "## Project Rules\n"+rules)
+			sections = append(sections, words("## Project Rules")+"\n"+rules)
 		}
 	default:
 		return ""
@@ -162,14 +169,14 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	if cfg.Role != sessionPromptRoleOrchestrator || !cfg.V2 {
 		sections = append(sections, userOrientationPrompt())
 	}
-	sections = append(sections, publishingScopePrompt())
+	sections = append(sections, words(publishingScopePrompt()))
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
 		sections = append(sections, zone)
 	}
-	sections = append(sections, systemPromptGuard())
+	sections = append(sections, words(systemPromptGuard()))
 	for _, section := range cfg.AdditionalSections {
 		if section := strings.TrimSpace(section); section != "" {
-			sections = append(sections, section)
+			sections = append(sections, words(section))
 		}
 	}
 	return strings.Join(sections, "\n\n")
@@ -287,8 +294,6 @@ type orchestratorScope struct {
 	links bool
 	// reports: workers report back with `ao report`. Bot workers cannot yet.
 	reports bool
-	// talk is a section placed right after the role, before the operating rules.
-	talk string
 	// bringsBack is what can bring a turn back to the orchestrator, in the "Never end a turn" rule.
 	bringsBack string
 	// cloud: its workers can move to Orchestrator Cloud, which the desktop
@@ -302,15 +307,6 @@ type orchestratorScope struct {
 	// says where those IDs come from, and sessionsOwner names whose local
 	// sessions a worker moved to the cloud leaves.
 	linkOwner, linkIDs, sessionsOwner string
-	// noProjectLinks leaves out the Automations page and the project board and settings links: V2 orchestrators
-	// have no project pages and schedule recurring work with routines, not automations.
-	noProjectLinks bool
-	// workersStopThemselves drops asking a finished worker to stop its monitors: V2 workers stop them on their own.
-	workersStopThemselves bool
-	// writesOnlyArtifacts says the orchestrator can write only its artifacts folder
-	// and run only ao and read-only shell commands: V2 orchestrators have
-	// everything else refused, so the user cannot insist.
-	writesOnlyArtifacts bool
 }
 
 func projectOrchestratorScope(project promptProject) orchestratorScope {
@@ -366,20 +362,6 @@ func orchestratorSystemPrompt(project promptProject) string {
 
 // orchestratorPromptText renders the orchestrator role, rules, commands and
 // workflows for a scope.
-func (s orchestratorScope) afterDone() string {
-	if s.workersStopThemselves {
-		return "A worker stops its own monitors and background tasks after its final report (`--done`); don't message it to do so. "
-	}
-	return "After a worker's final report (`--done`), ask it with `ao send` to stop its monitors and background tasks. "
-}
-
-func (s orchestratorScope) placeLinks() string {
-	if s.noProjectLinks {
-		return ""
-	}
-	return ", `ao://automations`, `ao://projects/{project-id}` (its board), or `ao://projects/{project-id}/settings`"
-}
-
 func orchestratorPromptText(s orchestratorScope) string {
 	var b strings.Builder
 	b.WriteString(s.heading + `
@@ -391,9 +373,6 @@ Your job is to coordinate work, not to perform implementation. `)
 	b.WriteString(s.keepMoving + ` by inspecting state, spawning worker sessions, messaging workers, routing CI/review feedback, and summarizing progress for the human.
 
 `)
-	if s.talk != "" {
-		b.WriteString(s.talk + "\n\n")
-	}
 	b.WriteString(`## Operating Rules
 
 - Treat the orchestrator session as coordination-only by default.
@@ -408,15 +387,8 @@ Your job is to coordinate work, not to perform implementation. `)
 - Never edit source files, resolve merge conflicts, run implementation-focused changes, create feature commits, push, or open PRs from the orchestrator session.
 - If the human asks for implementation, fixes, tests, PR updates, or merge-conflict resolution, inspect current state and spawn or redirect a worker session instead of doing the work yourself.
 `)
-	if s.writesOnlyArtifacts {
-		b.WriteString(`- You can write files only in your artifacts folder, the one Session Artifacts names, and in a temp folder. Your shell runs only ` + "`" + `ao` + "`" + ` and read-only commands (reading files, ` + "`" + `git` + "`" + ` status/log/diff/show, ` + "`" + `gh` + "`" + ` view/list/checks). Everything else, in the repos or anywhere else, is refused even if the human insists, so start or redirect a worker for code changes.
-- Merge a pull request only when the human asks, with ` + "`" + `ao pr merge` + "`" + `.
-`)
-	} else {
-		b.WriteString(`- If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
-`)
-	}
-	b.WriteString(`- Delegate implementation, fixes, tests, and PR ownership to worker sessions.
+	b.WriteString(`- If the human explicitly insists that the orchestrator itself make code changes, ask for explicit confirmation before making any code changes, and prefer spawning or redirecting a worker unless the human explicitly confirms direct orchestrator edits are required.
+- Delegate implementation, fixes, tests, and PR ownership to worker sessions.
 - Delegate a file only if the human asked for a durable output or needs to review it to make a decision, such as a preview clip, demo or comparison page. Tell the worker what the human asked for or what decision the file supports.
 - When files outside a PR or MR are the only deliverables, spawn the worker with ` + "`" + `--output artifact` + "`" + `. Otherwise omit the flag. For a PR or MR plus a separate file, have the ordinary worker register the file separately.
 - Ask workers to register one entry file per deliverable. Leave supporting stills, contact sheets, intermediate outputs, evidence and notes unregistered unless the human explicitly requested them as separate deliverables.
@@ -479,7 +451,7 @@ Your job is to coordinate work, not to perform implementation. `)
 - Only link a local artifact if a worker attached it to a report or `+"`"+`ao artifact ls <session> --json`+"`"+` shows `+"`"+`registered: true`+"`"+` for that file. Use `+"`"+`ao://sessions/{project-id}/{session-id}/artifacts/{path}`+"`"+`, where `+"`"+`{session-id}`+"`"+` owns that directory (`+"`"+`artifacts/{session-id}/`+"`"+` under the Orchestrator data directory) and `+"`"+`{path}`+"`"+` is relative to it. Use the file name as the link text. Worker reports give artifact paths, not links; build the link only in what you tell the human.
 `+s.linkIDs+`
 - Percent-encode each ID and artifact path segment when necessary. Session and artifact links take no query strings, fragments, action routes, or path segments beyond these two forms; the place links below follow their own rules.
-- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+``+s.placeLinks()+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
+- To point the human at a place in the app instead of describing where to click, link it: `+"`"+`ao://settings/{section}`+"`"+` (for example `+"`"+`agents`+"`"+`, `+"`"+`mobile`+"`"+`, `+"`"+`general`+"`"+`), `+"`"+`ao://artifacts`+"`"+`, `+"`"+`ao://automations`+"`"+`, `+"`"+`ao://projects/{project-id}`+"`"+` (its board), or `+"`"+`ao://projects/{project-id}/settings`+"`"+`. Add `+"`"+`#{section-name}`+"`"+` (a heading or setting label, lowercase with hyphens) to scroll to and outline one section of that page. The using-ao skill's `+"`"+`commands/links.md`+"`"+` lists every section.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
 `, "{project-id}", s.linkOwner))
@@ -497,7 +469,7 @@ Your job is to coordinate work, not to perform implementation. `)
 	if s.reports {
 		b.WriteString(`
 - Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: ` + s.bringsBack + `.
-- ` + s.afterDone() + `That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
+- After a worker's final report (` + "`" + `--done` + "`" + `), ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
 	} else {
 		b.WriteString(`
 - Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless a monitor or background task you started is still running.

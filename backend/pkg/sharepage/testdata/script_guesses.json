@@ -1,0 +1,298 @@
+[
+	{
+		"name": "template",
+		"js": "const n = \"x.png\"; i.src = `icons/${n}`",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "template ending",
+		"js": "const n = \"logo\"; i.src = `icons/${n}.png`",
+		"guesses": [
+			"icons/logo.png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "concatenated folder, single quotes",
+		"js": "const n = 'x.png'; i.src = 'icons/' + n",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "concatenated ending",
+		"js": "const n = ['logo']; i.src = 'icons/' + n[0] + '.png'",
+		"guesses": [
+			"icons/logo.png",
+			".png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "concatenated call",
+		"js": "i.src = \"icons/\" + pick(a, \"b\") + \".png\"",
+		"guesses": [
+			"icons/b.png",
+			".png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "markup in concatenated strings",
+		"js": "el.innerHTML = '<img src=\"icons/' + n + '.png\">'; const n = 'logo'",
+		"guesses": [
+			"icons/logo.png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "escaped markup",
+		"js": "el.innerHTML = \"<img src=\\\"icons/\" + n + \"\\\">\"; const n = \"x.png\"",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "compact JSON after a string with a space",
+		"js": "const n={\"My App\":\"x.png\"};i.src=\"icons/\"+n",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "JSON in a string",
+		"js": "const d = JSON.parse('{\"a b\":\"x.png\"}'); i.src = `icons/${d.a}`",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "names with spaces, brackets and other letters",
+		"js": "const a = [\"b.png\", \"my photo (1).png\", \"東京.jpg\"]; i.src = \"画像/\" + a[0]",
+		"guesses": [
+			"画像/b.png",
+			"画像/my photo (1).png",
+			"画像/東京.jpg",
+			"b.png",
+			"my photo (1).png",
+			"東京.jpg"
+		],
+		"loads": [
+			"画像/…"
+		]
+	},
+	{
+		"name": "JSX",
+		"js": "const n = \"logo\"; const A = () => <img src={`icons/${n}.png`}/>",
+		"guesses": [
+			"icons/logo.png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "compiled JSX",
+		"js": "const n = \"logo\"; jsx(\"img\", {src: `icons/${n}.png`})",
+		"guesses": [
+			"icons/logo.png",
+			"icons/img.png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "createElement",
+		"js": "h(\"img\", {\"src\":\"icons/\" + n + \".png\"})",
+		"guesses": [
+			"icons/img.png",
+			"icons/src.png",
+			".png"
+		],
+		"loads": [
+			"icons/….png"
+		]
+	},
+	{
+		"name": "stylesheet url",
+		"js": "el.style.background = `url(bg/${n}.webp)`; const n = \"sky\"",
+		"guesses": [
+			"bg/sky.webp"
+		],
+		"loads": [
+			"bg/….webp"
+		]
+	},
+	{
+		"name": "setAttribute",
+		"js": "i.setAttribute(\"src\", \"icons/\" + n)",
+		"guesses": [],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "link tag",
+		"js": "h.innerHTML = `<link rel=\"icon\" href=\"icons/${n}\">`; const n = \"x.png\"",
+		"guesses": [
+			"icons/x.png",
+			"x.png"
+		],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "anchor href",
+		"js": "el.innerHTML = `<a href=\"docs/${slug}\">`",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "location.href",
+		"js": "location.href = 'docs/' + slug",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "route",
+		"js": "const route = `users/${id}`; const cls = `chip-${kind}`;",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "commented out",
+		"js": "let a;\n// el.innerHTML = `<img src=\"old/${x}.png\">`\n",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "two holes",
+		"js": "i.src = `icons/${n}-${size}.png`",
+		"guesses": [],
+		"loads": [
+			"icons/…-"
+		]
+	},
+	{
+		"name": "increment and append",
+		"js": "a = \"x/\"; b++; s += \"icons/\" ; i.src = \"pics/\" ++ n",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "climbing and other sites",
+		"js": "const u = [\"../up.png\", \"%2e%2e/p.png\", \"/abs.png\", \"https://cdn.example/a.png\", \"notes.md?x.png\", \"%ff.png\"]; i.src = `../${n}.png`",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "whole path in markup",
+		"js": "el.innerHTML = `<img src=\"icons/a.png\">`",
+		"guesses": [
+			"icons/a.png"
+		],
+		"loads": []
+	},
+	{
+		"name": "unclosed",
+		"js": "i.src = `icons/${n",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "ends at the plus",
+		"js": "i.src = \"icons/\" +",
+		"guesses": [],
+		"loads": [
+			"icons/…"
+		]
+	},
+	{
+		"name": "folder that may be another site",
+		"js": "const CDN = 'https://cdn.example'; el.innerHTML = `<img src=\"${CDN}/logo.png\">`",
+		"guesses": [],
+		"loads": []
+	},
+	{
+		"name": "folder held in a variable",
+		"js": "const B = 'icons'; i.src = `${B}/logo.png`",
+		"guesses": [
+			"icons/logo.png"
+		],
+		"loads": []
+	},
+	{
+		"name": "name with no folder",
+		"js": "const n = 'logo'; i.src = `${n}.png`",
+		"guesses": [
+			"logo.png"
+		],
+		"loads": [
+			"….png"
+		]
+	},
+	{
+		"name": "long name in other letters",
+		"js": "const n = '画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画.png'; i.src = `画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画/${n}`",
+		"guesses": [
+			"画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画/画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画.png",
+			"画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画.png"
+		],
+		"loads": [
+			"画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画/…"
+		]
+	},
+	{
+		"name": "long expression in other letters",
+		"js": "const n = 'logo'; i.src = `icons/${pick('画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画', n)}.png`; j.src = 'pics/' + pick('画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画', n) + '.png'",
+		"guesses": [
+			"icons/logo.png",
+			"pics/logo.png",
+			".png"
+		],
+		"loads": [
+			"icons/….png",
+			"pics/….png"
+		]
+	},
+	{
+		"name": "name over the limit",
+		"js": "const n = '画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画画.png'; i.src = 'icons/' + n",
+		"guesses": [],
+		"loads": [
+			"icons/…"
+		]
+	}
+]
