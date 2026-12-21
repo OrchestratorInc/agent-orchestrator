@@ -1,0 +1,87 @@
+package gitworktree
+
+import (
+	"context"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	project := setupOriginClone(t, git, tmp)
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": project}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	runGit(t, git, project, "branch", "ao/fix-login/root")
+	refs := func() string {
+		return gitOutput(t, git, project, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes", "refs/tags")
+	}
+	before := refs()
+
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-1", Branch: "ao/proj-1/root", BaseBranch: "main", Walled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := box.Repo(box.Root(info.Path))
+	if want, err := physicalAbs(project); err != nil || info.RepoPath != want {
+		t.Fatalf("recorded repository = %q, want the project %q (%v)", info.RepoPath, want, err)
+	}
+	if got := gitOutput(t, git, info.Path, "rev-parse", "--path-format=absolute", "--git-common-dir"); got != filepath.Join(private, ".git") {
+		t.Fatalf("worktree repository = %q, want %q", got, private)
+	}
+	if got, want := gitOutput(t, git, info.Path, "remote", "get-url", "origin"), gitOutput(t, git, project, "remote", "get-url", "origin"); got != want {
+		t.Fatalf("origin = %q, want %q", got, want)
+	}
+
+	writeFile(t, info.Path, "agent.txt", "work\n")
+	runGit(t, git, info.Path, "add", "agent.txt")
+	runGit(t, git, info.Path, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "-m", "agent work")
+	commit := gitOutput(t, git, info.Path, "rev-parse", "HEAD")
+	if err := exec.Command(git, "-C", project, "cat-file", "-e", commit).Run(); err == nil {
+		t.Fatal("the agent's commit reached the project repository")
+	}
+
+	renamed, err := ws.RenameTaskBranch(ctx, ports.WorkspaceProjectInfo{Root: info}, "ao/fix-login/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renamed.Root.Branch != "ao/fix-login-2/root" {
+		t.Fatalf("renamed to %q, want the name free in the project too", renamed.Root.Branch)
+	}
+	if got := gitOutput(t, git, info.Path, "branch", "--show-current"); got != renamed.Root.Branch {
+		t.Fatalf("branch = %q, want %q", got, renamed.Root.Branch)
+	}
+	runGit(t, git, info.Path, "push", "origin", "HEAD")
+	if after := refs(); after != before {
+		t.Fatalf("project refs changed:\n%s\nwant:\n%s", after, before)
+	}
+
+	runGit(t, git, project, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "--amend", "-m", "rewritten")
+	runGit(t, git, project, "branch", "-f", "ao/fix-login/root", "HEAD")
+	runGit(t, git, project, "update-ref", "-d", "refs/remotes/origin/main")
+	runGit(t, git, project, "reflog", "expire", "--expire=now", "--all")
+	runGit(t, git, project, "gc", "--quiet", "--prune=now")
+	runGit(t, git, info.Path, "fsck", "--connectivity-only")
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if err := ws.Destroy(ctx, renamed.Root); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := ws.Restore(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-1", Branch: renamed.Root.Branch, BaseBranch: "main", BaseRef: info.BaseRef, Path: info.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, git, restored.Path, "rev-parse", "HEAD"); got != commit {
+		t.Fatalf("restored at %q, want the agent's commit %q", got, commit)
+	}
+}

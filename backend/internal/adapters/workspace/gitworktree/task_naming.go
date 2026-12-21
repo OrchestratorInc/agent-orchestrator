@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -29,6 +30,17 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
 		if err != nil {
 			return info, err
+		}
+		if box.Root(repo.Path) != "" {
+			project, err := w.repoPath(info.Root.ProjectID)
+			if err != nil {
+				return info, err
+			}
+			shared, err := w.run(ctx, w.binary, "-C", project, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+			if err != nil {
+				return info, err
+			}
+			out = append(out, shared...)
 		}
 		for _, ref := range strings.Fields(string(out)) {
 			if remote, pushed := strings.CutPrefix(ref, "refs/remotes/"); pushed {
@@ -150,7 +162,11 @@ func (w *Workspace) moveBranches(ctx context.Context, moves []branchMove) (int, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	for i, mv := range moves {
-		if _, err := w.run(ctx, w.binary, "-C", mv.path, "branch", "-m", "--", mv.from, mv.to); err != nil {
+		dir := mv.path
+		if root := box.Root(dir); root != "" {
+			dir = box.Repo(root)
+		}
+		if _, err := w.run(ctx, w.binary, "-C", dir, "branch", "-m", "--", mv.from, mv.to); err != nil {
 			return i, err
 		}
 	}

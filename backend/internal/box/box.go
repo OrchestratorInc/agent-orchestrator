@@ -58,6 +58,13 @@ func State(root string) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Clean(project))), stateDir, session)
 }
 
+// Repo returns the boxed session's own repository.
+func Repo(root string) string { return filepath.Join(State(root), "repo") }
+
+// Borrowed returns the file naming the project's objects folder, which Repo
+// reads from. The box cannot write it.
+func Borrowed(root string) string { return filepath.Join(State(root), "borrowed") }
+
 // Check reports why this computer cannot run a boxed session.
 func Check(ctx context.Context) error {
 	_, err := launcher(ctx)
@@ -99,7 +106,7 @@ func Wrap(ctx context.Context, dir string, argv []string) ([]string, error) {
 	}
 	spec, err := json.Marshal(map[string]any{
 		"state": state, "worktree": git.worktree, "denyPorts": config.Load().DenyPorts(),
-		"git": map[string]any{"common": git.common, "write": git.write, "deny": git.deny},
+		"git": map[string]any{"common": git.common, "borrowed": git.borrowed, "write": git.write, "deny": git.deny},
 	})
 	if err != nil {
 		return nil, errors.Errorf("encode sandbox: %w", err)
@@ -108,8 +115,8 @@ func Wrap(ctx context.Context, dir string, argv []string) ([]string, error) {
 }
 
 type gitPaths struct {
-	worktree, admin, common string
-	write, deny             []string
+	worktree, admin, common, borrowed string
+	write, deny                       []string
 }
 
 // readGit follows the worktree's .git file, which the box cannot write.
@@ -134,7 +141,18 @@ func readGit(root string) (gitPaths, error) {
 	if err != nil {
 		return gitPaths{}, err
 	}
-	paths := gitPaths{worktree: worktree, admin: admin, common: common, write: []string{admin}, deny: []string{filepath.Join(worktree, ".git")}}
+	private, err := filepath.EvalSymlinks(filepath.Join(Repo(root), ".git"))
+	if err != nil {
+		return gitPaths{}, errors.Errorf("resolve sandboxed repository: %w", err)
+	}
+	if common != private {
+		return gitPaths{}, errors.New("the sandboxed worktree is linked to a shared repository")
+	}
+	borrowed, err := os.ReadFile(Borrowed(root))
+	if err != nil {
+		return gitPaths{}, errors.Errorf("read borrowed objects: %w", err)
+	}
+	paths := gitPaths{worktree: worktree, admin: admin, common: common, borrowed: strings.TrimSpace(string(borrowed)), write: []string{admin}, deny: []string{filepath.Join(worktree, ".git"), filepath.Join(common, "objects", "info", "alternates")}}
 	for _, name := range []string{
 		"objects", "refs", "logs", "packed-refs", "packed-refs.lock", "packed-refs.new", "lfs", "rr-cache",
 		"shallow", "shallow.lock", "gc.pid", "gc.pid.lock", "gc.log", "gc.log.lock",
@@ -216,7 +234,7 @@ func gitProfile(root, git string) string {
 	}
 	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny mach-lookup)\n(deny appleevent-send)\n(deny lsopen)\n(deny job-creation)\n")
 	rule("deny file-read-data file-read-xattr", subpaths("/Users", "/Volumes", "/private/tmp", "/private/var/folders")...)
-	rule("allow file-read-data file-read-xattr", append(subpaths(paths.worktree, paths.admin, paths.common, settings, filepath.Dir(filepath.Dir(git))), scratch)...)
+	rule("allow file-read-data file-read-xattr", append(subpaths(paths.worktree, paths.admin, paths.common, paths.borrowed, settings, filepath.Dir(filepath.Dir(git))), scratch)...)
 	rule("deny file-write*")
 	rule("allow file-write*", append(subpaths(append(paths.write, paths.worktree)...), scratch, `(literal "/dev/null")`, `(literal "/dev/tty")`)...)
 	if len(paths.deny) > 0 {

@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
+import { allowsDownload, DOWNLOAD_HOSTS } from "./sandbox-policy.mjs";
 
 const run = promisify(execFile);
 const PLACEHOLDER = "added-outside-the-sandbox";
-const REGISTRIES = ["registry.npmjs.org", "proxy.golang.org", "sum.golang.org"];
 const SMART_HTTP = /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(?:info\/refs|git-upload-pack|git-receive-pack)$/i;
 const LOCALHOST_RULE = '(allow network-outbound (remote ip "localhost:*"))';
 const KEPT_ENV = /^(PATH|USER|LOGNAME|SHELL|LANG|LC_.*|TERM|TZ|COLORTERM|NVM_DIR|VOLTA_HOME|FNM_DIR|PYENV_ROOT|RBENV_ROOT|RUSTUP_HOME|JAVA_HOME|GOROOT|ANTHROPIC_(BASE_URL|MODEL|DEFAULT_.*|SMALL_FAST_MODEL)|CLAUDE_CODE_(EXECUTABLE|EFFORT_LEVEL|AUTO_COMPACT_WINDOW|MAX_.*))$/;
@@ -86,7 +86,7 @@ async function filterRequest(request) {
 		const setHeaders = githubToken ? [["authorization", "Basic " + Buffer.from(`x-access-token:${githubToken}`).toString("base64")]] : [];
 		return { action: "allow", removeHeaders: drop, setHeaders };
 	}
-	if (REGISTRIES.includes(hostname) && ["GET", "HEAD"].includes(request.method)) return { action: "allow", removeHeaders: drop };
+	if (allowsDownload(request.method, request.url)) return { action: "allow", removeHeaders: drop };
 	return { action: "deny", reason: "This sandbox reaches only Claude, git for its own GitHub repository, and package registries." };
 }
 
@@ -121,7 +121,7 @@ const developerDirs = ["git", "clang"].map((tool) => dirname(xcrun("--find", too
 const toolDirs = [".local/bin", ".local/share/claude", ".nvm", ".volta", ".fnm", ".pyenv", ".rbenv", ".rustup", ".cargo/bin", ".bun/bin", "sdk", ".local/share/mise", ".asdf"].map((d) => join(home, d)).filter(existsSync);
 await SandboxManager.initialize({
 	network: {
-		allowedDomains: [model, "github.com", ...REGISTRIES],
+		allowedDomains: [model, "github.com", ...DOWNLOAD_HOSTS],
 		deniedDomains: [],
 		allowLocalBinding: true,
 		allowMachLookup: ["com.apple.FSEvents"],
@@ -132,7 +132,7 @@ await SandboxManager.initialize({
 	},
 	filesystem: {
 		denyRead: ["/Users", "/Volumes", "/private/tmp", "/private/var/folders", box.state],
-		allowRead: [box.worktree, box.git.common, config, inner, dirname(realpathSync(fileURLToPath(import.meta.url))), ...toolDirs],
+		allowRead: [box.worktree, box.git.common, box.git.borrowed, config, inner, dirname(realpathSync(fileURLToPath(import.meta.url))), ...toolDirs],
 		allowWrite: [box.worktree, inner, ...box.git.write],
 		denyWrite: box.git.deny,
 	},
