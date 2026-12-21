@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { space, touchTarget } from "../tokens";
 
 function source(relativePath: string): string {
 	return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), "utf8");
@@ -262,6 +263,13 @@ describe("composer chips", () => {
 		expect(composer).toContain('return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;');
 		expect(composer).toContain("chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },");
 		expect(composer).toContain('chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT,');
+		// The wrapper is the capsule plus a slop above and below, and it must reach
+		// 44 points, the platforms' minimum, whatever the tokens become.
+		expect(composer).toContain("const CHIP_HEIGHT = space.xxxl;");
+		expect(composer).toContain("const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;");
+		const chipSlop = (touchTarget - space.xxxl) / 2;
+		expect(chipSlop).toBeGreaterThan(0);
+		expect(space.xxxl + 2 * chipSlop).toBeGreaterThanOrEqual(44);
 	});
 
 	// While a turn runs the field's placeholder says a message waits for it; the
