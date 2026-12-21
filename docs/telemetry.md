@@ -2656,8 +2656,8 @@ your computer.
 It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
 `ao.renderer.nudge_dismissed`, each with only:
 
-- `nudge`: `near_limit`, `upgrade`, `try_cloud`, `reengage` or `agent_switch`.
-- `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
+- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `agent_switch`.
+- `surface`: `chat`, `usage`, `settings` or `new_chat`.
 - For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
   `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
   `other`).
