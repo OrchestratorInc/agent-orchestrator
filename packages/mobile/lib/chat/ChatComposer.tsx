@@ -1423,6 +1423,7 @@ function Composer({
 				<ModelWheelHost
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}
+					active={chatFocused}
 					settingsLocked={settingsLocked}
 					agents={modelWheel.agents}
 					chosenAgent={modelWheel.chosenAgent}

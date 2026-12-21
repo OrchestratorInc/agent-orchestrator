@@ -53,7 +53,13 @@ function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runni
 	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model && !model.unavailableReason)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
 }
 
-export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, ...wheel }: ModelWheelProps & { slider: EffortSliderSwitch; busy: boolean; settingsLocked?: boolean }) {
+export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, active = true, ...wheel }: ModelWheelProps & {
+	slider: EffortSliderSwitch;
+	busy: boolean;
+	settingsLocked?: boolean;
+	/** False while another page covers the screen: the search page goes too, and the hidden field keeps no claim on the keys. */
+	active?: boolean;
+}) {
 	const moved = useRef<WheelPosition | undefined>(undefined);
 	const latest = useRef(wheel);
 	latest.current = wheel;
@@ -113,6 +119,11 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 		slider.setOpen(false);
 	}, [settingsLocked, slider]);
 	useEffect(() => { if (settingsLocked && searching) closeSearch(); }, [settingsLocked, searching, closeSearch]);
+	useEffect(() => {
+		if (active || !searching) return;
+		field.current = null;
+		leaveSearch(() => {});
+	}, [active, searching, leaveSearch]);
 	const warm = useWarmAfterIdle();
 	if (!wheel.agents.length) return null;
 	return (

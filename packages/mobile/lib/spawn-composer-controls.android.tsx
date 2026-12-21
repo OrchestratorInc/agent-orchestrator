@@ -175,7 +175,8 @@ export function SpawnComposerControls({
 										pickers.closeAllBut("model");
 										pickers.model.slider.setOpen(!pickers.model.slider.isOpen());
 									}}
-									enabled={!busy}
+									// With no agent to list, the wheels show nothing: the capsule waits until one arrives.
+									enabled={!busy && pickers.model.agents.length > 0}
 									testTag="spawn-harness"
 									// The capsule shows the model alone; TalkBack hears the agent too, as VoiceOver does.
 									contentDescription={agentTitle === harnessLabel ? harnessLabel : `${harnessLabel}, ${agentTitle}`}

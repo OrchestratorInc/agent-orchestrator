@@ -412,6 +412,14 @@ describe("Android spawn model", () => {
 });
 
 describe("Android spawn model picker", () => {
+	// The wheels draw nothing without an agent, so the capsule waits for one.
+	it("holds the capsule until an agent is offered", async () => {
+		expect(trigger(await render(baseProps({ agents: [] })), "spawn-harness").props.enabled).toBe(false);
+		await act(async () => renderer?.unmount());
+		renderer = undefined;
+		expect(trigger(await render(baseProps()), "spawn-harness").props.enabled).toBe(true);
+	});
+
 	// As in chat: the capsule opens the model wheels over the keyboard, every
 	// agent and its models, the default first and starred; closing them on a
 	// model picks the agent and the model at once.
