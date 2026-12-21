@@ -52,7 +52,7 @@ export function cloudSubagentSide(subagent: CloudCpSubagent): SideChatSide {
 
 export function cloudSubagentSession(subagent: CloudCpSubagent): SubagentSession {
 	const working = subagent.state === "working";
-	const stopped = subagent.state === "stopped" || subagent.state === "failed";
+	const stopped = !["working", "needs_input", "done"].includes(subagent.state);
 	return {
 		id: subagent.id, createdAt: subagent.createdAt, displayName: subagent.name, harness: subagent.agent,
 		model: subagent.model || undefined, isTerminated: subagent.ended === true, workspacePublished: false,

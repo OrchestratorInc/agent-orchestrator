@@ -2069,11 +2069,12 @@ function CloudSubagentChat({ sessionId }: { sessionId: string }) {
 	const chats = useContext(CloudSubagentChats);
 	const latest = useRef(chats);
 	latest.current = chats;
+	const shown = chats?.visible === true && chats.activeId === sessionId;
 	useEffect(() => {
-		latest.current?.show(sessionId);
-		return () => latest.current?.hide();
-	}, [sessionId]);
-	return chats?.visible && chats.activeId === sessionId ? chats.panel : null;
+		if (!shown) latest.current?.show(sessionId);
+	}, [sessionId, shown]);
+	useEffect(() => () => latest.current?.hide(), [sessionId]);
+	return shown ? chats.panel : null;
 }
 
 const renderCloudSubagentChat = (sessionId: string) => <CloudSubagentChat sessionId={sessionId} />;

@@ -7363,7 +7363,11 @@ export function Timeline({
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
 	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
-		return subagentPanelPortal;
+		return (
+			<OpenSubagentContext.Provider value={openSubagent}>
+			<ChatSubagentLinks open={openSubagentSession}>{subagentPanelPortal}</ChatSubagentLinks>
+			</OpenSubagentContext.Provider>
+		);
 	}
 
 	return (

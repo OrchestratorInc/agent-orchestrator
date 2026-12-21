@@ -109,11 +109,11 @@ describe("cloudSideChatBackend", () => {
 		expect((await backend.snapshot("session-1", "sub-1")).data?.snapshot.side.label).toBe("Audit");
 		expect(cloudSubagentSide({ ...subagent, ended: true }).state).toBe("closed");
 
-		const states = (["working", "needs_input", "done", "stopped", "failed"] as const).map((state) => {
+		const states = (["working", "needs_input", "done", "stopped", "failed", "paused"] as CloudCpSubagent["state"][]).map((state) => {
 			const [ref] = unloadedSubagents([], new Map(), new Map([["sub-1", cloudSubagentSession({ ...subagent, state })]]));
 			return ref.launch.status === "cancelled" ? "stopped" : ref.steps.find((step) => step.id.endsWith(":run"))?.status;
 		});
-		expect(states).toEqual(["running", "pending", "completed", "stopped", "stopped"]);
+		expect(states).toEqual(["running", "pending", "completed", "stopped", "stopped", "stopped"]);
 	});
 
 	it("refuses a message carrying more files than the Cloud contract allows, before calling the control plane", async () => {
