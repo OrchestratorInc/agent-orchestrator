@@ -52,8 +52,8 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			if err != nil {
 				t.Fatalf("DelegateTask: %v", err)
 			}
-			if out.WorkerID != "mer-9" || out.OrchestratorID != "" {
-				t.Fatalf("out = %#v, want worker mer-9 only", out)
+			if out.WorkerID != "mer-9" || out.OrchestratorID != "" || out.Session == nil || out.Session.ID != "mer-9" {
+				t.Fatalf("out = %#v, want worker mer-9 with session", out)
 			}
 			if !cmd.spawned || cmd.spawnedCfg.ProjectID != "ao" || cmd.spawnedCfg.Kind != domain.KindWorker || cmd.spawnedCfg.Harness != tt.wantAgent || cmd.spawnedCfg.Prompt != brief || cmd.spawnedCfg.DisplayName != "Fix the renderer without changing the API." {
 				t.Fatalf("spawn cfg = %#v", cmd.spawnedCfg)
@@ -201,6 +201,41 @@ func TestDelegateTaskEmitsFirstSessionOnboarding(t *testing.T) {
 	}
 	if len(sink.events) != 2 || sink.events[0].Name != "ao.sessions.spawned" || sink.events[1].Name != "ao.sessions.first_spawned" {
 		t.Fatalf("events = %#v, want spawned + first_session", sink.events)
+	}
+}
+
+type countingFirstSessionStore struct {
+	*fakeStore
+	hasClaimingCalls int
+	listAllCalls     int
+	hasClaiming      bool
+}
+
+func (s *countingFirstSessionStore) HasClaimingSession(context.Context) (bool, error) {
+	s.hasClaimingCalls++
+	return s.hasClaiming, nil
+}
+
+func (s *countingFirstSessionStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	s.listAllCalls++
+	return s.fakeStore.ListAllSessions(ctx)
+}
+
+func TestIsFirstSessionUsesFastExistenceCheck(t *testing.T) {
+	st := &countingFirstSessionStore{fakeStore: newFakeStore()}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st})
+
+	first, err := svc.isFirstSession(context.Background())
+	if err != nil || !first {
+		t.Fatalf("empty store: first=%v err=%v", first, err)
+	}
+	st.hasClaiming = true
+	first, err = svc.isFirstSession(context.Background())
+	if err != nil || first {
+		t.Fatalf("non-empty store: first=%v err=%v", first, err)
+	}
+	if st.hasClaimingCalls != 2 || st.listAllCalls != 0 {
+		t.Fatalf("calls = hasClaiming:%d listAll:%d; want 2, 0", st.hasClaimingCalls, st.listAllCalls)
 	}
 }
 
@@ -387,6 +422,7 @@ func TestKillCancelsBackgroundTitle(t *testing.T) {
 		return "", call.ctx.Err()
 	}}
 	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	svc.titleRefinementDelay = 0
 
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)
@@ -403,6 +439,79 @@ func TestKillCancelsBackgroundTitle(t *testing.T) {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("background title request was not cancelled")
+	}
+}
+
+func TestDelegateTaskDefersScratchTitleRefinementAndRespectsCancel(t *testing.T) {
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Kind: domain.ProjectKindScratch}
+	called := make(chan time.Time, 2)
+	cmd := &fakeCommander{backgroundFunc: func(backgroundTaskCall) (string, error) {
+		called <- time.Now()
+		return "Fix it", nil
+	}}
+	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	if svc.titleRefinementDelay != defaultDelegatedTaskTitleDelay {
+		t.Fatalf("default delay = %s, want %s", svc.titleRefinementDelay, defaultDelegatedTaskTitleDelay)
+	}
+	waiting := make(chan struct{}, 2)
+	svc.onTitleRefinementDelay = func() { waiting <- struct{}{} }
+	workerDone := make(chan struct{}, 2)
+	svc.runBackground = func(work func()) {
+		go func() {
+			defer func() { workerDone <- struct{}{} }()
+			work()
+		}()
+	}
+	svc.titleRefinementDelay = 60 * time.Millisecond
+
+	started := time.Now()
+	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first deferred title refinement did not enter delay")
+	}
+	select {
+	case at := <-called:
+		if at.Sub(started) < svc.titleRefinementDelay {
+			t.Fatalf("title refinement ran after %s, want >= %s", at.Sub(started), svc.titleRefinementDelay)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("deferred title refinement did not run")
+	}
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first deferred title refinement did not finish")
+	}
+
+	svc.titleRefinementDelay = time.Hour
+	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Cancel me"}); err != nil {
+		t.Fatalf("DelegateTask: %v", err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second deferred title refinement did not enter delay")
+	}
+	if occupied := len(svc.titleRefinementSlots); occupied != 0 {
+		t.Fatalf("titleRefinementSlots occupied = %d while sleeping, want 0", occupied)
+	}
+	if _, err := svc.Kill(context.Background(), "mer-9"); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled deferred title refinement worker did not exit")
+	}
+	select {
+	case <-called:
+		t.Fatal("cancelled deferred title refinement invoked RunBackgroundTask")
+	default:
 	}
 }
 
@@ -443,4 +552,60 @@ func TestSpawnNamesImplicitWorkerBranchesFromEveryEntryPoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStandaloneAndScratchRefineTitleWithImageAttachments(t *testing.T) {
+	img := ports.SpawnAttachment{Ext: ".png", Data: []byte("\x89PNG\r\n\x1a\nshot")}
+
+	t.Run("standalone", func(t *testing.T) {
+		st := newFakeStore()
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				rec := domain.SessionRecord{ID: "standalone-1", Kind: cfg.Kind, Harness: cfg.Harness, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, _, _, err := svc.Spawn(t.Context(), ports.SpawnConfig{
+			Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+			DisplayName: "obvious alignment issues here", Prompt: "obvious alignment issues here",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["standalone-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
+
+	t.Run("scratch image-only", func(t *testing.T) {
+		st := newFakeStore()
+		st.projects["scratch"] = domain.ProjectRecord{ID: "scratch", Kind: domain.ProjectKindScratch}
+		cmd := &fakeCommander{
+			backgroundResult: "Fix sidebar card alignment",
+			spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+				rec := domain.SessionRecord{ID: "scratch-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, DisplayName: cfg.DisplayName}
+				st.sessions[rec.ID] = rec
+				return rec
+			},
+		}
+		svc := &Service{store: st, manager: cmd, runBackground: func(work func()) { work() }}
+		if _, err := svc.DelegateTask(t.Context(), DelegateTaskInput{
+			ProjectID:   "scratch",
+			Attachments: []ports.SpawnAttachment{img},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cmd.backgroundCalls) != 1 || len(cmd.backgroundCalls[0].attachments) != 1 {
+			t.Fatalf("backgroundCalls = %#v, want 1 call with attachment", cmd.backgroundCalls)
+		}
+		if got := st.sessions["scratch-1"].DisplayName; got != "Fix sidebar card alignment" {
+			t.Fatalf("displayName = %q, want Fix sidebar card alignment", got)
+		}
+	})
 }

@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render as rtlRender } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render as rtlRender, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow, FileChangeList } from "./ChatTimelineItems";
 import { ActivityRun } from "./ActivityRun";
 import type { ConversationActivity, FileChangeFile } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
+import { aoBridge } from "../../lib/bridge";
 
 /** Rows carry copy buttons, whose tooltips need the app's provider. */
 function render(ui: ReactElement) {
@@ -158,7 +159,7 @@ describe("step rows and their threads", () => {
 		);
 	});
 
-	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
+	it("hangs a run's steps on one thread and keeps it while an opened step draws its own line inside it", () => {
 		const { container } = render(
 			<ActivityRun
 				activities={[
@@ -171,13 +172,33 @@ describe("step rows and their threads", () => {
 		expect(container.querySelectorAll("[data-activity-rail]")).toHaveLength(1);
 		fireEvent.click(container.querySelector('.activity-row-toggle[aria-expanded="false"]')!);
 		const rails = container.querySelectorAll("[data-activity-rail]");
-		expect(rails).toHaveLength(1);
+		expect(rails).toHaveLength(2);
 		expect(rails[0]).toHaveClass("activity-thread");
+		expect(rails[1]).toHaveClass("activity-step-line");
+		expect(rails[0]!.contains(rails[1]!)).toBe(true);
 		const line = container.querySelector("[data-command-line]");
 		expect(line).not.toBeNull();
-		expect(line?.closest(".activity-step-text")).toBeNull();
-		// Under a thread, the opened row draws no straight line of its own.
-		expect(container.querySelector("[data-step-open]")).toBeNull();
+		expect(line?.closest(".activity-step-line")).toBe(rails[1]);
+		expect(container.querySelectorAll("[data-step-open]")).toHaveLength(1);
+	});
+
+	it("keeps an opened step's $ command to one line, cut at its end, with a copy button", async () => {
+		const command = "while true; do\n  curl -s http://localhost:3000/health || break\n  sleep 1\ndone && echo done-with-a-long-tail-of-arguments --verbose --retries 5";
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "Ran a health loop", detail: { command, output: "ok", exitCode: 0 } })} />,
+		);
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		const line = container.querySelector("[data-command-line]")!;
+		// One line, cut with an ellipsis rather than wrapped to the whole command.
+		const pre = line.querySelector("pre")!;
+		expect(pre).toHaveClass("truncate");
+		expect(pre.className).not.toMatch(/whitespace-pre-wrap|break-words/);
+		// The copy button sits on the line and takes the whole command.
+		const copy = within(line as HTMLElement).getByRole("button", { name: "Copy command" });
+		fireEvent.click(copy);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+		writeText.mockRestore();
 	});
 
 	it("draws a rail under a step opened on its own", () => {

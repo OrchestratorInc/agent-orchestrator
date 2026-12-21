@@ -218,12 +218,33 @@ describe("cloud client", () => {
 		expect(planResetCopy("2026-01-01T00:00:00Z", Date.parse("2026-02-01T00:00:00Z"))).toBe("It should reset any moment now.");
 	});
 
+	it("says a used free hour without Cloud's ask to start a trial, which the phone may not make", async () => {
+		const { client } = harness(() => ok({ error: "Payment Required", code: "FREE_CLOUD_USED", message: "Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", requestId: "r" }, 402));
+		const error = await client.resumeSession("o", "s").catch((cause: unknown) => cause);
+		expect(isPlanRefusal(error)).toBe(true);
+		expect(error).toMatchObject({ status: 402, code: "FREE_CLOUD_USED" });
+		expect(cloudErrorMessage(error)).toMatch(/^Your free Cloud hour is used\. Your work is saved/);
+		expect(cloudErrorMessage(error)).not.toMatch(/trial/i);
+	});
+
 	it("turns 401 into an auth error and reports 403 so the org can be re-resolved", async () => {
 		const unauthorized = harness(() => ok({ code: "unauthorized", message: "A bearer token is required." }, 401));
 		await expect(unauthorized.client.getMe()).rejects.toBeInstanceOf(CloudAuthError);
 		const forbidden = harness(() => ok({ code: "forbidden", message: "Not a member." }, 403));
 		await expect(forbidden.client.listProjects("o")).rejects.toMatchObject({ status: 403 });
 		expect(forbidden.onForbidden).toHaveBeenCalledOnce();
+	});
+
+	it("turns running on credits on or off, and keeps an admin-only 403 from re-resolving the organization", async () => {
+		const ok200 = harness(() => ok({ enabled: true }));
+		await expect(ok200.client.setCreditOverflow("o 1", true)).resolves.toEqual({ enabled: true });
+		expect(ok200.calls[0]!.url).toBe("https://api.example.test/api/cloud/v1/orgs/o%201/billing/credits/overflow");
+		expect(ok200.calls[0]!.init.method).toBe("PUT");
+		expect(JSON.parse(String(ok200.calls[0]!.init.body))).toEqual({ enabled: true });
+
+		const member = harness(() => ok({ code: "ORG_ADMIN_REQUIRED", message: "Only owners and admins can change this." }, 403));
+		await expect(member.client.setCreditOverflow("o", false)).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(member.onForbidden).not.toHaveBeenCalled();
 	});
 
 	// One sheet explains every plan refusal, wherever the request came from,

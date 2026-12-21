@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";
 import type { ReviewTarget } from "../../hooks/useSessionWorkspaceFiles";
 import { openThreads, shownCommit, threadsForCommit, type DiffThread } from "../../lib/diff-threads";
+import { samePRUrl } from "../../lib/pr-display";
 import { ADDED_TO_CHAT_MS } from "../PRComments";
 import type { WorkspaceSession } from "../../types/workspace";
 
@@ -39,16 +40,20 @@ const reviewObserved = (pr: { reviewObservedAt?: string }) => (Date.parse(pr.rev
 const withKey = <T,>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => (set.has(value) ? set : new Set(set).add(value));
 
 /** The session's PR review threads for the diff on screen; none without a session or the PR view. */
-export function useDiffThreads({ enabled, hostId, session, showResolved, target }: {
+export function useDiffThreads({ enabled, hostId, prUrl, session, showResolved, target }: {
 	enabled: boolean;
 	hostId?: string;
+	/** Only this PR's threads, for a review of one PR; without it, every PR of the session's. */
+	prUrl?: string;
 	session?: WorkspaceSession;
 	showResolved: boolean;
 	target: ReviewTarget;
 }): DiffThreads {
 	const on = enabled && session !== undefined && !session.cloud;
 	const query = useSessionScmSummary(session?.id, on, undefined, false, hostId);
-	const prs = on ? query.data?.prs : undefined;
+	const sessionPRs = on ? query.data?.prs : undefined;
+	// Two PRs can share a head commit; a review of one PR shows only its own threads.
+	const prs = useMemo(() => (prUrl ? sessionPRs?.filter((pr) => samePRUrl(pr.url, prUrl)) : sessionPRs), [prUrl, sessionPRs]);
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
 	const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
 	const [replies, setReplies] = useState<ReadonlyMap<string, string>>(() => new Map());

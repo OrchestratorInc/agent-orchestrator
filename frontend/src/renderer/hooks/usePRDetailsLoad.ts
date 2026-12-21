@@ -48,7 +48,7 @@ function daemonErrorCode(error: unknown): string | undefined {
  */
 export function usePRDetailsLoad(pr: SessionPRSummary | undefined, sessionId: string, hostId?: string, enabled = true): boolean {
 	const queryClient = useQueryClient();
-	const needsDetails = Boolean(pr?.url && prDetailsStatus(pr, { cloud: false }) === "pending");
+	const needsDetails = Boolean(pr?.url && prDetailsStatus(pr) === "pending");
 	const query = useQuery({
 		queryKey: prDetailsLoadQueryKey(pr?.url ?? "", hostId),
 		enabled: enabled && !usePreviewData && needsDetails,

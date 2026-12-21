@@ -46,7 +46,7 @@ const subscribeAppState = (listener: (state: string) => void) => {
 	const subscription = AppState.addEventListener("change", listener);
 	return () => subscription.remove();
 };
-const currentAppState = () => AppState.currentState;
+const currentAppState = () => AppState.currentState ?? "unknown";
 const subscribeNetwork = (listener: (connected: boolean) => void) => {
 	const subscription = addNetworkStateListener((state) => listener(state.isConnected !== false));
 	return () => subscription.remove();

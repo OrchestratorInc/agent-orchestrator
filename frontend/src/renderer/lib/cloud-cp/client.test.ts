@@ -28,6 +28,8 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.steerTurn("org", "session", "turn", { text: "change course" }, { idempotencyKey: "stable-steer-id" });
 		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toBeInstanceOf(Headers);
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
+		// The sender's time zone rides along, so a routine added for them runs in it.
+		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("X-AO-Timezone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
 		expect(fetchImpl.mock.calls[1]?.[0]).toContain("/turns/turn/steer");
 		expect(((fetchImpl.mock.calls[1]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-steer-id");
 	});
@@ -77,6 +79,31 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.decideChatApproval("org", "session", "request", "allow-once");
 		expect(fetchImpl.mock.calls[0]?.[0]).toContain("/orgs/org/sessions/session/approvals/request/decide");
 		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ decisionId: "allow-once" });
+	});
+	it("routes the answer to an agent's question to the session request", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.resolveChatInput("org", "session", "request", { action: "accept", content: { db: "Postgres" } });
+		expect(String(fetchImpl.mock.calls[0]?.[0])).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/inputs/request/resolve");
+		expect(JSON.parse((fetchImpl.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ action: "accept", content: { db: "Postgres" } });
+	});
+	// A member who may not direct the turn, or a viewer writing to a PR, is
+	// refused that one thing: their organization access is unchanged.
+	it("does not treat a refused answer or PR write as lost organization access", async () => {
+		const refused = () => new Response(JSON.stringify({ error: { code: "forbidden", message: "no" } }), { status: 403, headers: { "Content-Type": "application/json" } });
+		const fetchImpl = vi.fn().mockImplementation(async () => refused());
+		const onForbidden = vi.fn();
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		const pr = "https://github.com/acme/app/pull/7";
+		for (const write of [
+			() => client.resolveChatInput("org", "session", "request", { action: "decline" }),
+			() => client.postPullRequestComment("org", "session", 7, { prUrl: pr, body: "Thanks" }),
+			() => client.resolvePullRequestThread("org", "session", 7, "PRRT_1", pr),
+			() => client.changePullRequestState("org", "session", 7, { prUrl: pr, action: "close" }),
+			() => client.mergeSessionPullRequest("org", "session", 7, { prUrl: pr, expectedHeadSha: "abc" }),
+		]) await expect(write()).rejects.toBeTruthy();
+		expect(fetchImpl).toHaveBeenCalledTimes(5);
+		expect(onForbidden).not.toHaveBeenCalled();
 	});
 
 	it("cancels an active interface transition through the Cloud API", async () => {
@@ -183,6 +210,16 @@ describe("cloud control-plane data retention", () => {
 		const [url, init] = fetchImpl.mock.calls[0];
 		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/data-retention");
 		expect(init).toMatchObject({ method: "GET" });
+	});
+
+	it("records the default worker session interface", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ interfaceMode: "chat" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDefaultInterface({ interfaceMode: "chat" })).resolves.toEqual({ interfaceMode: "chat" });
+		const [url, init] = fetchImpl.mock.calls[0];
+		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/default-interface");
+		expect(init).toMatchObject({ method: "PUT" });
+		expect(JSON.parse(String(init.body))).toEqual({ interfaceMode: "chat" });
 	});
 
 	it("counts with a dry run, then changes the period", async () => {
