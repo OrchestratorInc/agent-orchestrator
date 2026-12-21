@@ -257,11 +257,10 @@ function createMotion(figure: Figure, pose: Pose): Motion {
 		fresh: true,
 		nodes: null,
 		step: (seconds) => {
-			const continuous = m.pose.think || m.pose.previewStart !== undefined;
-			if (continuous) aim(m, false);
+			if (m.pose.think) aim(m, false);
 			const still = stepSprings(m.springs, seconds);
 			if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
-			return still && !continuous;
+			return still && !m.pose.think;
 		},
 	};
 	aim(m, true);
@@ -319,7 +318,7 @@ export function BotMascot({
 		const snap = m.fresh || reducedMotion();
 		aim(m, snap);
 		if (snap && m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
-		if (!snap || ((pose.think || pose.previewStart !== undefined) && !reducedMotion())) wake(m.step);
+		if (!snap || (pose.think && !reducedMotion())) wake(m.step);
 	}, [pose, figure]);
 	const small = size === "xs" || size === "sm";
 	const parts = figureParts(figure);

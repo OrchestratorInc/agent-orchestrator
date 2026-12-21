@@ -202,8 +202,7 @@ export function useMascotPose(sidebar: boolean, large: boolean, busy: boolean, a
 				let index = at.index;
 				const next = (left?: number) => {
 					const frame = frames[index];
-					current = frame?.[1] ?? rest;
-					if (preview) current = { ...current, previewStart: started };
+					current = frame?.[1] ?? (busy ? thinking : rest);
 					setPose(gaze === rest ? current : { ...current, ...gaze });
 					if (!frame) return;
 					index++;

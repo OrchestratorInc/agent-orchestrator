@@ -25,7 +25,6 @@ export type Pose = {
 	play?: number;
 	/** Thinking: a long, smooth drift on the wall clock instead of one move on repeat. */
 	think?: true;
-	previewStart?: number;
 	hop?: 0 | 1 | 2;
 	spin?: 0 | 1 | 2 | 3;
 };
@@ -450,7 +449,6 @@ export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { va
 		t.gy = dy ?? 0;
 		if (t.open > 0.2) t.open = 1;
 	}
-	if (pose.previewStart !== undefined) t.sy += 0.014 * Math.sin((now - pose.previewStart) / 700);
 	if (pose.hop === 0) Object.assign(t, { sy: 0.84, sx: 1.12, bodyY: 2 });
 	else if (pose.hop === 1) Object.assign(t, { sy: 1.08, sx: 0.94, bodyY: -16 });
 	else if (pose.hop === 2) Object.assign(t, { sy: 0.86, sx: 1.1 });
