@@ -145,6 +145,7 @@ const workspaceCleanupSweepTick = 10 * time.Minute
 // Arming a turn or turning handoff on wakes the loop at once, so this only
 // backs those up.
 const usageLimitIdleRescan = 30 * time.Second
+const usageLimitIdleStartOffset = 9 * time.Second
 
 // sentryEnvironment maps the daemon's app version to a Sentry environment so a
 // nightly/edge build's issues do not mix with stable release health.
@@ -587,7 +588,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
-		AppRunID: cfg.AppRunID,
+		SideCleanupStartDelay: 22 * time.Second,
+		AppRunID:              cfg.AppRunID,
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
@@ -1493,7 +1495,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
-	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweep(ctx, 0)
+	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweepStaggered(ctx, 0, 19*time.Second)
 	// Push-device registry: persisted phones that receive OS push notifications.
 	// A load failure must not block boot — degrade to no push rather than refusing
 	// to start the daemon. pushRegistry (interface) is assigned only when load
@@ -1924,13 +1926,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			defer sentryobs.RecoverBackground()
 			// The session operation gate skips reconciliation in progress, so
 			// a slow provider reconnect must not stall hibernation of others.
-			ticker := time.NewTicker(chatHibernateSweepTick)
-			defer ticker.Stop()
+			timer := time.NewTimer(chatHibernateSweepTick + 7*time.Second)
+			defer timer.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-timer.C:
+					timer.Reset(chatHibernateSweepTick)
 					sweep := sessMgr.HibernateIdleSubagents
 					if settingsSvc.ChatHibernationEnabled() {
 						sweep = sessMgr.HibernateIdleChats
@@ -1951,14 +1954,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return
 			}
 			close(claudeInChromeReady)
-			ticker := time.NewTicker(claudeInChromeCheckTick)
-			defer ticker.Stop()
+			timer := time.NewTimer(claudeInChromeCheckTick + 4*time.Second)
+			defer timer.Stop()
 			for {
 				sessMgr.RefreshClaudeInChrome(ctx)
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-timer.C:
+					timer.Reset(claudeInChromeCheckTick)
 				}
 			}
 		}()
@@ -2011,6 +2015,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			timer := time.NewTimer(time.Second)
 			defer timer.Stop()
 			armed := chatSvc.AutoResumeArmed()
+			firstIdle := true
 			for {
 				if ctx.Err() != nil {
 					return
@@ -2032,6 +2037,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				wait := time.Second
 				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) {
 					wait = usageLimitIdleRescan
+					if firstIdle {
+						wait += usageLimitIdleStartOffset
+						firstIdle = false
+					}
 				}
 				timer.Reset(wait)
 				select {
