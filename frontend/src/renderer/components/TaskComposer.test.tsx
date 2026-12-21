@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+	routerNavigate: vi.fn(),
 	realPermissionDiscovery: false,
 	delete: vi.fn(),
 	get: vi.fn(),
@@ -114,6 +115,10 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useRouter: () => ({ navigate: h.routerNavigate }),
+}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -1479,6 +1484,25 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ interfaceMode: "chat" }), { idempotencyKey: expect.any(String) }));
+	});
+
+	it("caps a cloud task's name at 100 code units without splitting an emoji", async () => {
+		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "session-1" } });
+		const start = async (brief: string) => {
+			const view = render(<Wrap><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: brief } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const body = h.cloudCreateSession.mock.calls.at(-1)?.[1];
+			view.unmount();
+			h.cloudCreateSession.mockClear();
+			return body.displayName;
+		};
+
+		expect(await start(`${"a".repeat(99)}😀 done`)).toBe("a".repeat(99));
+		expect(await start(`${"a".repeat(98)}😀 done`)).toBe(`${"a".repeat(98)}😀`);
 	});
 
 	it("asks the control plane to name a cloud task from its brief only when it offers to", async () => {
@@ -5400,7 +5424,7 @@ describe("useTaskLaunch compute refusals", () => {
 		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this."));
 		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		expect(h.routerNavigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: expect.any(Number) } });
 	});
 
 	// Past the plan's usage limit on the Orchestrator VM, the refusal says so.
@@ -5414,5 +5438,204 @@ describe("useTaskLaunch compute refusals", () => {
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
 		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
 		expect(task.errorAction?.label).toBe("Top up");
+	});
+});
+
+describe("useTaskLaunch untouched effort defaults across model and project switches", () => {
+	it("does not shadow a project's default effort after visiting a model without effort support", async () => {
+		h.post.mockResolvedValue({ data: {} });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-with-effort", label: "Model With Effort", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-no-effort", label: "Model Without Effort", efforts: [] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-no-effort") {
+				return { data: { status: "ok", project: { id: "proj-no-effort", config: { worker: { agent: "codex", agentConfig: { model: "model-no-effort" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-high", config: { worker: { agent: "codex", agentConfig: { model: "model-with-effort", effort: "high" } } } } } };
+		});
+
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			task = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.effort.value).toBe("high"));
+
+		view.rerender(<Wrap><Launcher projectId="proj-no-effort" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-no-effort"));
+		expect(task.effort.value).toBe("");
+
+		view.rerender(<Wrap><Launcher projectId="proj-high" /></Wrap>);
+		await waitFor(() => expect(task.model.value).toBe("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+
+		act(() => task.model.onModelChange("model-no-effort"));
+		expect(task.effort.value).toBe("");
+		expect(task.showEffort).toBe(false);
+
+		act(() => task.model.onModelChange("model-with-effort"));
+		expect(task.effort.value).toBe("high");
+		expect(task.showEffort).toBe(true);
+	});
+
+	it("reflects the entered Cloud project's default immediately after moving from a local project with an untouched remembered model", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-local": { lastAgent: "codex", agents: { codex: { model: "gpt-local-saved", mode: "" } } },
+		}));
+		const queryClient = cloudFixture("codex", { model: "c1-model" });
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
+			{ id: "c1-model", displayName: "C1 Model", default: false },
+			{ id: "gpt-local-saved", displayName: "GPT Local Saved", default: false },
+		], "0.165.0"));
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		localProjects({}, {
+			codex: [
+				{ id: "gpt-default", label: "GPT Default", isDefault: true },
+				{ id: "gpt-local-saved", label: "GPT Local Saved" },
+			],
+		});
+		const { rerender } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("C1 Model"));
+
+		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="proj-local" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT Local Saved"));
+
+		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("C1 Model");
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Send Cloud default" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-1", model: "c1-model" });
+	});
+
+	it("validates remembered effort against a switched project's model even when modelTouched is false", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-a": { lastAgent: "codex", agents: { codex: { model: "", mode: "", effort: "high" } } },
+		}));
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-with-effort", label: "Model With Effort", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-no-effort", label: "Model Without Effort", efforts: [] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-b") {
+				return { data: { status: "ok", project: { id: "proj-b", config: { worker: { agent: "codex", agentConfig: { model: "model-no-effort" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-a", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			launched = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.effort.value).toBe("high"));
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-no-effort"));
+		expect(launched.effort.value).toBe("");
+		expect(launched.showEffort).toBe(false);
+
+		view.rerender(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-with-effort"));
+		expect(launched.effort.value).toBe("high");
+		await act(async () => { await launched.launch("Run on project A"); });
+		expect(delegated()[0]).toMatchObject({ projectId: "proj-a", effort: "high" });
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-no-effort"));
+		expect(launched.effort.value).toBe("");
+		expect(launched.showEffort).toBe(false);
+		await act(async () => { await launched.launch("Run on project B"); });
+		expect(delegated()[1]).toMatchObject({ projectId: "proj-b", agent: "codex" });
+		expect(delegated()[1]).not.toHaveProperty("effort");
+	});
+
+	it("validates untouched project effort against a switched project's model and restores it on a compatible model", async () => {
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "model-high", label: "Model High", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+							{ id: "model-low", label: "Model Low", efforts: ["low"] },
+						],
+					},
+				};
+			}
+			if (init?.params?.path?.id === "proj-b") {
+				return { data: { status: "ok", project: { id: "proj-b", config: { worker: { agent: "codex", agentConfig: { model: "model-low", effort: "high" } } } } } };
+			}
+			return { data: { status: "ok", project: { id: "proj-a", config: { worker: { agent: "codex", agentConfig: { model: "model-high", effort: "high" } } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId }: { projectId: string }) {
+			launched = useTaskLaunch({ projectId });
+			return null;
+		}
+		const view = render(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.effort.value).toBe("high"));
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		expect(launched.launchSnapshot().effort).toBe("low");
+
+		view.rerender(<Wrap><Launcher projectId="proj-a" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-high"));
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		view.rerender(<Wrap><Launcher projectId="proj-b" /></Wrap>);
+		await waitFor(() => expect(launched.model.value).toBe("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+
+		act(() => launched.model.onModelChange("model-high"));
+		expect(launched.model.value).toBe("model-high");
+		expect(launched.effort.value).toBe("high");
+		expect(launched.turnSettings.reasoningEffort).toBe("high");
+
+		act(() => launched.model.onModelChange("model-low"));
+		expect(launched.effort.value).toBe("low");
+		expect(launched.turnSettings.reasoningEffort).toBe("low");
+		await act(async () => { await launched.launch("Run on low-effort model"); });
+		expect(delegated()[0]).toMatchObject({ projectId: "proj-b", effort: "low" });
 	});
 });

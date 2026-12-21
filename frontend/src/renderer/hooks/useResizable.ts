@@ -14,6 +14,7 @@ interface UseResizableOptions {
 	storageKey: string;
 	defaultWidth: number;
 	min: ResizableConstraint;
+	cacheMinDuringDrag?: boolean;
 	max: ResizableConstraint;
 	/**
 	 * Which edge the drag handle sits on relative to the panel it resizes.
@@ -60,6 +61,7 @@ export function useResizable({
 	storageKey,
 	defaultWidth,
 	min,
+	cacheMinDuringDrag = false,
 	max,
 	edge,
 	onExpand,
@@ -76,7 +78,13 @@ export function useResizable({
 	const activeDragCleanupRef = useRef<(() => void) | null>(null);
 	// A re-clamp asked for during a drag, run when the drag ends.
 	const reclampAfterDragRef = useRef(false);
-	const minValue = useCallback(() => (typeof min === "function" ? min() : min), [min]);
+	const dragMinRef = useRef<number | null>(null);
+	const minValue = useCallback(() => {
+		if (dragMinRef.current !== null) return dragMinRef.current;
+		const value = typeof min === "function" ? min() : min;
+		if (cacheMinDuringDrag && activeDragCleanupRef.current) dragMinRef.current = value;
+		return value;
+	}, [cacheMinDuringDrag, min]);
 	const maxValue = useCallback(() => (typeof max === "function" ? max() : max), [max]);
 	const cssTargets = useCallback(
 		() =>
@@ -145,6 +153,7 @@ export function useResizable({
 	const reclamp = useCallback(() => {
 		// A drag owns the width until it ends; the check runs then.
 		if (activeDragCleanupRef.current) {
+			dragMinRef.current = null;
 			reclampAfterDragRef.current = true;
 			return;
 		}
@@ -186,7 +195,9 @@ export function useResizable({
 				.find((width) => width > 0);
 			const seedWidth =
 				visualWidth !== undefined && Math.abs(visualWidth - widthRef.current) > 0.5 ? visualWidth : widthRef.current;
-			const startWidth = Math.min(maxValue(), Math.max(minValue(), seedWidth));
+			const floor = minValue();
+			if (cacheMinDuringDrag) dragMinRef.current = floor;
+			const startWidth = Math.min(maxValue(), Math.max(floor, seedWidth));
 			const sign = edge === "right" ? 1 : -1;
 			// Nothing is written or persisted until the width actually changes: a
 			// press, or a drag in a window too narrow to resize, must not pin the
@@ -200,6 +211,7 @@ export function useResizable({
 				window.removeEventListener("pointercancel", onEnd);
 				window.removeEventListener("blur", finish);
 				flushPending();
+				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
 				if (changed) {
@@ -227,7 +239,7 @@ export function useResizable({
 			window.addEventListener("blur", finish);
 			activeDragCleanupRef.current = finish;
 		},
-		[apply, applyOnFrame, cssTargets, edge, flushPending, maxValue, minValue, reclamp, storageKey],
+		[applyOnFrame, cacheMinDuringDrag, cssTargets, edge, flushPending, maxValue, minValue, reclamp, storageKey],
 	);
 
 	const onCollapsedPointerDown = useCallback(
@@ -247,6 +259,7 @@ export function useResizable({
 				window.removeEventListener("pointercancel", onEnd);
 				window.removeEventListener("blur", finish);
 				flushPending();
+				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
 				if (expanded) {

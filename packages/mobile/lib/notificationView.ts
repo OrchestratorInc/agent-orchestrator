@@ -81,6 +81,8 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 			return { icon: "git-pull-request-arrow", color: t.green, label: "Review completed" };
 		case "review_changes_requested":
 			return { icon: "message-square-dot", color: t.amber, label: "Review changes requested" };
+		case "turn_finished":
+			return { icon: "bell", color: t.green, label: "Replied" };
 		// Orchestrator Cloud's types, which share this list.
 		case "agent_failed":
 			return { icon: "bell", color: t.red, label: "Agent failed" };
@@ -117,7 +119,7 @@ export function notificationTarget(n: { type: string; sessionId?: string; hostId
 	if ((n.type === "review_completed" || n.type === "review_changes_requested") && sessionId && n.prUrl) {
 		return `/review/${encodeURIComponent(sessionId)}?prUrl=${encodeURIComponent(n.prUrl)}&hostId=${hostId}`;
 	}
-	return n.type === "needs_input" && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
+	return (n.type === "needs_input" || n.type === "turn_finished") && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
 }
 
 /** Compact "3m" / "4h" / "2d" stamp. Returns "" for an unparseable timestamp. */

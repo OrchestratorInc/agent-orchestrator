@@ -60,6 +60,7 @@ vi.mock("../hooks/useSystemRequirementsGate", () => ({
 
 // No agent is signed in here, so Home shows no chat-import card.
 vi.mock("../hooks/useAgentReadinessQuery", () => ({
+	useEnsureAgentReadiness: () => true,
 	useAgentReadinessQuery: () => ({ data: undefined }),
 }));
 
@@ -156,7 +157,11 @@ describe("shell index route", () => {
 		render(<HomePage />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Start a standalone agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(routeMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 		expect(screen.queryByRole("button", { name: "New cloud project" })).not.toBeInTheDocument();
 	});
 

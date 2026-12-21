@@ -235,6 +235,18 @@ describe("cloud client", () => {
 		expect(forbidden.onForbidden).toHaveBeenCalledOnce();
 	});
 
+	it("turns running on credits on or off, and keeps an admin-only 403 from re-resolving the organization", async () => {
+		const ok200 = harness(() => ok({ enabled: true }));
+		await expect(ok200.client.setCreditOverflow("o 1", true)).resolves.toEqual({ enabled: true });
+		expect(ok200.calls[0]!.url).toBe("https://api.example.test/api/cloud/v1/orgs/o%201/billing/credits/overflow");
+		expect(ok200.calls[0]!.init.method).toBe("PUT");
+		expect(JSON.parse(String(ok200.calls[0]!.init.body))).toEqual({ enabled: true });
+
+		const member = harness(() => ok({ code: "ORG_ADMIN_REQUIRED", message: "Only owners and admins can change this." }, 403));
+		await expect(member.client.setCreditOverflow("o", false)).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(member.onForbidden).not.toHaveBeenCalled();
+	});
+
 	// One sheet explains every plan refusal, wherever the request came from,
 	// as the desktop's Upgrade page opens on any of them.
 	it("tells its owner when the organization's plan refuses a request, and nothing else", async () => {
