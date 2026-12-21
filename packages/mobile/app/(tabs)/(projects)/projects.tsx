@@ -185,9 +185,12 @@ export default function ProjectsScreen() {
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
 	}, [router]);
 	const openEntry = useCallback((entry: OrchestratorEntry) => openOrchestrator(entry.row), [openOrchestrator]);
+	const openDetails = useCallback((entry: OrchestratorEntry) => {
+		router.push({ pathname: "/orchestrator/[projectId]", params: { projectId: entry.row.project.id, hostId: entry.row.project.hostId } });
+	}, [router]);
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
 		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
-		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} onOpen={openEntry} />;
+		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} onOpen={openEntry} onLongPress={openDetails} />;
 		return (
 			<ProjectCard
 				row={item.row}
@@ -198,7 +201,7 @@ export default function ProjectsScreen() {
 				onOrchestrator={openOrchestrator}
 			/>
 		);
-	}, [busyProjects, freshness, openEntry, openOrchestrator, openProject, showMachine]);
+	}, [busyProjects, freshness, openDetails, openEntry, openOrchestrator, openProject, showMachine]);
 
 	if (unpaired) {
 		return (

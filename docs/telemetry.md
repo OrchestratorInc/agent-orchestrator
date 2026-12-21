@@ -1777,7 +1777,7 @@ screenshot. There is no session replay.
   `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
   Cloud session of one's own), `cloud_new_team` (a team made from its people
   field), `cloud_new_project`, `new_orchestrator` (New orchestrator on an
-  Orchestrator V2 machine), `cloud_plan`,
+  Orchestrator V2 machine), `orchestrator_details`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_experimental`, `settings_machine`,

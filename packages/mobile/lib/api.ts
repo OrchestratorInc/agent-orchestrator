@@ -223,6 +223,8 @@ export type ProjectDetail = ProjectInfo & {
 		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
 		reviewers?: { harness?: string; agentConfig?: { model?: string; mode?: string; effort?: string } }[];
 	};
+	/** The repos a workspace project's agents work in. */
+	workspaceRepos?: { name: string; sourcePath?: string; repo?: string }[];
 };
 
 export type DashboardStats = {

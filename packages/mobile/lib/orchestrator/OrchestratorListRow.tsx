@@ -33,6 +33,8 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			accessibilityLabel={label}
 			onPress={() => onOpen(entry)}
 			onLongPress={onLongPress ? () => onLongPress(entry) : undefined}
+			accessibilityActions={onLongPress ? [{ name: "details", label: "Details" }] : undefined}
+			onAccessibilityAction={onLongPress ? (event) => { if (event.nativeEvent.actionName === "details") onLongPress(entry); } : undefined}
 			style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 		>
 			<View style={[styles.face, entry.state === "off" && styles.faceOff]}>
