@@ -64,7 +64,8 @@ delivery key that Chat and terminals deduplicate on.
 
 Actors: one delivery loop, the health loop, HTTP sends, daemon boot.
 Durability gap: accepting the message and acknowledging the claim are two commits,
-so a crash between them relies on the receiver recognising the delivery key.
+so a crash between them relies on the receiver recognising the delivery key. Chat
+recognises it even when the turn it recorded failed before the provider took it.
 
 ## 2. Chat turn dispatch and queue
 

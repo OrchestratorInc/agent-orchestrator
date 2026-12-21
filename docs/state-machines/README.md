@@ -30,12 +30,12 @@ TLC. Run it when you change code that a model follows, and update the model with
 
 ## Results
 
-These must report no error. They model the code with every fix below in place.
+These must report no error. They model the code with every bug below fixed.
 
 | Configuration                 | Distinct states | Time on 4 cores |
 | ----------------------------- | --------------- | --------------- |
-| `ReportDelivery.cfg`          | 599,485         | 2 min           |
-| `ReportDelivery_StableText.cfg` | 599,485       | 2 min           |
+| `ReportDelivery.cfg`          | 207,143         | 40 s            |
+| `ReportDelivery_StableText.cfg` | 207,143       | 40 s            |
 | `ChatTurnDispatch.cfg`        | 5,886           | seconds         |
 | `ChatTurnDispatch_Persistent.cfg` | 7,464       | seconds         |
 | `ChatTurnDispatch_Deferred.cfg` | 2,979         | seconds         |
@@ -43,13 +43,17 @@ These must report no error. They model the code with every fix below in place.
 | `SessionTransfer.cfg`         | 1,665           | seconds         |
 
 These must report a violation. Each switches one fix off, which is how `main` behaved at
-`3de35e8ca8`; `InterfaceTransition_CancelWhileArming` switches off half of one. Every one was reproduced with a failing Go test before it was called a bug,
-and each fix is its own pull request.
+`3de35e8ca8`; `InterfaceTransition_CancelWhileArming` switches off half of one. Every bug
+was reproduced with a Go test before it was called one. Each fix is its own pull request:
+the `ChatTurnDispatch` ones are in `main` (#12281), and `ReportDelivery_RefusedTurn` and
+`ReportDelivery_ExpiredAfterLoss` have no fix yet.
 
 | Configuration                            | Violated                      | What happens                                                                             |
 | ---------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `ReportDelivery_CancelledRequest.cfg`    | `ClaimHasOwner`               | A user's request ends while it carries reports; they stay claimed until a restart        |
 | `ReportDelivery_RewordedRetry.cfg`       | `FailedWasNotHeard`           | A retried wake has new text, so Chat refuses it and a report it already holds is failed   |
+| `ReportDelivery_RefusedTurn.cfg`         | `AcknowledgedWasHeard`        | The provider refuses a wake; the retry finds the failed turn and counts as delivered     |
+| `ReportDelivery_ExpiredAfterLoss.cfg`    | `FailedWasNotHeard`           | An acknowledgement is lost; a day later Chat refuses the retry and the report is failed though it arrived |
 | `ChatTurnDispatch_CancelledRequest.cfg`  | `QueuedHasTrigger`            | The request ends before the turn is marked; the message stays queued                     |
 | `ChatTurnDispatch_CancelledBind.cfg`     | `RunningHasOwner`             | The request ends before the provider's turn id is saved; the turn stays running and the reply lands on a second one |
 | `ChatTurnDispatch_DeferredCancelledRequest.cfg` | `QueuedHasTrigger`     | The same with a deferred driver; the message stays queued                                |
@@ -64,8 +68,9 @@ and each fix is its own pull request.
   A clean run is evidence, not proof.
 - Only `ReportDelivery` and `InterfaceTransition` check that work eventually settles.
   The others check safety.
-- `ReportDelivery` treats every message Chat records as heard. A message that failed
-  before it reached the provider was not, so the code still retries that one.
+- `ReportDelivery` lets any refused attempt be the one after 24 hours, instead of
+  modelling time. A provider error counts as a refusal, although the provider may
+  sometimes have taken the message.
 - `ReportDelivery` names a batch after its first report, so it does not check that
   random batch ids stay unique. Holding a paused project's reports clears their batch
   id; nothing was found that reuses one for other reports.

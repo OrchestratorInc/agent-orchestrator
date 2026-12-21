@@ -14,7 +14,8 @@
 (* acknowledges or releases. A crash ends both and requeues every claim.   *)
 (*                                                                         *)
 (* Chat deduplicates on the delivery key. The same key with the same text  *)
-(* is a replay; the same key with other text is a conflict.                *)
+(* is a replay; the same key with other text is a conflict. A turn that    *)
+(* the provider refused keeps its key, though nobody heard it.             *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -25,6 +26,10 @@ CONSTANTS
     VaryingText,
     \* A conflict on the coordinator's own key counts as accepted.
     ConflictIsReplay,
+    \* A retry of a message the provider refused is sent again.
+    RefusedTurnIsRetried,
+    \* A report that is 24 hours old fails only if the orchestrator never got it.
+    ExpiryChecksHeard,
     \* Settling a user's claim outlives the user's request.
     SettleOutlivesRequest,
     MaxCrashes,
@@ -47,8 +52,17 @@ IdleLoop == [pc |-> "idle", reports |-> {}, key |-> <<>>]
 IdleUser == [pc |-> "idle", reports |-> {}, alive |-> TRUE]
 
 Pending  == {r \in Reports : state[r] = "pending"}
-Heard(r) == \E m \in inbox : r \in m.reports
+Heard(r) == \E m \in inbox : m.taken /\ r \in m.reports
 Recorded(key) == \E m \in inbox : m.key = key
+Taken(key) == \E m \in inbox : m.taken /\ m.key = key
+
+(* Chat may still send this key: it is new, or the provider refused it.    *)
+Sendable(key) == ~Recorded(key) \/ (RefusedTurnIsRetried /\ ~Taken(key))
+
+(* A report waits for a retry, or fails once it is 24 hours old.           *)
+AfterRefusal(reports) ==
+    {"pending"} \cup
+    (IF ExpiryChecksHeard /\ \E r \in reports : Heard(r) THEN {} ELSE {"failed"})
 
 Init ==
     /\ state = [r \in Reports |-> "none"]
@@ -98,45 +112,46 @@ LoopClaim(first) ==
                     key     |-> <<batch'[first], claimed \cap held>>]
     /\ UNCHANGED <<held, paused, user, inbox, crashes, pauses>>
 
-(* Chat records the message and dispatches it. *)
+(* Chat records the message and the provider takes it. *)
 LoopAccepted ==
     /\ loop.pc = "claimed"
-    /\ ~Recorded(loop.key)
-    /\ inbox' = inbox \cup {[key |-> loop.key, reports |-> loop.reports]}
+    /\ Sendable(loop.key)
+    /\ inbox' = inbox \cup {[key |-> loop.key, reports |-> loop.reports, taken |-> TRUE]}
     /\ loop' = [loop EXCEPT !.pc = "accepted"]
     /\ UNCHANGED <<state, batch, held, paused, user, crashes, pauses>>
 
-(* Chat records the message, then the provider call fails and Send errors. *)
+(* Chat records the message, the provider refuses it and the turn fails.   *)
+(* If it can be sent again it changes nothing, so it is not kept.          *)
 LoopRecordedThenFailed ==
     /\ loop.pc = "claimed"
-    /\ ~Recorded(loop.key)
-    /\ inbox' = inbox \cup {[key |-> loop.key, reports |-> loop.reports]}
-    /\ Settle(loop.reports, "pending")
+    /\ Sendable(loop.key)
+    /\ inbox' = IF RefusedTurnIsRetried THEN inbox
+                ELSE inbox \cup {[key |-> loop.key, reports |-> loop.reports, taken |-> FALSE]}
+    /\ \E to \in AfterRefusal(loop.reports) : Settle(loop.reports, to)
     /\ loop' = IdleLoop
     /\ UNCHANGED <<batch, held, paused, user, crashes, pauses>>
 
-(* Chat refuses before recording anything, for example during a handoff. *)
+(* Chat refuses before it looks at the key, for example during a handoff. *)
 LoopRefused ==
     /\ loop.pc = "claimed"
-    /\ ~Recorded(loop.key)
-    /\ Settle(loop.reports, "pending")
+    /\ \E to \in AfterRefusal(loop.reports) : Settle(loop.reports, to)
     /\ loop' = IdleLoop
     /\ UNCHANGED <<batch, held, paused, user, inbox, crashes, pauses>>
 
 (* An earlier attempt already recorded this key. *)
 LoopReplayed ==
     /\ loop.pc = "claimed"
-    /\ Recorded(loop.key)
-    /\ ~VaryingText \/ ConflictIsReplay
+    /\ ~Sendable(loop.key)
+    /\ ~VaryingText \/ (ConflictIsReplay /\ Taken(loop.key))
     /\ loop' = [loop EXCEPT !.pc = "accepted"]
     /\ UNCHANGED <<state, batch, held, paused, user, inbox, crashes, pauses>>
 
 (* ErrClientMessageConflict: retried with backoff, failed after 24 hours. *)
 LoopConflict ==
     /\ loop.pc = "claimed"
-    /\ Recorded(loop.key)
+    /\ ~Sendable(loop.key)
     /\ VaryingText
-    /\ ~ConflictIsReplay
+    /\ ~(ConflictIsReplay /\ Taken(loop.key))
     /\ \E to \in {"pending", "failed"} : Settle(loop.reports, to)
     /\ loop' = IdleLoop
     /\ UNCHANGED <<batch, held, paused, user, inbox, crashes, pauses>>
@@ -168,7 +183,7 @@ UserRequestEnds ==
 UserRecorded ==
     /\ user.pc = "claimed"
     /\ user.alive
-    /\ inbox' = inbox \cup {[key |-> <<"user", user.reports>>, reports |-> user.reports]}
+    /\ inbox' = inbox \cup {[key |-> <<"user", user.reports>>, reports |-> user.reports, taken |-> TRUE]}
     /\ user' = [user EXCEPT !.pc = "recorded"]
     /\ UNCHANGED <<state, batch, held, paused, loop, crashes, pauses>>
 
@@ -182,7 +197,8 @@ UserRefused ==
 UserSettle ==
     /\ user.pc \in {"recorded", "refused"}
     /\ IF user.alive \/ SettleOutlivesRequest
-       THEN Settle(user.reports, IF user.pc = "recorded" THEN "acknowledged" ELSE "pending")
+       THEN \E to \in IF user.pc = "recorded" THEN {"acknowledged"} ELSE AfterRefusal(user.reports) :
+                Settle(user.reports, to)
        ELSE UNCHANGED state
     /\ user' = IdleUser
     /\ UNCHANGED <<batch, held, paused, loop, inbox, crashes, pauses>>
@@ -237,7 +253,7 @@ Spec ==
     /\ Init
     /\ [][Next]_vars
     /\ \A r \in Reports : SF_vars(LoopClaim(r))
-    /\ SF_vars(LoopAccepted)
+    /\ SF_vars(LoopAccepted \/ LoopReplayed)
     /\ WF_vars(LoopSubmit)
     /\ WF_vars(LoopAcknowledge)
     /\ WF_vars(UserStep)
