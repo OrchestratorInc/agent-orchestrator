@@ -1607,16 +1607,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		bs.KeepAwake = ka
 	}
 	awakeHost := awakesvc.NewHost(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir)
-	awakeSvc, stopAwake := startAwake(ctx, store, awakeHost, awakesvc.BindingFuncs{
-		Session: func(ctx context.Context, id string) (bool, error) {
-			row, found, err := store.GetSession(ctx, domain.SessionID(id))
-			return found && !row.IsTerminated, err
-		},
-		Agent:       store.HasAwakeAgentActivity,
-		Interrupted: chatSvc.InterruptedAwakeAgents,
-		Reconnect:   sessMgr.ReconnectAwakeAgent,
-		App:         awakeHost.AppAlive,
-	}, log)
+	awakeSvc, stopAwake := startAwake(ctx, store, awakeHost, log)
 	defer stopAwake()
 	var nativeSessions ports.AgentNativeSessionResolver
 	if codewhaleAgent, ok := agents.Agent(domain.HarnessCodewhale); ok {

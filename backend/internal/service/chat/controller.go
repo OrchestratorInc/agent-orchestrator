@@ -376,7 +376,6 @@ type Controller struct {
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
 	preserveProviderOnStop bool
-	transportInterrupted   bool
 	explicitClose          bool
 	terminating            bool
 	quitStop               bool
@@ -4032,8 +4031,6 @@ func (c *Controller) projectUnit(
 		// A lost attachment is not proof the persistent provider stopped. Keep
 		// its turn/request correlation and queued intake for a replacement.
 		c.mu.Lock()
-		preserver, persistentProvider := c.conv.(ports.ChatProviderPreserver)
-		c.transportInterrupted = !c.explicitClose && persistentProvider && preserver.PreservesProviderOnClose()
 		c.preserveProviderOnStop = true
 		c.state = ports.ChatControllerStopped
 		suppressStoppedActivity := c.suppressStoppedActivity
