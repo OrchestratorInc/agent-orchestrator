@@ -4038,11 +4038,11 @@ export const ChatComposer = memo(function ChatComposer({
 										{canStopTurn ? (
 											<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 										) : canContinueTurn ? (
-											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
+											<Play aria-hidden="true" viewBox="1.5 0.84 17 17" className="size-icon-xs fill-current" />
 										) : showsSteer ? (
-											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
+											<CornerUpRight aria-hidden="true" viewBox="1.4 1.3 17 17" className="size-icon-sm" />
 										) : (
-											<ArrowUp aria-hidden="true" className="size-icon-sm" />
+											<ArrowUp aria-hidden="true" viewBox="1.5 1.6 17 17" className="size-icon-sm" />
 										)}
 									</Button>
 								</span>
