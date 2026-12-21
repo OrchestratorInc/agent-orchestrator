@@ -47,6 +47,10 @@ export type ChatDraftScopeActivationResult =
 	| { ok: true; replaced: boolean; previousIncarnation?: string }
 	| { ok: false; reason: "obsolete" | "storage" };
 
+export type ChatDraftScopeInspection =
+	| { state: "active" | "needs-claim" | "needs-replacement" }
+	| { state: "failed"; reason: "obsolete" | "storage" };
+
 export interface ChatDraftAttachment {
 	id: string;
 	path: string;
@@ -658,6 +662,39 @@ function finishScopeActivation(
 			? { previousIncarnation: lease.previousIncarnation }
 			: {}),
 	};
+}
+
+export function inspectChatDraftScope(
+	scopeInput: ChatDraftScopeInput,
+	storage: DraftStorage | undefined = rendererStorage(),
+): ChatDraftScopeInspection {
+	const scope = normalizeScope(scopeInput);
+	if (!scope.sessionId || !scope.incarnation || !storage) {
+		return { state: "failed", reason: "storage" };
+	}
+	const leaseRead = readScopeLease(scope.sessionId, storage);
+	if (!leaseRead.ok) return { state: "failed", reason: "storage" };
+	const lease = leaseRead.lease;
+	if (lease?.incarnation === scope.incarnation) {
+		return lease.state === "active" ? { state: "active" } : { state: "needs-replacement" };
+	}
+	let previousIncarnation = lease?.incarnation;
+	if (!previousIncarnation) {
+		let raw: string | null;
+		try {
+			raw = storage.getItem(storageKey(scope.sessionId));
+		} catch {
+			return { state: "failed", reason: "storage" };
+		}
+		previousIncarnation = storedDraftIncarnation(raw, scope.sessionId);
+		if (!previousIncarnation || previousIncarnation === scope.incarnation) {
+			return { state: "needs-claim" };
+		}
+	}
+	if (!isStrictlyNewerIncarnation(scope.sessionId, scope.incarnation, previousIncarnation)) {
+		return { state: "failed", reason: "obsolete" };
+	}
+	return { state: "needs-replacement" };
 }
 
 /**

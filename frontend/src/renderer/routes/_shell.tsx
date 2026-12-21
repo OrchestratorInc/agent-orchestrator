@@ -76,7 +76,8 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
-import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, getApiDaemonStatus, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
@@ -122,6 +123,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
@@ -172,19 +174,23 @@ export const Route = createFileRoute("/_shell")({
 	// children); pairs with the router's defaultPreload: "intent" so a hovered
 	// nav target is warm before the click.
 	loader: async ({ context }) => {
-		await refreshDaemonStatus().catch(() => undefined);
+		const liveReady =
+			!usesPreviewWorkspaceData &&
+			getApiDaemonStatus().state === "ready" &&
+			hasTrustedApiBaseUrl() &&
+			getEventsConnectionState() === "connected";
+		if (!liveReady) {
+			await refreshDaemonStatus().catch(() => undefined);
+		}
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
-		// A first run mounts straight onto the onboarding, which waits for the
-		// project list itself: don't hold its first frame on the fetch.
 		if (useUiStore.getState().firstRunLaunch) return;
-		// Fresh on navigation, but deduped: a hover preload followed by its click,
-		// or a quick run of navigations, shares one /projects + /sessions fetch
-		// instead of one each. Mutations and CDC events invalidate regardless.
-		// A refetch of the same key (e.g. a session's refreshWorkspaces while this
-		// navigation loads) cancels this fetch. The newer fetch warms the same
-		// cache, so a cancellation must not fail the whole shell match.
+		const errored = context.queryClient.getQueryState?.(workspaceQueryKey)?.status === "error";
+		if (liveReady && !errored) {
+			const cached = context.queryClient.getQueryData?.(workspaceQueryKey);
+			if (cached !== undefined) return cached;
+		}
 		return context.queryClient
-			.fetchQuery({ ...workspaceQueryOptions, staleTime: SHELL_LOADER_STALE_MS })
+			.fetchQuery({ ...workspaceQueryOptions, staleTime: errored ? 0 : SHELL_LOADER_STALE_MS })
 			.catch((error: unknown) => {
 				if (isCancelledError(error)) return undefined;
 				throw error;
@@ -490,8 +496,9 @@ function ShellLayout() {
 			preloadXtermTerminal();
 			preloadOrchestratorStartingChat();
 			preloadSessionView();
+			void router.preloadRoute?.({ to: "/new" })?.catch(() => undefined);
 		});
-	}, [daemonIsReady]);
+	}, [daemonIsReady, router]);
 	// Keyed by the daemon that waited out its launch, so a replacement is not
 	// checked on its first render, before the cleanup below resets the flag.
 	const harnessUpdateDaemonKey = `${daemonStatus.pid}:${daemonStatus.port}`;
@@ -1476,27 +1483,26 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			onDedicatedShortcut("new-session", (handler) => aoBridge.app.onNewSessionShortcut(handler), () => {
-			// On the new chat page, stay with the project and host it shows.
-			if (newChatHost) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
-				return;
-			}
-			if (isNewChatRoute) {
-				requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID);
-				return;
-			}
-			if (routeParams.hostId) {
-				if (routeParams.projectId) requestNewTask(routeParams.projectId, routeParams.hostId);
-				else requestNewTask(STANDALONE_WORKSPACE_ID, routeParams.hostId);
-				return;
-			}
-				if (scopedProjectId) {
-					requestNewTask(scopedProjectId);
-				} else {
-					requestNewTask(lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				if (newChatHost) {
+					requestNewTask(newChatProject ?? STANDALONE_WORKSPACE_ID, newChatHost);
+					return;
 				}
+				if (routeParams.hostId) {
+					requestNewTask(routeParams.projectId ?? STANDALONE_WORKSPACE_ID, routeParams.hostId);
+					return;
+				}
+				const targetProject = isNewChatRoute
+					? (newChatProject ?? STANDALONE_WORKSPACE_ID)
+					: (scopedProjectId ?? lastProjectId(workspaces) ?? STANDALONE_WORKSPACE_ID);
+				openNewTask({
+					projectId: targetProject,
+					isNewChatRoute,
+					localWorkspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
+					navigate,
+					requestNewTask,
+				});
 			}),
-		[isNewChatRoute, newChatHost, newChatProject, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
+		[isNewChatRoute, navigate, newChatHost, newChatProject, queryClient, routeParams.hostId, routeParams.projectId, scopedProjectId, requestNewTask, workspaces],
 	);
 
 	// ⌘/ toggles: a second press closes the sheet.
