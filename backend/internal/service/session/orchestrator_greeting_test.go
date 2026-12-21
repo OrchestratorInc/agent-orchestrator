@@ -106,7 +106,7 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	if hi < 0 || summary < hi || !strings.Contains(got, "Before any tool call") {
 		t.Fatalf("the greeting should say hi before any lookup:\n%s", got)
 	}
-	for _, want := range []string{"You are set up already", "Do not ask what to do first", "do not ask which repos", "only what they will get from you"} {
+	for _, want := range []string{"You are set up already", "do not ask what to do first", "do not ask which repos", "only what they will get from you", "Start right away"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("ready greeting is missing %q:\n%s", want, got)
 		}

@@ -152,7 +152,8 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;
-			return data.routines ?? [];
+			// Routines Orchestrator set up for the objective are how the orchestrator works; the user sees what they bring, not them.
+			return (data.routines ?? []).filter((routine) => !routine.objectiveManaged);
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,

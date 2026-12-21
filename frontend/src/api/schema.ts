@@ -12493,6 +12493,7 @@ export interface components {
             name: string;
             /** Format: date-time */
             nextRunAt?: null | string;
+            objectiveManaged?: boolean;
             onlyIfChanged: boolean;
             paused: boolean;
             /** @enum {string} */

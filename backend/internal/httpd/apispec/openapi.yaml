@@ -35672,6 +35672,8 @@ components:
           type:
           - "null"
           - string
+        objectiveManaged:
+          type: boolean
         onlyIfChanged:
           type: boolean
         paused:

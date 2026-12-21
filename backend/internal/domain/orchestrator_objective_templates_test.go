@@ -20,7 +20,7 @@ func TestObjectiveTemplateDefaults(t *testing.T) {
 		t.Fatal(cfg.Routines)
 	}
 	// It gets the whole queue, not a first page, and its brief is its own.
-	for _, want := range []string{"gh search prs --review-requested=@me", "--limit 1000", "gh repo view", "never a first page"} {
+	for _, want := range []string{"gh search prs --review-requested=@me", "--limit 1000", "gh repo view", "never a first page", "5 or fewer PRs wait on the user, start a worker review", "more than 5 wait, tell the user how many"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("PR Reviewer rules are missing %q", want)
 		}

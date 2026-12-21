@@ -14,7 +14,8 @@ import (
 var orchestratorObjectiveTemplateRules = map[string]string{
 	"pr-reviewer": `- Each morning, and whenever the user asks, find every open PR in your repos that asks for the user's review. Skip drafts and the user's own PRs.
 - ` + prReviewerFindAll + `
-- Have a worker review each one: what it changes, real bugs with file and line, and missing tests. The worker reads the code and never edits, pushes or posts.
+- When 5 or fewer PRs wait on the user, start a worker review for each right away, without asking. When more than 5 wait, tell the user how many, and ask in one question whether to start reviews for all of them now, one worker each, and follow them all, which raises your PR watch limit; otherwise review only the ones they pick.
+- Each worker reviews one PR: what it changes, real bugs with file and line, and missing tests. It reads the code and never edits, pushes or posts.
 - Give the user one short verdict per PR: approve, request changes, or needs their own look, with the reason and a link. Put the PRs only they can judge first.
 - Post a review or comment on GitHub only after the user agrees to it. Never approve, merge or close a PR on your own.
 - Watch only PRs from that queue where you posted a review for the user. Use "addressed" to return when all their threads are answered or their review is requested again. Check only what changed and whether each comment was fixed.
@@ -31,7 +32,8 @@ const prReviewerFindAll = "Get the whole queue, never a first page: read each re
 // general brief.
 var orchestratorObjectiveTemplateBriefs = map[string]string{
 	"pr-reviewer": "List every open PR in your repos that waits on the user's review, following your rules to get the whole queue. " +
-		"Have workers review the PRs that are new or changed since your last brief. Then give the user one line per PR waiting on them: " +
+		"Start worker reviews for the PRs that are new or changed since your last brief: right away when they are 5 or fewer, and after asking the user when there are more, as your rules say. " +
+		"Then give the user one line per reviewed PR waiting on them: " +
 		"the verdict, the reason and a link, those only they can judge first, and the total count. Add any PR you follow whose comments were answered. " +
 		"Stay quiet if nothing waits on them and nothing changed.",
 }

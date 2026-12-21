@@ -147,9 +147,10 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 	}
 	b.WriteString("3. " + orchestratorStartupSummary(project) + "\n")
 	if ready {
-		b.WriteString("4. You are set up already, so that is all: end with one short line saying they can also send you something any time. " +
-			"Do not ask what to do first, offer options or use your ask-the-user question tool.\n\n")
-		b.WriteString("Keep it brief and friendly. Do not start any work, spawn workers or change files in this turn.")
+		b.WriteString("4. You are set up already, so do not ask what to do first or offer options. " +
+			"Start right away: do the check your rules describe for each morning, now, and follow them, including when they say to ask the user first. " +
+			"Tell the user only what you found and what you started, in plain words.\n\n")
+		b.WriteString("Keep it brief and friendly.")
 		return b.String()
 	}
 	if objective != "" {
