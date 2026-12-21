@@ -625,7 +625,7 @@ func (m *Manager) cleanupWalledHome(rec domain.SessionRecord) {
 	home := filepath.Join(box.State(root), "home")
 	_ = filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && entry.IsDir() {
-			return os.Chmod(path, 0o700)
+			return os.Chmod(path, 0o700) //nolint:gosec // G302: directories need the execute bit; Go's module cache is read-only.
 		}
 		return nil
 	})
