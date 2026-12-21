@@ -349,13 +349,23 @@ func (c *nativeOwnershipHistory) ReadHistory(context.Context) ([]ports.ChatEvent
 
 type lateAbortLauncher struct {
 	integrationChatLauncher
-	preparing, aborting, release, aborted, checked chan struct{}
-	prepares, aborts                               atomic.Int32
+	cancelWhileArming                         bool
+	held, aborting, release, aborted, checked chan struct{}
+	arms, prepares, aborts                    atomic.Int32
+}
+
+func (l *lateAbortLauncher) ArmChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
+	err := l.integrationChatLauncher.ArmChatHandoff(ctx, id, policy)
+	if l.cancelWhileArming && l.arms.Add(1) == 1 {
+		close(l.held)
+		<-l.release
+	}
+	return err
 }
 
 func (l *lateAbortLauncher) PrepareChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
-	if l.prepares.Add(1) == 1 {
-		close(l.preparing)
+	if !l.cancelWhileArming && l.prepares.Add(1) == 1 {
+		close(l.held)
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -373,10 +383,17 @@ func (l *lateAbortLauncher) AbortChatHandoff(id domain.SessionID) {
 }
 
 func TestCancelledInterfaceTransitionLeavesTheNextFenceAlone(t *testing.T) {
-	for _, next := range []domain.SessionInterfaceTransitionPolicy{
-		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionInterrupt,
+	for _, tc := range []struct {
+		name              string
+		next              domain.SessionInterfaceTransitionPolicy
+		cancelWhileArming bool
+	}{
+		{"draining then drain", domain.SessionInterfaceTransitionDrain, false},
+		{"draining then interrupt", domain.SessionInterfaceTransitionInterrupt, false},
+		{"arming then drain", domain.SessionInterfaceTransitionDrain, true},
+		{"arming then interrupt", domain.SessionInterfaceTransitionInterrupt, true},
 	} {
-		t.Run(string(next), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			dir := t.TempDir()
 			st := sqlitetest.MustOpenAt(t, dir)
@@ -403,7 +420,8 @@ func TestCancelledInterfaceTransitionLeavesTheNextFenceAlone(t *testing.T) {
 			t.Cleanup(func() { svc.StopAll(context.Background()) })
 			chat := &lateAbortLauncher{
 				integrationChatLauncher: integrationChatLauncher{svc},
-				preparing:               make(chan struct{}), aborting: make(chan struct{}),
+				cancelWhileArming:       tc.cancelWhileArming,
+				held:                    make(chan struct{}), aborting: make(chan struct{}),
 				release: make(chan struct{}), aborted: make(chan struct{}), checked: make(chan struct{}),
 			}
 			m := New(Deps{
@@ -419,19 +437,23 @@ func TestCancelledInterfaceTransitionLeavesTheNextFenceAlone(t *testing.T) {
 			start := func(policy domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
 				return m.StartInterfaceTransition(ctx, sess.ID, domain.SessionModeTUI, policy, domain.SessionInterfaceTransitionHistoryStrict)
 			}
-			if _, err := start(domain.SessionInterfaceTransitionDrain); err != nil {
-				t.Fatal(err)
-			}
-			<-chat.preparing
+			firstStarted := make(chan error, 1)
+			go func() {
+				_, err := start(domain.SessionInterfaceTransitionDrain)
+				firstStarted <- err
+			}()
+			<-chat.held
 			if err := m.CancelInterfaceTransition(ctx, sess.ID); err != nil {
 				t.Fatal(err)
 			}
-			<-chat.aborting
+			if !tc.cancelWhileArming {
+				<-chat.aborting
+			}
 			var second domain.SessionInterfaceTransition
 			started := make(chan error, 1)
 			go func() {
 				var err error
-				second, err = start(next)
+				second, err = start(tc.next)
 				started <- err
 			}()
 			select {
@@ -442,6 +464,9 @@ func TestCancelledInterfaceTransitionLeavesTheNextFenceAlone(t *testing.T) {
 				err = <-started
 			}
 			<-chat.aborted
+			if firstErr := <-firstStarted; firstErr != nil {
+				t.Fatalf("first switch = %v", firstErr)
+			}
 			if err != nil {
 				t.Fatalf("second switch = %v", err)
 			}
