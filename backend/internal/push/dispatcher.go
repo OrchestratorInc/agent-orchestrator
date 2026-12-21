@@ -84,7 +84,8 @@ type Dispatcher struct {
 	clock   func() time.Time
 	// attention, when set, holds back a push while the person is at a desktop
 	// that already shows them the notification.
-	attention Attention
+	attention     Attention
+	orchestrators Orchestrators
 
 	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
 	// out pushes for a held-out install. Nil sends and holds out nothing.
@@ -106,6 +107,12 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 // using shows it. It returns d so it can be chained onto NewDispatcher.
 func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
 	d.attention = a
+	return d
+}
+
+// WithOrchestrators adds a V2 orchestrator's name and look to its own and its workers' pushes.
+func (d *Dispatcher) WithOrchestrators(o Orchestrators) *Dispatcher {
+	d.orchestrators = o
 	return d
 }
 
@@ -173,6 +180,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	}
 	if len(messages) == 0 {
 		return
+	}
+	if owner, ok := orchestratorFor(ctx, d.orchestrators, rec); ok {
+		for i := range messages {
+			owner.apply(&messages[i])
+		}
 	}
 	if d.telemetry.HeldOut(rec.Type) {
 		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, true)
