@@ -4,7 +4,8 @@ package grokacp
 import (
 	"context"
 	"log/slog"
-	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,11 +110,11 @@ func sessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 }
 
 func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init acpsdk.InitializeResponse, cfg acpdriver.LaunchConfig) error {
-	key, ok := cfg.Env["XAI_API_KEY"]
-	if !ok {
-		key = os.Getenv("XAI_API_KEY")
-	}
-	hasKey := strings.TrimSpace(key) != ""
+	env := processenv.Merge(cfg.Env)
+	hasKey := slices.ContainsFunc(env, func(entry string) bool {
+		name, value, _ := strings.Cut(entry, "=")
+		return (name == "XAI_API_KEY" || runtime.GOOS == "windows" && strings.EqualFold(name, "XAI_API_KEY")) && strings.TrimSpace(value) != ""
+	})
 	methods := authMethods(init, hasKey, func() string {
 		if cfg.ResolvedBinary == "" {
 			return ""
@@ -121,7 +122,7 @@ func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init a
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		cmd := aoprocess.CommandContext(probe, cfg.ResolvedBinary, "--version")
-		cmd.Env = processenv.Merge(cfg.Env)
+		cmd.Env = env
 		cmd.WaitDelay = time.Second
 		output, err := cmd.Output()
 		if err != nil {

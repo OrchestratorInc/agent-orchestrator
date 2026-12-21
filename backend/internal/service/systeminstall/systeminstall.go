@@ -1442,11 +1442,26 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	defer release()
 	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
 	defer cancel()
+	interrupted := func(output string) bool {
+		if ctx.Err() == context.DeadlineExceeded {
+			s.finishAgentJob(job, StatusFailed, output, fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
+			return true
+		}
+		if ctx.Err() == context.Canceled {
+			s.finishAgentJob(job, StatusInterrupted, output, fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+			return true
+		}
+		return false
+	}
 	var grokEnv []string
 	if operation == AgentOperationUpdate && plan.Target == TargetGrok && plan.Method == "official-installer" && baseline != nil && baseline.path != "" {
 		current, err := s.verifier.Verify(ctx, TargetGrok)
+		if interrupted("") {
+			return
+		}
 		version, ok := baseline.scheme.find(installedVersionText(TargetGrok, current.ResolvedPath, current.Output))
-		if err != nil || !ok || current.ResolvedPath != baseline.path || version.display != baseline.version {
+		legacyRepair := plan.Script != nil && strings.HasPrefix(baseline.version, "1.") && (err != nil || !ok) && (!ok || version.core[0] == 1)
+		if current.ResolvedPath != baseline.path || !legacyRepair && (err != nil || !ok || version.display != baseline.version) {
 			s.finishAgentJob(job, StatusFailed, "", "Could not confirm the same Grok installation. Refresh and retry the update.", "")
 			return
 		}
@@ -1534,12 +1549,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	stopProgress()
-	if ctx.Err() == context.DeadlineExceeded {
-		s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
-		return
-	}
-	if ctx.Err() == context.Canceled {
-		s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+	if interrupted(out.String()) {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
