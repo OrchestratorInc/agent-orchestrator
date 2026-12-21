@@ -21,6 +21,8 @@ type ManagedTunnelDeps struct {
 	// links it. See FixedTunnelSource.
 	Fixed  *FixedTunnelSource
 	HostID string
+	// OnEndpointChange runs when the advertisable tunnel appears, changes or goes.
+	OnEndpointChange func()
 }
 
 // ManagedTunnel owns the lifecycle of the remote-access connector: at most one
@@ -42,7 +44,7 @@ type ManagedTunnel struct {
 
 // NewManagedTunnel builds a stopped tunnel controller.
 func NewManagedTunnel(deps ManagedTunnelDeps) *ManagedTunnel {
-	return &ManagedTunnel{deps: deps, runtime: &TunnelRuntime{}}
+	return &ManagedTunnel{deps: deps, runtime: &TunnelRuntime{onChange: deps.OnEndpointChange}}
 }
 
 // Nudge has a quick tunnel ask AO Cloud for this machine's fixed address at
@@ -73,7 +75,7 @@ func (m *ManagedTunnel) Start(localPort int) {
 	m.stopLocked()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	rt := &TunnelRuntime{}
+	rt := &TunnelRuntime{onChange: m.deps.OnEndpointChange}
 	done := make(chan struct{})
 	// A new run asks AO Cloud first, so an earlier nudge tells it nothing.
 	nudge := make(chan struct{}, 1)
@@ -119,7 +121,11 @@ func (m *ManagedTunnel) stopLocked() {
 	m.done = nil
 	// A fresh runtime, so nothing from the stopped connector is still
 	// advertised: its hostname is dead the moment it exits.
-	m.runtime = &TunnelRuntime{}
+	advertised := m.runtime.Endpoint() != nil
+	m.runtime = &TunnelRuntime{onChange: m.deps.OnEndpointChange}
+	if advertised && m.deps.OnEndpointChange != nil {
+		m.deps.OnEndpointChange()
+	}
 }
 
 // Endpoint is the advertisable tunnel, or nil.

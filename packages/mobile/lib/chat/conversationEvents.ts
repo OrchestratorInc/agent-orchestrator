@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect } from "react";
 import { isConfigured, machineIdentity, type ServerConfig } from "../config";
 import { streamGlobalConversationEvents } from "./api";
+import { endpointsChanged, setPushesEndpointChanges } from "../endpointPush";
 import { eventCursorKey, initialCursorFor } from "./eventCursor";
 import {
 	createConversationEventRegistry,
@@ -12,7 +13,6 @@ import {
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const registry = createConversationEventRegistry();
-
 export function subscribeConversationEvents(
 	cfg: ServerConfig,
 	sessionId: string,
@@ -62,12 +62,16 @@ export function useConversationEventTransport(cfg: ServerConfig | null): void {
 								cursor = Math.max(cursor, seq);
 								cursorPersister.update(cursor);
 							},
+							onEndpointEvents: (sent) => setPushesEndpointChanges(hostId, sent),
+							onEndpointsChanged: () => endpointsChanged(hostId),
 						},
 					);
 					delay = RECONNECT_MIN_MS;
 				} catch {
 					if (stopped || controller.signal.aborted) return;
 				}
+				// Until the next stream says otherwise, nothing reports address changes.
+				setPushesEndpointChanges(hostId, false);
 				await wait(delay);
 				delay = Math.min(RECONNECT_MAX_MS, delay * 2);
 			}
@@ -77,6 +81,7 @@ export function useConversationEventTransport(cfg: ServerConfig | null): void {
 			stopped = true;
 			controller?.abort();
 			cursorPersister.flush();
+			setPushesEndpointChanges(hostId, false);
 		};
 	}, [cfg]);
 }

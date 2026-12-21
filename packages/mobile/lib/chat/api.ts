@@ -512,6 +512,10 @@ export type ConversationStreamOptions = {
 	wantsPayload?: () => boolean;
 	/** A frame that advanced the cursor without being parsed. */
 	onCursorAdvance?: (seq: number) => void;
+	/** Whether the machine says it sends endpoints_changed on this stream. */
+	onEndpointEvents?: (sent: boolean) => void;
+	/** The machine's advertised endpoints changed. */
+	onEndpointsChanged?: () => void;
 };
 
 /**
@@ -550,6 +554,7 @@ export async function streamGlobalConversationEvents(
 		? advertisedAfter
 		: after;
 	if (effectiveAfter !== after) onCursorReset?.(effectiveAfter);
+	options?.onEndpointEvents?.(res.headers.get("X-AO-Endpoint-Events") === "1");
 
 	const decoder = new TextDecoder();
 	const reader = res.body.getReader();
@@ -566,6 +571,10 @@ export async function streamGlobalConversationEvents(
 			const split = takeSseFrames(buffer);
 			buffer = split.remainder;
 			for (const frame of split.frames) {
+				if (frame.startsWith("event: endpoints_changed")) {
+					options?.onEndpointsChanged?.();
+					continue;
+				}
 				if (wantsPayload && !wantsPayload()) {
 					// Nothing is subscribed, so the payload has no reader. Take the
 					// sequence and skip the parse entirely.

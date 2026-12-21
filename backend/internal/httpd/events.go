@@ -37,6 +37,8 @@ type EventsController struct {
 	Source      cdc.Source
 	Live        cdcSubscriber
 	TaskChanges taskSubscription
+	// EndpointChanges wakes after the daemon's advertised endpoints change.
+	EndpointChanges func() (<-chan struct{}, func())
 }
 
 // Register mounts the CDC SSE stream route.
@@ -105,7 +107,15 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 	}
 
+	var endpointChanges <-chan struct{}
 	h := w.Header()
+	if c.EndpointChanges != nil {
+		var stop func()
+		endpointChanges, stop = c.EndpointChanges()
+		defer stop()
+		// Tells the phone it can wait for endpoints_changed instead of asking.
+		h.Set("X-AO-Endpoint-Events", "1")
+	}
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("Connection", "keep-alive")
@@ -151,6 +161,11 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if _, err := fmt.Fprintf(w, "event: background_tasks_changed\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-endpointChanges:
+			if _, err := fmt.Fprint(w, "event: endpoints_changed\ndata: {}\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()

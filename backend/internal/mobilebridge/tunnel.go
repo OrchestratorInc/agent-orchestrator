@@ -341,6 +341,25 @@ type TunnelRuntime struct {
 	// fixed is set once this run serves a named tunnel; see NamedHostname.
 	fixed   bool
 	lastErr string
+	// onChange runs after a change to what Endpoint reports.
+	onChange func()
+}
+
+// change applies f and calls onChange if the advertisable endpoint changed.
+func (r *TunnelRuntime) change(f func()) {
+	r.mu.Lock()
+	before := r.endpointLocked()
+	f()
+	after := r.endpointLocked()
+	notify := r.onChange
+	r.mu.Unlock()
+	if notify != nil && !sameEndpoint(before, after) {
+		notify()
+	}
+}
+
+func sameEndpoint(a, b *TunnelEndpoint) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 // Started marks a fresh connector process.
@@ -349,30 +368,28 @@ type TunnelRuntime struct {
 // every start, so carrying the previous one into a restart would advertise a
 // dead address that answers HTTP 530.
 func (r *TunnelRuntime) Started() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.log = TunnelLog{}
-	r.running = true
-	r.settled = false
-	r.fixed = false
-	r.lastErr = ""
+	r.change(func() {
+		r.log = TunnelLog{}
+		r.running = true
+		r.settled = false
+		r.fixed = false
+		r.lastErr = ""
+	})
 }
 
 // Line feeds one line of connector output.
 func (r *TunnelRuntime) Line(line string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.log.Feed(line)
+	r.change(func() { r.log.Feed(line) })
 }
 
 // Exited marks the connector gone, with the reason if there was one.
 func (r *TunnelRuntime) Exited(err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.running = false
-	if err != nil {
-		r.lastErr = err.Error()
-	}
+	r.change(func() {
+		r.running = false
+		if err != nil {
+			r.lastErr = err.Error()
+		}
+	})
 }
 
 // Endpoint is the advertisable tunnel, or nil when there is nothing safe to
@@ -380,6 +397,10 @@ func (r *TunnelRuntime) Exited(err error) {
 func (r *TunnelRuntime) Endpoint() *TunnelEndpoint {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.endpointLocked()
+}
+
+func (r *TunnelRuntime) endpointLocked() *TunnelEndpoint {
 	if !r.running || !r.log.Ready() || !r.settled {
 		return nil
 	}
@@ -395,18 +416,16 @@ func (r *TunnelRuntime) Endpoint() *TunnelEndpoint {
 // an early probe, curl on this machine still failed thirty seconds after dig
 // had begun resolving the same name.
 func (r *TunnelRuntime) Settled() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.settled = true
+	r.change(func() { r.settled = true })
 }
 
 // NamedHostname records a named tunnel's address, which cloudflared never
 // prints. Whether it still has to settle is the runner's call.
 func (r *TunnelRuntime) NamedHostname(hostname string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.log.URL = "https://" + hostname
-	r.fixed = true
+	r.change(func() {
+		r.log.URL = "https://" + hostname
+		r.fixed = true
+	})
 }
 
 // UnsettledHostname is a registered hostname still inside its settling window,

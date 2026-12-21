@@ -46,3 +46,10 @@ export function mergeEndpoints(stored: Endpoint[], fresh: Endpoint[]): Endpoint[
 function isName(host: string): boolean {
 	return !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !host.includes(":");
 }
+
+/** The advertised list plus the address that just worked when the daemon cannot list it: a client-side NAT or proxy address. */
+export function withWorkingEndpoint(advertised: Endpoint[], working: Endpoint): Endpoint[] {
+	const sameKind = advertised.some((e) => e.kind === working.kind);
+	const listed = advertised.some((e) => e.kind === working.kind && e.host === working.host && e.port === working.port && e.secure === working.secure);
+	return sameKind && !listed ? [...advertised, working] : advertised;
+}

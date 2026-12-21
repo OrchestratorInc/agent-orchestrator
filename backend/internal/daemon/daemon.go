@@ -1528,9 +1528,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if reapErr := mobilebridge.ReapStaleTunnel(tunnelPID, mobilebridge.IsLiveCloudflared, mobilebridge.KillProcess); reapErr != nil {
 		log.Warn("could not reap a stale mobile tunnel", "error", reapErr)
 	}
+	endpointChanges := &mobilebridge.EndpointChanges{}
 	managedTunnel := func(res mobilebridge.CloudflaredResolution) controllers.TunnelController {
 		log.Info("mobile remote access available", "cloudflared", res.Path, "source", res.Source)
-		deps := mobilebridge.ManagedTunnelDeps{Binary: res.Path, PIDPath: tunnelPID, Log: log}
+		deps := mobilebridge.ManagedTunnelDeps{Binary: res.Path, PIDPath: tunnelPID, Log: log, OnEndpointChange: endpointChanges.Notify}
 		// A machine a signed-in device links gets a fixed address from AO
 		// Cloud; it needs the host identity that AO Cloud registered.
 		if cfg.CloudControlPlaneURL != "" && hostIdentity.HostID != "" {
@@ -1696,6 +1697,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
+		EndpointChanges:    endpointChanges.Subscribe,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,

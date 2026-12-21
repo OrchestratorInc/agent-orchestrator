@@ -1,7 +1,7 @@
 import { DEFAULT_CONFIG, type ServerConfig } from "./config";
 import { DEVICE_TOKEN_PREFIX, isPairingSecret, type PairDeviceResult } from "./deviceToken";
 import type { Endpoint } from "./endpoints";
-import { mergeEndpoints } from "./mergeEndpoints";
+import { mergeEndpoints, withWorkingEndpoint } from "./mergeEndpoints";
 import type { Host } from "./hosts";
 import type { RaceOutcome } from "./race";
 
@@ -120,10 +120,7 @@ export async function connectHost(id: string, deps: ConnectDeps): Promise<Connec
 	};
 	const refreshEndpoints = async () => {
 		const advertised = await deps.refreshEndpoints(config);
-		// The daemon cannot advertise a client-side NAT or proxy address that just worked.
-		const refreshed = advertised.some((e) => e.kind === outcome.endpoint.kind) &&
-			!advertised.some((e) => e.kind === outcome.endpoint.kind && e.host === outcome.endpoint.host && e.port === outcome.endpoint.port && e.secure === outcome.endpoint.secure)
-			? [...advertised, outcome.endpoint] : advertised;
+		const refreshed = withWorkingEndpoint(advertised, outcome.endpoint);
 		// Merged, not replaced: a kind the daemon omits, a tunnel mid-restart
 		// above all, is unknown rather than gone. See mergeEndpoints.
 		await deps.saveEndpoints(
