@@ -641,6 +641,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
 		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
 	}
+	l.deleteLaunchPolicy(handleID)
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
@@ -1485,6 +1486,24 @@ func (l *agentLauncher) readLaunchPolicy(handleID string) (launchPolicyStamp, bo
 	return stamp, true
 }
 
+func (l *agentLauncher) deleteLaunchPolicy(handleID string) {
+	handleID = strings.TrimSpace(handleID)
+	if handleID == "" {
+		return
+	}
+	l.policyMu.Lock()
+	delete(l.launchPolicies, handleID)
+	l.policyMu.Unlock()
+
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		slog.Warn("review: failed to remove launch policy stamp", "handle", handleID, "err", err)
+	}
+}
+
 // ReportsActivity reports whether the harness's terminal reviewer reliably
 // reports activity through hooks, for the review run lifecycle.
 func (l *agentLauncher) ReportsActivity(harness domain.ReviewerHarness) bool {
@@ -1585,7 +1604,11 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 		return l.chat.StopReviewChat(ctx, reviewID)
 	}
 	l.pending.drop(handleID)
-	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})
+	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
+		return err
+	}
+	l.deleteLaunchPolicy(handleID)
+	return nil
 }
 
 func reviewerChatID(handleID string) (string, bool) {

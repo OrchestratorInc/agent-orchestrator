@@ -2138,6 +2138,25 @@ func TestLauncherPolicyVersionPersistsAcrossRestart(t *testing.T) {
 	if restarted.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
 		t.Fatal("expected older policy version stamp to report outdated policy")
 	}
+
+	// Destroying the pane removes both the in-memory and on-disk policy stamps.
+	reviewer.policyVersion = "agy-settings-v1"
+	stampPath := l.launchPolicyPath(launch.HandleID)
+	if _, err := os.Stat(stampPath); err != nil {
+		t.Fatalf("expected policy stamp file at %s before Destroy: %v", stampPath, err)
+	}
+	if err := l.Destroy(ctx, launch.HandleID); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if _, err := os.Stat(stampPath); !os.IsNotExist(err) {
+		t.Fatalf("expected policy stamp file removed after Destroy, got err=%v", err)
+	}
+	if l.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected Destroy to clear in-memory policy stamp")
+	}
+	if restarted.PolicyCurrent(domain.ReviewerAgy, launch.HandleID, "launch-new") {
+		t.Fatal("expected Destroy to clear on-disk policy stamp")
+	}
 }
 
 func TestLauncherPolicyCurrentFallsBackToMemoryWhenStampWriteFails(t *testing.T) {

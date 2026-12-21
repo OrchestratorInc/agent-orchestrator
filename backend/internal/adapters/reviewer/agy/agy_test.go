@@ -727,7 +727,10 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 			t.Fatalf("rule %q is not a command(regex:...) rule", rule)
 		}
 		pattern := strings.TrimSuffix(strings.TrimPrefix(rule, prefix), ")")
-		re, err := regexp.Compile("^(?:" + pattern + ")$")
+		if !strings.HasPrefix(pattern, "^") || !strings.HasSuffix(pattern, "$") {
+			t.Fatalf("regex rule %q must anchor the complete command with ^...$", rule)
+		}
+		re, err := regexp.Compile(pattern)
 		if err != nil {
 			t.Fatalf("compile regex rule %q: %v", rule, err)
 		}
@@ -796,6 +799,7 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		`printf ok; git push`,
 		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 & git push`,
 		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2; calc`,
+		`Remove-Item -Recurse X; 'x' | ao review post-github --session acme.dev-2`,
 		`printf '%s' '{"a":"b"}' | ao review post-github --session acme.dev-2 > out.txt`,
 		`printf '%s' '{"a":"$(whoami)"}' | ao review post-github --session acme.dev-2`,
 		`printf '%s' '{"a":"%COMSPEC%"}' | ao review post-github --session acme.dev-2`,
@@ -830,6 +834,18 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		"git.exe -C C:\\repo push --force",
 		"echo ok; git commit -m x",
 		"echo ok & gh.exe pr merge 1",
+		"cd C:\\repo\ngit commit -m x",
+		"git commit -m x\necho done",
+		"(git commit -m x)",
+		"& { git commit -m x }",
+		`C:\Program Files\Git\cmd\git.exe commit -m x`,
+		"/usr/bin/git commit -m x",
+		`& 'C:\Program Files\Git\cmd\git.exe' commit -m x`,
+		`git commit>$null`,
+		`C:\Program Files\GitHub CLI\gh.exe pr merge 1`,
+		`echo ok; & 'C:\Program Files\Git\cmd\git.exe' push`,
+		`$(git commit -m x)`,
+		"`git commit -m x`",
 	} {
 		if !matchesAny(winDenyCmdREs, denied) {
 			t.Errorf("windows deny rules missed mutating command: %q", denied)
@@ -839,6 +855,10 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		"git status",
 		"git diff -- push.go",
 		"git log --grep push",
+		"legit commit",
+		"echo digit commit",
+		`'{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"abc123","body":"Avoid running git push, git commit, or gh pr merge in hooks."}}' | ao review post-github --session acme.dev-2`,
+		`'"Avoid git push and git commit in CI."' | ao review submit --session acme.dev-2 --run run-1 --verdict changes_requested --body-json -`,
 	} {
 		if matchesAny(winDenyCmdREs, benign) {
 			t.Errorf("windows deny rules false-positived on read-only command: %q", benign)

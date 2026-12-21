@@ -505,6 +505,7 @@ type fakeLauncher struct {
 	onSpawn          func(LaunchSpec)
 	onRestore        func(LaunchSpec)
 	onNotify         func(string, LaunchSpec)
+	onAlive          func(context.Context) error
 	// reportsActivity opts the fake's harness into the run lifecycle's
 	// first-activity and idle rules.
 	reportsActivity bool
@@ -577,8 +578,13 @@ func (f *fakeLauncher) Notify(_ context.Context, handleID string, spec LaunchSpe
 	}
 	return f.notifyErr
 }
-func (f *fakeLauncher) Alive(_ context.Context, _, _ string) (bool, error) {
+func (f *fakeLauncher) Alive(ctx context.Context, _, _ string) (bool, error) {
 	f.aliveChecked = true
+	if f.onAlive != nil {
+		if err := f.onAlive(ctx); err != nil {
+			return false, err
+		}
+	}
 	return f.alive || f.spawned || f.restored, f.aliveErr
 }
 func (f *fakeLauncher) Reusable(domain.ReviewerHarness) bool {
@@ -2868,6 +2874,60 @@ func TestTriggerStaleLaunchPolicySpawnFailureSettlesPassesOnDeadPane(t *testing.
 				}
 			}
 		})
+	}
+}
+
+// When the request context is canceled after Spawn already destroyed the old
+// pane, the rollback liveness probe must still run with a live context so the
+// restarted pass fails instead of reverting onto the dead launch.
+func TestTriggerStaleLaunchPolicyCanceledSpawnFailureSettlesPasses(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	ctx, cancel := context.WithCancel(context.Background())
+	launcher.spawnErr = context.Canceled
+	launcher.onSpawn = func(LaunchSpec) {
+		launcher.alive, launcher.spawned = false, false
+		cancel()
+	}
+	launcher.onAlive = func(probeCtx context.Context) error {
+		return probeCtx.Err()
+	}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(ctx, eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+		t.Fatal("Trigger succeeded, want launch failure")
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && run.Status != domain.ReviewRunFailed {
+			t.Fatalf("PR 2 pass = %s, want failed", run.Status)
+		}
+	}
+	if store.review == nil || store.review.ReviewerActivityState != domain.ActivityExited {
+		t.Fatalf("restored review = %+v, want activity exited", store.review)
+	}
+}
+
+// When a DB write fails after Spawn already replaced the stable handle, cleanup
+// destroys the replacement pane and must fail restarted passes rather than
+// reverting them onto the destroyed previous launch.
+func TestTriggerStaleLaunchPolicyPostSpawnFailureSettlesPasses(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	store.upsertErr = errors.New("upsert failed")
+	store.upsertErrCall = 3
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+		t.Fatal("Trigger succeeded, want post-spawn upsert failure")
+	}
+	if !launcher.spawned || !launcher.destroyed || launcher.destroyCalls == 0 {
+		t.Fatalf("expected spawned replacement handle to be destroyed on post-spawn failure: %+v", launcher)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && run.Status != domain.ReviewRunFailed {
+			t.Fatalf("PR 2 pass = %s, want failed", run.Status)
+		}
+	}
+	if store.review == nil || store.review.ReviewerActivityState != domain.ActivityExited {
+		t.Fatalf("restored review = %+v, want activity exited", store.review)
 	}
 }
 

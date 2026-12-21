@@ -209,10 +209,26 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 				"Use only ao review post-github for step 1, never gh api directly",
 				"the run is not active, skip that task without posting or recording",
 				"check review run before posting",
-				"temporarily unavailable, proceed to step 2 without --review-id",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("%s review prompt missing %q", harness, want)
+				}
+			}
+			if harness == domain.ReviewerAgy {
+				for _, want := range []string{
+					"Run each submission command alone as shown",
+					"temporarily unavailable, proceed to step 2 without --review-id",
+				} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("agy review prompt missing %q", want)
+					}
+				}
+			} else {
+				if strings.Contains(prompt, "temporarily unavailable") {
+					t.Fatalf("codex review prompt must not change unavailable fallback behavior:\n%s", prompt)
+				}
+				if !strings.Contains(prompt, `For any other "check review run before posting" error, do not bypass the check or record this task; report the error.`) {
+					t.Fatalf("codex review prompt missing strict run-check error rule:\n%s", prompt)
 				}
 			}
 			if strings.Contains(prompt, " | gh api --method POST") {
@@ -235,5 +251,8 @@ func TestAgyWindowsSubmitExamplesUseEscapedJSON(t *testing.T) {
 		if want := fmt.Sprintf("%c as \\"+"u%04x", r, r); !strings.Contains(rules, want) {
 			t.Errorf("windows rules missing %q:\n%s", want, rules)
 		}
+	}
+	if !strings.Contains(rules, "Run each submission command alone as shown") {
+		t.Errorf("windows rules missing single-command guidance:\n%s", rules)
 	}
 }

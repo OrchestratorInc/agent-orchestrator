@@ -473,12 +473,17 @@ const windowsDeniedBodyChars = "'$`|;&<>()%^!"
 func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (string, error) {
 	var deny []string
 	if goos == "windows" {
+		// Match mutating commands at start, after shell separators/subshells,
+		// or with a path prefix, without matching prose like "git push" inside
+		// a single-quoted review submission JSON payload.
+		denyPrefix := `^(?:[\s\S]*?[;&|\r\n({` + "`" + `]\s*)?(?:&\s*)?['"]?(?:[^;&|\r\n'"<>]+[\\/])?`
+		denySuffix := `(?:[\s;&|)}<>'"][\s\S]*)?$`
 		deny = []string{
 			"write_file(*)",
 			"mcp(*)",
-			`command(regex:(?:.*[;&|]\s*)?git(?:\.exe)?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+push(?:\s.*|$))`,
-			`command(regex:(?:.*[;&|]\s*)?git(?:\.exe)?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+commit(?:\s.*|$))`,
-			`command(regex:(?:.*[;&|]\s*)?gh(?:\.exe)?\s+pr\s+merge(?:\s.*|$))`,
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+push` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?(?:\s+-[Cc]\s+\S+|\s+--\S+|\s+-\S+)*\s+commit` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `gh(?:\.exe)?['"]?\s+pr\s+merge` + denySuffix + `)`,
 		}
 	} else {
 		deny = []string{
@@ -496,8 +501,8 @@ func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (str
 			safeBodyChar := "[^" + windowsDeniedBodyChars + `\r\n]`
 			submitArgs := strings.Replace(ports.ReviewRunArgsPattern, "--body -", "--body-json -", 1)
 			perms.Allow = []string{
-				`command(regex:(?:printf '%s' )?'` + safeBodyChar + `+' \| ao review post-github --session ` + quotedWorker + `)`,
-				`command(regex:(?:printf '%s' )?'"` + safeBodyChar + `*"' \| ao review submit --session ` + quotedWorker + ` ` + submitArgs + `)`,
+				`command(regex:^(?:printf '%s' )?'` + safeBodyChar + `+' \| ao review post-github --session ` + quotedWorker + `$)`,
+				`command(regex:^(?:printf '%s' )?'"` + safeBodyChar + `*"' \| ao review submit --session ` + quotedWorker + ` ` + submitArgs + `$)`,
 			}
 		} else {
 			perms.Allow = []string{

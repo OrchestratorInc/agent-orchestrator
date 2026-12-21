@@ -158,6 +158,7 @@ func (l *agentLauncher) ForceStop(ctx context.Context, handleID string) (bool, e
 	if destroyErr != nil {
 		return false, destroyErr
 	}
+	l.deleteLaunchPolicy(handleID)
 	return true, nil
 }
 

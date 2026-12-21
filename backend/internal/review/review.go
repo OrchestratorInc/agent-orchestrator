@@ -767,10 +767,18 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	handleID := ""
 	spawned := false
 	previousStopped := false
+	probePreviousAlive := func() (bool, error) {
+		probeCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return e.launcher.Alive(probeCtx, previousHandleID, previousLaunchID)
+	}
 	rollbackReplacement := func(cause error) error {
 		rollbackNow := e.clock()
 		if handleID != "" {
-			if cleanupErr := e.launcher.Destroy(ctx, handleID); cleanupErr != nil {
+			destroyCtx, cancelDestroy := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
+			cleanupErr := e.launcher.Destroy(destroyCtx, handleID)
+			cancelDestroy()
+			if cleanupErr != nil {
 				cause = errors.Join(cause, errors.Errorf("cleanup replacement reviewer: %w", cleanupErr))
 			}
 		}
@@ -884,9 +892,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// Spawn clears the stable reviewer handle before starting the new
 			// pane, so a failed replacement may already have killed the previous
 			// terminal reviewer. Rolling back onto it would put restarted passes
-			// back on a dead pane, so fail them instead when it is gone.
+			// back on a dead pane, so fail them instead when it is gone. Probe
+			// with a bounded non-canceled context so cancellation after Destroy
+			// still confirms the old pane is gone without blocking indefinitely.
 			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
-				if alive, aliveErr := e.launcher.Alive(ctx, previousHandleID, previousLaunchID); aliveErr == nil && !alive {
+				if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
 					previousStopped = true
 				}
 			}
@@ -910,37 +920,48 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("notify reviewer: %w", err))
 		}
 	}
+	failPostSpawn := func(err error, destroyHandle bool) error {
+		// With no restarted passes, nothing can be wrongly reverted onto a dead
+		// launch, so non-archived/non-mode/non-checkout replacements keep the
+		// direct cleanup path (which also leaves a cleared AgentSessionID
+		// intact).
+		replacing := len(restarted) > 0 && spawned && replaceSurface && selectedMode != domain.ReviewerInterfaceChat
+		if replacing && previousHandleID != "" && !previousStopped {
+			// Spawn already destroyed any previous terminal pane on the stable
+			// handle before starting the replacement. Once rollback destroys
+			// the replacement, neither pane serves the restarted passes, so
+			// fail them instead of reverting onto a dead launch.
+			if previousHandleID == handleID {
+				previousStopped = true
+			} else if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
+				previousStopped = true
+			}
+		}
+		if previousReview.IsArchived || modeChanging || (checkout != "" && spawned) || replacing {
+			return rollbackReplacement(err)
+		}
+		if destroyHandle && handleID != "" {
+			destroyCtx, cancelDestroy := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
+			_ = e.launcher.Destroy(destroyCtx, handleID)
+			cancelDestroy()
+		}
+		settleCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return failRunsWithContext(settleCtx, domain.ReviewFailureLaunchFailed, err)
+	}
 	for _, stale := range pendingSupersedes {
 		if err := e.supersedeOlderRuns(ctx, workerID, stale.prURL, stale.targetSHA); err != nil {
-			if previousReview.IsArchived || modeChanging || (checkout != "" && spawned) {
-				return TriggerResult{}, rollbackReplacement(err)
-			}
-			if handleID != "" {
-				_ = e.launcher.Destroy(ctx, handleID)
-			}
-			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+			return TriggerResult{}, failPostSpawn(err, true)
 		}
 	}
 	if freshReviewer && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
-			if previousReview.IsArchived || modeChanging || (checkout != "" && spawned) {
-				return TriggerResult{}, rollbackReplacement(err)
-			}
-			if handleID != "" {
-				_ = e.launcher.Destroy(ctx, handleID)
-			}
-			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+			return TriggerResult{}, failPostSpawn(err, true)
 		}
 	}
 	reviewRow, err = e.upsertReview(ctx, worker, harness, handleID, persistedAgentSessionID, reviewRow.ReviewerLaunchID, "", "", now)
 	if err != nil {
-		if previousReview.IsArchived || modeChanging || (checkout != "" && spawned) {
-			return TriggerResult{}, rollbackReplacement(err)
-		}
-		if handleID != "" && (checkout == "" || spawned) {
-			_ = e.launcher.Destroy(ctx, handleID)
-		}
-		return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+		return TriggerResult{}, failPostSpawn(err, checkout == "" || spawned)
 	}
 	if replaceSurface && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
