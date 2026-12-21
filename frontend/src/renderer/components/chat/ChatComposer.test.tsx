@@ -4873,7 +4873,7 @@ describe("queue hint while a send waits for its turn", () => {
 		});
 
 		await typeInComposer(field, "unsent work");
-		placeLexicalCaret(field, 0);
+		await placeLexicalCaret(field, 0);
 		fireEvent.keyDown(field, { key: "ArrowUp" });
 		expect(composerWireText(field)).toBe("old recalled message");
 
