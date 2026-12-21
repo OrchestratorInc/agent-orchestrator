@@ -20,6 +20,25 @@ func (f *flow) userWorker() domain.SessionID {
 	return rec.ID
 }
 
+// wantContextOnly checks news reads before the user's-tasks lead and context after it.
+func wantContextOnly(t *testing.T, msg string, news, context []string) {
+	t.Helper()
+	lead := strings.Index(msg, "Context only: tasks the user started themselves.")
+	if lead < 0 {
+		t.Fatalf("message lacks the context-only lead:\n%s", msg)
+	}
+	for _, s := range news {
+		if i := strings.Index(msg, s); i < 0 || i > lead {
+			t.Errorf("%q is not before the context-only lead:\n%s", s, msg)
+		}
+	}
+	for _, s := range context {
+		if i := strings.Index(msg, s); i < lead {
+			t.Errorf("%q is not under the context-only lead:\n%s", s, msg)
+		}
+	}
+}
+
 func (f *flow) wantRidesAlong(rec domain.ReportRecord) {
 	f.t.Helper()
 	got := f.get(rec.ID)
@@ -58,6 +77,7 @@ func TestUserStartedTaskReportsRideAlongOnTheNextWake(t *testing.T) {
 		!strings.Contains(f.delivery.sent[0].message, "my task: waiting") {
 		t.Fatalf("submissions = %+v, want the orchestrator's own worker with the user's task riding along", f.delivery.sent)
 	}
+	wantContextOnly(t, f.delivery.sent[0].message, []string{"orchestrator's task"}, []string{"my task: done", "my task: blocked", "my task: waiting"})
 }
 
 func TestUserStartedTaskReportsNeverFallDueOnTheirOwn(t *testing.T) {
@@ -86,8 +106,13 @@ func TestUserStartedTaskReportsRideAlongOnTheUsersNextMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(batch.Reports) != 1 || batch.Reports[0].ID != done.ID || !strings.Contains(batch.AppendToUserMessage("hi"), "picker ready") {
+	if len(batch.Reports) != 1 || batch.Reports[0].ID != done.ID {
 		t.Fatalf("chat batch = %+v, want the user's task report", batch.Reports)
+	}
+	msg := batch.AppendToUserMessage("hi")
+	wantContextOnly(t, msg, nil, []string{"picker ready"})
+	if strings.Contains(msg, "Reports since your previous turn") {
+		t.Errorf("a batch of only the user's tasks has the news heading:\n%s", msg)
 	}
 }
 
@@ -114,6 +139,7 @@ func TestWatchedUserStartedTaskWakesTheOrchestrator(t *testing.T) {
 		if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "picker ready") {
 			t.Fatalf("paused=%v: submissions = %+v, want one wake with the watched report", paused, f.delivery.sent)
 		}
+		wantContextOnly(t, f.delivery.sent[0].message, []string{"picker ready"}, []string{"which color?"})
 	}
 }
 
