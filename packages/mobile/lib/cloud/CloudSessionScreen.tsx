@@ -6,7 +6,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
-import { sessionLink } from "../chat/automationMessages";
+import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
@@ -26,6 +26,7 @@ import type { ChatConfigOption, ChatImage, ChatResource, MessageFile, TurnSettin
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
+import { useFocusedRequest } from "../useFocusedRequest";
 import { useStillHere } from "../useStillHere";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { useBackendChangeSummary } from "../files/useChangeSummary";
@@ -64,11 +65,11 @@ import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
-import { useCloudSessionOrg } from "./sessionOrg";
+import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { cloudErrorMessage } from "./errors";
+import { CloudError, cloudErrorMessage } from "./errors";
 import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
 import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
@@ -730,15 +731,38 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
 	// goes to the browser, or GitHub's app for a GitHub page.
+	const beginLinkOpen = useFocusedRequest(sessionId, navigation);
 	const openLink = useCallback((url: string) => {
+		const current = beginLinkOpen();
 		const target = sessionLink(url);
 		if (target) {
 			// A session a shared one names is its organization's too.
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: CLOUD_HOST_ID, ...(isShared && orgId ? { orgId } : {}) } });
 			return;
 		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			const openArtifact = () => router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
+			if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {
+				openArtifact();
+				return;
+			}
+			void client.getSession(orgId, artifact.sessionId).then(
+				() => {
+					if (!current()) return;
+					rememberSessionOrg(artifact.sessionId, orgId);
+					openArtifact();
+				},
+				(cause) => {
+					if (!current()) return;
+					if (cause instanceof CloudError && (cause.status === 404 || cause.status === 403)) openArtifact();
+					else Alert.alert("Couldn't open this artifact", cloudErrorMessage(cause));
+				},
+			);
+			return;
+		}
 		void openGitHub(url);
-	}, [isShared, orgId, router]);
+	}, [beginLinkOpen, client, isShared, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);

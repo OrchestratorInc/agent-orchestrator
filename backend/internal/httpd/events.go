@@ -26,6 +26,7 @@ const (
 )
 
 type taskSubscription func() (<-chan domain.SessionID, func())
+type chatDeltaSubscription func() (<-chan domain.ChatDeltaEvent, func())
 
 type cdcSubscriber interface {
 	Subscribe(func(cdc.Event)) (unsubscribe func())
@@ -37,6 +38,7 @@ type EventsController struct {
 	Source      cdc.Source
 	Live        cdcSubscriber
 	TaskChanges taskSubscription
+	ChatDeltas  chatDeltaSubscription
 }
 
 // Register mounts the CDC SSE stream route.
@@ -104,6 +106,12 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 		taskChanges, stop = c.TaskChanges()
 		defer stop()
 	}
+	var chatDeltas <-chan domain.ChatDeltaEvent
+	if c.ChatDeltas != nil && r.URL.Query().Get("deltas") == "1" {
+		var stop func()
+		chatDeltas, stop = c.ChatDeltas()
+		defer stop()
+	}
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -151,6 +159,19 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if _, err := fmt.Fprintf(w, "event: background_tasks_changed\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
+		case delta, ok := <-chatDeltas:
+			if !ok {
+				chatDeltas = nil
+				continue
+			}
+			data, err := json.Marshal(delta)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: chat_delta\ndata: %s\n\n", data); err != nil {
 				return
 			}
 			flusher.Flush()

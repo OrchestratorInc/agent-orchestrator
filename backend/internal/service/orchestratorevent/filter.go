@@ -158,7 +158,7 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			out = append(out, f.userDueEvent(fu, at))
 			continue
 		}
-		if fu.Kind == domain.FollowUpEventWatch {
+		if fu.Kind == domain.FollowUpEventWatch && !fu.ForPR() {
 			reports, err := f.store.ListReportsBySession(ctx, fu.TargetSessionID)
 			if err != nil {
 				return nil, err
@@ -173,7 +173,9 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 		}
 		status := domain.FollowUpFired
 		why := "Timer '" + fu.Instruction + "' fired."
-		if fu.Kind == domain.FollowUpEventWatch {
+		if fu.ForPR() {
+			why = "PR watch on " + fu.RelatedRef + " fired."
+		} else if fu.Kind == domain.FollowUpEventWatch {
 			status = domain.FollowUpTimedOut
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
@@ -633,11 +635,22 @@ func (f *Filter) followUpText(ctx context.Context, projectID domain.ProjectID, p
 	if p.WatchState != "" {
 		return f.timedOutText(ctx, projectID, p)
 	}
+	if p.PR != "" {
+		return prWatchText(p)
+	}
 	text := fmt.Sprintf("Your follow-up %s is due: %s", p.FollowUpID, p.Instruction)
 	if p.TargetSessionID != "" {
 		text += "\nIt is about worker " + f.sessionLink(ctx, projectID, p.TargetSessionID) + "."
 	}
 	return text
+}
+
+func prWatchText(p domain.FollowUpDuePayload) string {
+	link := p.PR
+	if ref, ok := domain.ParsePRWatchRef(p.PR); ok {
+		link = "[" + p.PR + "](" + ref.URL() + ")"
+	}
+	return fmt.Sprintf("Your PR watch %s on %s fired: %s Your follow-up for it: %s", p.FollowUpID, link, p.Outcome, p.Instruction)
 }
 
 func routinesText(routines []domain.RoutineDue) string {
@@ -681,7 +694,10 @@ func (f *Filter) unpausedText(ctx context.Context, projectID domain.ProjectID, p
 		}
 	}
 	for _, fu := range p.FollowUps {
-		if fu.WatchState != "" {
+		if fu.PR != "" {
+			summary = append(summary, fmt.Sprintf("PR watch %s fired", fu.FollowUpID))
+			details = append(details, prWatchText(fu))
+		} else if fu.WatchState != "" {
 			summary = append(summary, fmt.Sprintf("watch %s timed out", fu.FollowUpID))
 		} else {
 			summary = append(summary, fmt.Sprintf("follow-up %s came due", fu.FollowUpID))

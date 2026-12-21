@@ -224,6 +224,9 @@ type Config struct {
 	// no update touches files a running session uses
 	// (AO_MANAGED_HARNESS_INSTALLS=off updates the installed copy in place).
 	ManagedHarnessInstalls bool
+	// PRWatch looks at the pull requests orchestrators watch
+	// (AO_PR_WATCH=off disables it; workers' own PRs are still polled).
+	PRWatch bool
 	// StartupWorkingDirectory is the daemon process cwd before startup
 	// normalizes it. The desktop uses this to identify dev daemons after the
 	// process cwd is moved to the stable data dir.
@@ -327,6 +330,7 @@ func Load() (Config, error) {
 		TUIVersionRefresh:      true,
 		UpdateWhenIdle:         true,
 		ManagedHarnessInstalls: true,
+		PRWatch:                true,
 	}
 
 	if raw := os.Getenv("AO_PORT"); raw != "" {
@@ -432,6 +436,13 @@ func Load() (Config, error) {
 			}
 			cfg.UpdateWhenIdle = v
 		}
+	}
+	if raw, present := os.LookupEnv("AO_PR_WATCH"); present && strings.TrimSpace(raw) != "" {
+		v, err := parseToggleEnv("AO_PR_WATCH", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.PRWatch = v
 	}
 	if raw, present := os.LookupEnv("AO_MANAGED_HARNESS_INSTALLS"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_MANAGED_HARNESS_INSTALLS", raw)

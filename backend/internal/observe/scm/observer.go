@@ -205,6 +205,8 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// AfterPoll is called after every poll of the loop and must not block. Nil skips it.
+	AfterPoll func()
 	// Telemetry receives aggregated poll and provider request durations and
 	// rate-limit cooldowns. Nil reports nothing.
 	Telemetry ports.EventSink
@@ -330,6 +332,7 @@ type Observer struct {
 	// telemetry.go). Nil reports nothing.
 	telemetry ports.EventSink
 	stats     scmStats
+	afterPoll func()
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -349,6 +352,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
 		telemetry:                cfg.Telemetry,
+		afterPoll:                cfg.AfterPoll,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -398,7 +402,11 @@ func (o *Observer) Start(ctx context.Context) <-chan struct{} {
 				o.logger.Error("scm observer: initial credential check failed", "err", err)
 			}
 		})
-		return o.Poll(ctx)
+		err := o.Poll(ctx)
+		if o.afterPoll != nil {
+			o.afterPoll()
+		}
+		return err
 	}
 	pollDone := observe.StartStaggeredTriggeredPollLoop(ctx, o.tick, o.startDelay, o.trigger, poll, o.logger, "scm observer")
 	done := make(chan struct{})
@@ -2978,6 +2986,11 @@ func (o *Observer) inRateLimitCooldown(now time.Time, providerKey string) bool {
 	}
 	delete(o.rateLimitUntil, providerKey)
 	return false
+}
+
+// RateLimited reports whether polling of a provider is held back by its rate limit now.
+func (o *Observer) RateLimited(providerKey string) bool {
+	return o.inRateLimitCooldown(o.clock().UTC(), providerKey)
 }
 
 func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d time.Duration) {

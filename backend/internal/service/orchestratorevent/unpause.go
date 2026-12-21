@@ -170,7 +170,7 @@ func (h *HealthLoop) fireDeliveredPausedWatches(ctx context.Context, t *tickStat
 			continue
 		}
 		for _, f := range followUps {
-			if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen {
+			if f.Kind != domain.FollowUpEventWatch || f.Status != domain.FollowUpOpen || f.ForPR() {
 				continue
 			}
 			reports, err := h.store.ListReportsBySession(ctx, f.TargetSessionID)

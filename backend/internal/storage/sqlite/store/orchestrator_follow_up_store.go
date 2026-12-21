@@ -18,12 +18,49 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// Serialize admission and insertion with all other writes to the watch list. Count every open watch, including one
+	// that matched but is not delivered yet and one in an archived orchestrator, so no limit can be passed later.
+	if f.TargetKind == domain.FollowUpTargetPR {
+		open, err := s.qw.ListAllOpenOrchestratorPRWatches(ctx)
+		if err != nil {
+			return domain.OrchestratorFollowUp{}, err
+		}
+		ref, _ := domain.ParsePRWatchRef(f.RelatedRef)
+		watched, mine := map[string]bool{}, map[string]bool{}
+		for _, other := range open {
+			otherRef, _ := domain.ParsePRWatchRef(other.RelatedRef)
+			watched[otherRef.Key()] = true
+			if other.ProjectID != string(f.ProjectID) {
+				continue
+			}
+			mine[otherRef.Key()] = true
+			if otherRef.Key() == ref.Key() && other.MatchEvent == string(f.MatchEvent) {
+				return domain.OrchestratorFollowUp{}, domain.ErrDuplicatePRWatch
+			}
+		}
+		if !watched[ref.Key()] && len(watched) >= domain.MaxWatchedPRs {
+			return domain.OrchestratorFollowUp{}, domain.ErrPRWatchLimit
+		}
+		if !mine[ref.Key()] {
+			limit := domain.DefaultPRWatchLimit
+			if project, err := s.qw.GetProject(ctx, f.ProjectID); err == nil {
+				if identity := projectRowFromGen(project).Config.Identity; identity != nil {
+					limit = identity.PRWatchMax()
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return domain.OrchestratorFollowUp{}, errors.Errorf("read PR watch limit of %s: %w", f.ProjectID, err)
+			}
+			if len(mine) >= limit {
+				return domain.OrchestratorFollowUp{}, domain.ErrOrchestratorPRWatchLimit
+			}
+		}
+	}
 	row, err := s.qw.CreateOrchestratorFollowUp(ctx, gen.CreateOrchestratorFollowUpParams{
 		ID: f.ID, ProjectID: string(f.ProjectID), Kind: string(f.Kind), TargetSessionID: string(f.TargetSessionID),
 		DueAt: nullTime(f.DueAt.UTC()), MatchState: f.MatchState, Instruction: f.Instruction,
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
 		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
-		RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
+		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
@@ -150,7 +187,7 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		ClosedAt: timeFromNull(r.ClosedAt), FiredReportID: r.FiredReportID,
 		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
 		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
-		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts),
+		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), PRSeen: r.PRSeen, Outcome: r.Outcome,
 	}
 }
 
@@ -201,4 +238,35 @@ func (s *Store) CloseOrchestratorFollowUpAttempt(ctx context.Context, id string,
 		return false, errors.Errorf("close follow-up %s: %w", id, err)
 	}
 	return closed, nil
+}
+
+// ListOpenPRWatches returns every open PR watch that has not matched yet, in orchestrators that are not archived and
+// still have PR Watch.
+func (s *Store) ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error) {
+	rows, err := s.qr.ListOpenOrchestratorPRWatches(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list PR watches: %w", err)
+	}
+	return followUpsFromGen(rows), nil
+}
+
+// SetPRWatchSeen stores what a PR watch last saw.
+func (s *Store) SetPRWatchSeen(ctx context.Context, id, seen string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorPRWatchSeen(ctx, gen.SetOrchestratorPRWatchSeenParams{PRSeen: seen, ID: id}); err != nil {
+		return errors.Errorf("save PR watch %s: %w", id, err)
+	}
+	return nil
+}
+
+// MatchPRWatch makes an open PR watch due with what happened; the health loop then delivers it like any due follow-up.
+func (s *Store) MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, ID: id})
+	if err != nil {
+		return false, errors.Errorf("match PR watch %s: %w", id, err)
+	}
+	return n > 0, nil
 }
