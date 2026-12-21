@@ -284,6 +284,18 @@ describe("model wheel", () => {
 		fixtures.focused.current = null;
 	});
 
+	it("gives the hidden field no keys when its screen loses focus while a closed search is still going away", () => {
+		const field = { focus: vi.fn() };
+		fixtures.focused.current = field;
+		const { openSearch, search, rerender } = render();
+		openSearch();
+		act(() => search().props.onClose());
+		rerender({ active: false });
+		act(() => search().props.onDismissed());
+		expect(field.focus).not.toHaveBeenCalled();
+		fixtures.focused.current = null;
+	});
+
 	it("chooses nothing when the search is cancelled", () => {
 		const { choose, openSearch, search } = render();
 		openSearch();

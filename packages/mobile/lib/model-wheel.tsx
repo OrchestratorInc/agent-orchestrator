@@ -120,9 +120,10 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, setti
 	}, [settingsLocked, slider]);
 	useEffect(() => { if (settingsLocked && searching) closeSearch(); }, [settingsLocked, searching, closeSearch]);
 	useEffect(() => {
-		if (active || !searching) return;
+		if (active) return;
+		// Also while a closed search is still going away: its refocus reads the field when it fires.
 		field.current = null;
-		leaveSearch(() => {});
+		if (searching) leaveSearch(() => {});
 	}, [active, searching, leaveSearch]);
 	const warm = useWarmAfterIdle();
 	if (!wheel.agents.length) return null;
