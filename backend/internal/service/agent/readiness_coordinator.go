@@ -16,6 +16,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -556,6 +557,22 @@ func readinessFailureCategory(snapshot domain.AgentReadinessSnapshot) string {
 	return ""
 }
 
+// reportAuthenticationFailure counts a check that could not finish, or a
+// signed-in CLI whose provider rejected the login. Signed out is not a failure,
+// and callers skip a check the daemon's shutdown cancelled.
+func reportAuthenticationFailure(harness domain.AgentHarness, auth domain.AgentAuthenticationObservation, failed bool) {
+	if failed {
+		failuretelemetry.Check(harness, "auth", auth.ReasonCode)
+		return
+	}
+	for _, step := range auth.Diagnostics {
+		if step.Code == "native_login_rejected" {
+			failuretelemetry.Check(harness, "auth", step.Code)
+			return
+		}
+	}
+}
+
 func isReadinessFailureCode(code string) bool {
 	switch code {
 	case domain.AgentReadinessReasonInstallCheckTimeout,
@@ -583,6 +600,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
 			install, installFailed = c.checkInstallation(item, presenceOnly)
+			if installFailed && c.ctx.Err() == nil {
+				failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
+			}
 		}
 		if !installFailed {
 			state := install.State
@@ -595,6 +615,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
+					if c.ctx.Err() == nil {
+						reportAuthenticationFailure(item.Harness, auth, authFailed)
+					}
 				}
 			case domain.AgentInstallationNotInstalled:
 				auth = skippedAuthentication(c.now())

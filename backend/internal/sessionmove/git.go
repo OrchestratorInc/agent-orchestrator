@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
@@ -35,6 +36,15 @@ func (e *gitError) Unwrap() error { return e.err }
 // runGit runs git in dir with hooks, prompts and optional index writes turned
 // off, so a move never runs project code or rewrites the real index.
 func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
+	return runGitCmd(ctx, dir, env, stdin, false, args...)
+}
+
+// runGitEndingTree is runGit whose cancellation also ends git's helpers (git-remote-http), which would hold its output open.
+func runGitEndingTree(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGitCmd(ctx, dir, nil, nil, true, args...)
+}
+
+func runGitCmd(ctx context.Context, dir string, env []string, stdin io.Reader, endTree bool, args ...string) (string, error) {
 	full := append([]string{
 		"--no-pager", "--no-optional-locks",
 		"-c", "core.hooksPath=" + os.DevNull,
@@ -45,6 +55,10 @@ func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin = stdin
+	if endTree {
+		aoprocess.ConfigureTreeCancellation(cmd)
+		cmd.WaitDelay = time.Second
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

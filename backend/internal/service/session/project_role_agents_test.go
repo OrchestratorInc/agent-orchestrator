@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // roleFillingStore adds the optional role-agent filler to fakeStore.
@@ -258,5 +260,33 @@ func TestFillMissingRoleAgentsAllowsSavedAccountWhenComputerLoginUnauthorized(t 
 	got := svc.fillMissingRoleAgents(context.Background(), st.projects["mer"])
 	if got.Config.Worker.Harness != domain.HarnessCodex || got.Config.Orchestrator.Harness != domain.HarnessCodex {
 		t.Fatalf("roles = worker %q orchestrator %q, want codex when using saved account", got.Config.Worker.Harness, got.Config.Orchestrator.Harness)
+	}
+}
+
+func TestSpawnFailureReportsTheAgentTheDaemonPickedAsDefaulted(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		harness   domain.AgentHarness
+		defaulted bool
+	}{{"daemon picked", "", true}, {"request named", domain.HarnessCodex, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &roleFillingStore{fakeStore: newFakeStore()}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			sink := &fakeTelemetrySink{}
+			svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnErr: errors.New("boom")}, Store: st, Telemetry: sink})
+			svc.SetPreferredProjectAgent(pickAgent(domain.HarnessClaudeCode))
+
+			if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Harness: tc.harness}); err == nil {
+				t.Fatal("Spawn should fail")
+			}
+			want := tc.harness
+			if want == "" {
+				want = domain.HarnessClaudeCode
+			}
+			if len(sink.events) != 1 || sink.events[0].Payload["harness"] != string(want) ||
+				sink.events[0].Payload["harness_defaulted"] != tc.defaulted {
+				t.Fatalf("events = %#v, want one spawn_failed for %s with harness_defaulted=%v", sink.events, want, tc.defaulted)
+			}
+		})
 	}
 }

@@ -11,8 +11,10 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func killedProcessError(t *testing.T) error {
@@ -145,5 +147,38 @@ func TestLaunchPropsOmitModeBeforeSelection(t *testing.T) {
 		} else if payload["mode"] != tc.want {
 			t.Fatalf("mode = %v, want %s", payload["mode"], tc.want)
 		}
+	}
+}
+
+func TestModelRefusalTheCLICallerTypedIsNotADaemonFault(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		surface domain.RequestSurface
+		effort  string
+		fault   bool
+	}{
+		{"cli typed", domain.RequestSurfaceCLI, "turbo", false},
+		{"cli inherited", domain.RequestSurfaceCLI, "", true},
+		{"app picker", domain.RequestSurfaceDesktop, "high", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnErr: fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort)}, Store: st})
+			ctx := telemetrymeta.WithSurface(context.Background(), tc.surface)
+
+			_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex,
+				AgentConfig: ports.AgentConfig{Effort: tc.effort}, EffortOverride: tc.effort != ""})
+			var apiErr *apierr.Error
+			if !errors.As(err, &apiErr) || apiErr.Code != "UNSUPPORTED_EFFORT" {
+				t.Fatalf("err = %v, want UNSUPPORTED_EFFORT", err)
+			}
+			if got := sentryobs.IsFault(apiErr.Code, err); got != tc.fault {
+				t.Fatalf("IsFault = %v, want %v", got, tc.fault)
+			}
+			if !errors.Is(err, ports.ErrUnsupportedEffort) {
+				t.Fatal("the refusal lost its cause")
+			}
+		})
 	}
 }

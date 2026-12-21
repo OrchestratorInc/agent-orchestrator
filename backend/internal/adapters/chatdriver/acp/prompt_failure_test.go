@@ -14,6 +14,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -650,5 +651,29 @@ func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
 				t.Fatalf("Err = %v, wantErr = %v", completed.Err, tc.wantErr)
 			}
 		})
+	}
+}
+
+type acpFailureSink struct{ events []ports.TelemetryEvent }
+
+func (s *acpFailureSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.events = append(s.events, ev)
+}
+
+func (s *acpFailureSink) Close(context.Context) error { return nil }
+
+func TestFailingStopReasonWithoutErrorIsRecorded(t *testing.T) {
+	sink := &acpFailureSink{}
+	t.Cleanup(failuretelemetry.Install(sink, nil))
+	for _, reason := range []acpsdk.StopReason{acpsdk.StopReasonRefusal, acpsdk.StopReasonCancelled, acpsdk.StopReasonEndTurn} {
+		conv := &conversation{
+			harness: domain.HarnessCodex, sessionID: "session-1", activeTurn: "turn-1",
+			events: make(chan ports.ChatEvent, 8), log: slog.New(slog.DiscardHandler),
+		}
+		conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: reason}, nil)
+	}
+	if len(sink.events) != 1 || sink.events[0].Name != failuretelemetry.ACPFailed ||
+		sink.events[0].Payload["error_code"] != "stop_refusal" || sink.events[0].Payload["stage"] != "session_prompt" {
+		t.Fatalf("events = %#v, want one session_prompt failure for the refusal", sink.events)
 	}
 }

@@ -6986,6 +6986,8 @@
 	"move.branch": "Branch",
 	"move.noCloudProject": "Orchestrator Cloud has no project for this repository.",
 	"move.signedOut": "Sign in to Orchestrator Cloud to move this session.",
+	"move.originAuthOnHost": "Origin refused {{host}}'s Git credentials. Check that you can fetch and push the repository on {{host}}, then try again.",
+	"move.hostNoAnswer": "{{host}} didn't answer, so the outcome is unknown. Check the session before trying again.",
 	"move.cloudNeedsUpdate": "Needs a newer Orchestrator Cloud.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud does not run {{agent}}.",
 	"move.branchInUse": "The Cloud session {{session}} is already on {{branch}}. Archive it first.",

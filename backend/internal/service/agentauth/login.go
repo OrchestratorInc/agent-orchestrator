@@ -23,6 +23,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/providerkeys"
@@ -424,6 +425,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_START_FAILED", "The native login could not start. Try the terminal login.")
 	}
 	s.operations[op.snapshot.ID] = op
+	go s.reportLoginOutcome(op)
 	// Cleanup after the process exits outlives this request but keeps its
 	// values; each step adds its own timeout.
 	afterLogin := context.WithoutCancel(ctx)
@@ -599,9 +601,20 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 	op.snapshot.PanelOpensLink = len(loginCommand) > 0
 	s.operations[op.snapshot.ID] = op
 	s.mu.Unlock()
+	go s.reportLoginOutcome(op)
 	// #nosec G118 -- The bounded native login must continue after its HTTP request returns.
 	go s.watchNativeLogin(loginCtx, terminal, op)
 	return op.snapshot, nil
+}
+
+// reportLoginOutcome counts a sign-in that ended failed or timed out once its
+// operation finishes.
+func (s *Service) reportLoginOutcome(op *loginOperation) {
+	<-op.done
+	s.mu.Lock()
+	agentID, method, status, account := op.snapshot.AgentID, op.snapshot.Method, op.snapshot.Status, op.account
+	s.mu.Unlock()
+	failuretelemetry.Login(agentID, method, status, account)
 }
 
 // watchNativeLogin reduces private PTY frames to reviewed states. It retains

@@ -20,6 +20,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -76,6 +77,16 @@ type modelCatalogCall struct {
 	generation int64
 	quieted    bool // the load hid a failure; set under modelCallMu, read after done
 	discovered bool // the load reached Discover; read after done
+	failure    *modelLoadFailure
+}
+
+// modelLoadFailure is a failed discovery, sent once the call stops accepting
+// joiners so a refresh that joined late still marks it explicit.
+type modelLoadFailure struct {
+	harness       domain.AgentHarness
+	warningCode   string
+	err           error
+	staleFallback bool
 }
 
 // Service owns normalized harness readiness and the unchanged model catalog.
@@ -931,9 +942,11 @@ func (s *Service) coalesceModelLoad(
 			return true
 		}
 		discovering := func() { call.discovered = true }
+		noteFailure := func(failure modelLoadFailure) { call.failure = &failure }
 		for {
 			loadCtx, cancel := context.WithTimeout(baseCtx, modelCatalogLoadBudget(agentID))
-			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering)
+			call.failure = nil
+			call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation, allowQuiet, discovering, noteFailure)
 			cancel()
 			s.modelCallMu.Lock()
 			// Serve a joined refresh this pass skipped here, independent of its waiter.
@@ -944,9 +957,13 @@ func (s *Service) coalesceModelLoad(
 				s.modelCallMu.Unlock()
 				continue
 			}
+			failure, explicit := call.failure, mode == modelLoadRefresh || channelClosed(call.refresh)
 			delete(s.modelCalls, key)
 			close(call.done)
 			s.modelCallMu.Unlock()
+			if failure != nil {
+				failuretelemetry.Models(failure.harness, failure.warningCode, failure.err, failure.staleFallback, explicit)
+			}
 			return
 		}
 	}()
@@ -981,7 +998,7 @@ func channelClosed(ch <-chan struct{}) bool {
 
 // allowQuiet reports whether a failure may be stored without its text; nil allows it.
 // discovering, if set, is called just before Discover runs.
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool, discovering func()) (ports.AgentModelCatalog, error) {
+func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64, allowQuiet func() bool, discovering func(), noteFailure func(modelLoadFailure)) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -1092,6 +1109,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// A CLI self-update alone leaves the credential-scoped models valid.
 		binaryOnlyChange := inputsChanged && onlyBinaryChanged(cached.Catalog, configVersion, hasConfigVersion)
 		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
+		if noteFailure != nil {
+			noteFailure(modelLoadFailure{harness: item.Harness, warningCode: warningCode, err: discoverErr, staleFallback: cacheMatchesInputs && len(cached.Catalog.Models) > 0})
+		}
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
 			// previous failure (its warning code) from cached.

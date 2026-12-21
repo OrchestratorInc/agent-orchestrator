@@ -7,6 +7,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
 )
 
 func requireUnsupportedEffort(t *testing.T, err error) {
@@ -14,6 +15,9 @@ func requireUnsupportedEffort(t *testing.T, err error) {
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid || apiErr.Code != "UNSUPPORTED_EFFORT" {
 		t.Fatalf("err = %v, want an Invalid UNSUPPORTED_EFFORT", err)
+	}
+	if sentryobs.IsFault(apiErr.Code, err) {
+		t.Fatal("a refused effort the caller chose was reported as a daemon fault")
 	}
 }
 

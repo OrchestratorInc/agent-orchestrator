@@ -70,6 +70,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/notify"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -374,6 +375,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	configureUsageRecording(cfg, store, telemetryIdentity)
 	recordSlowWriteLocks(store, telemetrySink)
 	defer func() { _ = telemetrySink.Close(context.Background()) }()
+	var exportSuppressed func() bool
+	if telemetryIdentity != nil {
+		exportSuppressed = telemetryIdentity.ExportSuppressed
+	}
+	defer failuretelemetry.Install(telemetrySink, exportSuppressed)()
 	installID := ""
 	if telemetryIdentity != nil {
 		installID = telemetryIdentity.Snapshot().InstallID

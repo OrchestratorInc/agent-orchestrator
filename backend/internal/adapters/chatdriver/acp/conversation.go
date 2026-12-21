@@ -23,6 +23,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1533,6 +1534,13 @@ func (c *conversation) finishPrompt(
 				CachedTokens: int64(cached), TotalTokens: int64(resp.Usage.TotalTokens),
 				TotalsKnown: true,
 			}})
+		}
+	}
+	if state == domain.TurnStateFailed && failureCode != domain.ConversationFailureProviderKeyMissing {
+		if turnErr == nil {
+			failuretelemetry.ACPStop(c.harness, "session_prompt", string(resp.StopReason))
+		} else {
+			recordACPFailure(c.harness, "session_prompt", turnErr)
 		}
 	}
 	c.mu.Lock()
