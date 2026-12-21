@@ -21,7 +21,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMes
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -3879,7 +3879,8 @@ describe("CloudSessionChatSurface", () => {
 			const at = (sequence: number, type: string) => ({ sessionId: session.id, sequence, type, payload: { turnId: "turn-1" }, createdAt: session.updatedAt });
 			const ended = { "turn-1": 3 };
 			const state = (events: CloudCpClientEvent[]) => toSnapshot(session, withEndedTurns(events, ended)).turns.find((turn) => turn.id === "turn-1")?.state;
-			expect(state(running)).toBe("completed");
+			// Ended, its outcome still to be read: not shown as completed (no failure or Retry would show).
+			expect(state(running)).toBe("recovered");
 			expect(state([...running, at(4, "chat.turn_aborted")])).toBe("failed");
 			expect(state([...running, at(4, "chat.turn_aborted"), at(5, "chat.turn_started")])).toBe("running");
 			expect(withEndedTurns(running, {})).toBe(running);
@@ -3890,12 +3891,20 @@ describe("CloudSessionChatSurface", () => {
 			const markers = { "turn-1": { at: 3 } };
 			expect(retireEndedTurns(running, markers)).toBe(markers);
 			const restarted = retireEndedTurns([...running, at(5, "chat.turn_started")], markers);
-			expect(restarted).toEqual({ "turn-1": { at: 3, retired: true } });
-			expect(retireEndedTurns([...running, at(4, "chat.turn_completed")], markers)).toEqual({ "turn-1": { at: 3, retired: true } });
+			expect(restarted).toEqual({ "turn-1": { at: 3, retired: true, retiredAt: 5 } });
+			expect(retireEndedTurns([...running, at(4, "chat.turn_completed")], markers)).toEqual({ "turn-1": { at: 3, retired: true, retiredAt: 4 } });
 			// A later read starts inside the re-run: no start on the page, only its output.
 			const insideRerun = [at(6, "chat.assistant_delta")];
 			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(restarted)), undefined, { partial: true }).turns[0]?.state).toBe("running");
-			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(markers)), undefined, { partial: true }).turns[0]?.state).toBe("completed");
+			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(markers)), undefined, { partial: true }).turns[0]?.state).toBe("recovered");
+		});
+
+		it("keeps a marker retired by a restart when a refusal sent before that restart arrives late", () => {
+			const retired = { "turn-1": { at: 10, retired: true, retiredAt: 20 } };
+			expect(markEndedTurn(retired, "turn-1", 15)).toBe(retired);
+			expect(markEndedTurn(retired, "turn-1", 25)).toEqual({ "turn-1": { at: 25 } });
+			const active = { "turn-1": { at: 20 } };
+			expect(markEndedTurn(active, "turn-1", 10)).toBe(active);
 		});
 	});
 

@@ -116,6 +116,8 @@ import { CloudChatNudge } from "../nudges/Nudges";
 
 type EventPayload = {
 	attempt?: unknown;
+	/** The chat's own end for a turn the control plane said had ended (withEndedTurns): its outcome is not read yet. */
+	synthetic?: unknown;
 	/** chat.user_message: the failed turn a retry sends again. */
 	retryOfTurnId?: unknown;
 	/** chat.user_message from a parked agent's own background work, which a retry cannot send again. */
@@ -599,13 +601,15 @@ export function withEndedTurns(events: CloudCpClientEvent[], ended: Readonly<Rec
 	}
 	const open = [...running].flatMap(([turnID, live]) => live && !restarted.has(turnID) ? [turnID] : []);
 	if (!open.length) return events;
-	return [...events, ...open.map((turnId) => ({ sessionId: last.sessionId, sequence: last.sequence, type: "chat.turn_completed", payload: { turnId }, createdAt: last.createdAt }))];
+	return [...events, ...open.map((turnId) => ({ sessionId: last.sessionId, sequence: last.sequence, type: "chat.turn_completed", payload: { turnId, synthetic: true }, createdAt: last.createdAt }))];
 }
 
 /** A turn the control plane said had ended: the newest sequence the chat held then, and whether its real end or a later start has since been read. */
 export interface EndedTurnMarker {
 	at: number;
 	retired?: boolean;
+	/** The sequence of the end or start that retired it: a refusal held below it predates that restart. */
+	retiredAt?: number;
 }
 
 /** The markers still standing in for a turn's end, by turn. */
@@ -627,9 +631,20 @@ export function retireEndedTurns(events: readonly CloudCpClientEvent[], markers:
 		const marker = turnID ? next[turnID] : undefined;
 		if (!marker || marker.retired || event.sequence <= marker.at) continue;
 		if (!TURN_OUTCOME_EVENTS.has(event.type) && event.type !== "chat.turn_started") continue;
-		next = { ...next, [turnID!]: { ...marker, retired: true } };
+		next = { ...next, [turnID!]: { ...marker, retired: true, retiredAt: event.sequence } };
 	}
 	return next;
+}
+
+/**
+ * The markers with turnId marked ended as of held, or the same object when an
+ * existing marker already covers it: a newer refusal's, or a restart read
+ * after held, which a refusal sent before it cannot undo.
+ */
+export function markEndedTurn(markers: Readonly<Record<string, EndedTurnMarker>>, turnId: string, held: number): Readonly<Record<string, EndedTurnMarker>> {
+	const marker = markers[turnId];
+	if (marker && (marker.at >= held || (marker.retired && held < (marker.retiredAt ?? 0)))) return markers;
+	return { ...markers, [turnId]: { at: held } };
 }
 
 export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: CloudCpClientEvent[]): CloudCpClientEvent[] {
@@ -1542,6 +1557,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		}
 		if (turnID && (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted" || event.type === "chat.turn_aborted")) {
 			const turn = turns.get(turnID)!;
+			// Not running any more, but whether it completed, failed or was stopped is still to be read.
+			if (eventPayload(event).synthetic === true) {
+				if (turn.state === "running" || turn.state === "queued") turn.state = "recovered";
+				continue;
+			}
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
 			// The session ended under the turn: nobody stopped it. A control plane
@@ -2663,9 +2683,9 @@ export function CloudSessionChatSurface({
 	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
 	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
 		setEndedTurns((current) => {
-			const marker = current[sessionId]?.[turnId];
-			if (marker && marker.at >= held) return current;
-			return { ...current, [sessionId]: { ...current[sessionId], [turnId]: { at: held } } };
+			const markers = current[sessionId] ?? {};
+			const next = markEndedTurn(markers, turnId, held);
+			return next === markers ? current : { ...current, [sessionId]: next };
 		});
 	useEffect(() => {
 		const markers = endedTurns[session.id];
