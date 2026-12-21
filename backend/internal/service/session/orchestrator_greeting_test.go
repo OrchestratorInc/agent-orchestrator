@@ -59,7 +59,7 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 		}
 		select {
 		case note := <-c.notes:
-			for _, want := range []string{"routine list qa --json", "follow-up list --json", "plain words", "PRs actually watched", "plan to watch", "paused routines"} {
+			for _, want := range []string{"routine list qa --json", "follow-up list --json", "only what they will get from you", "PRs you already follow", "Never explain how you work"} {
 				if !strings.Contains(note[0], want) {
 					t.Fatalf("missing %s in %s", want, note[0])
 				}
@@ -81,19 +81,19 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 	}
 }
 
-func TestOrchestratorGreetingStatesPRWatchLimit(t *testing.T) {
-	project := domain.ProjectRecord{DisplayName: "qa"}
-	project.Config.Identity = &domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test my PRs.", PRWatch: true, SetUp: true}
-	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "up to 5 PRs at a time") || !strings.Contains(got, "watch more or all of their PRs") {
-		t.Fatalf("greeting should state the default limit:\n%s", got)
+func TestOrchestratorStartupSummaryTellsOutcomesNotMechanics(t *testing.T) {
+	project := domain.ProjectRecord{ID: "pr-reviewer"}
+	project.Config.Identity = &domain.OrchestratorIdentity{Name: "PR Reviewer", Objective: "Review my PRs.", PRWatch: true, SetUp: true}
+	got := orchestratorStartupSummary(project)
+	for _, want := range []string{"routine list pr-reviewer", "follow-up list", "only what they will get from you", "Never explain how you work"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary is missing %q:\n%s", want, got)
+		}
 	}
-	project.Config.Identity.PRWatchLimit = domain.MaxWatchedPRs
-	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "up to 50 PRs at a time") {
-		t.Fatalf("greeting should state the raised limit:\n%s", got)
-	}
-	project.Config.Identity.PRWatch = false
-	if got := orchestratorGreetingPrompt(project); strings.Contains(got, "PRs at a time") {
-		t.Fatalf("an orchestrator without PR watch should not mention a limit:\n%s", got)
+	for _, unwanted := range []string{"PRs at a time", "in local time", "next check"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("summary should not ask to explain %q:\n%s", unwanted, got)
+		}
 	}
 }
 
@@ -106,7 +106,7 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	if hi < 0 || summary < hi || !strings.Contains(got, "Before any tool call") {
 		t.Fatalf("the greeting should say hi before any lookup:\n%s", got)
 	}
-	for _, want := range []string{"You are set up already", "Do not ask what to do first", "do not ask which repos"} {
+	for _, want := range []string{"You are set up already", "Do not ask what to do first", "do not ask which repos", "only what they will get from you"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("ready greeting is missing %q:\n%s", want, got)
 		}
