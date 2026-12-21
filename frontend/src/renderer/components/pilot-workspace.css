@@ -71,6 +71,21 @@
 .pilot-rail footer { border-top: 1px solid var(--border); padding: 10px 6px 0; font-size: 12px; }
 .pilot-rail footer span { min-height: 30px; }
 .pilot-rail footer span > :last-child { margin-left: auto; }
+.pilot-appearance {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 0;
+}
+.pilot-appearance select {
+	max-width: 70%;
+	background: var(--sidebar);
+	color: var(--foreground);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	padding: 4px 6px;
+}
 .pilot-rail small:not(.pilot-green), .pilot-tree small:not(.pilot-green), .pilot-progress, .pilot-tree dt, .pilot-chat > header span, .pilot-machines > span {
 	color: var(--muted-foreground);
 	font-size: 11px;

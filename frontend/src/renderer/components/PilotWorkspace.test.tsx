@@ -7,6 +7,7 @@ import type { WorkspaceSummary } from "../types/workspace";
 import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspace";
 
 import { dependencyLayout } from "./PilotDependencies";
+import { useUiStore } from "../stores/ui-store";
 
 it("lays out prerequisites left to right without duplicating a shared node", () => {
 	const root = { ...leaf, id: "T-1" };
@@ -95,6 +96,23 @@ it("shows one project and tree with both chats, routing new agents by host", asy
 	expect(screen.queryByText("Run native check")).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "the-closet" }));
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: "paired" }, replace: true });
+});
+
+it("applies and persists appearance from the pilot sidebar", async () => {
+	const previous = useUiStore.getState().themePreference;
+	try {
+		mount(true);
+		await screen.findByText("Parent");
+		const theme = screen.getByLabelText("Theme");
+		fireEvent.change(theme, { target: { value: "dark" } });
+		expect(useUiStore.getState().themePreference).toBe("dark");
+		expect(document.documentElement.dataset.theme).toBe("dark");
+		fireEvent.change(theme, { target: { value: "light" } });
+		expect(localStorage.getItem("ao.theme")).toBe("light");
+		expect(document.documentElement.dataset.theme).toBe("light");
+	} finally {
+		useUiStore.getState().setThemePreference(previous);
+	}
 });
 
 it("disables disconnected remote launches and permits an explicit switch back to PC", async () => {
