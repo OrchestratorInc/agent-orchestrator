@@ -16,6 +16,8 @@ type DesktopStats = {
 	width?: number;
 	height?: number;
 	control_owner?: string;
+	/** Whether this person may start a stopped desktop (absent from older control planes). */
+	canStart?: boolean;
 };
 
 type DesktopStateMessage = {
@@ -56,6 +58,10 @@ export type CloudDesktopPanelProps = {
 };
 
 const FRAME_HEADER_BYTES = 20;
+/** A stream hidden this long (tab not shown, or window minimized) is closed. */
+export const HIDDEN_DISCONNECT_MS = 60_000;
+/** An unavailable desktop the app sees running is retried at most this often. */
+export const AUTO_RETRY_MS = 15_000;
 const MIN_SELECTION_PX = 8;
 const SPARKLINE_POINTS = 24;
 const HUD_CORNER_ORDER: HudCorner[] = ["top-right", "top-left", "bottom-left", "bottom-right"];
@@ -157,8 +163,19 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const opIdRef = useRef(0);
 	const selectionGenRef = useRef(0);
 	const framesThisSecRef = useRef(0);
-	const isActiveRef = useRef(isActive);
-	isActiveRef.current = isActive;
+	// The stream counts as shown only while its tab is active and the window
+	// isn't hidden or minimized.
+	const [documentVisible, setDocumentVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+	const shown = isActive && documentVisible;
+	const isActiveRef = useRef(shown);
+	isActiveRef.current = shown;
+	// Keys and buttons the person has down in the desktop, lifted whenever
+	// they might otherwise stay down there.
+	const pressedKeysRef = useRef(new Set<string>());
+	const pressedButtonsRef = useRef(new Set<number>());
+	const closedWhileHiddenRef = useRef(false);
+	const lastAutoConnectRef = useRef(0);
+	const [canStart, setCanStart] = useState(true);
 
 	const [status, setStatus] = useState<DesktopStatus>("loading");
 	const [errorText, setErrorText] = useState<string | null>(null);
@@ -217,6 +234,20 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			ws.send(JSON.stringify(msg));
 		}
 	}, []);
+
+	const releaseHeldInput = useCallback(() => {
+		for (const key of pressedKeysRef.current) sendMessage({ type: "key", key, down: false });
+		for (const button of pressedButtonsRef.current) sendMessage({ type: "pointer", kind: "up_here", button });
+		pressedKeysRef.current.clear();
+		pressedButtonsRef.current.clear();
+	}, [sendMessage]);
+
+	// Lift held input before handing control back: the host ignores input
+	// from someone not holding control.
+	const releaseControl = useCallback(() => {
+		releaseHeldInput();
+		sendMessage({ type: "control", action: "release" });
+	}, [releaseHeldInput, sendMessage]);
 
 	const closeSocket = useCallback(() => {
 		const ws = wsRef.current;
@@ -368,6 +399,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (stats.running) {
 				connectStream(endpoint.wsUrl);
 			} else {
+				setCanStart(stats.canStart !== false);
 				setStatus("idle");
 			}
 		} catch (error) {
@@ -439,28 +471,86 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		return () => {
 			opIdRef.current += 1;
 			selectionGenRef.current += 1;
+			releaseHeldInput();
 			closeSocket();
 		};
-	}, [closeSocket, probeDesktop]);
+	}, [closeSocket, probeDesktop, releaseHeldInput]);
 
 	useEffect(() => {
-		if (!detectedRunning || status !== "idle") return;
-		if (wsUrlRef.current) {
-			connectStream(wsUrlRef.current);
-		} else {
+		const onVisibilityChange = () => setDocumentVisible(document.visibilityState !== "hidden");
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+	}, []);
+
+	// Switching to another app mid-chord must not leave Ctrl or a mouse
+	// button down in the desktop.
+	useEffect(() => {
+		window.addEventListener("blur", releaseHeldInput);
+		return () => window.removeEventListener("blur", releaseHeldInput);
+	}, [releaseHeldInput]);
+
+	// Control taken away elsewhere: the host lifts what was held.
+	useEffect(() => {
+		if (holding) return;
+		pressedKeysRef.current.clear();
+		pressedButtonsRef.current.clear();
+	}, [holding]);
+
+	useEffect(() => {
+		if (!detectedRunning) return;
+		if (status === "idle") {
+			lastAutoConnectRef.current = Date.now();
+			if (wsUrlRef.current) {
+				connectStream(wsUrlRef.current);
+			} else {
+				void probeDesktop();
+			}
+			return;
+		}
+		// A desktop that dropped (a deploy, a network blip) or wasn't reachable
+		// when the tab opened comes back without a Retry click, at a bounded pace.
+		if (status !== "unavailable" || !shown) return;
+		const wait = Math.max(0, lastAutoConnectRef.current + AUTO_RETRY_MS - Date.now());
+		const timer = window.setTimeout(() => {
+			lastAutoConnectRef.current = Date.now();
 			void probeDesktop();
-		}
-	}, [connectStream, detectedRunning, probeDesktop, status]);
+		}, wait);
+		return () => window.clearTimeout(timer);
+	}, [connectStream, detectedRunning, probeDesktop, shown, status]);
 
 	useEffect(() => {
-		sendMessage({ type: "visibility", hidden: !isActive });
-		// Hiding the tab hands control back: a person who can't see the desktop
-		// mustn't keep the agent blocked. The host does the same on its side.
-		if (!isActive && holdingRef.current) {
-			sendMessage({ type: "control", action: "release" });
+		sendMessage({ type: "visibility", hidden: !shown });
+		// Hiding the tab or the window hands control back: a person who can't
+		// see the desktop mustn't keep the agent blocked. The host does the same
+		// on its side.
+		if (!shown && holdingRef.current) {
+			releaseControl();
 			setHolding(false);
+		} else if (!shown) {
+			releaseHeldInput();
 		}
-	}, [isActive, sendMessage]);
+	}, [releaseControl, releaseHeldInput, sendMessage, shown]);
+
+	// A stream nobody can see for HIDDEN_DISCONNECT_MS is closed, and opened
+	// again when it is shown.
+	useEffect(() => {
+		if (shown) {
+			if (closedWhileHiddenRef.current) {
+				closedWhileHiddenRef.current = false;
+				void probeDesktop();
+			}
+			return;
+		}
+		if (status !== "connected" && status !== "connecting") return;
+		const timer = window.setTimeout(() => {
+			closedWhileHiddenRef.current = true;
+			opIdRef.current += 1;
+			closeSocket();
+			setHolding(false);
+			setStatus("loading");
+		}, HIDDEN_DISCONNECT_MS);
+		return () => window.clearTimeout(timer);
+	}, [closeSocket, probeDesktop, shown, status]);
 
 	// Sample FPS and send RTT ping once per second while connected.
 	useEffect(() => {
@@ -500,7 +590,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
 			ctx.fillRect(0, 0, overlay.width, overlay.height);
 			ctx.clearRect(activeRect.x, activeRect.y, activeRect.width, activeRect.height);
-			ctx.strokeStyle = "#3b82f6";
+			// The selection takes the theme's accent (DESIGN.md: meaningful selected state).
+			const accent = getComputedStyle(overlay).getPropertyValue("--color-accent").trim();
+			if (accent) ctx.strokeStyle = accent;
 			ctx.lineWidth = 2;
 			ctx.strokeRect(activeRect.x + 1, activeRect.y + 1, Math.max(0, activeRect.width - 2), Math.max(0, activeRect.height - 2));
 		}
@@ -581,6 +673,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (lockPointer && !isPointerLocked()) {
 			canvasRef.current?.requestPointerLock?.();
 		}
+		pressedButtonsRef.current.add(event.button + 1);
 		if (isPointerLocked()) {
 			sendMessage({ type: "pointer", kind: "down_here", button: event.button + 1 });
 			return;
@@ -616,6 +709,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
+		pressedButtonsRef.current.delete(event.button + 1);
 		if (isPointerLocked()) {
 			sendMessage({ type: "pointer", kind: "up_here", button: event.button + 1 });
 			return;
@@ -646,12 +740,14 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
+		pressedKeysRef.current.add(event.key);
 		sendMessage({ type: "key", key: event.key, down: true });
 	};
 
 	const handleKeyUp = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
 		if (selecting || !holding) return;
 		event.preventDefault();
+		pressedKeysRef.current.delete(event.key);
 		sendMessage({ type: "key", key: event.key, down: false });
 	};
 
@@ -666,7 +762,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		setLockPointer(false);
 		if (holding) {
-			sendMessage({ type: "control", action: "release" });
+			releaseControl();
 		}
 		clearSelection();
 		setSelecting(true);
@@ -681,8 +777,12 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			document.exitPointerLock?.();
 			setLockPointer(false);
 		}
-		sendMessage({ type: "control", action: holding ? "release" : "take" });
-		if (!holding) canvasRef.current?.focus();
+		if (holding) {
+			releaseControl();
+		} else {
+			sendMessage({ type: "control", action: "take" });
+			canvasRef.current?.focus();
+		}
 	};
 
 	const handleAttachSelection = async () => {
@@ -831,6 +931,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 									selecting && "cursor-crosshair",
 								)}
 								data-testid="cloud-desktop-canvas"
+								onBlur={releaseHeldInput}
 								onContextMenu={(event) => { if (holding || selecting) event.preventDefault(); }}
 								onKeyDown={handleKeyDown}
 								onKeyUp={handleKeyUp}
@@ -969,8 +1070,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 					<div className="flex max-w-xs flex-col items-center gap-3 text-center">
 						<Monitor aria-hidden="true" className="size-icon-lg text-muted-foreground" />
 						<p className="text-sm font-medium text-foreground">{t("cloudDesktop.idleTitle")}</p>
-						<p className="text-xs text-muted-foreground">{t("cloudDesktop.idleBody")}</p>
-						<Button data-testid="cloud-desktop-start-btn" onClick={() => void handleStart()} size="sm" type="button">
+						<p className="text-xs text-muted-foreground">{canStart ? t("cloudDesktop.idleBody") : t("cloudDesktop.error.editorsOnly")}</p>
+						<Button data-testid="cloud-desktop-start-btn" disabled={!canStart} onClick={() => void handleStart()} size="sm" type="button">
 							<Play aria-hidden="true" className="size-icon-sm" />
 							{t("cloudDesktop.startDesktop")}
 						</Button>

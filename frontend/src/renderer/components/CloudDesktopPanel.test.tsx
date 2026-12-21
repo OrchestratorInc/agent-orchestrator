@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
 import { TooltipProvider } from "./ui/tooltip";
-import { CloudDesktopPanel, formatCloudDesktopAnnotation } from "./CloudDesktopPanel";
+import { CloudDesktopPanel, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS } from "./CloudDesktopPanel";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 
 class FakeWebSocket {
@@ -482,5 +482,117 @@ describe("CloudDesktopPanel", () => {
 		} finally {
 			vi.stubGlobal("createImageBitmap", origCreateImageBitmap);
 		}
+	});
+	describe("review follow-ups", () => {
+		const running = () => ({ ok: true, status: 200, json: async () => ({ running: true, available: true }) });
+		const sentMessages = (ws: FakeWebSocket) => ws.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+		const holdControl = async (sessionId: string) => {
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" isActive orgId="org-1" sessionId={sessionId} />
+				</TooltipProvider>,
+			);
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+			const ws = FakeWebSocket.instances[0]!;
+			ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "person", holding: true, width: 1280, height: 800 }) });
+			await waitFor(() => expect(screen.getByTestId("cloud-desktop-control-btn")).toHaveTextContent("Give back"));
+			return ws;
+		};
+		let visibility: DocumentVisibilityState = "visible";
+		const setVisibility = (next: DocumentVisibilityState) => {
+			visibility = next;
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+
+		beforeEach(() => {
+			visibility = "visible";
+			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+		});
+
+		afterEach(() => {
+			Reflect.deleteProperty(document, "visibilityState");
+			vi.useRealTimers();
+		});
+
+		it("lifts held keys and buttons before giving control back", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-keys");
+			const canvas = screen.getByTestId("cloud-desktop-canvas");
+			fireEvent.keyDown(canvas, { key: "Control" });
+			fireEvent.pointerDown(canvas, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
+
+			fireEvent.click(screen.getByTestId("cloud-desktop-control-btn"));
+
+			const sent = sentMessages(ws);
+			const keyUp = sent.findIndex((m) => m.type === "key" && m.key === "Control" && m.down === false);
+			const buttonUp = sent.findIndex((m) => m.type === "pointer" && m.kind === "up_here" && m.button === 1);
+			const release = sent.findIndex((m) => m.type === "control" && m.action === "release");
+			expect(keyUp).toBeGreaterThan(-1);
+			expect(buttonUp).toBeGreaterThan(-1);
+			expect(release).toBeGreaterThan(Math.max(keyUp, buttonUp));
+		});
+
+		it("lifts held keys when the window loses focus and when the panel unmounts", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-blur");
+			const canvas = screen.getByTestId("cloud-desktop-canvas");
+			const keyUps = () => sentMessages(ws).filter((m) => m.type === "key" && m.key === "Control" && m.down === false).length;
+
+			fireEvent.keyDown(canvas, { key: "Control" });
+			fireEvent.blur(window);
+			expect(keyUps()).toBe(1);
+
+			// Already lifted: a second blur sends nothing more.
+			fireEvent.blur(window);
+			expect(keyUps()).toBe(1);
+
+			fireEvent.keyDown(canvas, { key: "Control" });
+			cleanup();
+			expect(keyUps()).toBe(2);
+		});
+
+		it("hides the stream when the window is minimized, closes it after a minute, and reopens it when shown", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-minimized");
+
+			setVisibility("hidden");
+			await waitFor(() => {
+				expect(sentMessages(ws)).toContainEqual({ type: "visibility", hidden: true });
+				expect(sentMessages(ws)).toContainEqual({ type: "control", action: "release" });
+			});
+			expect(ws.readyState).toBe(FakeWebSocket.OPEN);
+
+			await act(async () => {
+				vi.advanceTimersByTime(HIDDEN_DISCONNECT_MS);
+			});
+			expect(ws.readyState).toBe(3);
+
+			setVisibility("visible");
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+			await waitFor(() => expect(sentMessages(FakeWebSocket.instances[1]!)).toContainEqual({ type: "visibility", hidden: false }));
+		});
+
+		it("reconnects an unavailable desktop the app sees running without a Retry click", async () => {
+			vi.stubGlobal("fetch", vi.fn()
+				.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected."))
+				.mockResolvedValue(running()));
+			render(
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning isActive orgId="org-1" sessionId="ses-retry" />
+				</TooltipProvider>,
+			);
+
+			await waitFor(() => expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument());
+			expect(FakeWebSocket.instances).toHaveLength(1);
+		});
+
+		it("disables Start for someone the control plane says can't start the desktop", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: false, available: true, canStart: false }) }));
+			renderPanel("ses-viewer");
+
+			expect(await screen.findByTestId("cloud-desktop-start-btn")).toBeDisabled();
+			expect(screen.getByText("Only people who can edit this session can start its cloud desktop.")).toBeInTheDocument();
+		});
 	});
 });

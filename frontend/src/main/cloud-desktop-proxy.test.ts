@@ -156,4 +156,41 @@ describe("createCloudDesktopProxy", () => {
 			await proxy.close();
 		}
 	});
+	it("admits only the renderer's origin when one is configured", async () => {
+		const renderer = "app://renderer";
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, { rendererOrigin: renderer });
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			expect(endpoint).not.toBeNull();
+
+			const own = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: renderer } });
+			expect(own.status).toBe(200);
+			expect(own.headers.get("access-control-allow-origin")).toBe(renderer);
+
+			const noOrigin = await fetch(`${endpoint!.httpUrl}/stats`);
+			expect(noOrigin.status).toBe(200);
+
+			const foreign = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: "https://evil.example" } });
+			expect(foreign.status).toBe(403);
+			const foreignPreflight = await fetch(`${endpoint!.httpUrl}/start`, { method: "OPTIONS", headers: { origin: "https://evil.example" } });
+			expect(foreignPreflight.status).toBe(403);
+			const startWithoutOrigin = await fetch(`${endpoint!.httpUrl}/start`, { method: "POST" });
+			expect(startWithoutOrigin.status).toBe(403);
+
+			const opens = (origin?: string) =>
+				new Promise<boolean>((resolve) => {
+					const ws = new WebSocket(endpoint!.wsUrl, origin ? { origin } : {});
+					ws.once("open", () => {
+						ws.close();
+						resolve(true);
+					});
+					ws.once("error", () => resolve(false));
+				});
+			expect(await opens(renderer)).toBe(true);
+			expect(await opens("https://evil.example")).toBe(false);
+			expect(await opens()).toBe(false);
+		} finally {
+			await proxy.close();
+		}
+	});
 });

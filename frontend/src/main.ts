@@ -5297,7 +5297,8 @@ const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
 // Cloud sessions' agent browsers, served to the Browser panel's agent tabs.
 const cloudAgentProxy = createCloudAgentProxy(cloudDataDir, cloudControlPlaneUrl);
 // Cloud sessions' virtual desktops, served to the Cloud-only Desktop inspector tab.
-const cloudDesktopProxy = createCloudDesktopProxy(cloudDataDir, cloudControlPlaneUrl);
+// Only the app's renderer may use the desktop proxy (Origin and CORS).
+const cloudDesktopProxy = createCloudDesktopProxy(cloudDataDir, cloudControlPlaneUrl, { rendererOrigin: new URL(rendererUrl()).origin });
 
 // A sign-in completed through the website's return page also hands over that
 // visit's id (see CloudSignInContext). It waits here until the renderer takes
