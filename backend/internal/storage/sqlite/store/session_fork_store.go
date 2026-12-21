@@ -125,23 +125,17 @@ var replayPlaceholder = regexp.MustCompile(`\[(?:Image|Audio|Embedded context|Fi
 func (s *Store) CopyForkMessageContent(ctx context.Context, sourceConversationID, forkConversationID string) (int, error) {
 	type userMessage struct{ id, text, content string }
 	load := func(conversationID string) ([]userMessage, error) {
-		// A rolled-back turn's messages aren't in the history a fork copies.
-		rows, err := s.readDB.QueryContext(ctx, `SELECT m.id, m.text, COALESCE(m.delivery_content_json, '') FROM conversation_messages m
-			LEFT JOIN conversation_turns t ON t.id = m.turn_id
-			WHERE m.conversation_id = ? AND m.role = 'user' AND t.rolled_back_at IS NULL ORDER BY m.sequence`, conversationID)
+		rows, err := s.qr.SelectConversationMessages(ctx, conversationID)
 		if err != nil {
 			return nil, err
 		}
-		defer func() { _ = rows.Close() }()
 		var out []userMessage
-		for rows.Next() {
-			var m userMessage
-			if err := rows.Scan(&m.id, &m.text, &m.content); err != nil {
-				return nil, err
+		for _, m := range rows {
+			if m.Role == domain.MessageRoleUser {
+				out = append(out, userMessage{id: m.ID, text: m.Text, content: m.DeliveryContentJson})
 			}
-			out = append(out, m)
 		}
-		return out, rows.Err()
+		return out, nil
 	}
 	source, err := load(sourceConversationID)
 	if err != nil {

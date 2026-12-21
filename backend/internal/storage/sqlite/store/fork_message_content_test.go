@@ -60,9 +60,16 @@ func TestCopyForkMessageContentRestoresImages(t *testing.T) {
 	}
 }
 
-// A rolled-back prompt isn't in the fork's history, so its image must not be
-// taken for a later prompt with the same text.
-func TestCopyForkMessageContentSkipsRolledBackMessages(t *testing.T) {
+func TestCopyForkMessageContentSkipsDiscardedMessages(t *testing.T) {
+	for _, reason := range []string{"rolled back", "cancelled", "replaced on active branch"} {
+		t.Run(reason, func(t *testing.T) {
+			checkForkSkipsDiscardedMessage(t, reason)
+		})
+	}
+}
+
+func checkForkSkipsDiscardedMessage(t *testing.T, reason string) {
+	t.Helper()
 	s, source, sourceConv := conversationFixture(t)
 	ctx := context.Background()
 	rec := sampleRecord("hist")
@@ -88,7 +95,24 @@ func TestCopyForkMessageContentSkipsRolledBackMessages(t *testing.T) {
 		}
 	}
 	add(sourceConv, source, "s1", "What colour is this?", discarded, 1)
-	if _, err := s.RollbackTurns(ctx, sourceConv, "turn-s1", histClock.Add(2*time.Second)); err != nil {
+	now := histClock.Add(2 * time.Second)
+	switch reason {
+	case "rolled back":
+		_, err = s.RollbackTurns(ctx, sourceConv, "turn-s1", now)
+	case "cancelled":
+		err = s.CancelQueuedTurnByID(ctx, sourceConv, "turn-s1", now)
+	case "replaced on active branch":
+		original, lookupErr := s.ConversationForSession(ctx, source)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		branch := domain.ConversationBranch{
+			ID: "edit", ConversationID: sourceConv, ParentBranchID: original.ActiveBranchID,
+			ReplacedTurnID: "turn-s1", ForkAfterSequence: 0,
+		}
+		err = s.CreateAndActivateConversationBranch(ctx, source, branch, "gen-1", now)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	add(sourceConv, source, "s2", "What colour is this?", kept, 3)
@@ -101,9 +125,7 @@ func TestCopyForkMessageContentSkipsRolledBackMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range rows.Messages {
-		if m.ID == "f1" && m.DeliveryContentJSON != kept {
-			t.Fatalf("f1 content = %q, want the retained prompt's image", m.DeliveryContentJSON)
-		}
+	if len(rows.Messages) != 1 || rows.Messages[0].DeliveryContentJSON != kept {
+		t.Fatalf("fork messages = %+v, want only the retained prompt's image", rows.Messages)
 	}
 }
