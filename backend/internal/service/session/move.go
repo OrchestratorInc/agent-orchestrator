@@ -732,7 +732,7 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 	if err != nil {
 		return MoveTranscriptInfo{Unavailable: "not_found"}
 	}
-	info := MoveTranscriptInfo{Bytes: size, ImagesOmitted: packed.ImagesOmitted}
+	info := MoveTranscriptInfo{Bytes: packed.rawBytes, ImagesOmitted: packed.ImagesOmitted}
 	// A sidecar folder that cannot move leaves the transcript moving alone,
 	// which the app says before the move.
 	if sidecar, err := t.CloudSidecarInfo(ctx, rec, project); err == nil && sidecar.Bytes > 0 {
@@ -749,6 +749,7 @@ func (s *Service) moveTranscriptInfo(ctx context.Context, rec domain.SessionReco
 
 // MoveTranscript is a stopped session's conversation for AO Cloud.
 type MoveTranscript struct {
+	rawBytes       int64
 	ImagesOmitted  int
 	AgentSessionID string
 	// Gzip is the transcript, gzipped, with this machine's paths replaced by
