@@ -133,6 +133,8 @@ vi.mock("./AgentLogo", async () => {
 	const React = await import("react");
 	return { AgentLogo: (props: object) => React.createElement("AgentLogo", props) };
 });
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useOrchestratorSessions: () => none }; });
+vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("./notification-type-icon", async () => {
 	const React = await import("react");
 	return { NotificationTypeIcon: (props: object) => React.createElement("NotificationTypeIcon", props) };

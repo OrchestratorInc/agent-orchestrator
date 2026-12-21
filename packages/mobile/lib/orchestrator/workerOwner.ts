@@ -28,3 +28,8 @@ export function workerOwner(index: ReadonlyMap<string, WorkerOwner>, session: Da
 	if (!session.parentSessionId || !hostId) return undefined;
 	return index.get(keyOf(hostId, session.parentSessionId));
 }
+
+/** The V2 orchestrator whose own session this is. */
+export function orchestratorSession(index: ReadonlyMap<string, WorkerOwner>, hostId: string, sessionId: string | undefined): WorkerOwner | undefined {
+	return sessionId ? index.get(keyOf(hostId, sessionId)) : undefined;
+}

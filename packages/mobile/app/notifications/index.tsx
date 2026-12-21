@@ -27,6 +27,9 @@ import { AppSymbol } from "../../lib/AppSymbol";
 import { rowDividerWidth } from "../../lib/divider";
 import { haptics } from "../../lib/haptics";
 import { NotificationTypeIcon } from "../../lib/notification-type-icon";
+import { OrchestratorFace } from "../../lib/orchestrator/OrchestratorFace";
+import { useOrchestratorSessions } from "../../lib/orchestrator/useWorkerOwners";
+import type { WorkerOwner } from "../../lib/orchestrator/workerOwner";
 import {
 	notificationIdentity,
 	notificationsAcrossHosts,
@@ -592,9 +595,12 @@ function NotificationsContent() {
 		if (item.sessionId) restoreSessionRef.current(item.hostId, item.sessionId);
 	}, []);
 	const handleClearNotification = useCallback((item: FeedItem) => clearRef.current(item), []);
+	// A V2 orchestrator's own notification shows its face and name.
+	const orchestratorOf = useOrchestratorSessions();
 	const renderNotificationItem = useCallback(({ item }: { item: FeedItem }) => (
 		<NotificationRow
 			item={item}
+			orchestrator={orchestratorOf(item.hostId, item.sessionId)}
 			highlighted={highlightedIds.has(notificationIdentity(item.hostId, item.id))}
 			now={now}
 			action={item.hostId === CLOUD_HOST_ID ? cloudAction(item) : notificationAction(item, sessionStateRef.current(item.hostId, item.sessionId)).kind}
@@ -603,7 +609,7 @@ function NotificationsContent() {
 			onRestore={handleRestoreNotification}
 			onClear={handleClearNotification}
 		/>
-	), [cloud, handleClearNotification, handlePressNotification, handleRestoreNotification, highlightedIds, hostStates, now, restoringId]);
+	), [cloud, handleClearNotification, handlePressNotification, handleRestoreNotification, highlightedIds, hostStates, now, orchestratorOf, restoringId]);
 
 	return (
 		// Not collapsable, as in Settings: flattened away, it leaves the list a
@@ -701,8 +707,10 @@ const renderNotificationSectionHeader = ({ section }: { section: { title?: strin
 		: null
 );
 
-const NotificationRow = memo(function NotificationRow({ item, highlighted, now, action, restoring, onPress, onRestore, onClear }: {
+const NotificationRow = memo(function NotificationRow({ item, orchestrator, highlighted, now, action, restoring, onPress, onRestore, onClear }: {
 	item: FeedItem;
+	/** The V2 orchestrator it is from: its face and name take the type's icon and label. */
+	orchestrator?: WorkerOwner;
 	highlighted: boolean;
 	now: number;
 	action: "open" | "review" | "restore" | "prs" | "none";
@@ -713,7 +721,8 @@ const NotificationRow = memo(function NotificationRow({ item, highlighted, now, 
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const visual = notificationVisual(t, item.type);
+	const typeVisual = notificationVisual(t, item.type);
+	const visual = orchestrator ? { ...typeVisual, label: orchestrator.name } : typeVisual;
 	const unread = item.status === "unread" || highlighted;
 	const inert = action === "none";
 	const rowFeedback = usePressFeedback("row");
@@ -741,7 +750,7 @@ const NotificationRow = memo(function NotificationRow({ item, highlighted, now, 
 				>
 					<View style={styles.rowCopy}>
 						<View style={styles.metaRow}>
-							<NotificationTypeIcon icon={visual.icon} color={unread ? visual.color : t.textFaint} />
+							{orchestrator ? <OrchestratorFace look={orchestrator.look} size={16} /> : <NotificationTypeIcon icon={visual.icon} color={unread ? visual.color : t.textFaint} />}
 							<Text style={[styles.kind, unread && { color: visual.color }]} numberOfLines={1}>{visual.label}</Text>
 							{unread ? <Dot color={t.accent} size={7} /> : null}
 							<MachineIdentity

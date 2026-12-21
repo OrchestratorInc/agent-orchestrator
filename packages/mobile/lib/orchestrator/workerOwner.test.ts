@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSession, OrchestratorLink } from "../api";
-import { workerOwner, workerOwnerIndex } from "./workerOwner";
+import { orchestratorSession, workerOwner, workerOwnerIndex } from "./workerOwner";
 
 const orchestrator = (over: Partial<OrchestratorLink & { hostId: string }>): OrchestratorLink & { hostId: string } => ({
 	id: "orc-1", projectId: "p-1", projectName: "app", mode: "chat", hostId: "host-a",
@@ -21,5 +21,12 @@ describe("worker owners", () => {
 		const index = workerOwnerIndex([orchestrator({})], (hostId) => (hostId === "host-a" ? "v1" : "v2"));
 		expect(workerOwner(index, worker("orc-1"), "host-a")).toBeUndefined();
 		expect(workerOwner(workerOwnerIndex([orchestrator({})], () => "v2"), worker(), "host-a")).toBeUndefined();
+	});
+
+	it("knows a V2 orchestrator's own session, as its notifications name it", () => {
+		const index = workerOwnerIndex([orchestrator({})], () => "v2");
+		expect(orchestratorSession(index, "host-a", "orc-1")).toEqual({ name: "QA", look: "teal.tuner" });
+		expect(orchestratorSession(index, "host-a", "w-1")).toBeUndefined();
+		expect(orchestratorSession(index, "host-a", undefined)).toBeUndefined();
 	});
 });
