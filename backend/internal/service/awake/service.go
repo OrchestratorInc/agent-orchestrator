@@ -36,14 +36,14 @@ type Host interface {
 
 // Service serializes requests and recovery.
 type Service struct {
-	mu          sync.Mutex
-	store       Store
-	host        Host
-	doc         domain.AwakeDocument
-	observation domain.AwakeObservation
-	started     *time.Time
-	reason      string
-	now         func() time.Time
+	mu           sync.Mutex
+	store        Store
+	host         Host
+	doc          domain.AwakeDocument
+	observation  domain.AwakeObservation
+	started      *time.Time
+	reason       string
+	now          func() time.Time
 	closed       bool
 	wake         chan struct{}
 	tickInterval time.Duration
