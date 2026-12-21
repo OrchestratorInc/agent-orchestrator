@@ -17,8 +17,6 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 type daemonCall struct{ method, path, query, body, bearer, caller string }
@@ -457,6 +455,22 @@ func TestOwnSessionToolsNeedNoFullAccess(t *testing.T) {
 	}
 }
 
+func TestReportToolSendsV2Fields(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/reports": fixed(200, `{"id":"rep-1"}`),
+	})
+	text, isError := callTool(t, "report", map[string]any{"state": "waiting", "note": "CI running", "waitingFor": "30m", "followUpId": "fu_1"})
+	if isError {
+		t.Fatalf("report failed: %s", text)
+	}
+	body := daemon.last(t, "POST", "/api/v1/reports").body
+	for _, want := range []string{`"state":"waiting"`, `"waitingFor":"30m"`, `"followUpId":"fu_1"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("report body = %s, want %s", body, want)
+		}
+	}
+}
+
 func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
@@ -485,32 +499,6 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	if !strings.Contains(text, `"id":"ao-9"`) || !strings.Contains(text, `"url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1"`) || strings.Contains(text, "prs") {
 		t.Errorf("answer = %s", text)
-	}
-}
-
-// A bot's session has no project: session_spawn starts the bot's worker the
-// way `ao spawn` does there, with no project lookup and no projectId.
-func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
-	t.Setenv(sessionenv.EnvBotID, "bot-1")
-	daemon := startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
-		"POST /api/v1/sessions":                  fixed(201, `{"session":{"id":"bot-w-2","kind":"worker","status":"working"}}`),
-	})
-	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the login crash"})
-	if isError {
-		t.Fatalf("session_spawn in a bot session failed: %s", text)
-	}
-	for _, call := range daemon.seen() {
-		if call.method == http.MethodGet && call.path == "/api/v1/sessions/ao-1" {
-			t.Fatal("a bot session's spawn looked up a project")
-		}
-	}
-	var body map[string]any
-	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
-		t.Fatal(err)
-	}
-	if _, has := body["projectId"]; has || body["parentSessionId"] != "ao-1" || body["prompt"] != "fix the login crash" {
-		t.Fatalf("bot spawn body = %v", body)
 	}
 }
 

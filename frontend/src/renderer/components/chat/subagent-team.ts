@@ -358,7 +358,7 @@ export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?:
 			left = undefined;
 		}
 		if (item.kind !== "activity") continue;
-		if (item.detail?.event === "provider_switch") {
+		if (item.detail?.event === "provider_switch" || item.detail?.event === "context_reset") {
 			left = stringOf(item.detail.sourceHarness) ?? left;
 			continue;
 		}

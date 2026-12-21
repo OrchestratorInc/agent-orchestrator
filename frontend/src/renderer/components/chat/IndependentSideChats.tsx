@@ -20,7 +20,7 @@ import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } f
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
-import { PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
+import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -135,6 +135,8 @@ export function SideComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const compactHandled = useRef(false);
 	const [highlighted, setHighlighted] = useState(0);
+	const highlightedRef = useRef(0);
+	const previousTriggerRef = useRef<ComposerTrigger | undefined>(undefined);
 	const [dismissed, setDismissed] = useState<string>();
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	const commands = useMemo(
@@ -154,7 +156,16 @@ export function SideComposer({
 		: next?.kind === "file" && filePaths ? rankFiles(filePaths, next.query) : [];
 	const suggestions = trigger && trigger.key !== dismissed ? rank(trigger) : [];
 	const choose = (value: string) => {
-		if (trigger) editor.current?.insertToken(trigger, value);
+		const previous = previousTriggerRef.current;
+		editor.current?.flushPendingSnapshot();
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		if (!liveTrigger || liveTrigger.key === dismissed) return;
+		const liveMatch = rank(liveTrigger).find((item) => item.value === value);
+		const staleMatch = !liveMatch && previous && previous.key === liveTrigger.key && previous.kind === liveTrigger.kind
+			? rank(previous).find((item) => item.value === value)
+			: undefined;
+		if (!liveMatch && !staleMatch) return;
+		editor.current?.insertToken(liveTrigger, value);
 	};
 	useEffect(() => {
 		if (editor.current?.getSnapshot().text === draft.text) return;
@@ -271,14 +282,22 @@ export function SideComposer({
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
 							onChange(next.text);
+							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
 							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
 							setDismissed(undefined);
+							highlightedRef.current = 0;
 							setHighlighted(0);
 						}}
 						onComplete={(next, key) => {
-							const matches = rank(next.trigger);
-							const chosen = matches[Math.min(highlighted, matches.length - 1)];
+							const liveTrigger = next.trigger;
+							const matches = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
+							const same =
+								previousTriggerRef.current?.key === liveTrigger?.key &&
+								previousTriggerRef.current?.end === liveTrigger?.end &&
+								previousTriggerRef.current?.query === liveTrigger?.query &&
+								previousTriggerRef.current?.kind === liveTrigger?.kind;
+							const chosen = matches[same ? Math.min(highlightedRef.current, matches.length - 1) : 0];
 							if (onCompact && chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
 								compactHandled.current = true;
 								onCompact();
@@ -313,16 +332,24 @@ export function SideComposer({
 						onCompositionChange={() => {}}
 						onKeyDown={(event) => {
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+								const liveTrigger = editor.current?.getSnapshot().trigger;
+								const liveSuggestions = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
 								event.preventDefault();
-								setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
+								const next = moveHighlight(
+									Math.min(highlightedRef.current, Math.max(0, liveSuggestions.length - 1)),
+									event.key === "ArrowDown" ? 1 : -1,
+									liveSuggestions.length,
+								);
+								highlightedRef.current = next;
+								setHighlighted(next);
 							}
 						}}
 						onPaste={(event) => {
-							if (!pasteAsFiles || !ready || sending) return;
+							if (!ready || sending) return;
 							const clipboard = event.clipboardData;
-							const pasted = Array.from(clipboard?.files ?? []);
+							const pasted = clipboardFiles(clipboard).filter((file) => pasteAsFiles || file.type.startsWith("image/"));
 							const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
-							const textAsFile = text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
+							const textAsFile = pasteAsFiles && text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
 							if (textAsFile) pasted.push(new globalThis.File([text], pastedTextFileName(text, [...draft.attachments.map((file) => file.name), ...files.map((file) => file.name), ...pasted.map((file) => file.name)]), { type: "text/plain" }));
 							else if (pasted.length === 0) return;
 							if (text === "" || textAsFile) event.preventDefault();
@@ -372,12 +399,11 @@ export function SideComposer({
 							shape="pill"
 							aria-label={running && !canSend ? t("sideChat.stopTurn") : t("sideChat.sendMessage")}
 							onClick={running && !canSend ? onInterrupt : undefined}
-							disabled={running && !canSend ? false : !canSend}
+							loading={sending && !running && !canSend}
+							disabled={!running && !canSend}
 						>
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
-							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
 								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}

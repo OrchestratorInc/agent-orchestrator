@@ -162,6 +162,8 @@ import {
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 } from "./shared/tray";
 import {
+	CHAT_DRAFT_FLUSH_REQUEST_CHANNEL,
+	CHAT_DRAFT_FLUSH_RESULT_CHANNEL,
 	parseChatDraftBoundaryKinds,
 	parseChatDraftDialogCopy,
 	type ChatDraftDialogCopy,
@@ -170,6 +172,9 @@ import {
 } from "./shared/chat-draft-risk";
 import {
 	confirmUnsafeChatDraftLeave,
+	createChatDraftFlushGate,
+	isChatDraftQuitTeardownActive,
+	shouldBypassChatDraftWindowCloseGate,
 	shouldPreventUnsafeChatDraftClose,
 } from "./main/chat-draft-unload";
 import {
@@ -261,7 +266,6 @@ import { createProjectBrowserTemporaryLookup } from "./main/browser-project-poli
 import { defaultBrowserProfileName } from "./main/browser-default-profile-name";
 import { BrowserHistoryStore } from "./main/browser-history-store";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
-import { createAwakeDownloadBridge } from "./main/awake-download-bridge";
 import { createBrowserDownloadManager } from "./main/browser-download-manager";
 import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
@@ -448,6 +452,7 @@ const browserVaultStore = new VaultStore({
 const browserCredentialFiller = createCredentialFiller({ store: browserVaultStore });
 initializeDesktopLog(desktopDataDir);
 let telemetryPolicyController: DesktopTelemetryController | null = null;
+let telemetryPolicyReady: Promise<void> = Promise.resolve();
 // PostHog identity: the user-facing analytics opt-out (marker file shared with the
 // daemon) and the loopback hand-off of the signed-in AO Cloud user ID.
 const ANALYTICS_OPT_OUT_CHANGED_CHANNEL = "telemetry:analyticsOptOutChanged";
@@ -548,12 +553,6 @@ let daemonStartPromise: Promise<DaemonStatus> | null = null;
 let daemonStartAutoRestartIntent: DaemonAutoRestartIntent | undefined;
 let daemonStartEpoch = 0;
 let daemonStatus: DaemonStatus = { state: "stopped" };
-const awakeDownloads = createAwakeDownloadBridge({
- baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
- // Electron net.fetch adds browser metadata without Origin, which the daemon rejects.
- request: (url, init) => fetch(url, init),
-});
-app.once("will-quit", () => awakeDownloads.dispose());
 
 let daemonAttachmentGeneration = 0;
 let daemonOutput = "";
@@ -612,7 +611,7 @@ const quitConfirm = createQuitConfirmController({
 		// Mirrors desktopQuit.handleBeforeQuit: with the tray up, quitting only
 		// closes the window, and the dialog says so.
 		const request: QuitConfirmRequest = {
-			keepsRunning: trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
+			keepsRunning: process.platform === "darwin" && trayController !== null && !browserQuitRequested && !isUpdateRestartRequested(),
 		};
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
@@ -722,6 +721,29 @@ let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
 let chatDraftWindowCloseConfirmed = false;
+const chatDraftFlushGate = createChatDraftFlushGate({
+	requestFlush: (requestId) => {
+		const shell = getShellWebContents();
+		if (!shell || shell.isDestroyed()) return false;
+		shell.send(CHAT_DRAFT_FLUSH_REQUEST_CHANNEL, requestId);
+		return true;
+	},
+});
+
+function applyChatDraftRisks(risks: unknown, dialogCopy: unknown): void {
+	const parsed = parseChatDraftBoundaryKinds(risks);
+	const parsedCopy = parseChatDraftDialogCopy(dialogCopy);
+	if (!parsed || (parsed.length > 0 && !parsedCopy)) return;
+	if (
+		chatDraftRisks.length === parsed.length &&
+		chatDraftRisks.every((risk, index) => risk === parsed[index]) &&
+		JSON.stringify(chatDraftDialog) === JSON.stringify(parsedCopy)
+	) return;
+	chatDraftRisks = [...parsed];
+	chatDraftDialog = parsedCopy;
+	chatDraftQuitConfirmed = false;
+	chatDraftWindowCloseConfirmed = false;
+}
 // Held for the app lifetime. Dropping it (on any exit) triggers daemon self-stop.
 let supervisorLink: SupervisorLinkHandle | null = null;
 // Guard: prevents stacking multiple flashFrame(true) calls when notifications arrive rapidly.
@@ -1086,8 +1108,10 @@ function focusMainWindow(): void {
 }
 
 let sideLaunchState: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> } | undefined;
-const SIDE_STATE_BACKSTOP_MS = 5_000;
-let sideStateTimer: ReturnType<typeof setInterval> | undefined;
+const SIDE_STATE_PENDING_MS = 5_000;
+const SIDE_STATE_BACKSTOP_MS = 60_000;
+let sideStateTimer: ReturnType<typeof setTimeout> | undefined;
+let sideStateTimerPending = false;
 const sideCloseRecovery = new SideCloseRecovery();
 const sideCloseController = new SideCloseController({
 	ledger: sideCloseRecovery,
@@ -1095,7 +1119,13 @@ const sideCloseController = new SideCloseController({
 	ensureClaimed: () => sideLaunchRecovery.ensureClaimed(),
 	capture: () => sideLaunchRecovery.captureForClose(),
 	onOwnershipChange: () => { sideLaunchState = sideCloseRecovery.state; },
-	onChange: (state: SideCloseState) => { getShellWebContents()?.send("sideChats:closeStateChanged", state); },
+	onChange: (state: SideCloseState) => {
+		getShellWebContents()?.send("sideChats:closeStateChanged", state);
+		if (sideCloseController.hasPending() && sideStateTimer && !sideStateTimerPending) {
+			clearSideStateBackstop();
+			armSideStateBackstop();
+		}
+	},
 });
 function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; numbers?: Record<string, number> }, coverage: SideSnapshotCoverage): void {
 	sideCloseRecovery.remember(state, coverage);
@@ -1103,11 +1133,24 @@ function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; nu
 	sideCloseController.reconcile(coverage);
 }
 
+function clearSideStateBackstop(): void {
+	if (sideStateTimer) clearTimeout(sideStateTimer);
+	sideStateTimer = undefined;
+	sideStateTimerPending = false;
+}
+
 function armSideStateBackstop(): void {
 	if (sideStateTimer) return;
-	sideStateTimer = setInterval(() => {
-		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
-	}, SIDE_STATE_BACKSTOP_MS);
+	const pending = sideCloseController.hasPending();
+	sideStateTimerPending = pending;
+	sideStateTimer = setTimeout(() => {
+		sideStateTimer = undefined;
+		sideStateTimerPending = false;
+		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) {
+			sideLaunchRecovery.captureCloseInBackground();
+			armSideStateBackstop();
+		}
+	}, pending ? SIDE_STATE_PENDING_MS : SIDE_STATE_BACKSTOP_MS);
 	sideStateTimer.unref?.();
 }
 
@@ -1127,8 +1170,7 @@ const sideLaunchRecovery = new SideLaunchRecovery({
 app.once("will-quit", () => {
 	sideLaunchRecovery.setAttachment(undefined);
 	sideCloseController.setAttachment(undefined, "unavailable");
-	if (sideStateTimer) clearInterval(sideStateTimer);
-	sideStateTimer = undefined;
+	clearSideStateBackstop();
 });
 
 // Runs each time the daemon becomes ready on a new process or port; set once
@@ -1142,8 +1184,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state !== "ready" || daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid) daemonAttachmentGeneration++;
 	if (nextStatus.state !== "ready") disposeBrowserRuntimeLink();
 	if (nextStatus.state !== "ready") {
-		if (sideStateTimer) clearInterval(sideStateTimer);
-		sideStateTimer = undefined;
+		clearSideStateBackstop();
 		disposeBrowserStreamLink();
 	}
 	daemonStatus = nextStatus;
@@ -1160,8 +1201,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (sideLaunchRecovery.setAttachment(nextStatus.state === "ready" && nextStatus.port && daemonIdentity
 		? { generation: daemonAttachmentGeneration, pid: daemonIdentity, port: nextStatus.port, appRunId }
 		: undefined)) {
-		if (sideStateTimer) clearInterval(sideStateTimer);
-		sideStateTimer = undefined;
+		clearSideStateBackstop();
 	}
 	// The daemon status/URL event above precedes the new close epoch/projection.
 	sideCloseController.setAttachment(sideLaunchRecovery.attachment, sideLaunchRecovery.status);
@@ -1558,11 +1598,17 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
+		const quitTeardownActive = isChatDraftQuitTeardownActive({
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		});
 		if (
-			chatDraftRisks.length > 0 &&
-			(chatDraftQuitConfirmed ||
-				chatDraftWindowCloseConfirmed ||
-				confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog))
+			quitTeardownActive ||
+			(chatDraftRisks.length > 0 &&
+				(chatDraftQuitConfirmed ||
+					chatDraftWindowCloseConfirmed ||
+					confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog)))
 		) {
 			// Electron uses preventDefault here to ignore beforeunload and continue
 			// leaving.
@@ -1576,12 +1622,32 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	mainWindow.on("close", (event) => {
-		// A close leaves the app on Windows and Linux; on macOS it only hides
-		// to the menu bar when the tray is up (otherwise the app stays as it is).
-		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
+		const quitTeardownState = {
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		};
+		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
+		// A close leaves the app on Linux; on macOS and Windows it only hides
+		// to the tray when the tray is up.
+		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
+		if (
+			!shouldBypassChatDraftWindowCloseGate({
+				...quitTeardownState,
+				systemSessionEnding,
+				chatDraftQuitConfirmed,
+				chatDraftWindowCloseConfirmed,
+			}) &&
+			chatDraftFlushGate.intercept(() => {
+				if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+			})
+		) {
+			event.preventDefault();
+			return;
+		}
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
-			chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
+			quitTeardownActive || chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
 			(options) => dialog.showMessageBoxSync(options),
 			chatDraftDialog,
 		);
@@ -1591,10 +1657,10 @@ async function createWindowInternal(): Promise<void> {
 			event.preventDefault();
 			return;
 		}
-		if (chatDraftRisks.length > 0) chatDraftWindowCloseConfirmed = true;
-		// Windows and Linux: closing the last visible window quits, so it can ask
-		// for exit feedback first; hidden helper windows do not count. On macOS only a real quit asks (before-quit).
-		if (process.platform !== "darwin" && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
+		if (chatDraftRisks.length > 0 && !quitTeardownActive) chatDraftWindowCloseConfirmed = true;
+		// Without the tray, closing the last visible window quits, so it can ask
+		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
+		if (!quitTeardownActive && process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
 			return;
 		}
@@ -1606,6 +1672,7 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("query-session-end", () => {
 		systemSessionEnding = true;
 		quitTelemetry.begin("os_shutdown");
+		chatDraftFlushGate.abort();
 		exitFeedbackGate.bypass();
 	});
 
@@ -1669,7 +1736,7 @@ async function createWindowInternal(): Promise<void> {
 			downloadsDirectory: app.getPath("downloads"),
 			historyPath: path.join(desktopDataDir, "browser-downloads.json"),
 			shell,
-			notify: (state) => { awakeDownloads.update(state); shellWebContents.send("browser:downloadsChanged", state); },
+			notify: (state) => shellWebContents.send("browser:downloadsChanged", state),
 		}),
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		openInUserBrowser: (url) => userBrowser.open(url),
@@ -1824,9 +1891,11 @@ async function createWindowInternal(): Promise<void> {
 	// loads, which would disarm Escape while its viewer or preview is open.
 	shellWebContents.on("did-navigate", () => {
 		artifactEscapeArmed = false;
+		chatDraftFlushGate.abort();
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
+		chatDraftFlushGate.abort();
 		exitFeedbackGate.abort();
 	});
 	// A main-frame reload drops the dialog; did-navigate ignores artifact iframes.
@@ -1842,6 +1911,7 @@ async function createWindowInternal(): Promise<void> {
 		chatDraftDialog = undefined;
 		chatDraftQuitConfirmed = false;
 		chatDraftWindowCloseConfirmed = false;
+		chatDraftFlushGate.reset();
 		keybindingRecordingActive = false;
 		if (windowComposition === composition) windowComposition = null;
 		void disposeBrowserViewHost()
@@ -1859,8 +1929,8 @@ async function createWindowInternal(): Promise<void> {
 		cancelDockBounce();
 		trayLifecycle.clearPendingTarget();
 		desktopQuit.windowClosed();
-		// macOS with the tray: the red close button left the app in the menu bar.
-		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
+		// With the tray, the close button left the app running in the tray.
+		if (trayController && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
 	});
 }
 
@@ -3930,6 +4000,28 @@ ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false)
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
+const windowDragOffsets = new Map<number, { dx: number; dy: number }>();
+const resolveDragWindow = (sender: WebContents): BaseWindow | null => BrowserWindow.fromWebContents(sender) ?? mainWindow;
+ipcMain.on("window:dragStart", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (!win || win.isDestroyed() || win.isFullScreen()) return;
+	const cursor = screen.getCursorScreenPoint();
+	const [x, y] = win.getPosition();
+	windowDragOffsets.set(win.id, { dx: x - cursor.x, dy: y - cursor.y });
+});
+ipcMain.on("window:dragMove", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (!win || win.isDestroyed() || win.isFullScreen()) return;
+	const offset = windowDragOffsets.get(win.id);
+	if (!offset) return;
+	const cursor = screen.getCursorScreenPoint();
+	win.setPosition(Math.round(cursor.x + offset.dx), Math.round(cursor.y + offset.dy), false);
+});
+ipcMain.on("window:dragEnd", (event) => {
+	const win = resolveDragWindow(event.sender);
+	if (win) windowDragOffsets.delete(win.id);
+});
+
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
 // the shell. The three preference values map 1:1 onto themeSource; "system" keeps
@@ -4050,18 +4142,14 @@ ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
 
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {
 	if (event.sender !== getShellWebContents()) return;
-	const parsed = parseChatDraftBoundaryKinds(risks);
-	const parsedCopy = parseChatDraftDialogCopy(dialogCopy);
-	if (!parsed || (parsed.length > 0 && !parsedCopy)) return;
-	if (
-		chatDraftRisks.length === parsed.length &&
-		chatDraftRisks.every((risk, index) => risk === parsed[index]) &&
-		JSON.stringify(chatDraftDialog) === JSON.stringify(parsedCopy)
-	) return;
-	chatDraftRisks = [...parsed];
-	chatDraftDialog = parsedCopy;
-	chatDraftQuitConfirmed = false;
-	chatDraftWindowCloseConfirmed = false;
+	applyChatDraftRisks(risks, dialogCopy);
+});
+
+ipcMain.on(CHAT_DRAFT_FLUSH_RESULT_CHANNEL, (event, requestId: unknown, risks: unknown, dialogCopy: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof requestId !== "number") return;
+	if (!chatDraftFlushGate.matches(requestId)) return;
+	applyChatDraftRisks(risks, dialogCopy);
+	chatDraftFlushGate.resolve(requestId);
 });
 
 // Backs the custom title-bar menu (WindowTitlebar). Each item maps to the same
@@ -4168,6 +4256,7 @@ async function daemonLifetimeSessions(): Promise<number | null> {
 	}
 }
 ipcMain.handle("telemetry:getBootstrap", async () => {
+	await telemetryPolicyReady;
 	if (!telemetryPolicyController || !desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync)) return null;
 	// Opted out: no bootstrap, so the renderer never constructs a PostHog client.
 	if (telemetryIdentity.isOptedOut()) return null;
@@ -4385,7 +4474,10 @@ ipcMain.handle("telemetry:claimWebDownload", async (event): Promise<WebDownloadM
 	if (!build) return null;
 	return claimWebDownload((url, init) => net.fetch(url, init), build);
 });
-ipcMain.handle("telemetry:getPolicy", () => telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView());
+ipcMain.handle("telemetry:getPolicy", async () => {
+	await telemetryPolicyReady;
+	return telemetryPolicyController?.snapshot() ?? failClosedTelemetryPolicyView();
+});
 ipcMain.handle("telemetry:setEventsEnabled", (_event, input: { eventsEnabled?: unknown; expectedGeneration?: unknown }) => {
 	if (!telemetryPolicyController || typeof input?.eventsEnabled !== "boolean" || typeof input.expectedGeneration !== "string") throw new Error("invalid telemetry policy request");
 	return telemetryPolicyController.setEventsEnabled(input.eventsEnabled, input.expectedGeneration);
@@ -4542,6 +4634,14 @@ ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: 
 		? input.defaultPath.trim()
 		: "";
 	return chooseDirectory(title?.trim() || "Choose a git repository", defaultPath === "~/ao/projects" ? path.join(os.homedir(), "ao", "projects") : undefined);
+});
+ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
+	const result = await dialog.showOpenDialog({
+		title: typeof title === "string" && title.trim() ? title.trim() : "Choose a .zip file",
+		properties: ["openFile"],
+		filters: [{ name: "Zip", extensions: ["zip"] }],
+	});
+	return result.canceled ? null : result.filePaths[0] ?? null;
 });
 ipcMain.handle("app:checkGitRepository", async (_event, remoteUrl: string) => {
 	await ensureShellEnv();
@@ -5045,11 +5145,16 @@ ipcMain.handle(
 		} else if ((process.platform === "win32" || process.platform === "linux") && shouldSignalAttention(notification.type)) {
 			if (!isFlashing) {
 				isFlashing = true;
-				mainWindow.flashFrame(true);
-				mainWindow.once("focus", () => {
+				const flashingWindow = mainWindow;
+				flashingWindow.flashFrame(true);
+				const stopFlashing = () => {
 					isFlashing = false;
-					mainWindow?.flashFrame(false);
-				});
+					flashingWindow.removeListener("focus", stopFlashing);
+					flashingWindow.removeListener("closed", stopFlashing);
+					if (!flashingWindow.isDestroyed()) flashingWindow.flashFrame(false);
+				};
+				flashingWindow.once("focus", stopFlashing);
+				flashingWindow.once("closed", stopFlashing);
 			}
 		}
 		return result;
@@ -5439,8 +5544,8 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// without activate, so nothing else recreates the shell. Hidden utility
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
-	// fresh shell mounts. Windows/Linux quit on the last window closing, so
-	// this never fires there.
+	// fresh shell mounts. Windows with the tray stays alive the same way;
+	// Linux quits on the last window closing.
 	if (!getShellWebContents()) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
@@ -5536,6 +5641,11 @@ app.on("second-instance", (_event, argv) => {
 	// path uses rather than silently dropping it.
 	const folderPath = parseOpenFolderPathArg(argv);
 	if (folderPath) {
+		if (!mainWindow) {
+			pendingFolderPath = folderPath;
+			if (windowRequestedAt > 0) focusMainWindow();
+			return;
+		}
 		const window = BaseWindow.getAllWindows()[0];
 		if (window) {
 			if (window.isMinimized()) window.restore();
@@ -5548,6 +5658,11 @@ app.on("second-instance", (_event, argv) => {
 		} else {
 			pendingFolderPath = folderPath;
 		}
+		return;
+	}
+	if (!mainWindow) {
+		// Before startup's own window, leave it to startup so only one shell opens.
+		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
 	const window = BaseWindow.getAllWindows()[0];
@@ -5705,12 +5820,12 @@ app.whenReady().then(async () => {
 		},
 	});
 	telemetryPolicyController = policyController;
-	try { await policyController.initialize(); }
-	catch (error) { console.error("telemetry policy bootstrap failed; reporting remains disabled:", error); }
-	// Handled main failures (including any held from before this point) go
-	// through the same consent check as renderer captures.
-	setMainErrorSink((capture) => { policyController.captureMain(capture); });
-	syncTelemetryRetryTimer(policyController.snapshot());
+	telemetryPolicyReady = policyController.initialize()
+		.catch((error) => { console.error("telemetry policy bootstrap failed; reporting remains disabled:", error); })
+		.then(() => {
+			setMainErrorSink((capture) => { policyController.captureMain(capture); });
+			syncTelemetryRetryTimer(policyController.snapshot());
+		});
 	// Capture install provenance BEFORE relocation. moveToApplicationsFolder()
 	// relaunches from /Applications WITHOUT forwarding our --installed-via arg, and
 	// code past a successful move never runs in this instance, so a post-move-only
@@ -5837,6 +5952,7 @@ app.whenReady().then(async () => {
 				desktopQuit.quitCompletely();
 			},
 			locale: initialUiSettings.locale,
+			iconPath: process.platform === "win32" ? windowIconPath() : undefined,
 		});
 	}
 	if (trayController) {
@@ -5844,6 +5960,8 @@ app.whenReady().then(async () => {
 			baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 			request: (url, init) => fetch(url, init),
 			setState: (active) => trayController?.setAwakeState(active),
+			pollIntervalMs: 15_000,
+			idlePollIntervalMs: 60_000,
 			// Every shell window shows Stay Awake in its sidebar and gets each change.
 			// The shell is a WebContentsView, so BrowserWindow.getAllWindows() misses it.
 			onAwakeState: (state) => {
@@ -5974,11 +6092,21 @@ setUpdateRestartFailureHandler(() => {
 let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
+	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
+	if (
+		!systemSessionEnding &&
+		!chatDraftQuitConfirmed &&
+		!quitTeardownActive &&
+		chatDraftFlushGate.intercept(() => app.quit())
+	) {
+		event.preventDefault();
+		return;
+	}
 	// First-day exit feedback holds a user quit until the dialog is done; an
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
-	const chatDraftConfirmPending = chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
+	const chatDraftConfirmPending = !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
 	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
 		event.preventDefault();
 		return;
@@ -5988,7 +6116,7 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
+	if (!quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
 			chatDraftRisks,
@@ -6096,7 +6224,7 @@ process.on("exit", () => {
 });
 
 app.on("window-all-closed", () => {
-	if (process.platform !== "darwin") {
+	if (process.platform !== "darwin" && !trayController) {
 		app.quit();
 	}
 });

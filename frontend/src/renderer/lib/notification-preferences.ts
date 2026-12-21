@@ -19,6 +19,7 @@ import type { NotificationFilters } from "../../shared/ui-locale";
 export const NOTIFICATION_KINDS = [
 	{ id: "needs_input", types: ["needs_input"] },
 	{ id: "agent_completed", types: ["agent_completed"] },
+	{ id: "turn_finished", types: ["turn_finished"] },
 	{ id: "agent_failed", types: ["agent_failed"] },
 	{ id: "pr_opened", types: ["pr_opened"] },
 	{ id: "review_completed", types: ["review_completed"] },
@@ -33,6 +34,19 @@ export const NOTIFICATION_KINDS = [
 
 export type NotificationKindId = (typeof NOTIFICATION_KINDS)[number]["id"];
 
+/**
+ * Kinds only the Notifications revamp sends. Without it they count as muted,
+ * so their rows stay out of the bell, its badge, popups and the OS.
+ */
+export const REVAMP_NOTIFICATION_KINDS: readonly NotificationKindId[] = ["turn_finished"];
+
+/** The preferences in effect: the saved ones, with the revamp's kinds muted while it is off. */
+export function withRevampKinds(preferences: NotificationPreferences, revamp: boolean): NotificationPreferences {
+	const missing = revamp ? [] : REVAMP_NOTIFICATION_KINDS.filter((kind) => !preferences.filters.mutedKinds.includes(kind));
+	if (missing.length === 0) return preferences;
+	return { ...preferences, filters: { ...preferences.filters, mutedKinds: [...preferences.filters.mutedKinds, ...missing] } };
+}
+
 const KIND_BY_TYPE = new Map<string, NotificationKindId>(
 	NOTIFICATION_KINDS.flatMap((kind) => kind.types.map((type) => [type, kind.id] as const)),
 );
@@ -46,8 +60,16 @@ export function notificationKind(type: string): NotificationKindId {
  * keeps for every device and the phone (Settings > Notifications). No kind
  * here covers them, so muting "other" cannot hide one those switches let
  * through: only the Notifications switch and the Cloud machine apply.
+ * Orchestrator messages likewise have switches the daemon keeps.
  */
-const OWN_SWITCH_TYPES: ReadonlySet<string> = new Set([MENTIONED, ASIDE_REPLY]);
+const OWN_SWITCH_TYPES: ReadonlySet<string> = new Set([MENTIONED, ASIDE_REPLY, "orchestrator_message"]);
+
+const SHOWN_IN_SESSION_TYPES: ReadonlySet<string> = new Set(["needs_input", "turn_finished", "orchestrator_message"]);
+
+/** Whether the session itself shows what this type announces, so one on screen needs no alert. */
+export function isShownInSession(type: string): boolean {
+	return SHOWN_IN_SESSION_TYPES.has(type);
+}
 
 /** Where a notification came from: this machine, AO Cloud, or a remote machine. */
 export type NotificationSource = "local" | "cloud" | `remote:${string}`;

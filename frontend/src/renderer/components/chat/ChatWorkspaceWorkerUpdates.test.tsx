@@ -148,6 +148,11 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent("Audit usage");
 	});
 
+	it("shows no state on a bot chat's worker card, only its name", () => {
+		renderOrchestrator([automation("t1", 1, "Check current usage."), spawnRecord(), startedReply], vi.fn(), worker({ status: "working" }), "worker", "completed", undefined, undefined, true);
+		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
+	});
+
 	it("names a worker the session list does not have from its spawn record", () => {
 		const record = { ...spawnRecord(), detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288", displayName: "Audit usage", harness: "codex", href: "ao://sessions/proj/proj-288" } };
 		renderOrchestrator([automation("t1", 1, "Check current usage."), record, startedReply]);
@@ -1415,10 +1420,14 @@ describe("agent messages in a worker chat", () => {
 		expect(within(message).getByRole("link", { name: "Sibling worker" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	});
 
-	it("leaves a message whose sender this chat cannot find as it was", () => {
+	it("leaves a message whose sender this chat cannot find as it was", async () => {
+		const user = userEvent.setup();
 		renderOrchestrator([sent("Rebased on main.", "proj-404"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Rebased on main.")).toBeInTheDocument();
 	});
 });
@@ -1567,6 +1576,19 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
 	});
 
+	it("puts a time over the person's messages below the line only, not over the orchestrator's history above it", () => {
+		const said = (turnId: string, minute: number, text: string): ConversationMessage => ({ ...automation(turnId, minute, text), id: `${turnId}-ask`, origin: "human" });
+		renderBotChat([
+			{ ...said("t1", 1, "resolve conflicts here"), sequence: 1 }, { ...reply("t1", 1, "On it."), sequence: 3 },
+			marker,
+			{ ...said("t2", 30, "run this locally"), sequence: 11 }, { ...reply("t2", 30, "Running it."), sequence: 12 },
+		]);
+		const stamps = [...document.querySelectorAll("[data-message-time-stamp]")];
+		expect(stamps).toHaveLength(1);
+		const line = screen.getByRole("separator", { name: "Switched to Juno" });
+		expect(line.compareDocumentPosition(stamps[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it("keeps the bot's chat as it was once Orchestrator V2 is off, with a line where it switched back", () => {
 		const back: ConversationActivity = { ...marker, id: "ao-orchestrator-v1", sequence: 20, summary: "V2 → V1", createdAt: at(8), detail: { event: "orchestrator.v1" } };
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1694,11 +1716,11 @@ describe("Orchestrator V2 chat", () => {
 		]);
 		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
 		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
-		for (const told of ["B needs a database choice. I recommend Postgres.", "While you were away"]) {
+		for (const told of ["B needs a database choice. I recommend Postgres.", "A merged the schema"]) {
 			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
 		}
-		expect(screen.getByText("While you were away")).toBeInTheDocument();
-		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+		expect(screen.queryByText("While you were away")).not.toBeInTheDocument();
 		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
 			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
 		}
@@ -1708,7 +1730,7 @@ describe("Orchestrator V2 chat", () => {
 		const turn = "t9";
 		renderInMode("v2", [
 			...items,
-			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nFinish this wake by running `ao wake done --outcome <silent|digest|tell|act> --reason \"<short why>\"` with one outcome."),
+			automation(turn, 9, "Why you woke: Allow seconds finished. Your watch on Allow seconds was waiting for this.\nWake key: wk_9\n\nWhat's new:\n\n[Allow seconds](ao://sessions/proj/proj-8):\n- [done] Fixed run duration seconds bug.\n  pr_created: https://github.com/o/r/pull/28\n\nStatus:\n- [Allow seconds](ao://sessions/proj/proj-8): working; last report done 1m ago\nRepos: web\n\nWhat you write after your last command reaches the user as a notification. Start it with [digest] to put it in their digest instead, or end with no text if nothing here needs them."),
 			{ kind: "activity", id: "t9-spawn-cmd", turnId: turn, sequence: 91, revision: 0, activityKind: "command", status: "completed", summary: "ao spawn --orchestrator proj --name 'Green preview'", detail: { command: "ao spawn --orchestrator proj --name 'Green preview'", output: "spawned session proj-9" }, createdAt: at(9) },
 			{ kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: turn, sequence: 92, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" }, createdAt: at(9) },
 			{ ...reply(turn, 9, "The seconds fix is ready for review in PR #28. Phone keypads have no colon key."), sequence: 93 },
@@ -1741,9 +1763,13 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
 	});
 
-	it("keeps today's view in V1", () => {
+	it("keeps today's view in V1", async () => {
+		const user = userEvent.setup();
 		renderInMode("v1");
 		expect(screen.getByText("All quiet so far.")).toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
 	});
 });

@@ -41,15 +41,13 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
-	// BotID binds the spawn to a local bot. Callers never choose it: the bot
-	// service sets it for a bot's home session, and Spawn derives it from a
-	// bot-owned parent session for everything a bot starts.
-	BotID domain.BotID
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
 	// other parent session is automation, and everything else is user.
 	CreatedBy domain.SessionCreator
+	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here.
+	MovedHere bool
 	// TrackerProvider is the issue-tracker provider hint from the CLI's
 	// --tracker-provider flag (defaults to "github"). It is used as a fallback
 	// when the project's SCM origin cannot be classified by the configured

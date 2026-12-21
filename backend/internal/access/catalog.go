@@ -100,7 +100,6 @@ var catalog = []Action{
 	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
 	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),
 	onSession("follow-up.cancel", LevelOperate, http.MethodPost, "/follow-ups/{followUpId}/cancel"),
-	onSession("wake.done", LevelOperate, http.MethodPost, "/wake/done"),
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
@@ -111,6 +110,7 @@ var catalog = []Action{
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
 	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
+	onSession("chat.session.fresh", LevelOperate, http.MethodPost, "/conversation/fresh-session"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),

@@ -63,10 +63,9 @@ func CLIActorType(actorType, commandPath string) string {
 	switch normalized {
 	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao artifact share", "ao artifact unshare", "ao artifact shares", "ao cloud advise", "ao cloud suggest",
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
-		"ao wake", "ao wake done",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
 		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
-		"ao orchestrator routine pause", "ao orchestrator routine resume":
+		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules":
 		return "agent"
 	}
 	return "system"
@@ -87,8 +86,6 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
-	"ao app":           {},
-	"ao app highlight": {},
 
 	"ao account":                                {},
 	"ao account default":                        {},
@@ -174,12 +171,6 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao device open":                            {},
 	"ao device setup":                           {},
 	"ao device status":                          {},
-	"ao bot":                                    {},
-	"ao bot create":                             {},
-	"ao bot delete":                             {},
-	"ao bot ls":                                 {},
-	"ao bot objective":                          {},
-	"ao bot show":                               {},
 	"ao cloud":                                  {},
 	"ao dev":                                    {},
 	"ao dev import-projects":                    {},
