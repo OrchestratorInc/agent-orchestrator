@@ -114,17 +114,34 @@ function buildPage({ backend, sessionId, path, versionOf, html, entry }: {
 	return task;
 }
 
-/** A page already kept for this version whose files are all as they are now. */
+/**
+ * A page already kept for this version whose files are all as they are now:
+ * its own folder, or one built beside it while a viewer showed that one.
+ */
 function keptPage(name: string, versionOf: (path: string) => string | undefined): LocalPage | undefined {
+	const current = (folder: Directory): LocalPage | undefined => {
+		try {
+			const file = new File(folder, PAGE_MANIFEST);
+			if (!file.exists) return undefined;
+			const manifest = parsePageManifest(file.textSync());
+			return manifest && pageManifestCurrent(manifest, versionOf) ? { folder: folder.uri, html: manifest.html } : undefined;
+		} catch {
+			return undefined;
+		}
+	};
 	try {
-		const folder = new Directory(root(), name);
-		const file = new File(folder, PAGE_MANIFEST);
-		if (!file.exists) return undefined;
-		const manifest = parsePageManifest(file.textSync());
-		return manifest && pageManifestCurrent(manifest, versionOf) ? { folder: folder.uri, html: manifest.html } : undefined;
+		const parent = root();
+		const own = current(new Directory(parent, name));
+		if (own) return own;
+		for (const item of parent.list()) {
+			if (!(item instanceof Directory) || !item.name.startsWith(`${name}-`)) continue;
+			const beside = current(item);
+			if (beside) return beside;
+		}
 	} catch {
-		return undefined;
+		// Kept pages that cannot be listed are built again.
 	}
+	return undefined;
 }
 
 /** What a page's build has gathered: each file's version, the copies made, and whether any file failed for now. */
@@ -285,24 +302,43 @@ export function useLocalArtifactPage({ enabled, backend, sessionId, path, versio
 	attempt?: number;
 }): { page?: LocalPage; failed: boolean } {
 	const key = `${backend?.key ?? ""}|${sessionId}|${path}|${version ?? ""}|${attempt}`;
-	const [state, setState] = useState<{ key: string; page?: LocalPage; failed: boolean }>({ key: "", failed: false });
+	const [state, setState] = useState<{ key: string; page?: HeldPage; failed: boolean }>({ key: "", failed: false });
 	const active = enabled && Boolean(backend);
 	useEffect(() => {
 		if (!active || !backend) return;
 		let live = true;
-		let release: (() => void) | undefined;
 		localArtifactPage({ backend, sessionId, path, version, versionOf })
 			.then((page) => {
 				if (!live) return page.release();
-				release = page.release;
-				setState({ key, page: { folder: page.folder, html: page.html }, failed: false });
+				setState((before) => shownAfter(before, { key, page, failed: false }));
 			})
-			.catch(() => { if (live) setState({ key, failed: true }); });
-		// The folder is held from the build until this page changes or closes.
-		return () => { live = false; release?.(); };
+			.catch(() => { if (live) setState((before) => shownAfter(before, { key, failed: true })); });
+		return () => { live = false; };
 		// versionOf changes with every artifact list; a file's change reaches `version` or the next open.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, backend, key, path, sessionId, version]);
+	useShownPage(state.page);
 	if (!active || state.key !== key) return { failed: false };
 	return { page: state.page, failed: state.failed };
+}
+
+/** The next shown state, releasing the hold of a page replaced before it was shown (a no-op once it was). */
+function shownAfter<T extends { page?: HeldPage }>(before: T, next: T): T {
+	if (before.page && before.page !== next.page) before.page.release();
+	return next;
+}
+
+/**
+ * Holds a page's folder for as long as it is shown: the screen's own hold is
+ * taken before the one the page was handed with is released, so the folder is
+ * never unheld in between, and it lasts until the page shown changes or the
+ * screen closes (a build started meanwhile for the same page cannot take it).
+ */
+export function useShownPage(page: HeldPage | undefined): void {
+	useEffect(() => {
+		if (!page) return;
+		const shownHold = holdFolder(page.folder);
+		page.release();
+		return shownHold;
+	}, [page]);
 }

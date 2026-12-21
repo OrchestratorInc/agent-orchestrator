@@ -1,5 +1,7 @@
+import { createElement } from "react";
+import { act, create } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { localArtifactPage, settledFailure, type HeldPage } from "./artifactPageFolder";
+import { localArtifactPage, settledFailure, useLocalArtifactPage, useShownPage, type HeldPage } from "./artifactPageFolder";
 import { PAGE_MANIFEST, parsePageManifest } from "./artifactPageFolderModel";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
@@ -65,7 +67,7 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "cache" } } };
 });
 
-type Fake = { page: string; texts?: Record<string, string | Error>; sizes?: Record<string, number | Error> };
+type Fake = { page: string | (() => Promise<string>); texts?: Record<string, string | Error>; sizes?: Record<string, number | Error> };
 
 /** An error as the machine answers for a file it does not have. */
 const missing = () => Object.assign(new Error("Not found"), { status: 404 });
@@ -74,7 +76,7 @@ function backend({ page, texts = {}, sizes = {} }: Fake): ArtifactsBackend & { p
 	const fake = {
 		key: "machine",
 		pages: 0,
-		page: async () => { fake.pages += 1; return page; },
+		page: async () => { fake.pages += 1; return typeof page === "string" ? page : page(); },
 		size: async (_sessionId: string, path: string) => {
 			const size = sizes[path];
 			if (size instanceof Error) throw size;
@@ -215,6 +217,20 @@ describe("localArtifactPage", () => {
 		}
 	});
 
+	it("reuses a page built beside a shown one while that one is still shown", async () => {
+		const css: Record<string, string> = { "site.css": "p{background:url(a.png)}" };
+		const fake = backend({ page: '<link rel="stylesheet" href="site.css"><p>x</p>', texts: css });
+		let cssVersion = "1";
+		const versionOf = (path: string) => path === "site.css" ? cssVersion : "1";
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "reuse.html", version: "1", versionOf }));
+		css["site.css"] = "p{background:url(b.png)}";
+		cssVersion = "2";
+		const rebuilt = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "reuse.html", version: "1", versionOf }));
+		const again = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "reuse.html", version: "1", versionOf }));
+		expect(fake.pages).toBe(2);
+		expect(again.folder).toBe(rebuilt.folder);
+	});
+
 	it("builds a page again when a stylesheet could not be read just now", async () => {
 		const css: Record<string, string | Error> = { "site.css": Object.assign(new Error("Server error"), { status: 503 }) };
 		const fake = backend({ page: '<link rel="stylesheet" href="site.css"><p>x</p>', texts: css });
@@ -260,4 +276,58 @@ describe("settledFailure", () => {
 		expect(settledFailure(Object.assign(new Error("x"), { code: "CLOUD_ARTIFACT_SEND_FAILED" }))).toBe(false);
 		expect(settledFailure(undefined)).toBe(false);
 	});
+});
+
+describe("holding a shown page", () => {
+	beforeEach(async () => {
+		await settle();
+		fs.files.clear();
+		fs.dirs.clear();
+		fs.downloads.clear();
+	});
+
+	it("holds a shown page's folder until the screen closes", async () => {
+		const fake = backend({ page: '<img src="a.png">' });
+		const page = await localArtifactPage({ backend: fake, sessionId: "s", path: "screen.html", version: "1", versionOf: () => "1" });
+		const Screen = ({ shown }: { shown: HeldPage }) => { useShownPage(shown); return null; };
+		let screen!: ReturnType<typeof create>;
+		await act(async () => { screen = create(createElement(Screen, { shown: page })); });
+		await settle();
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "screen.html", version: "2", versionOf: () => "2" }));
+		expect(fs.dirs.has(page.folder)).toBe(true);
+
+		await act(async () => { screen.unmount(); });
+		await settle();
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "screen.html", version: "3", versionOf: () => "3" }));
+		expect(fs.dirs.has(page.folder)).toBe(false);
+	});
+
+	it("keeps holding a shown page while the same page is built again for a new backend", async () => {
+		const first = backend({ page: '<img src="a.png">' });
+		let image = "1";
+		const versionOf = () => image;
+		const seen: Array<string | undefined> = [];
+		const Viewer = ({ source }: { source: ArtifactsBackend }) => {
+			seen.push(useLocalArtifactPage({ enabled: true, backend: source, sessionId: "s", path: "swap.html", version: "1", versionOf }).page?.folder);
+			return null;
+		};
+		let viewer!: ReturnType<typeof create>;
+		await act(async () => { viewer = create(createElement(Viewer, { source: first })); });
+		await act(async () => { await settle(); });
+		const folder = seen[seen.length - 1]!;
+		expect(folder).toBeDefined();
+
+		// The same machine handed over again (a new backend, the same key) while the image changed.
+		let finish!: (page: string) => void;
+		const second = backend({ page: () => new Promise<string>((resolve) => { finish = resolve; }) });
+		image = "2";
+		await act(async () => { viewer.update(createElement(Viewer, { source: second })); });
+		expect(seen[seen.length - 1]).toBe(folder);
+
+		// Its build lands beside the folder still on screen rather than replacing it under the page.
+		await act(async () => { finish('<img src="a.png">'); await settle(); });
+		expect(seen[seen.length - 1]).not.toBe(folder);
+		await act(async () => { viewer.unmount(); });
+	});
+
 });
