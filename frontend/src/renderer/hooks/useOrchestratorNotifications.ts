@@ -22,6 +22,9 @@ export function useOrchestratorNotifications() {
 	const cloud = useNotificationPreferences(v2 && cloudEnabled, true);
 	const mutation = useMutation({
 		mutationFn: async (body: Partial<OrchestratorNotifications>) => {
+			// Signed in or not decides where the switches are kept; the switches
+			// wait for it, and a change made meanwhile fails rather than skip the Cloud.
+			if (cloud.signingIn) throw new Error("Orchestrator Cloud sign-in is still loading");
 			// A Cloud answer still loading, or that failed, is asked for again: only an
 			// answer says whether the Cloud keeps these switches. One that cannot be
 			// read fails the save, so the two never differ without a word.
@@ -52,7 +55,7 @@ export function useOrchestratorNotifications() {
 	return {
 		notifications: v2 ? settings?.orchestratorNotifications : undefined,
 		update: (change: Partial<OrchestratorNotifications>) => mutation.mutate(change),
-		saving: mutation.isPending,
+		saving: mutation.isPending || Boolean(cloud.signingIn),
 		failed: mutation.isError,
 	};
 }

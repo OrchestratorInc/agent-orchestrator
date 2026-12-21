@@ -66,6 +66,15 @@ describe("with Orchestrator Cloud", () => {
 		expect(patchMock).not.toHaveBeenCalled();
 	});
 
+	it("keeps the switches still, and saves nowhere, while the Cloud sign-in is read", async () => {
+		cloud.current = { ...cloud.current, readable: false, signingIn: true };
+		const result = await change();
+		expect(result.current.saving).toBe(true);
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(save).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		["answers without them", () => refetch.mockResolvedValue({ data: { mentions: true } })],
 		["has no preferences", () => refetch.mockRejectedValue(new CloudCpError("not found", { status: 404 }))],

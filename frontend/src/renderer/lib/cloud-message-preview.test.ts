@@ -50,4 +50,9 @@ describe("cloudPreviewMessages", () => {
 		expect(latestBotMessagePreview(cloudPreviewMessages(ended("deleted"), true))?.text).toBe("On it.");
 		expect(latestBotMessagePreview(cloudPreviewMessages(ended("steered"), true))?.text).toBe("also this");
 	});
+
+	it("shows the reply to pull request feedback AO Cloud sends without its event", () => {
+		const passed = prompt(1, "p", { origin: "automation", senderLabel: "GitHub", displayText: "CI passed on o/r#7" });
+		expect(latestBotMessagePreview(cloudPreviewMessages([passed, reply(2, "p", "Merging it.")], true))?.text).toBe("Merging it.");
+	});
 });

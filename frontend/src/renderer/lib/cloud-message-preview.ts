@@ -22,6 +22,7 @@ function opensWake(event: CloudCpClientEvent): boolean {
 		turnId: str(payload.turnId), role: "user", origin: "automation",
 		text: typeof payload.displayText === "string" ? payload.displayText : str(payload.text),
 		...(str(payload.senderSessionId) ? { senderSessionId: str(payload.senderSessionId) } : {}),
+		...(str(payload.senderLabel) ? { senderLabel: str(payload.senderLabel) } : {}),
 		...(str(payload.clientMessageId) ? { clientMessageId: str(payload.clientMessageId) } : {}),
 		...(pullRequestEvent ? { pullRequestEvent } : {}),
 		...(payload.continuation === true ? { continuation: true } : {}),

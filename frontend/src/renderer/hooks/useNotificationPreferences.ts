@@ -21,7 +21,7 @@ function retryPreferencesRead(failureCount: number, error: unknown): boolean {
  * them from any control plane that has preferences.
  */
 export function useNotificationPreferences(enabled = true, withoutMentions = false) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, loading, baseUrl, userId } = useCloudCp(enabled);
 	const mentionsOffered = useMentionsOffered(enabled && ready);
 	const offered = withoutMentions || mentionsOffered;
 	const queryClient = useQueryClient();
@@ -69,6 +69,8 @@ export function useNotificationPreferences(enabled = true, withoutMentions = fal
 		preferences: query.data,
 		/** Whether this control plane is asked for them: signed in, and not known to lack them. */
 		readable,
+		/** Whether the sign-in is still being read, so whether the Cloud has them is not known yet. */
+		signingIn: enabled && loading,
 		isLoading: query.isLoading,
 		isError: query.isError,
 		refetch: query.refetch,
