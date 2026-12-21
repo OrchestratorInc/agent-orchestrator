@@ -523,7 +523,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
-	if len(batch) > 0 {
+	if len(batch) == 0 {
+		providerMessage = c.fitAgentMessage(ctx, providerMessage)
+	} else {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
 			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {

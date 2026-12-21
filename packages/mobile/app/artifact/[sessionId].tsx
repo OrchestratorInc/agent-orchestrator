@@ -34,6 +34,7 @@ import { findHost } from "../../lib/hosts";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { Feather } from "../../lib/icons";
 import { imageSourceForPlatform } from "../../lib/imageSource";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { MermaidDiagram } from "../../lib/MermaidDiagram";
 import { HostScope, useApp } from "../../lib/store";
@@ -259,7 +260,7 @@ function ArtifactViewerContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	const machine = !backend && !cloud ? machineState(app) : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="The artifact loads once the app reconnects." /></View>;
+	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="The artifact loads once the app reconnects." /></View>;
 	if (!backend || (!artifacts && loading)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 	if (!artifact || !pages) {
 		// A file the session does not list (a worker report's link): media, a PDF,

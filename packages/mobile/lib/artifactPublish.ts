@@ -1,4 +1,6 @@
 import type { ArtifactSnapshot } from "./api";
+import { formatArtifactSize } from "./artifacts";
+import { formatVersionTime } from "./artifactVersions";
 import { pageFileReferences, servedPath } from "../../shared/artifacts/page-files";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { CloudError } from "./cloud/errors";
@@ -353,3 +355,39 @@ export function linkOutdated(
 	return [...new Set([...Object.keys(now), ...Object.keys(publishedPageFiles)])].some((path) => now[path] !== publishedPageFiles[path]);
 }
 
+/**
+ * The Share page's version rows: when the link's version went up (Cloud moves
+ * a link's updatedAt only when a version is published), and, once the file
+ * changed since, when it was last edited and its size then and now. An edit
+ * older than the publish isn't shown: the change was a file the page uses, or
+ * a rename, and the file's own time would read as older than the link's.
+ */
+export function shareVersionRows(
+	link: Pick<CloudArtifactShare, "updatedAt" | "size"> | undefined,
+	file: { updatedAt?: string; size: number },
+	changed: boolean,
+	now: Date = new Date(),
+	locale?: string,
+): { published?: string; current?: string; size: string } {
+	const published = link?.updatedAt ? formatVersionTime(link.updatedAt, now, locale) || undefined : undefined;
+	const editedAfter = changed && file.updatedAt && (!link?.updatedAt || Date.parse(file.updatedAt) > Date.parse(link.updatedAt));
+	const current = editedAfter ? formatVersionTime(file.updatedAt!, now, locale) || undefined : undefined;
+	const size = formatArtifactSize(file.size);
+	const before = changed && link?.size !== undefined ? formatArtifactSize(link.size) : size;
+	return {
+		...(published ? { published } : {}),
+		...(current ? { current } : {}),
+		size: before === size ? size : `${before} → ${size}`,
+	};
+}
+
+/**
+ * When the version a machine's snapshot copied was last edited, from its
+ * fingerprint ("<size>:<modified, Unix ms>"). The listing's time can be older:
+ * the file may be edited between the list and the copy, and the copy is what
+ * the link is compared with.
+ */
+export function snapshotEditedAt(fingerprint: string | undefined): string | undefined {
+	const ms = Number(/^\d+:(\d+)$/.exec(fingerprint ?? "")?.[1]);
+	return ms > 0 ? new Date(ms).toISOString() : undefined;
+}

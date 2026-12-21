@@ -10,12 +10,14 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
@@ -2327,6 +2329,9 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			if got.WorkspacePath != wsDir {
 				t.Errorf("hook workspace = %q, want %q", got.WorkspacePath, wsDir)
 			}
+			if !got.ChatMode {
+				t.Error("hook install did not mark ChatMode for chat spawn")
+			}
 			if got.SystemPrompt == "" {
 				t.Error("hook install carried no system prompt; SessionStart would inject nothing")
 			}
@@ -2521,6 +2526,938 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 			}
 			if len(launcher.started) != 1 || launcher.started[0].Permissions != tc.want {
 				t.Fatalf("launch = %+v; want %s", launcher.started, tc.want)
+			}
+		})
+	}
+}
+
+type recordedChatRoute struct {
+	sessionID            domain.SessionID
+	harness              domain.AgentHarness
+	nativeID             string
+	controllerGeneration string
+	providerHint         string
+}
+
+type recordingChatRouteUsage struct {
+	mu      sync.Mutex
+	records []recordedChatRoute
+}
+
+func (r *recordingChatRouteUsage) RecordChatRoute(_ context.Context, sessionID domain.SessionID, harness domain.AgentHarness, nativeSessionID, controllerGeneration, providerHint string) error {
+	r.mu.Lock()
+	r.records = append(r.records, recordedChatRoute{
+		sessionID:            sessionID,
+		harness:              harness,
+		nativeID:             nativeSessionID,
+		controllerGeneration: controllerGeneration,
+		providerHint:         providerHint,
+	})
+	r.mu.Unlock()
+	return nil
+}
+
+func overrideClaudeManagedSettingsDir(t *testing.T, dir string) {
+	t.Helper()
+	previousDir := claudeManagedSettingsDir
+	claudeManagedSettingsDir = func() string { return dir }
+	previousOS := readClaudeOSManagedPolicy
+	readClaudeOSManagedPolicy = func(context.Context) (claudeManagedPolicyDoc, claudeManagedPolicyDoc) {
+		return claudeManagedPolicyDoc{}, claudeManagedPolicyDoc{}
+	}
+	t.Cleanup(func() {
+		claudeManagedSettingsDir = previousDir
+		readClaudeOSManagedPolicy = previousOS
+	})
+}
+
+func overrideClaudeOSManagedPolicy(t *testing.T, fn func(context.Context) (claudeManagedPolicyDoc, claudeManagedPolicyDoc)) {
+	t.Helper()
+	previous := readClaudeOSManagedPolicy
+	readClaudeOSManagedPolicy = fn
+	t.Cleanup(func() { readClaudeOSManagedPolicy = previous })
+}
+
+func TestClaudeChatSpawnRecordsUsageProviderHintFromLaunchEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "bedrock", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}, want: "bedrock"},
+		{name: "vertex", env: map[string]string{"CLAUDE_CODE_USE_VERTEX": "true"}, want: "vertex_ai"},
+		{name: "foundry", env: map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "1"}, want: pricing.UnidentifiedBillingRoute},
+		{name: "zai", env: map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/v1", "ANTHROPIC_API_KEY": "sk-test"}, want: "zai"},
+		{name: "default anthropic", env: nil, want: "anthropic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			launcher := &recordingLauncher{providerConversationID: "claude-native-1"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: t.TempDir()}
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = tc.env
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].harness != domain.HarnessClaudeCode || got[0].nativeID != "claude-native-1" || got[0].controllerGeneration != "gen-1" || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry for (%s, claude-code, claude-native-1, gen-1, %q)", got, rec.ID, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeChatSpawnResolvesUsageProviderHintFromClaudeSettings(t *testing.T) {
+	writeSettings := func(t *testing.T, dir, name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name                   string
+		daemonEnv              map[string]string
+		homeSettings           string
+		localSettings          string
+		workspaceSettings      string
+		workspaceLocalSettings string
+		customDirJSON          string
+		relativeConfigDirJSON  string
+		relativeConfigInDaemon bool
+		projectEnv             map[string]string
+		want                   string
+	}{
+		{
+			name:         "bedrock from default home settings.json",
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			want:         "bedrock",
+		},
+		{
+			name:         "base url from settings.json",
+			homeSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/api/anthropic"}}`,
+			want:         "zai",
+		},
+		{
+			name:          "configDir settings.local.json is ignored for a separate workspace",
+			localSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:          "anthropic",
+		},
+		{
+			name:                   "workspace settings.local.json applies while configDir settings.local.json is ignored",
+			localSettings:          `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:                   "zai",
+		},
+		{
+			name:              "workspace settings.json overrides home settings.json",
+			homeSettings:      `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:              "zai",
+		},
+		{
+			name:                   "workspace settings.local.json overrides workspace settings and daemon env",
+			daemonEnv:              map[string]string{"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceSettings:      `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0"}}`,
+			workspaceLocalSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:                   "zai",
+		},
+		{
+			name:         "foundry from settings.json",
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_FOUNDRY":"1"}}`,
+			want:         pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:         "user settings.json overrides plain launch env",
+			homeSettings: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/api/anthropic"}}`,
+			projectEnv: map[string]string{
+				"ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+			},
+			want: "zai",
+		},
+		{
+			name:              "workspace settings.json overrides plain launch env",
+			workspaceSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "1",
+				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
+			},
+			want: "zai",
+		},
+		{
+			name:                   "workspace settings.local.json overrides plain launch env",
+			workspaceLocalSettings: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "1",
+				"ANTHROPIC_BASE_URL":      "https://api.anthropic.com",
+			},
+			want: "zai",
+		},
+		{
+			name:         "explicit launch env overrides daemon env when settings omit key",
+			daemonEnv:    map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			homeSettings: `{"env":{"CLAUDE_CODE_USE_VERTEX":"0"}}`,
+			projectEnv: map[string]string{
+				"CLAUDE_CODE_USE_BEDROCK": "0",
+				"ANTHROPIC_BASE_URL":      "https://api.z.ai/v1",
+			},
+			want: "zai",
+		},
+		{
+			name:          "launch env CLAUDE_CONFIG_DIR overrides default home",
+			homeSettings:  `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			customDirJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:          "zai",
+		},
+		{
+			name:                  "relative launch CLAUDE_CONFIG_DIR resolves against workspace",
+			homeSettings:          `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			relativeConfigDirJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:            map[string]string{"CLAUDE_CONFIG_DIR": "./claude-config"},
+			want:                  "zai",
+		},
+		{
+			name:                   "relative process CLAUDE_CONFIG_DIR resolves against workspace",
+			homeSettings:           `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			relativeConfigDirJSON:  `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			relativeConfigInDaemon: true,
+			want:                   "zai",
+		},
+		{
+			name:      "daemon env fallback applies when settings omit route",
+			daemonEnv: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"},
+			want:      "bedrock",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			overrideClaudeManagedSettingsDir(t, t.TempDir())
+			fakeHome := t.TempDir()
+			workspace := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			t.Setenv("USERPROFILE", fakeHome)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			for k, v := range tc.daemonEnv {
+				t.Setenv(k, v)
+			}
+
+			defaultConfigDir := filepath.Join(fakeHome, ".claude")
+			if tc.homeSettings != "" {
+				writeSettings(t, defaultConfigDir, "settings.json", tc.homeSettings)
+			}
+			if tc.localSettings != "" {
+				writeSettings(t, defaultConfigDir, "settings.local.json", tc.localSettings)
+			}
+			workspaceClaudeDir := filepath.Join(workspace, ".claude")
+			if tc.workspaceSettings != "" {
+				writeSettings(t, workspaceClaudeDir, "settings.json", tc.workspaceSettings)
+			}
+			if tc.workspaceLocalSettings != "" {
+				writeSettings(t, workspaceClaudeDir, "settings.local.json", tc.workspaceLocalSettings)
+			}
+			if tc.relativeConfigDirJSON != "" {
+				writeSettings(t, filepath.Join(workspace, "claude-config"), "settings.json", tc.relativeConfigDirJSON)
+			}
+			if tc.relativeConfigInDaemon {
+				t.Setenv("CLAUDE_CONFIG_DIR", "./claude-config")
+			}
+
+			env := make(map[string]string, len(tc.projectEnv)+1)
+			for k, v := range tc.projectEnv {
+				env[k] = v
+			}
+			if tc.customDirJSON != "" {
+				customDir := t.TempDir()
+				writeSettings(t, customDir, "settings.json", tc.customDirJSON)
+				env["CLAUDE_CONFIG_DIR"] = customDir
+			}
+
+			launcher := &recordingLauncher{providerConversationID: "claude-native-settings"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: workspace}
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = env
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClaudeChatRouteWriteFencedToLatestLaunch(t *testing.T) {
+	overrideClaudeManagedSettingsDir(t, t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+
+	workspace := t.TempDir()
+	launcher := &recordingLauncher{providerConversationID: "claude-native-fence"}
+	mgr, st, _ := newChatManager(t, launcher)
+	mgr.workspace = &fakeWorkspace{path: workspace}
+
+	var queued []func()
+	mgr.runBackground = func(work func()) {
+		queued = append(queued, work)
+	}
+	routes := &recordingChatRouteUsage{}
+	mgr.SetChatUsageRouteRecorder(routes)
+
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID:     chatTestProject,
+		Kind:          domain.KindWorker,
+		Harness:       domain.HarnessClaudeCode,
+		RequestedMode: domain.SessionModeChat,
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if len(queued) != 1 {
+		t.Fatalf("queued background writes after launch 1 = %d, want 1", len(queued))
+	}
+
+	project := st.projects[string(chatTestProject)]
+	project.Config.Env = map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"}
+	st.projects[string(chatTestProject)] = project
+
+	if _, err := mgr.resumeChatController(
+		context.Background(),
+		"resume",
+		st.sessions[rec.ID],
+		project,
+		ports.WorkspaceInfo{Path: workspace, Branch: "main"},
+		false,
+		false,
+		"gen-2",
+	); err != nil {
+		t.Fatalf("resumeChatController: %v", err)
+	}
+	if len(queued) != 2 {
+		t.Fatalf("queued background writes after launch 2 = %d, want 2", len(queued))
+	}
+
+	queued[1]()
+	queued[0]()
+
+	routes.mu.Lock()
+	got := append([]recordedChatRoute(nil), routes.records...)
+	routes.mu.Unlock()
+	if len(got) != 1 || got[0].controllerGeneration != "gen-2" || got[0].providerHint != "bedrock" {
+		t.Fatalf("recorded chat routes = %+v, want only gen-2 bedrock (stale gen-1 dropped)", got)
+	}
+}
+
+func TestReadClaudeSettingsEnvHonorsCancelAndSkipsNonRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	workspace := t.TempDir()
+	wsClaudeDir := filepath.Join(workspace, ".claude")
+	if err := os.Mkdir(filepath.Join(dir, "settings.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wsClaudeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsClaudeDir, "settings.local.json"), []byte(`{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","CLAUDE_CODE_USE_VERTEX":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readClaudeSettingsEnv(context.Background(), dir, workspace)
+	if got["CLAUDE_CODE_USE_BEDROCK"] != "1" {
+		t.Fatalf("readClaudeSettingsEnv with directory settings.json = %v, want bedrock from workspace settings.local.json", got)
+	}
+	if _, ok := got["CLAUDE_CODE_USE_VERTEX"]; ok {
+		t.Fatalf("readClaudeSettingsEnv included null env entry: %v", got)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := readClaudeSettingsEnv(cancelled, dir, workspace); got != nil {
+		t.Fatalf("readClaudeSettingsEnv(cancelled) = %v, want nil", got)
+	}
+
+	managedDir := t.TempDir()
+	overrideClaudeManagedSettingsDir(t, managedDir)
+	if err := os.Mkdir(filepath.Join(managedDir, "managed-settings.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(managedDir, "managed-settings.d")
+	if err := os.MkdirAll(filepath.Join(dropInDir, "05-subdir.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "10-gateway.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1","CLAUDE_CODE_USE_BEDROCK":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "20-null.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, ".99-hidden.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "99-ignored.txt"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	gotManaged := readClaudeManagedSettingsEnv(context.Background())
+	if gotManaged["ANTHROPIC_BASE_URL"] != "https://gateway.corp.example/v1" {
+		t.Fatalf("readClaudeManagedSettingsEnv = %v, want gateway URL from 10-gateway.json", gotManaged)
+	}
+	if _, ok := gotManaged["CLAUDE_CODE_USE_BEDROCK"]; ok {
+		t.Fatalf("readClaudeManagedSettingsEnv included null env entry: %v", gotManaged)
+	}
+	if got := readClaudeManagedSettingsEnv(cancelled); got != nil {
+		t.Fatalf("readClaudeManagedSettingsEnv(cancelled) = %v, want nil", got)
+	}
+}
+
+func TestClaudeChatSpawnResolvesUsageProviderHintFromManagedSettings(t *testing.T) {
+	if got := claudeManagedSettingsDirForOS("darwin"); got != "/Library/Application Support/ClaudeCode" {
+		t.Fatalf("darwin managed settings dir = %q", got)
+	}
+	if got := claudeManagedSettingsDirForOS("windows"); got != `C:\Program Files\ClaudeCode` {
+		t.Fatalf("windows managed settings dir = %q", got)
+	}
+	if got := claudeManagedSettingsDirForOS("linux"); got != "/etc/claude-code" {
+		t.Fatalf("linux managed settings dir = %q", got)
+	}
+
+	for _, tc := range []struct {
+		name           string
+		managedJSON    string
+		managedDropIns map[string]string
+		homeSettings   string
+		workspaceLocal string
+		projectEnv     map[string]string
+		daemonEnv      map[string]string
+		want           string
+	}{
+		{
+			name:        "custom gateway set only in managed-settings.json",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "zai set only in managed-settings.json",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "zai",
+		},
+		{
+			name:        "managed-settings.d overrides managed-settings.json in sorted order",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			managedDropIns: map[string]string{
+				"10-zai.json":     `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+				"20-gateway.json": `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+				".30-hidden.json": `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			},
+			want: pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:           "managed-settings.json overrides user/workspace settings, launch env, and daemon env",
+			managedJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			homeSettings:   `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceLocal: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:     map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			daemonEnv:      map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			want:           pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "managed-settings.d policyHelper resolves to unidentified",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			managedDropIns: map[string]string{
+				"10-helper.json": `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			},
+			want: pricing.UnidentifiedBillingRoute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			managedDir := t.TempDir()
+			overrideClaudeManagedSettingsDir(t, managedDir)
+			fakeHome := t.TempDir()
+			workspace := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			t.Setenv("USERPROFILE", fakeHome)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			for k, v := range tc.daemonEnv {
+				t.Setenv(k, v)
+			}
+
+			if tc.managedJSON != "" {
+				if err := os.WriteFile(filepath.Join(managedDir, "managed-settings.json"), []byte(tc.managedJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(tc.managedDropIns) > 0 {
+				dropInDir := filepath.Join(managedDir, "managed-settings.d")
+				if err := os.MkdirAll(dropInDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for name, body := range tc.managedDropIns {
+					if err := os.WriteFile(filepath.Join(dropInDir, name), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.homeSettings != "" {
+				dir := filepath.Join(fakeHome, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.homeSettings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.workspaceLocal != "" {
+				dir := filepath.Join(workspace, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(tc.workspaceLocal), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			launcher := &recordingLauncher{providerConversationID: "claude-native-managed"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: workspace}
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = tc.projectEnv
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEffectiveClaudeManagedPolicyJSONParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		raw              string
+		isPlist          bool
+		wantEnv          map[string]string
+		wantPolicy       bool
+		wantPolicyHelper bool
+		wantMergeSources bool
+		wantUnreadable   bool
+	}{
+		{
+			name:       "top level env with coerced bool and int values",
+			raw:        `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1","CLAUDE_CODE_USE_BEDROCK":1,"CLAUDE_CODE_USE_VERTEX":false,"IGNORED_NULL":null}}`,
+			isPlist:    true,
+			wantEnv:    map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/v1", "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "false"},
+			wantPolicy: true,
+		},
+		{
+			name:       "plist unwraps Settings JSON string",
+			raw:        `{"Settings":"{\"env\":{\"ANTHROPIC_BASE_URL\":\"https://gateway.corp.example/v1\"}}"}`,
+			isPlist:    true,
+			wantEnv:    map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.corp.example/v1"},
+			wantPolicy: true,
+		},
+		{
+			name:       "plist unwraps Settings dict and top level overrides",
+			raw:        `{"Settings":{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}},"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			isPlist:    true,
+			wantEnv:    map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/v1"},
+			wantPolicy: true,
+		},
+		{
+			name:             "merge behavior and ignored admin union env key",
+			raw:              `{"managedSourcesBehavior":"merge","env":{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION":"1","CLAUDE_CONFIG_DIR":"   ","ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			isPlist:          false,
+			wantEnv:          map[string]string{"ANTHROPIC_BASE_URL": "https://api.z.ai/v1"},
+			wantPolicy:       true,
+			wantMergeSources: true,
+		},
+		{
+			name:             "metadata only document has no policy content",
+			raw:              `{"managedSourcesBehavior":"merge","wslInheritsWindowsSettings":true,"$schema":"https://example.invalid/schema.json"}`,
+			isPlist:          false,
+			wantPolicy:       false,
+			wantMergeSources: true,
+		},
+		{
+			name:             "policyHelper marks policy helper present",
+			raw:              `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			isPlist:          false,
+			wantPolicy:       true,
+			wantPolicyHelper: true,
+		},
+		{
+			name:       "empty policyHelper path is ignored",
+			raw:        `{"policyHelper":{"path":"  "}}`,
+			isPlist:    false,
+			wantPolicy: true,
+		},
+		{
+			name:       "null policyHelper is ignored",
+			raw:        `{"policyHelper":null}`,
+			isPlist:    false,
+			wantPolicy: false,
+		},
+		{
+			name:           "invalid json is unreadable",
+			raw:            `{broken`,
+			isPlist:        false,
+			wantUnreadable: true,
+		},
+		{
+			name:           "non-object json is unreadable",
+			raw:            `["not","an","object"]`,
+			isPlist:        true,
+			wantUnreadable: true,
+		},
+		{
+			name:           "non-object env is unreadable",
+			raw:            `{"env":"bad"}`,
+			isPlist:        false,
+			wantUnreadable: true,
+		},
+		{
+			name:           "malformed Settings string in plist is unreadable",
+			raw:            `{"Settings":"{bad-json"}`,
+			isPlist:        true,
+			wantUnreadable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseClaudeManagedPolicyJSON([]byte(tc.raw), tc.isPlist)
+			if got.unreadable != tc.wantUnreadable {
+				t.Fatalf("unreadable = %v, want %v (doc=%+v)", got.unreadable, tc.wantUnreadable, got)
+			}
+			if tc.wantUnreadable {
+				return
+			}
+			if got.hasPolicyContent != tc.wantPolicy {
+				t.Fatalf("hasPolicyContent = %v, want %v", got.hasPolicyContent, tc.wantPolicy)
+			}
+			if got.hasPolicyHelper != tc.wantPolicyHelper {
+				t.Fatalf("hasPolicyHelper = %v, want %v", got.hasPolicyHelper, tc.wantPolicyHelper)
+			}
+			if got.mergeSources != tc.wantMergeSources {
+				t.Fatalf("mergeSources = %v, want %v", got.mergeSources, tc.wantMergeSources)
+			}
+			if !reflect.DeepEqual(got.env, tc.wantEnv) {
+				t.Fatalf("env = %#v, want %#v", got.env, tc.wantEnv)
+			}
+		})
+	}
+}
+
+func TestClaudeChatSpawnResolvesUsageProviderHintFromOSManagedPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		osAdminJSON      string
+		osAdminRaw       *claudeManagedPolicyDoc
+		osAdminConfigDir string
+		osUserJSON       string
+		osUserRaw        *claudeManagedPolicyDoc
+		managedJSON      string
+		homeSettings     string
+		workspaceLocal   string
+		projectEnv       map[string]string
+		daemonEnv        map[string]string
+		want             string
+	}{
+		{
+			name:        "gateway url set only in OS managed admin policy",
+			osAdminJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "zai url set only in OS managed admin policy",
+			osAdminJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "zai",
+		},
+		{
+			name:       "gateway url set only in Windows HKCU policy when no admin policy exists",
+			osUserJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:       "zai",
+		},
+		{
+			name:       "unreadable OS admin policy returns unidentified instead of anthropic",
+			osAdminRaw: &claudeManagedPolicyDoc{unreadable: true},
+			want:       pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "unreadable OS admin policy overrides lower route hints as unidentified",
+			osAdminRaw:  &claudeManagedPolicyDoc{unreadable: true},
+			managedJSON: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1"},
+			daemonEnv:   map[string]string{"ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:      "unreadable Windows HKCU policy returns unidentified when no admin policy exists",
+			osUserRaw: &claudeManagedPolicyDoc{unreadable: true},
+			want:      pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:           "OS admin policy overrides managed-settings.json, user/workspace settings, launch env, and daemon env",
+			osAdminJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","ANTHROPIC_BASE_URL":"https://gateway.corp.example/v1"}}`,
+			managedJSON:    `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}`,
+			homeSettings:   `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			workspaceLocal: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:     map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			daemonEnv:      map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_BASE_URL": "https://api.anthropic.com"},
+			want:           pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "default admin env union keeps non-overlapping managed-settings.json env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "zai",
+		},
+		{
+			name:        "disable admin env union lets OS admin policy block managed-settings.json env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			daemonEnv:   map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "anthropic",
+		},
+		{
+			name:        "launch env disable admin env union overrides unset daemon env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "anthropic",
+		},
+		{
+			name:        "launch env false admin env union overrides daemon env",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "0"},
+			daemonEnv:   map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "zai",
+		},
+		{
+			name:        "managedSourcesBehavior merge still merges managed-settings.json env when union is disabled",
+			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			daemonEnv:   map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "zai",
+		},
+		{
+			name:        "selected OS admin policyHelper resolves to unidentified",
+			osAdminJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:        "selected managed-settings.json policyHelper resolves to unidentified",
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        pricing.UnidentifiedBillingRoute,
+		},
+		{
+			name:       "HKCU policyHelper is ignored when no admin policy exists",
+			osUserJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"},"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:       "zai",
+		},
+		{
+			name:        "suppressed HKCU policyHelper does not force unidentified when admin policy exists",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			osUserJSON:  `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        "anthropic",
+		},
+		{
+			name:        "unselected managed-settings.json policyHelper ignored when launch env disables union",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "anthropic",
+		},
+		{
+			name:        "OS admin bedrock route preserved when lower managed-settings.json sets policyHelper",
+			osAdminJSON: `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"}}`,
+			want:        "bedrock",
+		},
+		{
+			name:        "merged managed-settings.json policyHelper ignored when OS admin policy is present",
+			osAdminJSON: `{"managedSourcesBehavior":"merge","disableTelemetry":true}`,
+			managedJSON: `{"policyHelper":{"path":"/usr/local/bin/claude-policy"},"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			projectEnv:  map[string]string{"CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION": "1"},
+			want:        "zai",
+		},
+		{
+			name:        "OS admin policy suppresses Windows HKCU user policy",
+			osAdminJSON: `{"disableTelemetry":true}`,
+			osUserJSON:  `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "anthropic",
+		},
+		{
+			name:        "managed-settings.json with policy content suppresses Windows HKCU user policy",
+			managedJSON: `{"disableTelemetry":true}`,
+			osUserJSON:  `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			want:        "anthropic",
+		},
+		{
+			name:        "managed-settings.json overrides even unreadable HKCU policy",
+			managedJSON: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			osUserRaw:   &claudeManagedPolicyDoc{unreadable: true},
+			want:        "zai",
+		},
+		{
+			name:             "OS managed policy CLAUDE_CONFIG_DIR selects user settings directory",
+			osAdminConfigDir: `{"env":{"ANTHROPIC_BASE_URL":"https://api.z.ai/v1"}}`,
+			homeSettings:     `{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}`,
+			want:             "zai",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			managedDir := t.TempDir()
+			overrideClaudeManagedSettingsDir(t, managedDir)
+			var osAdminConfigDirPath string
+			if tc.osAdminConfigDir != "" {
+				osAdminConfigDirPath = t.TempDir()
+				if err := os.WriteFile(filepath.Join(osAdminConfigDirPath, "settings.json"), []byte(tc.osAdminConfigDir), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			overrideClaudeOSManagedPolicy(t, func(context.Context) (claudeManagedPolicyDoc, claudeManagedPolicyDoc) {
+				var admin, userDoc claudeManagedPolicyDoc
+				if tc.osAdminRaw != nil {
+					admin = *tc.osAdminRaw
+				} else if tc.osAdminConfigDir != "" {
+					admin = claudeManagedPolicyDoc{
+						hasPolicyContent: true,
+						env:              map[string]string{"CLAUDE_CONFIG_DIR": osAdminConfigDirPath},
+					}
+				} else if tc.osAdminJSON != "" {
+					admin = parseClaudeManagedPolicyJSON([]byte(tc.osAdminJSON), true)
+				}
+				if tc.osUserRaw != nil {
+					userDoc = *tc.osUserRaw
+				} else if tc.osUserJSON != "" {
+					userDoc = parseClaudeManagedPolicyJSON([]byte(tc.osUserJSON), false)
+				}
+				return admin, userDoc
+			})
+
+			fakeHome := t.TempDir()
+			workspace := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			t.Setenv("USERPROFILE", fakeHome)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
+			t.Setenv("ANTHROPIC_BASE_URL", "")
+			t.Setenv("CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION", "")
+			for k, v := range tc.daemonEnv {
+				t.Setenv(k, v)
+			}
+
+			if tc.managedJSON != "" {
+				if err := os.WriteFile(filepath.Join(managedDir, "managed-settings.json"), []byte(tc.managedJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.homeSettings != "" {
+				dir := filepath.Join(fakeHome, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.homeSettings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.workspaceLocal != "" {
+				dir := filepath.Join(workspace, ".claude")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(tc.workspaceLocal), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			launcher := &recordingLauncher{providerConversationID: "claude-native-os-managed"}
+			mgr, st, _ := newChatManager(t, launcher)
+			mgr.workspace = &fakeWorkspace{path: workspace}
+			mgr.runBackground = func(work func()) { work() }
+			routes := &recordingChatRouteUsage{}
+			mgr.SetChatUsageRouteRecorder(routes)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Env = tc.projectEnv
+			st.projects[string(chatTestProject)] = project
+
+			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID:     chatTestProject,
+				Kind:          domain.KindWorker,
+				Harness:       domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			routes.mu.Lock()
+			got := append([]recordedChatRoute(nil), routes.records...)
+			routes.mu.Unlock()
+			if len(got) != 1 || got[0].sessionID != rec.ID || got[0].providerHint != tc.want {
+				t.Fatalf("recorded chat routes = %+v, want 1 entry with providerHint=%q", got, tc.want)
 			}
 		})
 	}

@@ -108,11 +108,12 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
 	activityStart := make(chan struct{})
-	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, Rechecks: lcm})
+	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart, StartDelay: 11 * time.Second, Rechecks: lcm})
 	turnFailurePoller := activityobserver.NewTurnFailureObserver(store, lcm, agents, activityobserver.TurnFailureConfig{
-		Logger:   logger,
-		Wake:     sessionChanges,
-		IdleTick: turnFailureIdleTick,
+		Logger:     logger,
+		Wake:       sessionChanges,
+		IdleTick:   turnFailureIdleTick,
+		StartDelay: 14 * time.Second,
 	})
 	nativeSessionPoller := activityobserver.NewNativeSessionObserver(store, lcm, agents, activityobserver.NativeSessionConfig{DataDir: dataDir, Logger: logger})
 	herdrServer, err := herdr.Start(ctx, dataDir, lcm, logger)
@@ -122,7 +123,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		logger.Warn("fx Herdr listener unavailable", "error", err)
 	}
 	artifactVersions := artifactversions.New(store, dataDir, logger)
-	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
+	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger, StartDelay: 6 * time.Second})
 	return &lifecycleStack{
 		orchestratorTurnEnded: orchestratorTurnEnded,
 		LCM:                   lcm,
@@ -278,7 +279,6 @@ type sessionLifecycle interface {
 	RefreshReposFiles(ctx context.Context) error
 	SetOwnedRootRepairer(repairer sessionmanager.OwnedRootRepairer)
 	ReconcileStartupSafety(ctx context.Context) error
-	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
 	HibernateIdleSubagents(ctx context.Context) error

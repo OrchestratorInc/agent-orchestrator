@@ -3246,6 +3246,58 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	}
 }
 
+func TestACPDriverPreservesSessionModeOnOmittedApproval(t *testing.T) {
+	agent := &fakeAgent{
+		promptNoPermission: true,
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("mode", "Mode", "mode", "onRequest", "onRequest", "allowAll"),
+		},
+	}
+	driver := New(Config{
+		Harness: domain.HarnessMuse,
+		Probe:   func(context.Context) error { return nil },
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(mode ports.PermissionMode) string {
+			switch ports.NormalizePermissionMode(mode) {
+			case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+				return "allowAll"
+			default:
+				return "onRequest"
+			}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+
+	conv := opened.(*conversation)
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{}); err != nil {
+		t.Fatalf("apply empty settings: %v", err)
+	}
+	agent.mu.Lock()
+	modeAfterEmpty := agent.mode
+	agent.mu.Unlock()
+	if modeAfterEmpty != "allowAll" {
+		t.Fatalf("provider mode after empty Approval = %q, want %q", modeAfterEmpty, "allowAll")
+	}
+
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeDefault}); err != nil {
+		t.Fatalf("apply explicit default: %v", err)
+	}
+	agent.mu.Lock()
+	modeAfterDefault := agent.mode
+	agent.mu.Unlock()
+	if modeAfterDefault != "onRequest" {
+		t.Fatalf("provider mode after explicit default = %q, want %q", modeAfterDefault, "onRequest")
+	}
+}
+
 // Model a provider that stops requesting approval after allow_always. A local
 // mode change cannot undo that cache, so automatic grants must remain per-call.
 func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {
