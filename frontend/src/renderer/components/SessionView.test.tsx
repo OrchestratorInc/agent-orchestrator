@@ -8012,4 +8012,29 @@ describe("SessionView", () => {
 			caf.mockRestore();
 		}
 	});
+
+	it("keeps SessionInspector mounted when closing the last docked panel while deferMount is still active", () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+
+			act(() => resetPRTabs());
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+			expect(frames).toHaveLength(0);
+		} finally {
+			resetPRTabs();
+			raf.mockRestore();
+			caf.mockRestore();
+		}
+	});
 });

@@ -1006,10 +1006,13 @@ export class Agent {
         this.authStatus.useSettings(session.settingsManager, session.effortSettingsOverride, session.creationParams?._meta?.claudeCode?.options?.env);
         void this.authStatus.probe();
     }
+    async dispose() {
+        this.sessionReads.dispose();
+    }
 }
 `;
 
-	it("defers prompt authStatus.probe when authenticated and probes immediately when cold or logged out", async () => {
+	it("defers prompt authStatus.probe when authenticated, cancels on dispose, and probes immediately when cold or logged out", async () => {
 		vi.useFakeTimers();
 		try {
 			const file = join(temporaryDirectory(), "acp-agent.js");
@@ -1022,6 +1025,7 @@ export class Agent {
 			const useSettings = vi.fn();
 			const mod = await import(`data:text/javascript;base64,${Buffer.from(patched).toString("base64")}`);
 			const agent = new mod.Agent();
+			agent.sessionReads = { dispose: vi.fn() };
 			agent.authStatus = { current: { kind: "account", label: "Claude Max" }, useSettings, probe };
 
 			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
@@ -1043,12 +1047,26 @@ export class Agent {
 			agent.authStatus.current = { kind: "none", label: "Not logged in" };
 			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
 			expect(probe).toHaveBeenCalledTimes(3);
+
+			const siblingProbe = vi.fn();
+			const sibling = new mod.Agent();
+			sibling.sessionReads = { dispose: vi.fn() };
+			sibling.authStatus = { current: { kind: "account", label: "Claude Max" }, useSettings: vi.fn(), probe: siblingProbe };
+
+			agent.authStatus.current = { kind: "account", label: "Claude Max" };
+			await agent.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
+			await sibling.prompt({ settingsManager: {}, effortSettingsOverride: undefined, creationParams: {} });
+			await agent.dispose();
+			expect(agent.sessionReads.dispose).toHaveBeenCalledOnce();
+			vi.advanceTimersByTime(2000);
+			expect(probe).toHaveBeenCalledTimes(3);
+			expect(siblingProbe).toHaveBeenCalledTimes(1);
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 
-	it("fails loudly if the upstream prompt marker is missing or duplicated", () => {
+	it("fails loudly if the upstream prompt or dispose marker is missing or duplicated", () => {
 		const missing = join(temporaryDirectory(), "missing.js");
 		writeFileSync(missing, "export class Agent {}");
 		expect(() => patchClaudeDeferredAuthProbe(missing)).toThrow(/deferred auth probe patch/);
@@ -1064,7 +1082,7 @@ export class Agent {
 		const copy = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(copy, readFileSync(bundled, "utf8"));
 		const changed = patchClaudeDeferredAuthProbe(copy);
-		expect(readFileSync(copy, "utf8")).toContain("aoDeferredAuthProbeTimer");
+		expect(readFileSync(copy, "utf8")).toContain("aoDeferredAuthProbeDisposed");
 		expect(patchClaudeDeferredAuthProbe(copy)).toBe(false);
 		expect(typeof changed).toBe("boolean");
 	});

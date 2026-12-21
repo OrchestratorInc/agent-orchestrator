@@ -375,7 +375,10 @@ function SessionInspectorRailHost({
 	if (!isOpen && wasClosedKey !== uiSessionId) {
 		setWasClosedKey(uiSessionId);
 	}
-	if (isOpen && wasClosedKey === uiSessionId && deferredReadyKey !== uiSessionId) {
+	if (
+		deferredReadyKey !== uiSessionId &&
+		(hasDockedPanels || !deferMount || (isOpen && wasClosedKey === uiSessionId))
+	) {
 		setDeferredReadyKey(uiSessionId);
 	}
 	const deferredReady = deferredReadyKey === uiSessionId;
