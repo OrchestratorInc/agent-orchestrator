@@ -138,6 +138,7 @@ import {
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
 	Split as LucideSplit,
+	SquareDashedMousePointer as LucideSquareDashedMousePointer,
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
 	WifiOff as LucideWifiOff,
@@ -554,6 +555,9 @@ export const EllipsisVertical = fromMyna(MynaDotsVertical, "ellipsis-vertical");
 export const Cog = fromMyna(MynaCog, "cog");
 export const Layers = fromEditorial(editorialIcons.Layers, "layers");
 export const SquarePen = fromMyna(MynaEdit, "square-pen");
+
+// Browser panel: snip an area of the page into chat.
+export const SquareDashedMousePointer = fromLucide(LucideSquareDashedMousePointer, "square-dashed-mouse-pointer");
 
 /**
  * A spinning icon whose spin runs on the compositor. Chromium cannot composite

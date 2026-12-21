@@ -17,11 +17,14 @@ import {
 	type BrowserStyleAdjustment,
 } from "./shared/browser-annotations";
 import { promptPositionForRect, type AnnotationRectLike } from "./shared/browser-annotation-overlay";
+import { installRegionSelect } from "./browser-region-select-preload";
 import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
 import { isTrustedUserEvent } from "./shared/trusted-event";
 import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
+
+installRegionSelect();
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);

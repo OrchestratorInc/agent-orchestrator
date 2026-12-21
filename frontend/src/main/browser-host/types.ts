@@ -516,6 +516,12 @@ export type BrowserEntry = {
   annotationTheme?: BrowserAnnotationModeInput["theme"];
   // Whether the annotation composer may offer dictation (macOS only).
   annotationDictation?: boolean;
+  // The region snip overlay is up on this tab, waiting for a drag.
+  regionSelecting?: boolean;
+  // The capture of a finished drag, while capturePage() is still pending. A
+  // cancel, a new snip, a navigation or a tab switch clears it, and a capture
+  // that finds it replaced reports nothing.
+  regionCapture?: object;
   documentGeneration: number;
   navigationGeneration: number;
   blockedNavigationGeneration: number;
@@ -741,6 +747,9 @@ export const SCREENSHOT_FALLBACK_TIMEOUT_MS = 5_000;
 // Caps the longest edge so the encoded image stays small and matches Claude
 // vision's effective resolution — larger just costs more tokens for no gain.
 export const ANNOTATION_SNAPSHOT_MAX_DIMENSION = 1568;
+// A region snip waits on a person, so it may take longer than the annotation
+// snapshot, but a hung capturePage() must still end the snip.
+export const REGION_SELECT_TIMEOUT_MS = 5_000;
 export const UNTRUSTED_BEGIN = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>";
 export const UNTRUSTED_END = "<<<END UNTRUSTED EXTERNAL CONTENT>>>";
 // Browser targets are shared with session automation after navigation. Keep

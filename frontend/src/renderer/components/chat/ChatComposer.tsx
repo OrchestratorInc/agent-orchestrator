@@ -181,7 +181,7 @@ import type { WorkspaceSummary } from "../../types/workspace";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { subscribeChatComposerImages, subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
@@ -3285,6 +3285,31 @@ export const ChatComposer = memo(function ChatComposer({
 		void attachFiles(files);
 		return true;
 	}
+
+	// An image from another panel (the Browser panel's region snip) joins the
+	// draft the way a pasted one does, under the same conditions.
+	const acceptImageRef = useRef<(file: File) => Promise<boolean> | false>(() => false);
+	// Set at commit, so the listener never runs a callback from a discarded render.
+	useLayoutEffect(() => {
+		acceptImageRef.current = (file) => {
+			if (!acceptsFiles()) return false;
+			if (fileAttachments.attachments.length + fileAttachments.pendingAttachments.length >= MAX_ATTACHMENTS) return false;
+			// A held send only compares text, so it would carry this image out
+			// unasked. The snip stays in the draft until the person sends it.
+			if (heldDuringSubmit.current || heldSubmitRef.current) {
+				heldDuringSubmit.current = null;
+				setHeldSubmit(null);
+			}
+			const attached = attachFiles([file]).then((added) => added.length > 0);
+			// The Chat surface may only now be coming forward.
+			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+			return attached;
+		};
+	});
+	useEffect(() => {
+		if (!draftSessionId || !canAttach) return;
+		return subscribeChatComposerImages(draftSessionId, (file) => acceptImageRef.current(file));
+	}, [canAttach, draftSessionId]);
 
 	function onDrop(event: DragEvent<HTMLFormElement>) {
 		setDragging(false);

@@ -13,6 +13,10 @@ import type {
   BrowserAnnotationPageSubmitPayload,
   BrowserAnnotationSession,
 } from "../../shared/browser-annotations";
+import type {
+  BrowserRegionSelectModeInput,
+  BrowserRegionSelectPagePayload,
+} from "../../shared/browser-region-select";
 import type { BrowserDownloadActionInput } from "../../shared/browser-downloads";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
@@ -118,6 +122,15 @@ export type BrowserIpcContext = {
     payload: BrowserAnnotationPageSubmitPayload,
   ) => Promise<unknown>;
   captureAnnotation: (event: IpcMainInvokeEvent) => Promise<unknown>;
+  setRegionSelectMode: (
+    event: IpcMainInvokeEvent,
+    input: BrowserRegionSelectModeInput,
+  ) => boolean;
+  captureRegion: (
+    event: IpcMainEvent,
+    payload: BrowserRegionSelectPagePayload,
+  ) => Promise<void>;
+  cancelRegionSelectFromPage: (event: IpcMainEvent) => void;
   completeAnnotation: (
     event: IpcMainInvokeEvent,
     input: BrowserAnnotationCompleteInput,
@@ -174,6 +187,9 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     destroy,
     forwardAnnotationSubmit,
     captureAnnotation,
+    setRegionSelectMode,
+    captureRegion,
+    cancelRegionSelectFromPage,
     completeAnnotation,
     discardAnnotationFromShell,
     forwardAnnotationAction,
@@ -581,6 +597,19 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       forwardAnnotationSubmit(event, payload),
   );
   handle("browser:annotation:capture", (event) => captureAnnotation(event));
+  handle(
+    "browser:regionSelect:setMode",
+    (event, input: BrowserRegionSelectModeInput) =>
+      setRegionSelectMode(event, input),
+  );
+  on(
+    "browser:regionSelect:select",
+    (event, payload: BrowserRegionSelectPagePayload) =>
+      void captureRegion(event, payload),
+  );
+  on("browser:regionSelect:cancel", (event) =>
+    cancelRegionSelectFromPage(event),
+  );
   handle(
     "browser:annotation:complete",
     (event, input: BrowserAnnotationCompleteInput) =>

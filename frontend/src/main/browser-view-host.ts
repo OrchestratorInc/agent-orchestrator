@@ -24,6 +24,15 @@ import type {
 } from "../shared/browser-annotations";
 import { createBrowserAnnotationSession } from "../shared/browser-annotations";
 import {
+  REGION_SELECT_MAX_DIMENSION,
+  regionCaptureRect,
+  type BrowserRegionSelectCanceledPayload,
+  type BrowserRegionSelectCancelReason,
+  type BrowserRegionSelectCapturedPayload,
+  type BrowserRegionSelectModeInput,
+  type BrowserRegionSelectPagePayload,
+} from "../shared/browser-region-select";
+import {
   isValidBrowserProfileSessionId,
   normalizeBrowserProfileId,
   type BrowserProfileId,
@@ -74,6 +83,7 @@ import {
   OFFSCREEN_BOUNDS,
   POPUP_TARGET_SYNC_TIMEOUT_MS,
   PROFILE_SWITCH_SETTLE_MS,
+  REGION_SELECT_TIMEOUT_MS,
   SCREENSHOT_FALLBACK_TIMEOUT_MS,
   SITE_CHALLENGE_GRACE_MS,
   SITE_CHALLENGE_LOOP_MS,
@@ -144,6 +154,7 @@ import {
   annotationPageKey,
   annotationSessionFor,
   cancelAnnotation,
+  cancelRegionSelect,
   isSameAnnotationPage,
   isValidAnnotationSession,
   pushAnnotationState,
@@ -1916,6 +1927,7 @@ export function createBrowserViewHost(
       );
     const previous = session.tabs.get(session.activeTabId);
     if (previous && previous !== next) {
+      cancelRegionSelect(options, previous, "tab");
       // The agent's tab keeps drawing out of sight, so a command already
       // running on it (a screenshot) still gets a painted page.
       if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0)
@@ -3435,6 +3447,8 @@ export function createBrowserViewHost(
       }
       return;
     }
+    // One page tool at a time: Annotate takes over from a snip on this tab.
+    cancelRegionSelect(options, active, "cancel");
     active.annotationEnabled = true;
     if (input.theme) active.annotationTheme = input.theme;
     if (input.dictation !== undefined) active.annotationDictation = input.dictation === true;
@@ -3536,6 +3550,141 @@ export function createBrowserViewHost(
     if (!image) return false;
     await options.clipboard.writeImage(image);
     return true;
+  };
+
+  // Region snip: the shell turns the overlay on for the active tab; the page
+  // reports the dragged rectangle (or a cancel), and main crops the capture.
+  const setRegionSelectMode = (
+    event: IpcMainInvokeEvent,
+    input: BrowserRegionSelectModeInput,
+  ): boolean => {
+    if (!input || !isRendererOwned(event, input.viewId)) return false;
+    const browserSession = entries.get(input.viewId);
+    if (!browserSession || !browserSession.tabs.size) return false;
+    const entry = activeEntry(browserSession);
+    // A cancel or a new snip replaces a drag whose capture is still pending.
+    entry.regionCapture = undefined;
+    if (!input.enabled) {
+      if (entry.regionSelecting) {
+        entry.regionSelecting = false;
+        entry.view.webContents.send("browser:regionSelect:setMode", {
+          enabled: false,
+        });
+      }
+      return false;
+    }
+    assertProfileStable(browserSession);
+    // An agent tab shows the agent's page as its viewer's picture, and a
+    // blank tab has nothing to snip.
+    if (entry.agentTab !== undefined || isBlankBrowserEntry(entry))
+      return false;
+    // One page tool at a time: the snip takes over from Annotate on this tab.
+    if (entry.annotationEnabled) {
+      setAnnotationMode(event, { viewId: input.viewId, enabled: false });
+      const canceled: BrowserAnnotationCancelPayload = {
+        viewId: entry.state.viewId,
+        reason: "disabled",
+      };
+      shellWebContents.send("browser:annotation:canceled", canceled);
+    }
+    entry.regionSelecting = true;
+    entry.view.webContents.send("browser:regionSelect:setMode", {
+      enabled: true,
+    });
+    // Escape reaches the overlay only while the page has the keyboard.
+    entry.view.webContents.focus();
+    return true;
+  };
+
+  const cancelRegionSelectFromPage = (event: IpcMainEvent): void => {
+    const entry = tabsByWebContentsId.get(event.sender.id);
+    if (!entry?.regionSelecting) return;
+    entry.regionSelecting = false;
+    sendRegionSelectCanceled(entry.state.viewId, "cancel");
+  };
+
+  const sendRegionSelectCanceled = (
+    viewId: string,
+    reason: BrowserRegionSelectCancelReason,
+  ): void => {
+    const payload: BrowserRegionSelectCanceledPayload = { viewId, reason };
+    shellWebContents.send("browser:regionSelect:canceled", payload);
+  };
+
+  const captureRegion = async (
+    event: IpcMainEvent,
+    payload: BrowserRegionSelectPagePayload | undefined,
+  ): Promise<void> => {
+    const entry = tabsByWebContentsId.get(event.sender.id);
+    if (!entry?.regionSelecting) return;
+    entry.regionSelecting = false;
+    const viewId = entry.state.viewId;
+    const browserSession = entries.get(viewId);
+    const stillShown = () =>
+      browserSession !== undefined &&
+      entries.get(viewId) === browserSession &&
+      !browserSession.profileSwitching &&
+      browserSession.tabs.get(entry.tabId) === entry &&
+      activeEntry(browserSession) === entry;
+    if (!stillShown()) {
+      sendRegionSelectCanceled(viewId, "tab");
+      return;
+    }
+    const bounds = entry.view.getBounds();
+    const rect = regionCaptureRect(
+      payload?.rect,
+      entry.view.webContents.getZoomFactor(),
+      { width: bounds.width, height: bounds.height },
+    );
+    if (!rect) {
+      sendRegionSelectCanceled(viewId, "failed");
+      return;
+    }
+    const capture = {};
+    entry.regionCapture = capture;
+    let image: NativeImage | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      image = await Promise.race([
+        entry.view.webContents.capturePage(rect),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), REGION_SELECT_TIMEOUT_MS);
+        }),
+      ]);
+    } catch {
+      image = undefined;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    // Canceled, restarted, navigated or switched away while capturing: that
+    // already told the panel, and this result belongs to no snip.
+    if (entry.regionCapture !== capture) return;
+    entry.regionCapture = undefined;
+    if (!stillShown()) {
+      sendRegionSelectCanceled(viewId, "tab");
+      return;
+    }
+    if (!image || image.isEmpty()) {
+      sendRegionSelectCanceled(viewId, "failed");
+      return;
+    }
+    const { width, height } = image.getSize();
+    const resized =
+      Math.max(width, height) > REGION_SELECT_MAX_DIMENSION
+        ? image.resize(
+            width >= height
+              ? { width: REGION_SELECT_MAX_DIMENSION }
+              : { height: REGION_SELECT_MAX_DIMENSION },
+          )
+        : image;
+    const captured: BrowserRegionSelectCapturedPayload = {
+      viewId,
+      image: {
+        mimeType: "image/png",
+        data: resized.toPNG().toString("base64"),
+      },
+    };
+    shellWebContents.send("browser:regionSelect:captured", captured);
   };
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
@@ -3648,6 +3797,9 @@ export function createBrowserViewHost(
     destroy,
     forwardAnnotationSubmit,
     captureAnnotation,
+    setRegionSelectMode,
+    captureRegion,
+    cancelRegionSelectFromPage,
     completeAnnotation,
     discardAnnotationFromShell,
     forwardAnnotationAction,

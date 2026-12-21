@@ -201,6 +201,9 @@ export function wireNavEvents(
       ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (entry.annotationEnabled) contents.focus();
+    // A reload rebuilt the page's preload state; put the snip overlay back.
+    if (entry.regionSelecting)
+      contents.send("browser:regionSelect:setMode", { enabled: true });
     pushAnnotationState(options, entry, annotationSession);
     recordHistory(contents.getURL(), contents.getTitle(), false);
     update();

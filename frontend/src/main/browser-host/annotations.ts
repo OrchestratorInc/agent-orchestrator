@@ -5,6 +5,10 @@ import type {
   BrowserAnnotationSession,
   BrowserAnnotationStatePayload,
 } from "../../shared/browser-annotations";
+import type {
+  BrowserRegionSelectCanceledPayload,
+  BrowserRegionSelectCancelReason,
+} from "../../shared/browser-region-select";
 import type { BrowserEntry, BrowserViewHostOptions } from "./types";
 import { shellContents } from "./utils";
 
@@ -66,12 +70,36 @@ export function isValidAnnotationSession(
   );
 }
 
+export function cancelRegionSelect(
+  options: BrowserViewHostOptions,
+  entry: BrowserEntry,
+  reason: BrowserRegionSelectCancelReason,
+): void {
+  // A drag whose capture is still pending ends here too, so its late result
+  // can't land on the page the person moved to.
+  const capturing = entry.regionCapture !== undefined;
+  entry.regionCapture = undefined;
+  if (!entry.regionSelecting && !capturing) return;
+  if (entry.regionSelecting) {
+    entry.regionSelecting = false;
+    entry.view.webContents.send("browser:regionSelect:setMode", {
+      enabled: false,
+    });
+  }
+  shellContents(options).send("browser:regionSelect:canceled", {
+    viewId: entry.state.viewId,
+    reason,
+  } satisfies BrowserRegionSelectCanceledPayload);
+}
 
 export function cancelAnnotation(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   reason: BrowserAnnotationCancelPayload["reason"],
 ): void {
+  // Whatever leaves the page (navigation, a failed load, a profile switch)
+  // also ends a region snip on it.
+  cancelRegionSelect(options, entry, "navigation");
   if (!entry.annotationEnabled) return;
   entry.annotationEnabled = false;
   entry.view.webContents.send("browser:annotation:setMode", { enabled: false });
