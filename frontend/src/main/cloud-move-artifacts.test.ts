@@ -12,6 +12,8 @@ vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() }, app: { g
 import { createMoveArtifacts } from "./cloud-move-artifacts";
 
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+// A placeholder key body the secret scanner allows in test fixtures.
+const FAKE = "FAKE_TEST_VALUE";
 const IMPORT = "0b5a6c1e-3f2d-4c8a-9e7b-1d2c3b4a5f60";
 
 /** Orchestrator Cloud's side of the contract, over real HTTP. */
@@ -176,7 +178,7 @@ describe("upload", () => {
 			};
 			const spec = await write("notes/spec.md", "# spec");
 			const key = await write(".ssh/id_ed25519", "key");
-			const pem = await write("cert.pem", "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n");
+			const pem = await write("cert.pem", `-----BEGIN PRIVATE KEY-----\n${FAKE}\n-----END PRIVATE KEY-----\n`);
 			const relative = { ...spec, path: "local-files/root/relative.md", localPath: "notes/spec.md" };
 			const elsewhere = { ...spec, path: "notes/spec.md" };
 			const result = await upload([spec, key, pem, relative, elsewhere]);

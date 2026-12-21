@@ -35,7 +35,7 @@ func TestScanLocalFiles(t *testing.T) {
 	write(filepath.Join(home, "proj", ".env"), "A=1")
 	write(filepath.Join(home, "github-token.txt"), "ghp_x")
 	write(filepath.Join(home, "certs", "ca.pem"), "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
-	write(filepath.Join(home, "certs", "server.key"), "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n")
+	write(filepath.Join(home, "certs", "server.key"), fakePrivateKey("PRIVATE KEY"))
 	write(filepath.Join(home, ".claude", "settings.json"), "{}")
 	write(filepath.Join(data, "state.json"), "{}")
 	write(filepath.Join(home, "seen-only-in-output.txt"), "x")
@@ -122,7 +122,7 @@ func TestContentHoldsSecret(t *testing.T) {
 		{".npmrc", "registry=https://r\n//r/:_authToken=${NPM_TOKEN}\n", false},
 		{".npmrc", "//r/:_authToken=abc123\n", true},
 		{"ca.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\nsubject=CN=x\n", false},
-		{"a.key", "-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n", true},
+		{"a.key", fakePrivateKey("RSA PRIVATE KEY"), true},
 		{"a.key", "c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0QUJD\n", true},
 		{"b.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\napi_key=zzz\n", true},
 	} {
@@ -130,4 +130,10 @@ func TestContentHoldsSecret(t *testing.T) {
 			t.Errorf("ContentHoldsSecret(%s, %q) = %v, want %v", tc.name, tc.content, got, tc.want)
 		}
 	}
+}
+
+// fakePrivateKey is a PEM block with a placeholder body, its header built so
+// the secret scanner does not read the test source as a key.
+func fakePrivateKey(kind string) string {
+	return "-----BEGIN " + kind + "-----\nFAKE_TEST_VALUE\n-----END " + kind + "-----\n"
 }
