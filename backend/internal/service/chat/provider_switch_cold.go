@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -37,6 +38,7 @@ type providerSwitchSource struct {
 	autoCompactWindow string
 	permissions       ports.PermissionMode
 	chatPermissions   ports.PermissionMode
+	planMode          bool
 	// recordMarker records a provider_switch timeline activity when the chat
 	// already had conversation to hand over. Switching on an untouched chat
 	// starts cleanly on the new agent without a "Switched" banner.
@@ -101,6 +103,10 @@ func (s *Service) commitProviderSwitch(
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
 		}
+		if request.ResetContext {
+			marker.Event = "context_reset"
+			marker.Silent = false
+		}
 		detail, _ := json.Marshal(marker)
 		switchActivity := domain.ConversationActivity{
 			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
@@ -109,9 +115,15 @@ func (s *Service) commitProviderSwitch(
 			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
 			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
+		if request.ResetContext {
+			switchActivity.Summary = "New session"
+		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.
-		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
+		if request.ResetContext {
+			started.Conversation.Settings.PlanMode = source.planMode
+		}
+		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, request); err != nil {
 			return ControllerCommit{}, err
 		}
 		committed := started.Conversation
@@ -166,12 +178,21 @@ func (s *Service) coldSwitchProvider(
 		if record.IsTerminated {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching"}
 		}
-		if record.Harness == request.TargetHarness {
+		if record.Harness == request.TargetHarness && !request.ResetContext {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 		}
 		conversation, err := s.store.ConversationForSession(ctx, id)
 		if err != nil {
 			return err
+		}
+		if conversation.ReplacedApprovalMode != nil {
+			held, err := s.heldByV2(ctx, record, record.Harness)
+			if err != nil {
+				return err
+			}
+			if !held {
+				restoreReplacedMode(&conversation)
+			}
 		}
 		pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 		if err != nil {
@@ -181,6 +202,9 @@ func (s *Service) coldSwitchProvider(
 		}
 		// base.Permissions is the mode the source chat launches with, as the live
 		// path reads its source's launched mode, never the target's defaults.
+		if request.ResetContext && record.Harness == request.TargetHarness {
+			preserveResetSettings(&request, conversation.Settings)
+		}
 		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
 		permissions, chatPermissions := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
 		if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
@@ -199,9 +223,12 @@ func (s *Service) coldSwitchProvider(
 		operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 		defer cancel()
 		started := time.Now()
-		noteInput, err := s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
-		if err != nil {
-			return err
+		var noteInput domain.HandoffNoteInput
+		if !request.ResetContext {
+			noteInput, err = s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
+			if err != nil {
+				return err
+			}
 		}
 		// A request that is no longer the chat's latest refuses the switch before the new agent starts.
 		if noteInput.UnfinishedRequest, err = s.unfinishedRequest(operationCtx, conversation.ID, request.ResumeTurnID); err != nil {
@@ -212,7 +239,7 @@ func (s *Service) coldSwitchProvider(
 			return err
 		}
 		var handoffNote string
-		if hasPrior {
+		if hasPrior && !request.ResetContext {
 			noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
 			handoffNote = domain.BuildHandoffNote(noteInput)
 		}
@@ -227,7 +254,7 @@ func (s *Service) coldSwitchProvider(
 		targetCfg.ReconnectOnly = false
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 			ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
-			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote, ResetContext: request.ResetContext,
 			KeepQueue: keepQueue,
 		}
 		if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
@@ -245,7 +272,7 @@ func (s *Service) coldSwitchProvider(
 		// the session; the target must not start behind it, or the next send
 		// would try to wake a chat that already has a live agent.
 		if err := s.clearHibernation(operationCtx, id); err != nil {
-			return fmt.Errorf("clear hibernation before provider switch: %w", err)
+			return errors.Errorf("clear hibernation before provider switch: %w", err)
 		}
 		// The context reading is the outgoing model's; the target reports its own.
 		if err := s.store.RecordUsage(operationCtx, conversation.ID, domain.ConversationUsage{}); err != nil {
@@ -253,7 +280,7 @@ func (s *Service) coldSwitchProvider(
 		}
 		target, err := s.startLocked(operationCtx, targetCfg)
 		if err != nil {
-			return fmt.Errorf("start target provider: %w", err)
+			return errors.Errorf("start target provider: %w", err)
 		}
 		result.FailedApprovals = request.Force && pending
 		s.log.Info("provider switch timing", "session", id, "mode", "chat-cold",
@@ -286,14 +313,20 @@ func (s *Service) heldQueueMayStay(ctx context.Context, conversationID string) (
 	}
 	running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID)
 	if err != nil {
-		return false, fmt.Errorf("read running chat turns before provider switch: %w", err)
+		return false, errors.Errorf("read running chat turns before provider switch: %w", err)
 	}
 	if len(running) > 0 {
 		return false, nil
 	}
 	held, err := holds.ConversationQueueHeld(ctx, conversationID, s.now())
 	if err != nil {
-		return false, fmt.Errorf("check queue hold before provider switch: %w", err)
+		return false, errors.Errorf("check queue hold before provider switch: %w", err)
+	}
+	if !held {
+		// A failed latest turn can explain a queue without a stored hold (#9794).
+		if held, err = queueHeldByFailedTurn(ctx, s.store, conversationID); err != nil {
+			return false, errors.Errorf("check failed turn before provider switch: %w", err)
+		}
 	}
 	return held, nil
 }

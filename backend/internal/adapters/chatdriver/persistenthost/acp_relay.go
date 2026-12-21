@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -104,6 +105,7 @@ type acpRelay struct {
 	availableCommands        json.RawMessage
 	availableCommandsSession string
 	cancelRequested          bool
+	cancelledPendingResultID string
 	// lastActivityAt stamps the last adapter output, prompt registration, or
 	// client answer to an adapter request, so the stall watchdog can tell a
 	// live turn from a lost one.
@@ -119,6 +121,11 @@ type acpRelay struct {
 	// command (keepsTurn) is still running. See providerFrame.
 	heldResult    *acpHeldResult
 	openToolCalls map[string]struct{}
+
+	// clientState and clientStateSession are what a controller asked the host
+	// to keep and the session it is for; see ACPState.ClientState.
+	clientState        json.RawMessage
+	clientStateSession string
 }
 
 // acpHeldResult is a prompt answer the relay settles the turn with later.
@@ -155,7 +162,30 @@ func (r *acpRelay) snapshot() *ACPState {
 	if r.availableCommandsSession != "" && r.availableCommandsSession == state.SessionID {
 		state.AvailableCommands = append(json.RawMessage(nil), r.availableCommands...)
 	}
+	state.KeepsClientState = true
+	state.ReplacesPendingResult = true
+	if r.clientStateSession != "" && r.clientStateSession == state.SessionID {
+		state.ClientState = append(json.RawMessage(nil), r.clientState...)
+	}
 	return &state
+}
+
+// maxACPClientStateBytes bounds what one controller may ask the host to keep.
+const maxACPClientStateBytes = 4 << 20
+
+// keepClientState keeps the state an ACPClientStateMethod notification
+// carries. Each replaces the last; one past the bound clears it.
+func (r *acpRelay) keepClientState(params json.RawMessage) {
+	var request struct {
+		SessionID string          `json:"sessionId"`
+		State     json.RawMessage `json:"state"`
+	}
+	if json.Unmarshal(params, &request) != nil || request.SessionID == "" || len(request.State) > maxACPClientStateBytes {
+		r.clientState, r.clientStateSession = nil, ""
+		return
+	}
+	r.clientState = append(json.RawMessage(nil), request.State...)
+	r.clientStateSession = request.SessionID
 }
 
 // captureSessionUpdate keeps the latest available_commands_update and, during
@@ -175,6 +205,11 @@ func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &notification) != nil {
+		return
+	}
+	if r.state.SessionID != "" && notification.SessionID != r.state.SessionID {
+		// A loaded child session's catalog and tool calls are not the
+		// conversation's.
 		return
 	}
 	update := notification.Update
@@ -289,6 +324,7 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 			}
 			r.promptResult = nil
 			r.state.PendingResultEventID = ""
+			r.cancelledPendingResultID = ""
 			r.commands = make(map[string]acpInteractionCommand)
 			r.commandOrder = nil
 			r.promptReplay = nil
@@ -298,14 +334,22 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	if method == ACPInteractionCommandMethod {
 		return r.acceptInteractionCommand(ctx, envelope)
 	}
+	if method == ACPClientStateMethod {
+		r.keepClientState(envelope["params"])
+		return acpClientFrames{}, nil
+	}
 	if method == "$/cancel_request" {
 		return acpClientFrames{provider: r.clientCancellation(envelope, frame, generation)}, nil
 	}
-	if method == "session/cancel" && r.state.ActivePrompt {
-		if r.cancelRequested {
-			return acpClientFrames{}, nil
+	if method == "session/cancel" {
+		if r.state.ActivePrompt {
+			if r.cancelRequested {
+				return acpClientFrames{}, nil
+			}
+			r.cancelRequested = true
+		} else if r.state.PendingResultEventID != "" {
+			r.cancelledPendingResultID = r.state.PendingResultEventID
 		}
-		r.cancelRequested = true
 	}
 	id := envelope["id"]
 	if method == "" && len(id) > 0 {
@@ -318,18 +362,29 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 	}
 
 	steer := false
+	replacingPending := false
 	if method == "session/prompt" {
 		steer = isSteerPrompt(envelope["params"])
 		// A turn being cancelled, by Stop or by the stall watchdog, takes no more
 		// steers: the agent would run one as fresh work once the cancel lands.
 		live := r.state.ActivePrompt && r.state.PendingResultEventID == "" &&
 			!r.cancelRequested && r.stallCancelledAt.IsZero()
+		replaceID := replacePendingResultEventID(envelope["params"])
+		replacingPending = !steer && !r.state.ActivePrompt &&
+			r.state.PendingResultEventID != "" &&
+			replaceID == r.state.PendingResultEventID
+		if replacingPending && r.cancelledPendingResultID == r.state.PendingResultEventID {
+			return acpClientFrames{client: rpcResultFrame(id, map[string]any{
+				"stopReason": "cancelled",
+				"_meta":      map[string]string{ACPEventIDMetaKey: r.state.PendingResultEventID},
+			})}, nil
+		}
 		switch {
 		case steer && !live:
 			// The turn this steer was meant for has ended or is ending. Forwarded,
 			// the agent would start a turn of its own that AO has no row for.
 			return acpClientFrames{client: steerTurnEndedFrame(id)}, nil
-		case !steer && (r.state.ActivePrompt || r.state.PendingResultEventID != ""):
+		case !steer && (r.state.ActivePrompt || (r.state.PendingResultEventID != "" && !replacingPending)):
 			return acpClientFrames{client: rpcErrorFrame(id, -32602, "previous ACP prompt is active or not acknowledged", nil)}, nil
 		}
 	}
@@ -347,17 +402,20 @@ func (r *acpRelay) clientFrame(ctx context.Context, frame []byte, generation uin
 		r.state.ActivePrompt = true
 		r.state.ActiveCompaction = isCompactionPrompt(envelope["params"])
 		r.state.PendingResultEventID = ""
+		r.cancelledPendingResultID = ""
 		r.cancelRequested = false
 		r.heldResult = nil
 		clear(r.openToolCalls)
 		r.lastActivityAt = time.Now()
-		if err := r.promptJournal.reset(ctx); err != nil {
-			return acpClientFrames{}, err
-		}
 		r.promptResult = nil
-		r.commands = make(map[string]acpInteractionCommand)
-		r.commandOrder = nil
-		r.promptReplay = nil
+		if !replacingPending {
+			if err := r.promptJournal.reset(ctx); err != nil {
+				return acpClientFrames{}, err
+			}
+			r.commands = make(map[string]acpInteractionCommand)
+			r.commandOrder = nil
+			r.promptReplay = nil
+		}
 	}
 	return acpClientFrames{provider: marshalFrame(envelope, frame)}, nil
 }
@@ -792,6 +850,9 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 		r.state.InitialPermissions = params.Meta[ACPInitialPermissionsMetaKey]
 		r.state.InitializeResult = append(json.RawMessage(nil), result...)
 	case "session/new", "session/load", "session/resume", "session/fork":
+		if isChildSessionLoad(request.params) {
+			return
+		}
 		var response struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -848,6 +909,19 @@ func keepsTurn(params json.RawMessage) bool {
 	return keeps
 }
 
+// isChildSessionLoad reports whether session/load params carry
+// ACPChildSessionMetaKey.
+func isChildSessionLoad(params json.RawMessage) bool {
+	var load struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &load) != nil {
+		return false
+	}
+	child, _ := load.Meta[ACPChildSessionMetaKey].(bool)
+	return child
+}
+
 // isSteerPrompt reports whether session/prompt params carry ACPSteerPromptMetaKey.
 func isSteerPrompt(params json.RawMessage) bool {
 	var prompt struct {
@@ -858,6 +932,17 @@ func isSteerPrompt(params json.RawMessage) bool {
 	}
 	steer, _ := prompt.Meta[ACPSteerPromptMetaKey].(bool)
 	return steer
+}
+
+func replacePendingResultEventID(params json.RawMessage) string {
+	var prompt struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	if json.Unmarshal(params, &prompt) != nil {
+		return ""
+	}
+	id, _ := prompt.Meta[ACPReplacePendingResultMetaKey].(string)
+	return id
 }
 
 func (r *acpRelay) newEventID() string {

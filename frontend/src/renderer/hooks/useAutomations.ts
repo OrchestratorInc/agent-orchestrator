@@ -43,7 +43,10 @@ export function useAutomations() {
 			} while (cursor);
 			return automations;
 		},
-		refetchInterval: 15_000,
+		refetchInterval: (query) =>
+			query.state.data?.some(
+				(a) => a.activeRun !== undefined || a.latestRun?.status === "pending" || a.latestRun?.status === "spawning" || a.latestRun?.status === "running",
+			) ? 15_000 : 60_000,
 	});
 }
 
@@ -92,6 +95,17 @@ export function useDeleteAutomation() {
 	});
 }
 
+export function useRunAutomation() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: async (id: string) => {
+			const { error } = await apiClient.POST("/api/v1/automations/{automationId}/run", { params: { path: { automationId: id } } });
+			if (error) throw apiErrorException(error);
+		},
+		onSettled: () => client.invalidateQueries({ queryKey: automationsQueryKey }),
+	});
+}
+
 export function useAutomationRuns(id: string | null) {
 	return useQuery({
 		queryKey: ["automations", id, "runs"],
@@ -102,6 +116,7 @@ export function useAutomationRuns(id: string | null) {
 			return data?.runs ?? [];
 		},
 		enabled: Boolean(id),
-		refetchInterval: 15_000,
+		refetchInterval: (query) =>
+			query.state.data?.some((r) => r.status === "pending" || r.status === "spawning" || r.status === "running") ? 15_000 : 60_000,
 	});
 }

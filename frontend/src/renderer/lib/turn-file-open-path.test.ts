@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints, workspaceRelativeOpenPath } from "./turn-file-open-path";
 

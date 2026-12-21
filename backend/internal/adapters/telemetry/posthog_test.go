@@ -815,3 +815,20 @@ func TestAutomationCreationPayloadIsClosedVocabulary(t *testing.T) {
 		t.Fatalf("legacy defaults lost: %#v", got)
 	}
 }
+
+func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
+	for _, official := range []bool{false, true} {
+		for _, tc := range []struct{ version, channel string }{
+			{"1.2.3", "stable"}, {"1.2.3-rc.1", "rc"}, {"1.2.3-nightly.202612060000", "nightly"},
+		} {
+			sink := &PostHogSink{appVersion: tc.version, officialBuild: official}
+			props := sink.properties(ports.TelemetryEvent{})
+			if props["version_channel"] != tc.channel {
+				t.Fatalf("channel = %v for %s", props["version_channel"], tc.version)
+			}
+			if got, exists := props["official_build"]; exists != official || (exists && got != true) {
+				t.Fatalf("official stamp = %v, present = %v, want %v", got, exists, official)
+			}
+		}
+	}
+}

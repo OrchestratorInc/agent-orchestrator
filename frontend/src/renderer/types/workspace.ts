@@ -14,6 +14,7 @@ import {
 	type SessionStatus,
 } from "@aoagents/product-ui";
 
+import type { CloudCpSessionAgentUsageLimit } from "../lib/cloud-cp/types";
 import type { ReviewerHarnessId } from "../lib/reviewer-harnesses";
 
 export { toKanbanColumn, toSessionActivity, toSessionStatus };
@@ -115,11 +116,18 @@ export type SessionProvisionStep = {
 
 /** The daemon's observed branch facts. `unpushed` equals `commits` until the branch reaches its remote. */
 export type SessionBranchState = {
+	branch?: string;
 	commits: number;
 	remoteBranch?: string;
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -140,6 +148,7 @@ export type WorkspaceSession = {
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;
 	id: string;
+	url?: string;
 	/** Installation ID of the daemon that owns this session; absent for local and Cloud. */
 	hostId?: string;
 	terminalHandleId?: string;
@@ -248,6 +257,10 @@ export type WorkspaceSession = {
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
 	moveStarted?: string;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */
@@ -256,6 +269,10 @@ export type WorkspaceSession = {
 	lastUserMessageAt?: string;
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
+	replyAt?: string;
+	unread?: boolean;
+	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
+	latestMessage?: string;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
@@ -284,7 +301,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: "artifact" | "onboarding";
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
@@ -303,12 +320,16 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
+		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
+		sharedOnItsOwn?: boolean;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
 		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
 		automationRunId?: string;
+		/** The turn its coding agent stopped on at its own usage limit, while it is held with the queue behind it. */
+		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -319,12 +340,22 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
+		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		pausedReason?: string;
+		/**
+		 * Why the worker has not started; cleared once it connects. failureOwner
+		 * says whose failure it was (the compute provider, AO's worker or AO
+		 * Cloud) and providerErrorCode the provider's own reason.
+		 */
+		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
+		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
+		/** Whether this person can open side chats in the session; absent from an older control plane, so none are offered. */
+		sideChats?: { available: boolean; reason?: string };
 	};
 };
 
@@ -594,12 +625,6 @@ export function sessionAgentExited(session: WorkspaceSession | undefined): boole
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
 }
 
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
-}
-
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
@@ -656,16 +681,20 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
-	/**
-	 * A Cloud project's main repository URL. Local projects leave it unset:
-	 * their origin comes from the daemon's project details.
-	 */
-	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
+	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
+	repoKey?: string;
+	intakeMovePending?: boolean;
+	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
+	repo?: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
+	/** How Orchestrator V2 shows the project; absent from daemons that predate V2. */
+	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
+	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
+	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
 	type?: "main" | "worktree";
 	orchestratorAgent?: AgentProvider;

@@ -1,6 +1,7 @@
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, StyleSheet, View } from "react-native";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -9,6 +10,8 @@ import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
+import { createSharedBoardRows } from "../../../lib/cloud/sharedRows";
+import { useSharedProjects } from "../../../lib/cloud/useSharedProjects";
 import { BoardHeaderItems } from "../../../lib/BoardHeaderItems";
 import { useBoardFailure, useBoardFailureKind } from "../../../lib/useBoardFailure";
 import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
@@ -17,19 +20,19 @@ import { AccountExpiredBanner } from "../../../lib/AccountExpiredBanner";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { useHeaderOverlap } from "../../../lib/useHeaderOverlap";
+import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { setNewTaskHandler } from "../../../lib/newTaskAction";
 import { useScrollToTopOnReselect } from "../../../lib/boardTabReselect";
 import { Button, EmptyState } from "../../../lib/ui";
 import { WorkerBoardList, type BoardRow } from "../../../lib/worker-board-list";
 import { useMenuRowWidths } from "../../../lib/useMenuRowWidth";
 import type { ArchiveSource } from "../../../lib/archive/useArchivedSessions";
-import { isArchived } from "../../../lib/agentsView";
 import { latestEventAt } from "../../../lib/archive/archiveOrder";
-import { useLatestArchivedAt } from "../../../lib/archive/useLatestArchivedAt";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
-import { hostedProjectKey } from "../../../lib/hostedRows";
+import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
+import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -46,6 +49,10 @@ import {
 	workerProjectOptions,
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
+import { hostedProjectSections } from "../../../lib/hostedRows";
+import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
+import { useStripOrderLoaded } from "../../../lib/stripOrder";
+import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
@@ -92,6 +99,40 @@ export default function FleetScreen() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
 		[environmentsKey, freshness],
 	);
+	// Experiment: every project's orchestrator as a row of squares, scoped like
+	// the board: to the machine chip, and to the project the filter picked.
+	// Rows follow the Projects page's order (needs attention first).
+	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
+	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
+	const orchestratorRows = useMemo(() => {
+		const next = hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
+			.flatMap((section) => section.data)
+			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
+			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
+		const prev = prevOrchestratorRows.current;
+		if (
+			prev.length === next.length &&
+			prev.every((row, index) => {
+				const other = next[index];
+				return (
+					hostedProjectKey(row.project) === hostedProjectKey(other.project) &&
+					row.project.name === other.project.name &&
+					row.project.hostName === other.project.hostName &&
+					row.project.repo === other.project.repo &&
+					row.action === other.action &&
+					row.link?.id === other.link?.id &&
+					row.link?.status === other.link?.status &&
+					row.link?.hasRuntime === other.link?.hasRuntime &&
+					row.link?.isTerminal === other.link?.isTerminal
+				);
+			})
+		) {
+			return prev;
+		}
+		prevOrchestratorRows.current = next;
+		return next;
+	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
+	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
 		[allProjects, workerEnvironmentId],
@@ -116,9 +157,17 @@ export default function FleetScreen() {
 	const listRef = useRef<FlatList<BoardRow>>(null);
 	useScrollToTopOnReselect("(workers)", listRef);
 
+	// Sessions people shared with this person work here as their own Cloud
+	// workers do: under Cloud and All machines, in any project filter that
+	// isn't one of the person's own projects.
+	const { entries: sharedEntries } = useSharedProjects();
+	const sharedRows = useRef<ReturnType<typeof createSharedBoardRows> | null>(null);
+	sharedRows.current ??= createSharedBoardRows();
+	const { sessions: sharedSessions, projects: sharedProjects } = useMemo(() => sharedRows.current!(sharedEntries, allSessions), [sharedEntries, allSessions]);
+	const boardSessions = useMemo(() => sharedSessions.length ? [...allSessions, ...sharedSessions] : allSessions, [allSessions, sharedSessions]);
 	const projectSessions = useMemo(
-		() => filterWorkersByEnvironmentAndProject(allSessions, workerEnvironmentId, workerProjectId, allProjects),
-		[allSessions, allProjects, workerEnvironmentId, workerProjectId],
+		() => filterWorkersByEnvironmentAndProject(boardSessions, workerEnvironmentId, workerProjectId, allProjects),
+		[boardSessions, allProjects, workerEnvironmentId, workerProjectId],
 	);
 	// Each machine that pages its archive, narrowed by the same machine and
 	// project filters as the live list. Keyed on the facts it reads, because
@@ -140,6 +189,9 @@ export default function FleetScreen() {
 	const selectedProjectLabel = workerProjectLabel(allProjects, workerProjectId, workerEnvironmentId);
 	const selectedEnvironmentLabel = environments.find((environment) => environment.id === workerEnvironmentId)?.name;
 	const selectedHost = hostStates.find((host) => host.hostId === workerEnvironmentId);
+	// The only machine there is, on a board with nothing else on it: when it is
+	// down, the board is about that machine just as if it had been chosen.
+	const loneHost = !selectedHost && !cloud && workerEnvironmentId === ALL_WORKER_ENVIRONMENTS && hostStates.length === 1 ? hostStates[0] : undefined;
 	// The one machine every row is on: the one the board is filtered to, or the
 	// only one paired. The rows leave its name off, since it would say the same
 	// on every row; the filter names a chosen machine.
@@ -148,33 +200,39 @@ export default function FleetScreen() {
 	const boardMachine = selectedHost ?? (cloudSelected ? cloud ?? undefined : onlyEnvironment);
 	// The idle state's facts: which machines in scope are quiet, and when anything
 	// in this scope last happened. Older machines send their archive inline with
-	// the poll; newer ones page it, so their newest finish is read only while the
-	// idle board is on screen.
+	// the poll. Newer ones page it, and nothing is read from an archive until
+	// Archive is opened, so their idle line names no finish time.
 	// Orchestrator Cloud counts as one more machine while signed in, so an idle
 	// Cloud is named rather than the board saying the offline machines alone.
 	const fleet = idleFleet(selectedHost ? [selectedHost] : [...hostStates, ...(cloud ? [cloud] : [])], connection);
-	const boardIdle = projectSessions.every(isArchived);
-	const inlineFinishedAt = useMemo(() => latestEventAt(projectSessions), [projectSessions]);
-	const pagedFinishedAt = useLatestArchivedAt(archiveSources, boardIdle);
-	const lastFinishedAt = pagedFinishedAt && (!inlineFinishedAt || Date.parse(pagedFinishedAt) > Date.parse(inlineFinishedAt))
-		? pagedFinishedAt
-		: inlineFinishedAt;
+	const lastFinishedAt = useMemo(() => latestEventAt(projectSessions), [projectSessions]);
 	const selectEnvironment = useCallback((environmentId: string) => {
 		// Resolve both selectors in one React event. Letting the project reset in the
 		// effect below creates an intermediate empty board and a second board change.
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
-	// The header's filter is the projects alone; machines are the chip row's. One
-	// project leaves nothing for it to narrow the board to.
-	const filterable = allProjects.length > 1;
-	const filterMenu = useMemo(() => filterable ? workerFilterMenu({
+	const search = useWorkerSearch();
+	const openSearch = search.start;
+	const searchOpen = search.open;
+	// Search scrolls to the field once it has laid out; under iOS's glass bar the list's top is above 0.
+	const revealSearch = useCallback(() => {
+		const top = Platform.OS === "ios" && SYSTEM_GLASS_HEADER ? -headerOverlap : 0;
+		listRef.current?.scrollToOffset({ offset: top, animated: true });
+	}, [headerOverlap]);
+	const startSearch = useCallback(() => {
+		if (searchOpen) revealSearch();
+		openSearch();
+	}, [openSearch, searchOpen, revealSearch]);
+	const endSearch = search.end;
+	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
+		onSearch: startSearch,
 		badgeColor: t.accent,
-	}) : null, [filterable, allProjects, t.accent, workerEnvironmentId, workerProjectId]);
+	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (
@@ -200,18 +258,24 @@ export default function FleetScreen() {
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry actions that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
+	//
+	// Both belong to the board they started on: a pull or Retry on a machine
+	// that is not answering must not keep spinning on the next chip.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(async () => {
 		if (selectedHost) await refreshHost(selectedHost.hostId);
 		else if (cloudSelected) await refreshHost(CLOUD_HOST_ID);
 		else await refreshAll();
-	});
+	}, { scope: boardIdentityKey });
 
 	// Unpaired only once the stored config has been read: until then an empty
 	// store means "still finding the machine", and the board shows its spinner.
 	const unpaired = configResolved && !configured && hostStates.length === 0 && !cloud && !cloudPending;
+	useEffect(() => {
+		if (unpaired) endSearch();
+	}, [unpaired, endSearch]);
 	const resolving = !configured && hostStates.length === 0 && !cloud && (!configResolved || cloudPending);
 	// Which empty state the board shows when it has no rows; only the idle one
-	// offers its own way to start a task (New agent).
+	// offers its own way to start a task (New task).
 	// Cloud's state counts where its rows can be on the board in view (all
 	// machines or Cloud alone, and no machine's project as the filter), judged
 	// by that board's rows: machine workers elsewhere don't make Cloud loaded.
@@ -222,6 +286,7 @@ export default function FleetScreen() {
 			: cloudInView && cloudFailed ? "cloud"
 			: selectedHost && selectedHost.reach.phase !== "connected" ? "machine"
 				: fleetError && !cloud ? "error"
+				: loneHost && loneHost.reach.phase !== "connected" ? "machine"
 					: workerProjectId !== ALL_WORKER_PROJECTS ? "project"
 						: workerEnvironmentId !== ALL_WORKER_ENVIRONMENTS ? "environment"
 							: "idle";
@@ -235,8 +300,9 @@ export default function FleetScreen() {
 	const failureKind = useBoardFailureKind();
 	// The selected machine's own state, classified as WorkerMachineState does;
 	// reconnecting is not shown as a failure.
-	const selectedLink = emptyView === "machine" && selectedHost
-		? classifyLink(selectedHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())
+	const machineHost = emptyView === "machine" ? selectedHost ?? loneHost : undefined;
+	const selectedLink = machineHost
+		? classifyLink(machineHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())
 		: null;
 	useErrorShown(!boardEmpty ? null
 		: emptyView === "cloud" ? "cloud_unavailable"
@@ -261,14 +327,71 @@ export default function FleetScreen() {
 	const freshnessLine = boardEmpty && emptyView === "machine"
 		? null
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
+	// Experiment: with the orchestrator strip up, the strip is the page's
+	// header and the board has no title at rest ("Workers" over the squares read
+	// as if orchestrators were workers; the tab bar already names the page). The
+	// title comes into the bar once the strip has scrolled under it, when only
+	// workers are on screen.
+	const navigation = useNavigation();
+	const barHeight = useHeaderHeight();
+	const stripOrderLoaded = useStripOrderLoaded();
+	const stripShown = !unpaired && stripOrderLoaded && orchestratorRows.length > 0;
+	// Where the strip ends in the list's content, measured.
+	const [stripEnd, setStripEnd] = useState(0);
+	const [pastStrip, setPastStrip] = useState(false);
+	const stripRef = useRef<ViewInstance>(null);
+	const measureStrip = useCallback((event: LayoutChangeEvent) => {
+		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
+		setStripEnd((previous) => (previous === end ? previous : end));
+		// iOS, at rest: where the strip is on screen settles it, as the list's first
+		// scroll events (offset 0, before iOS insets it by the bar) can't.
+		if (Platform.OS !== "ios") return;
+		stripRef.current?.measureInWindow((_x, y, _width, height) => {
+			if (height > 0) setPastStrip(y + height <= headerOverlap);
+		});
+	}, [headerOverlap]);
+	const onBoardScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (Platform.OS !== "ios" || !stripShown || stripEnd === 0) return;
+		// Under the clear glass bar (iOS 26) the list is inset by the bar, so its
+		// top is at -headerOverlap; under an opaque one it starts below the bar, at 0.
+		const listTop = SYSTEM_GLASS_HEADER ? headerOverlap : 0;
+		const past = event.nativeEvent.contentOffset.y + listTop > stripEnd;
+		setPastStrip((previous) => (previous === past ? previous : past));
+	}, [headerOverlap, stripEnd, stripShown]);
+	useLayoutEffect(() => {
+		if (Platform.OS !== "ios") return;
+		// An empty title view: the native bar ignores an empty `title` and keeps
+		// the one it had.
+		// Without the large title the bar is the clear glass one other pages use
+		// on iOS 26, not an opaque band over the strip.
+		// A search folds the large title, as the system's own search does, so the
+		// bar keeps one height and the pinned field one place under it.
+		navigation.setOptions({
+			headerLargeTitleEnabled: !stripShown && !searchOpen,
+			headerTransparent: (stripShown || searchOpen) && SYSTEM_GLASS_HEADER,
+			headerTitle: stripShown && !pastStrip && !searchOpen ? emptyTitle : undefined,
+		});
+	}, [navigation, pastStrip, stripShown, searchOpen]);
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
-	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
+	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
+		accessory: unpaired ? null : freshnessLine,
+		resetKey: boardIdentityKey,
+		titleAtRest: !stripShown,
+		// Android's list runs under the bar from offset 0, so the strip is under
+		// the bar once it has scrolled the bar's height short of its end.
+		...(stripShown && stripEnd > 0 ? { collapseAt: Math.max(0, stripEnd - barHeight) } : null),
+	});
+	// The open search's field is pinned at the top of the list's visible part: under
+	// the clear glass bar on iOS 26 and later, under the bar and its pinned line on
+	// Android. Its spacer rests there in the list, ahead of the freshness line.
+	const searchPinTop = Platform.OS === "ios" ? (SYSTEM_GLASS_HEADER ? headerOverlap : 0) : largeTitle.topInset;
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
+			<WorkerSearchSpacer search={search} onShown={revealSearch} />
 			{largeTitle.accessory}
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
@@ -278,6 +401,15 @@ export default function FleetScreen() {
 					onSelectEnvironment={selectEnvironment}
 				/>
 			) : null}
+			<View ref={stripRef} collapsable={false} onLayout={measureStrip}>
+				<OrchestratorStrip
+					rows={orchestratorRows}
+					busyProjects={busyProjects}
+					selectedProjectKey={projectPicked ? workerProjectId : undefined}
+					scope={`${workerEnvironmentId}\n${workerProjectId}`}
+					onOpen={openOrchestrator}
+				/>
+			</View>
 		</>
 	);
 
@@ -289,12 +421,15 @@ export default function FleetScreen() {
 			    tracking a view that was gone, so it stayed expanded over the rows. */}
 			<WorkerBoardList
 				onScroll={largeTitle.onScroll}
+				onScrollEnd={onBoardScroll}
 				// Not keyed by the filters: rows on both boards stay as they are,
 				// and the board starts over for a new identity (see identityKey).
 				// Held here so the rows a new filter adds start at the width the
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				query={search.query}
+				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
 				identityKey={boardIdentityKey}
@@ -324,10 +459,10 @@ export default function FleetScreen() {
 							message={cloudSessionsError ?? undefined}
 							action={<Button title="Retry" icon="refresh-cw" variant="secondary" onPress={() => void refreshCloudSessions()} />}
 						/>
-					) : emptyView === "machine" && selectedHost ? (
+					) : machineHost ? (
 						<WorkerMachineState
-							host={selectedHost}
-							linkHealth={classifyLink(selectedHost.linkTracker ?? EMPTY_LINK_TRACKER, phoneNetwork, Date.now())}
+							host={machineHost}
+							linkHealth={selectedLink ?? "ok"}
 							environments={environments}
 							onSelectEnvironment={selectEnvironment}
 							onRetry={retry}
@@ -348,17 +483,19 @@ export default function FleetScreen() {
 								</View>
 							}
 						/>
+					) : search.query.trim() ? (
+						<EmptyState icon="search" title="No workers found" message={`No workers match “${search.query.trim()}”.`} />
 					) : emptyView === "project" ? (
 						<EmptyState
 							icon="folder"
 							title={`No workers in ${selectedProjectLabel}`}
-							message="Choose another project from the filter menu."
+							action={<Button title="Show all projects" variant="secondary" onPress={() => setWorkerProjectId(ALL_WORKER_PROJECTS)} />}
 						/>
 					) : emptyView === "environment" ? (
 						<EmptyState
 							icon="monitor"
 							title={`No workers on ${selectedEnvironmentLabel ?? "this machine"}`}
-							message="Choose another machine from the filter menu."
+							action={<Button title="Show all machines" variant="secondary" onPress={() => selectEnvironment(ALL_WORKER_ENVIRONMENTS)} />}
 						/>
 					) : (
 						<WorkersIdleState
@@ -371,8 +508,13 @@ export default function FleetScreen() {
 				}
 			/>
 
+			{/* After the list, never before it (see the board's own note on the large
+			    title), pinned where its spacer rests at the top of the list. Under the
+			    bars' edge, which on Android holds the pinned freshness line and Retry. */}
+			<WorkerSearchBackdrop search={search} top={searchPinTop} />
 			{/* Over the rows and under what floats: the bars' frost. */}
 			{largeTitle.edge}
+			<WorkerSearchField search={search} style={[styles.pinnedSearch, { top: searchPinTop }]} />
 			{tabBar.frost}
 			{unpaired ? (
 				// Settings is where pairing starts; there is nothing yet to filter
@@ -388,6 +530,8 @@ export default function FleetScreen() {
 	);
 }
 
+const emptyTitle = () => <View />;
+
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		// No background of its own: the stack's contentStyle paints the page. A
@@ -396,6 +540,7 @@ const makeStyles = (t: Theme) =>
 		// first native view, so the large title and the tab bar found no scroll
 		// view to follow and stayed expanded over the rows.
 		screen: { flex: 1 },
+		pinnedSearch: { position: "absolute", left: 0, right: 0 },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 		errorActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm, alignItems: "center" },
 	});

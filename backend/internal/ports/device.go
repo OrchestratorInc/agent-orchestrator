@@ -2,8 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DevicePlatform names the mobile OS a simulator or emulator runs.
@@ -28,9 +29,37 @@ type DeviceInfo struct {
 	// device passes over for a phone.
 	Tablet bool
 	// BootID changes each time the device boots (a simulator's simctl
-	// lastUsedAt); empty when the provider cannot tell.
+	// lastUsedAt, an emulator's process id and start time); empty when the
+	// provider cannot tell.
 	BootID string
+	// Physical marks a real phone or tablet connected to this machine, not a
+	// simulator or emulator. AO never boots, shuts down or puts one to sleep,
+	// and it holds none of this machine's memory.
+	Physical bool
+	// Problem is why a physical device cannot be used right now; empty when
+	// it can.
+	Problem DeviceProblem
+	// Wireless marks a physical device connected over Wireless debugging rather
+	// than a cable.
+	Wireless bool
 }
+
+// DeviceProblem is why a connected phone cannot be used right now.
+type DeviceProblem string
+
+const (
+	// DeviceProblemUnauthorized means the phone has not allowed USB debugging from
+	// this machine yet (the prompt on its screen).
+	DeviceProblemUnauthorized DeviceProblem = "unauthorized"
+	// DeviceProblemOffline means adb sees the phone but cannot talk to it (a loose
+	// cable, a phone still starting).
+	DeviceProblemOffline DeviceProblem = "offline"
+	// DeviceProblemDisconnected means a held phone is no longer connected.
+	DeviceProblemDisconnected DeviceProblem = "disconnected"
+	// DeviceProblemNoPermission means Linux does not let this user open the
+	// phone's USB device (no udev rule for it).
+	DeviceProblemNoPermission DeviceProblem = "no_permission"
+)
 
 // DeviceUseChecker is implemented by providers that can tell whether a tool
 // outside AO is working on a device right now: a build, a test run, an install
@@ -53,6 +82,10 @@ type DevicePlatformAvailability struct {
 	Platform  DevicePlatform
 	Available bool
 	Reason    string
+	// Phones is set when only connected phones can be used: adb is there but
+	// the emulator tools are not, so a named phone opens while no emulator
+	// boots (Reason says what is missing for those).
+	Phones bool
 }
 
 // DeviceHubEndpoint is where the stream server that fronts a provider's
@@ -94,10 +127,14 @@ type DeviceProvider interface {
 	Launch(ctx context.Context, device DeviceInfo, appID string) error
 	Screenshot(ctx context.Context, device DeviceInfo) ([]byte, error)
 	Hub(ctx context.Context) (DeviceHubEndpoint, error)
+	// AgentControl binds the agent's command for the session's device of
+	// device.Platform: a session holds at most one device per platform, each
+	// with its own command.
 	AgentControl(device DeviceInfo, sessionID string) (DeviceAgentControl, error)
 	// ReleaseControl drops the agent driver's hold on a device for every AO
-	// session except keepSessionID (empty releases all), so a device AO hands
-	// to a new session is not still claimed by an ended one.
+	// session except keepSessionID's lease of that device's platform (empty
+	// releases all), so a device AO hands to a new session is not still
+	// claimed by an ended one.
 	ReleaseControl(ctx context.Context, device DeviceInfo, keepSessionID string) error
 	Close() error
 }
@@ -125,6 +162,33 @@ type DeviceStreamTuner interface {
 	SetStreamQuality(ctx context.Context, device DeviceInfo, quality DeviceStreamQuality) error
 }
 
+// DeviceWirelessPairer is implemented by a provider that can pair an Android
+// phone for Wireless debugging the way Android Studio does: the phone scans a
+// QR code naming a pairing service and its code, then offers that service on
+// the network, and the provider pairs with it.
+type DeviceWirelessPairer interface {
+	// PairingServices returns each phone offering to pair, by the service name
+	// its QR code gave it, with the address to pair at.
+	PairingServices(ctx context.Context) (map[string]string, error)
+	// Pair pairs with the phone offering a pairing service at addr, and returns
+	// the phone's adb id (adb-<serial>-<suffix>); the phone's serial once it
+	// connects starts with it.
+	Pair(ctx context.Context, addr, code string) (string, error)
+}
+
+// ErrLocalNetworkBlocked is a pairing failure where adb could not reach the
+// phone because the system blocks adb from the local network (macOS's Local
+// Network privacy, for an adb server started without that permission).
+var ErrLocalNetworkBlocked = errors.New("adb is blocked from the local network")
+
+// DevicePairingWitness is implemented by a provider that can look for a
+// pairing service through the system's own service discovery rather than
+// adb's. The phone offering to pair there while adb cannot see it means adb
+// is cut off from the local network.
+type DevicePairingWitness interface {
+	SystemSeesPairing(ctx context.Context, name string) bool
+}
+
 // DevicePlatformLister is implemented by a provider whose List can succeed
 // while one platform failed to list (simctl erroring while emulators still
 // list). ListPlatform fails unless that platform listed cleanly, so a device
@@ -133,11 +197,27 @@ type DevicePlatformLister interface {
 	ListPlatform(ctx context.Context, platform DevicePlatform) ([]DeviceInfo, error)
 }
 
+// DeviceListReporter is implemented by a provider whose one listing can say
+// which platforms failed to list in it, and why: a device missing from it is
+// gone only when its platform is not among them.
+type DeviceListReporter interface {
+	ListReport(ctx context.Context) ([]DeviceInfo, map[DevicePlatform]string, error)
+}
+
 // DeviceControlRevoker is implemented by a provider whose agent command
 // outlives the lease it was bound for: a session that no longer holds a device
-// must not keep driving it, so RevokeControl turns that command off.
+// must not keep driving it, so RevokeControl turns the command for the
+// session's device of that platform off.
 type DeviceControlRevoker interface {
-	RevokeControl(sessionID string) error
+	RevokeControl(sessionID string, platform DevicePlatform) error
+}
+
+// DeviceSessionCommand is implemented by a provider whose agent commands live
+// on disk: besides one command per platform, it keeps a session-wide command
+// that runs the session's only device's command, and refuses (naming each
+// platform's command) while the session holds two, or none.
+type DeviceSessionCommand interface {
+	BindSessionCommand(sessionID string, commands map[DevicePlatform]string) error
 }
 
 // DeviceAgentActivity is implemented by a provider whose agent command drives
@@ -146,12 +226,21 @@ type DeviceControlRevoker interface {
 // command asleep while the device is shut down for being idle, so the agent's
 // next command starts it again first.
 type DeviceAgentActivity interface {
-	// AgentLastUsed is when the session's agent last ran its device command,
-	// or the zero time when it never did.
-	AgentLastUsed(sessionID string) time.Time
-	// SetAgentAsleep marks the session's device asleep (shut down while its
-	// lease holds) or awake again.
-	SetAgentAsleep(sessionID string, asleep bool) error
+	// AgentLastUsed is when the session's agent last ran the command of its
+	// device of that platform, or the zero time when it never did.
+	AgentLastUsed(sessionID string, platform DevicePlatform) time.Time
+	// SetAgentAsleep marks the session's device of that platform asleep (shut
+	// down while its lease holds) or awake again.
+	SetAgentAsleep(sessionID string, platform DevicePlatform, asleep bool) error
+}
+
+// DeviceStreamRestorer is implemented by a provider whose stream comes back
+// from a boot at its helper's default quality. The device service sets it
+// again after each boot, beside the viewer's first connection rather than
+// before the boot returns: on an emulator the hub takes over a second to
+// answer, which every wake would wait out.
+type DeviceStreamRestorer interface {
+	RestoreStreamQuality(ctx context.Context, device DeviceInfo)
 }
 
 // DeviceButtonPresser is implemented by a provider whose hardware buttons

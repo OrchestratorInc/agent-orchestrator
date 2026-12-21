@@ -38,6 +38,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 import {
 	forcesTerminalSelection,
 	isForwardableMouseReport,
@@ -62,6 +63,7 @@ import {
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
 import { useUiStore, type Theme, type ThemeStyle } from "../stores/ui-store";
+import { applyNewDesktopUi } from "../lib/new-desktop-ui";
 import { TerminalSearch } from "./TerminalSearch";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -151,6 +153,11 @@ const LINK_PREVIEW_CLOSE_MS = 300;
 const AUTOFOCUS_RETRY_FRAMES = 6;
 const COLOR_SCHEME_UPDATE_MODE = 2031;
 const COLOR_SCHEME_QUERY = 996;
+
+// Upper bound on hiding a pane while its activation settles. Generous next to
+// the fit budget (FIT_CAP_MS) plus two paint frames, so it only fires when a
+// callback is genuinely never coming.
+const ACTIVATION_WATCHDOG_MS = 2000;
 
 function preparePastedText(text: string): string {
 	return text.replace(/\r?\n/g, "\r");
@@ -571,6 +578,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const webglLeaseRef = useRef<WebglLease | null>(null);
 	// Whether the live terminal's grid has been measured from its laid-out slot.
 	const gridMeasuredRef = useRef(false);
+	// Geometry of the last settled fit while visible; cleared when parked.
+	const settledGeometryRef = useRef<string | null>(null);
 	const notifyCursorSchemeRef = useRef<(scheme: Theme, force?: boolean, retry?: boolean) => void>(() => {});
 	const announcedCursorSchemeRef = useRef<Theme | null>(null);
 	const searchAddonRef = useRef<SearchAddon | null>(null);
@@ -778,6 +787,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// A theme preview owns data-style-theme while it lasts: re-applying the
 		// saved theme here would end it, so the palette is rebuilt once it ends.
 		applyDocumentTheme(props.theme);
+		applyNewDesktopUi();
 		const previewing = isThemeStylePreviewActive();
 		if (!previewing) applyDocumentThemeStyle(themeStyle);
 		const syncPalette = () => {
@@ -941,7 +951,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// passed to it (main.ts setWindowOpenHandler), so the default handlers'
 		// empty open is dropped and clicks silently no-op. Pass the matched URL to
 		// window.open directly so the main process routes it to shell.openExternal.
-		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover }));
+		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover, urlRegex: terminalUrlRegex }));
 		term.registerLinkProvider(
 			sessionLinkProvider(term, activateLink, {
 				hover: () => {
@@ -958,6 +968,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 		term.open(host);
 		gridMeasuredRef.current = false;
+		settledGeometryRef.current = null;
 		let visibleContentReported = false;
 		const reportVisibleContent = () => {
 			if (visibleContentReported || !callbacksRef.current.onVisibleContent) return;
@@ -1446,6 +1457,13 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		let fitAllowsHidden = false;
 		let disposed = false;
 		const fitSettledListeners = new Set<() => void>();
+		const currentGeometry = (): string | null => {
+			const width = host.clientWidth;
+			const height = host.clientHeight;
+			const cell = term.dimensions?.css.cell;
+			if (width <= 0 || height <= 0 || !cell || !(cell.width > 0) || !(cell.height > 0)) return null;
+			return `${width}x${height}:${cell.width}x${cell.height}@${window.devicePixelRatio}:${term.cols}x${term.rows}`;
+		};
 		const flushScheduledFit = () => {
 			if (disposed) return;
 			if (fitQuietTimer !== null) {
@@ -1465,6 +1483,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					// unmeasurable (for example while entering fullscreen).
 				}
 			}
+			settledGeometryRef.current = callbacksRef.current.isVisible !== false ? currentGeometry() : null;
 			fitAllowsHidden = false;
 			for (const listener of [...fitSettledListeners]) listener();
 			fitSettledListeners.clear();
@@ -1657,6 +1676,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			const observed = entries.find((entry) => entry.target === host)?.contentRect;
 			if (observed) observedBox = { width: observed.width, height: observed.height };
 			if (callbacksRef.current.isVisible === false) {
+				settledGeometryRef.current = null;
 				waitingForResizeOutput = false;
 				hasResizeFrame = false;
 				resizeCover.remove();
@@ -1974,15 +1994,24 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		shell.addEventListener("dragover", dragOverInput);
 		shell.addEventListener("drop", dropInput);
 
+		// Guarded: xterm can throw out of scrollToBottom/viewport access when its
+		// renderer was torn down underneath us (a force-lost WebGL context, a
+		// disposed viewport). A throw here must never strand the activation
+		// promise, because a cache entry stuck in "preparing" stays
+		// visibility:hidden — a permanently black pane over a live session.
 		const showLatestOutput = () => {
-			term.scrollToBottom();
-			// Hidden output can leave the offscreen DOM scrollbar stale even
-			// after xterm's logical viewport moves. Synchronize it before either
-			// the first-load cover or retained-cache container is revealed.
-			const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
-			if (!viewport) return;
-			viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-			scheduleScrollbarUpdate();
+			try {
+				term.scrollToBottom();
+				// Hidden output can leave the offscreen DOM scrollbar stale even
+				// after xterm's logical viewport moves. Synchronize it before either
+				// the first-load cover or retained-cache container is revealed.
+				const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+				if (!viewport) return;
+				viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+				scheduleScrollbarUpdate();
+			} catch (error) {
+				console.warn("Unable to show latest terminal output", error);
+			}
 		};
 
 		let cancelActivationPreparation: (() => void) | null = null;
@@ -1993,16 +2022,23 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			return new Promise((resolve) => {
 				let firstFrame: number | null = null;
 				let paintFrame: number | null = null;
+				let watchdog: ReturnType<typeof setTimeout> | null = null;
 				let finished = false;
 				const finish = () => {
 					if (finished) return;
 					finished = true;
 					if (firstFrame !== null) cancelAnimationFrame(firstFrame);
 					if (paintFrame !== null) cancelAnimationFrame(paintFrame);
+					if (watchdog !== null) clearTimeout(watchdog);
 					if (cancelActivationPreparation === finish) cancelActivationPreparation = null;
 					resolve();
 				};
 				cancelActivationPreparation = finish;
+				// A settle callback or animation frame that never runs (background
+				// throttling, a renderer that stopped painting) would otherwise keep
+				// the entry hidden forever. Reveal on a deadline instead: a pane that
+				// is one frame short of settled beats a pane that is never shown.
+				watchdog = setTimeout(finish, ACTIVATION_WATCHDOG_MS);
 
 				const finishAcrossPaintFrames = () => {
 					if (finished) return;
@@ -2018,10 +2054,28 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						});
 					});
 				};
+				// Unchanged since the last settled fit: nothing left to settle.
+				const geometry = currentGeometry();
+				if (
+					geometry !== null &&
+					geometry === settledGeometryRef.current &&
+					callbacksRef.current.isVisible !== false &&
+					!inspectorSliding() &&
+					!document.body.classList.contains("is-resizing-x")
+				) {
+					fitSettledListeners.add(finishAcrossPaintFrames);
+					flushScheduledFit();
+					return;
+				}
 				// The container is in its real slot but remains hidden. Wait for its
 				// dimensions to settle (including fullscreen/sidebar transitions), fit
 				// once, and avoid the old unconditional full-grid refresh.
-				scheduleStableFit(true, finishAcrossPaintFrames);
+				try {
+					scheduleStableFit(true, finishAcrossPaintFrames);
+				} catch (error) {
+					console.warn("Unable to prepare terminal for activation", error);
+					finish();
+				}
 			});
 		};
 
@@ -2068,14 +2122,35 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						}
 					}
 				}
+				//
+				// The write is the caller's accounting boundary: the callback fires
+				// exactly once, and only for a chunk xterm accepted — a rejected
+				// chunk is no progress, so the attachment's write deadline counts it
+				// as a stall and a terminal that rejects everything still reaches
+				// the rebuild. The renderer's own replay counter is released either
+				// way, so it can never strand positive with the reveal cover stuck
+				// over a live pane.
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
-				term.write(data, () => {
-					if (source === "replay") pendingReplayWrites--;
-					else didParseResizeOutput(outputResizeGeneration);
+				let settled = false;
+				const settle = (rejected = false) => {
+					if (settled) return;
+					settled = true;
+					if (source === "replay") pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+					else if (!rejected) didParseResizeOutput(outputResizeGeneration);
+					// A rejected chunk was never parsed: nothing was drawn, so there
+					// is no progress to report to the owner.
+					if (rejected) return;
 					scheduleScrollbarUpdate();
 					done?.();
-				});
+				};
+				try {
+					term.write(data, settle);
+				} catch (error) {
+					// The chunk is already lost; the warn is the only trace of what threw.
+					console.warn("[terminal] xterm write threw before accepting the chunk", error);
+					settle(true);
+				}
 			},
 			writeln: (line) => {
 				const outputResizeGeneration = resizeGeneration;
@@ -2255,6 +2330,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 	useLayoutEffect(() => {
 		if (props.isVisible === false) {
+			settledGeometryRef.current = null;
 			setSearchOpen(false);
 			searchAddonRef.current?.clearDecorations();
 			setContextMenuOpen(false);
@@ -2343,7 +2419,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="pointer-events-none absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3 py-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="status"
 						>
-							<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
+							<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 motion-safe:animate-spin" />
 							<span className="truncate">
 								{dropNotice.names.length === 1
 									? t("terminal.drop.attachingOne", { name: dropNotice.names[0] })
@@ -2355,7 +2431,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="absolute left-1/2 top-3 z-10 flex w-max max-w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="alert"
 						>
-							<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-error" />
+							<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-error" />
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">

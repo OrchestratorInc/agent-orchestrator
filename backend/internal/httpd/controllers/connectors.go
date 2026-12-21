@@ -3,7 +3,6 @@ package controllers
 import (
 	"cmp"
 	"context"
-	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -47,8 +47,6 @@ type ConnectorService interface {
 	SessionProposals(ctx context.Context, sessionID string) []connectors.Proposal
 	ApproveProposal(ctx context.Context, id string, projectID *string, values map[string]string) (connectors.Proposal, connectors.Connector, error)
 	DeclineProposal(ctx context.Context, id string) (connectors.Proposal, error)
-	SetAvailable(on bool)
-	Available() bool
 }
 
 // ConnectorsController owns the connector routes.
@@ -58,8 +56,6 @@ type ConnectorsController struct {
 
 // Register mounts the connector routes.
 func (c *ConnectorsController) Register(r chi.Router) {
-	r.Get("/connectors/availability", c.availability)
-	r.Put("/connectors/availability", c.setAvailability)
 	r.Get("/connectors", c.list)
 	r.Post("/connectors", c.create)
 	r.Get("/connectors/import", c.importCandidates)
@@ -111,7 +107,7 @@ func (c *ConnectorsController) forSession(w http.ResponseWriter, r *http.Request
 	for _, one := range used {
 		out = append(out, SessionConnectorResponse{
 			Key: one.Key, Name: one.Name, Transport: string(one.Transport), Auth: string(one.Auth), Status: string(one.Status), Enabled: one.Enabled,
-			Calls: one.Calls, LastTool: one.LastTool,
+			Calls: one.Calls, LastTool: one.LastTool, Origin: one.Origin,
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionConnectorsResponse{Connectors: out})
@@ -214,38 +210,7 @@ func (c *ConnectorsController) ready(w http.ResponseWriter, r *http.Request, met
 		apispec.NotImplemented(w, r, method, path)
 		return false
 	}
-	if !c.Svc.Available() {
-		envelope.WriteError(w, r, errConnectorsUnavailable)
-		return false
-	}
 	return true
-}
-
-var errConnectorsUnavailable = apierr.Conflict("CONNECTORS_UNAVAILABLE", "Connectors are a Developer mode preview. Turn on Developer mode in Orchestrator's Settings > General to use them.", nil)
-
-func (c *ConnectorsController) availability(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/connectors/availability")
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, ConnectorAvailabilityResponse{Enabled: c.Svc.Available()})
-}
-
-func (c *ConnectorsController) setAvailability(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/connectors/availability")
-		return
-	}
-	var req ConnectorAvailabilityRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if req.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONNECTOR_AVAILABILITY_INVALID", "enabled must be true or false", nil)
-		return
-	}
-	c.Svc.SetAvailable(*req.Enabled)
-	envelope.WriteJSON(w, http.StatusOK, ConnectorAvailabilityResponse{Enabled: *req.Enabled})
 }
 
 func (c *ConnectorsController) list(w http.ResponseWriter, r *http.Request) {
@@ -380,8 +345,9 @@ func (c *ConnectorsController) update(w http.ResponseWriter, r *http.Request) {
 				in.Args = current.Args
 			}
 		}
-		if req.ProjectID == nil {
+		if req.ProjectID == nil && req.ProjectIDs == nil && req.ExcludedProjectIDs == nil {
 			in.ProjectID = current.ProjectID
+			in.ProjectIDs, in.ExcludedProjectIDs = current.ProjectIDs, current.ExcludedProjectIDs
 		}
 		if strings.TrimSpace(req.Name) == "" {
 			in.Name = current.Name
@@ -585,6 +551,7 @@ func connectorInput(req *ConnectorRequest) connectors.Input {
 		Key: req.Key, Name: req.Name, PresetID: req.PresetID,
 		Transport: connectors.Transport(req.Transport), URL: req.URL, Command: req.Command, Args: req.Args,
 		Env: req.Env, Headers: req.Headers, Auth: connectors.Auth(req.Auth), Enabled: req.Enabled,
+		ProjectIDs: req.ProjectIDs, ExcludedProjectIDs: req.ExcludedProjectIDs,
 	}
 	if req.ProjectID != nil {
 		in.ProjectID = *req.ProjectID
@@ -597,6 +564,7 @@ func connectorResponse(c *connectors.Connector) ConnectorResponse {
 		ID: c.ID, Key: c.Key, Name: c.Name, PresetID: c.PresetID, Transport: string(c.Transport),
 		URL: connectors.MaskedURL(c.URL), Command: c.Command, Args: nonNil(c.Args), EnvKeys: nonNil(c.EnvKeys), HeaderKeys: nonNil(c.HeaderKeys),
 		Auth: string(c.Auth), SignedIn: c.SignedIn,
+		ProjectIDs: c.ProjectIDs, ExcludedProjectIDs: c.ExcludedProjectIDs,
 		Enabled: c.Enabled, Status: string(c.Status), Tools: nonNil(c.Tools),
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}

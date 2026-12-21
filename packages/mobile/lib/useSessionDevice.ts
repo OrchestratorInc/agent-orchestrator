@@ -1,29 +1,34 @@
 import { useEffect, useState } from "react";
-import { getDeviceStatus, getSessionDevice, type SessionDeviceLease } from "./api";
+import { getDeviceSupport, getSessionDevice, type SessionDeviceLease } from "./api";
 import type { ServerConfig } from "./config";
-import { deviceSupportOn, startSessionDevicePoll } from "./sessionDevicePoll";
+import { deviceSupportOn, rememberLease, rememberedLease, startSessionDevicePoll } from "./sessionDevicePoll";
 import { useForeground } from "./useForeground";
 
 /**
  * Whether a session holds a device, polled so an agent's `ao device open`
  * shows up: only while device support is on and the app is in front (see
- * startSessionDevicePoll).
+ * startSessionDevicePoll). Reopening a session shows the device it last held
+ * at once, while the first read confirms it.
  */
 export function useSessionDevice(config: ServerConfig | null | undefined, sessionId: string): SessionDeviceLease | null {
-	const [lease, setLease] = useState<SessionDeviceLease | null>(null);
+	const key = config && sessionId ? `${config.hostId ?? `${config.host}:${config.httpPort}`}\n${sessionId}` : "";
+	const [lease, setLease] = useState<SessionDeviceLease | null>(() => (key ? rememberedLease<SessionDeviceLease>(key) : null));
 	const foreground = useForeground();
 	useEffect(() => {
-		setLease(null);
-		if (!config || !sessionId || !foreground) return;
+		setLease(key ? rememberedLease<SessionDeviceLease>(key) : null);
+		if (!config || !key || !foreground) return;
 		const controller = new AbortController();
 		const stop = startSessionDevicePoll(
 			{
-				supportOn: () => getDeviceStatus(config, { signal: controller.signal }).then(deviceSupportOn),
+				supportOn: () => getDeviceSupport(config, { signal: controller.signal }).then(deviceSupportOn),
 				lease: () => getSessionDevice(config, sessionId, { signal: controller.signal }),
 			},
-			setLease,
+			(next) => {
+				rememberLease(key, next);
+				setLease(next);
+			},
 		);
 		return () => { controller.abort(); stop(); };
-	}, [config, foreground, sessionId]);
+	}, [config, foreground, key, sessionId]);
 	return lease;
 }

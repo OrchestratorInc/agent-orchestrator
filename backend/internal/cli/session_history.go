@@ -25,6 +25,7 @@ type sessionHistoryResponse struct {
 // recent turns and points here for anything older.
 func newSessionHistoryCommand(ctx *commandContext) *cobra.Command {
 	var offset, limit int
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "history [id]",
 		Short: "Print a session's turns, newest first (defaults to the current session)",
@@ -40,21 +41,25 @@ func newSessionHistoryCommand(ctx *commandContext) *cobra.Command {
 			if offset < 0 || limit < 1 {
 				return usageError{errors.New("--offset must be 0 or more and --limit must be 1 or more")}
 			}
-			return ctx.printSessionHistory(cmd.Context(), cmd, id, offset, limit)
+			return ctx.printSessionHistory(cmd.Context(), cmd, id, offset, limit, asJSON)
 		},
 	}
 	cmd.Flags().IntVar(&offset, "offset", 0, "Number of newest turns to skip")
 	cmd.Flags().IntVar(&limit, "limit", 10, "Turns to print (at most 50)")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
-func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Command, id string, offset, limit int) error {
+func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Command, id string, offset, limit int, asJSON bool) error {
 	query := url.Values{"offset": {fmt.Sprint(offset)}, "limit": {fmt.Sprint(limit)}}
 	var response sessionHistoryResponse
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(id)+"/history?"+query.Encode(), &response); err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if asJSON {
+		return writeJSON(out, response)
+	}
 	if response.Total == 0 {
 		// Only turns that have ended are listed, so a session in its first turn has none.
 		_, err := fmt.Fprintf(out, "no completed turns yet; `ao session get %s` shows whether the session is still working\n", id)

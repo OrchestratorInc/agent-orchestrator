@@ -19,6 +19,7 @@ export type IntakeForm = {
 	enabled: boolean;
 	repo: string;
 	assignee: string;
+	label?: string;
 };
 
 // The provider is not set here — the daemon infers it from the project's repo
@@ -46,6 +47,7 @@ export function buildIntake(
 		enabled: form.enabled || undefined,
 		repo: form.repo.trim() || undefined,
 		assignee: form.assignee.trim() || undefined,
+		label: form.label?.trim() || undefined,
 	};
 	return Object.values(next).some((v) => v !== undefined) ? next : undefined;
 }
@@ -94,6 +96,9 @@ export function deriveRepoHost(remote?: string): string | undefined {
 		return undefined;
 	}
 }
+
+const INTAKE_INPUT_CLASS =
+	"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak";
 
 // IntakeFields renders the shared "Tracker intake" controls: an enable checkbox
 // that reveals the eligibility inputs. It is deliberately card-agnostic (no
@@ -157,7 +162,7 @@ export function IntakeFields({
 					<label className="flex items-center gap-2.5 text-control text-foreground">
 						<input
 							type="checkbox"
-							className="size-icon-base accent-accent"
+							className="size-icon-md accent-accent"
 							checked={form.enabled}
 							onChange={(e) => onChange({ enabled: e.target.checked })}
 						/>
@@ -189,16 +194,25 @@ export function IntakeFields({
 						<input
 							id="intakeAssignee"
 							data-field="field"
-							className={cn(
-								"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak",
-								controlClassName,
-							)}
+							className={cn(INTAKE_INPUT_CLASS, controlClassName)}
 							value={form.assignee}
 							onChange={(e) => onChange({ assignee: e.target.value })}
 							placeholder={t("settings.project.intakeAssigneePlaceholder")}
 						/>
 					</IntakeField>
 					{!compact && needsRule && <IntakeAssigneeError />}
+					{form.label !== undefined && (
+						<IntakeField label={t("settings.project.intakeLabel")} htmlFor="intakeLabel" labelClassName={labelClassName}>
+							<input
+								id="intakeLabel"
+								data-field="field"
+								className={cn(INTAKE_INPUT_CLASS, controlClassName)}
+								value={form.label}
+								onChange={(e) => onChange({ label: e.target.value })}
+								placeholder={t("settings.project.intakeLabelPlaceholder")}
+							/>
+						</IntakeField>
+					)}
 				</>
 			)}
 		</div>
@@ -218,34 +232,6 @@ function IntakeSettingsFields({
 }) {
 	const { t } = useTranslation();
 	const [assigneeEditing, setAssigneeEditing] = useState(false);
-	const inputRef = useRef<HTMLInputElement>(null);
-	const trimmedAssignee = form.assignee.trim();
-	const hasAssignee = trimmedAssignee.length > 0;
-
-	useEffect(() => {
-		if (!assigneeEditing) return;
-		const input = inputRef.current;
-		if (!input) return;
-		input.focus();
-		input.select();
-	}, [assigneeEditing]);
-
-	const finishAssigneeEditing = () => {
-		setAssigneeEditing(false);
-	};
-
-	const onAssigneeKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-		if (event.key === "Enter") {
-			event.preventDefault();
-			finishAssigneeEditing();
-			return;
-		}
-		if (event.key === "Escape") {
-			event.preventDefault();
-			event.stopPropagation();
-			setAssigneeEditing(false);
-		}
-	};
 
 	return (
 		<div className="flex flex-col gap-1.5">
@@ -280,45 +266,27 @@ function IntakeSettingsFields({
 							)}
 						</SettingsRow>
 					)}
-					<SettingsRow label={t("settings.project.assignee")}>
-						{assigneeEditing ? (
-							<input
-								ref={inputRef}
-								id="intakeAssignee"
-								aria-label={t("settings.project.assignee")}
-								className="settings-inline-edit-input w-80 max-w-full"
-								value={form.assignee}
-								onChange={(event) => onChange({ assignee: event.target.value })}
-								onBlur={finishAssigneeEditing}
-								onKeyDown={onAssigneeKeyDown}
-								placeholder={t("settings.project.intakeAssigneePlaceholder")}
-							/>
-						) : hasAssignee ? (
-							<div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-								<span className="settings-row-value truncate" title={trimmedAssignee}>
-									{trimmedAssignee}
-								</span>
-								<Button
-									type="button"
-									size="sm"
-									variant="quiet"
-									className="shrink-0"
-									aria-label={t("settings.field.edit", { label: t("settings.project.assignee") })}
-									onClick={() => setAssigneeEditing(true)}
-								>
-									<Pencil className="size-3.5" aria-hidden="true" />
-									{t("settings.project.editAssignee")}
-								</Button>
-							</div>
-						) : (
-							<Button type="button" variant="quiet" size="sm" onClick={() => setAssigneeEditing(true)}>
-								<Plus className="size-3.5" aria-hidden="true" />
-								{t("settings.project.addAssignee")}
-							</Button>
-						)}
-					</SettingsRow>
-					{!hasAssignee && !assigneeEditing && (
+					<IntakeInlineEditRow
+						id="intakeAssignee"
+						label={t("settings.project.assignee")}
+						addLabel={t("settings.project.addAssignee")}
+						placeholder={t("settings.project.intakeAssigneePlaceholder")}
+						value={form.assignee}
+						onChange={(assignee) => onChange({ assignee })}
+						onEditingChange={setAssigneeEditing}
+					/>
+					{!form.assignee.trim() && !assigneeEditing && (
 						<p className="px-1 text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.intakeAssigneeHint")}</p>
+					)}
+					{form.label !== undefined && (
+						<IntakeInlineEditRow
+							id="intakeLabel"
+							label={t("settings.project.intakeLabel")}
+							addLabel={t("settings.project.addIntakeLabel")}
+							placeholder={t("settings.project.intakeLabelPlaceholder")}
+							value={form.label}
+							onChange={(label) => onChange({ label })}
+						/>
 					)}
 				</>
 			)}
@@ -326,11 +294,105 @@ function IntakeSettingsFields({
 	);
 }
 
+function IntakeInlineEditRow({
+	id,
+	label,
+	addLabel,
+	placeholder,
+	value,
+	onChange,
+	onEditingChange,
+}: {
+	id: string;
+	label: string;
+	addLabel: string;
+	placeholder: string;
+	value: string;
+	onChange: (value: string) => void;
+	onEditingChange?: (editing: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const [editing, setEditingState] = useState(false);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const trimmed = value.trim();
+	const setEditing = (next: boolean) => {
+		setEditingState(next);
+		onEditingChange?.(next);
+	};
+
+	useEffect(() => {
+		if (!editing) return;
+		const input = inputRef.current;
+		if (!input) return;
+		input.focus();
+		input.select();
+	}, [editing]);
+
+	const commit = (next: string) => {
+		if (next !== value) onChange(next);
+		setEditing(false);
+	};
+
+	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+		if (event.key === "Enter") {
+			event.preventDefault();
+			commit(event.currentTarget.value);
+			return;
+		}
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			event.currentTarget.value = value;
+			setEditing(false);
+		}
+	};
+
+	return (
+		<SettingsRow label={label}>
+			{editing ? (
+				<input
+					ref={inputRef}
+					id={id}
+					aria-label={label}
+					className="settings-inline-edit-input w-80 max-w-full"
+					defaultValue={value}
+					onBlur={(event) => commit(event.currentTarget.value)}
+					onKeyDown={onKeyDown}
+					placeholder={placeholder}
+				/>
+			) : trimmed ? (
+				<div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+					<span className="settings-row-value truncate" title={trimmed}>
+						{trimmed}
+					</span>
+					<Button
+						type="button"
+						size="sm"
+						variant="quiet"
+						className="shrink-0"
+						aria-label={t("settings.field.edit", { label })}
+						onClick={() => setEditing(true)}
+					>
+						<Pencil className="size-icon-sm" aria-hidden="true" />
+						{t("settings.project.editAssignee")}
+					</Button>
+				</div>
+			) : (
+				<Button type="button" variant="quiet" size="sm" onClick={() => setEditing(true)}>
+					<Plus className="size-icon-sm" aria-hidden="true" />
+					{addLabel}
+				</Button>
+			)}
+		</SettingsRow>
+	);
+}
+
 function IntakeAssigneeError() {
 	const { t } = useTranslation();
 	return (
 		<p className="flex items-center gap-1.5 px-1 text-xs leading-row text-error">
-			<TriangleAlert className="size-3 shrink-0 text-error" aria-hidden="true" />
+			<TriangleAlert className="size-icon-xs shrink-0 text-error" aria-hidden="true" />
 			{t("settings.project.intakeAssigneeRequired")}
 		</p>
 	);

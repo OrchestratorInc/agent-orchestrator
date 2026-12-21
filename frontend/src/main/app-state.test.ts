@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
 	writeAppStateMarker,
 	readMigrationState,
 	readFirstRunProjectPrompt,
+	readFirstRunLaunchSync,
 	markFirstRunProjectPromptSeen,
 	claimFirstRunExperimentExposure,
 	cliLinkFirstLaunchPending,
@@ -194,10 +195,28 @@ describe("writeAppStateMarker", () => {
 			await writeAppStateMarker({ ...options, stateDir: viaDir, installedVia: "npm-bootstrap", detectedInstallSource: "dmg" });
 			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
 			// Sticky: a later launch with a detected format keeps the recorded source.
-			await writeAppStateMarker({ ...options, stateDir: viaDir, detectedInstallSource: "brew-cask" });
+			await writeAppStateMarker({ ...options, stateDir: viaDir, detectedInstallSource: "dmg" });
 			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
 		} finally {
 			await rm(viaDir, { recursive: true, force: true });
+		}
+	});
+
+	it("records a Homebrew cask install as brew-cask even when opened with --installed-via=npm-bootstrap", async () => {
+		const options = { appPath: "/Applications/AO.app", version: "1.2.3", now: () => new Date() };
+		// First launch through `ao start` (or the frozen npm ao) on a cask install.
+		await writeAppStateMarker({ ...options, stateDir: dir, installedVia: "npm-bootstrap", detectedInstallSource: "brew-cask" });
+		expect((await readMarker(dir)).installSource).toBe("brew-cask");
+
+		// A marker an older build already wrote as npm-bootstrap is corrected.
+		const oldDir = await mkdtemp(path.join(os.tmpdir(), "ao-app-state-cask-"));
+		try {
+			await writeAppStateMarker({ ...options, stateDir: oldDir, installedVia: "npm-bootstrap", detectedInstallSource: "dmg" });
+			expect((await readMarker(oldDir)).installSource).toBe("npm-bootstrap");
+			await writeAppStateMarker({ ...options, stateDir: oldDir, detectedInstallSource: "brew-cask" });
+			expect((await readMarker(oldDir)).installSource).toBe("brew-cask");
+		} finally {
+			await rm(oldDir, { recursive: true, force: true });
 		}
 	});
 
@@ -288,5 +307,44 @@ describe("migration marker", () => {
 		const raw = JSON.parse(await readFile(path.join(dir, APP_STATE_FILE_NAME), "utf8"));
 		expect(raw.appPath).toBe("/A.app");
 		expect(raw.migration).toEqual({ status: "failed", error: "x" });
+	});
+});
+
+describe("readFirstRunLaunchSync", () => {
+	let dir: string;
+	let dataDir: string;
+
+	beforeEach(async () => {
+		dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-run-launch-"));
+		dataDir = path.join(dir, "data");
+		await mkdir(dataDir);
+	});
+
+	afterEach(async () => {
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	it("is a first run with no marker and no daemon data", () => {
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(true);
+	});
+
+	it("is not a first run with no marker when the daemon already has data", async () => {
+		await writeFile(path.join(dataDir, "ao.db"), "");
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(false);
+	});
+
+	it("follows a marker's first-run flag", async () => {
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), JSON.stringify({ firstRunProjectPrompt: "pending" }));
+		await writeFile(path.join(dataDir, "ao.db"), "");
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(true);
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), JSON.stringify({ firstRunProjectPrompt: "seen" }));
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(false);
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), JSON.stringify({ version: "1.0.0" }));
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(false);
+	});
+
+	it("is not a first run when the marker cannot be read", async () => {
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), "{not json");
+		expect(readFirstRunLaunchSync(dir, dataDir)).toBe(false);
 	});
 });

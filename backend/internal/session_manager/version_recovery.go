@@ -2,11 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -172,7 +171,7 @@ func (m *Manager) attemptVersionMove(ctx context.Context, id domain.SessionID, m
 		}
 		allowed, err := store.AttemptSessionVersionMove(ctx, id, maxVersionResumeAttempts)
 		if err != nil {
-			return false, fmt.Errorf("record retry for %s: %w", id, err)
+			return false, errors.Errorf("record retry for %s: %w", id, err)
 		}
 		return allowed, nil
 	}

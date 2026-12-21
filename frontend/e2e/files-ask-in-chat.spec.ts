@@ -115,7 +115,9 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
 	const inspector = files ? await openFilesTab(page, chatSession, projectId, selectedPath) : page.locator("#inspector");
 	if (!files) await page.goto(`${origin}/#/projects/${projectId}/sessions/${chatSession}`, { waitUntil: "domcontentloaded" });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(composer).toBeVisible();
+	// The shard's first spec compiles the chat surface cold in the dev server,
+	// which can take longer than the default 5 s on a loaded CI runner.
+	await expect(composer).toBeVisible({ timeout: 20_000 });
 	return { inspector, composer, sentToChat };
 }
 
@@ -790,8 +792,7 @@ test("sent file annotations retain their captured preview after restoring conver
  await expect.poll(()=>sentToChat.length).toBe(1);
  await expect(composer).toHaveText("");
  await page.reload();
- await page.getByRole("button",{name:"1 annotation"}).click();
- await expect(page.locator("pre").filter({hasText:"const value4 = 4;"}).last()).toBeVisible();
+ await expect(page.locator("[data-sent-annotation] pre").filter({hasText:"const value4 = 4;"})).toBeVisible();
  expect(sentToChat[0].text).toBe("explain captured code");
  expect(sentToChat[0].fileReferences[0].lines.some(row=>row.text==="const value4 = 4;")).toBe(true);
 });

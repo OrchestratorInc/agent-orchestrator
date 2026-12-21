@@ -2,9 +2,9 @@ package sessionmanager
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -22,7 +22,7 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	if !found || rec.IsTerminated || rec.HibernatedAt != nil || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.ControllerOwner() != target.Owner || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || rec.Metadata.ProviderConversationID == "" || rec.Metadata.ControllerGeneration == "" {
-		return fmt.Errorf("awake reconnect: session ownership changed or is not eligible")
+		return errors.Errorf("awake reconnect: session ownership changed or is not eligible")
 	}
 	if active, err := m.hasActiveInterfaceTransition(ctx, rec.ID); err != nil {
 		return err
@@ -30,7 +30,7 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return ErrInterfaceTransitionInProgress
 	}
 	if m.chat == nil {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		return nil
@@ -40,7 +40,11 @@ func (m *Manager) ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAg
 		return err
 	}
 	defer release()
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	if rec.BorrowsWorkspace() {
+		_, err := m.resumeSubagent(ctx, "awake reconnect", rec, false, true, "", target)
+		return err
+	}
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

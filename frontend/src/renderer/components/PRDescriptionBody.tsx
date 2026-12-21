@@ -6,9 +6,12 @@ import remarkGfm from "remark-gfm";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cn } from "../lib/utils";
 import { AppLink } from "./AppLink";
+import { EmptyState } from "./EmptyState";
 import { isWebImageUrl, linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery } from "./PRImageGallery";
 import { descriptionMarkdown, descriptionMedia } from "../lib/pr-description";
+import { prDetailsStatus, prDetailsStatusMessage } from "../lib/pr-display";
+import { Pressable } from "./ui/pressable";
 
 // Reading type for the whole body, shared by the tab and the drawer.
 const readingBaseClass = cn(
@@ -25,7 +28,7 @@ const readingBaseClass = cn(
 // The tab's full width carries a heading scale and a chip on each code word.
 const readingClass = cn(
 	readingBaseClass,
-	"text-foreground/85 [&_code]:rounded [&_code]:bg-muted/60 [&_code]:px-1 [&_code]:py-0.5",
+	"text-foreground [&_code]:rounded [&_code]:bg-muted/60 [&_code]:px-1 [&_code]:py-0.5",
 	"[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-foreground",
 	"[&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-foreground",
 	"[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:font-semibold [&_h3]:text-foreground",
@@ -36,7 +39,7 @@ const readingClass = cn(
 // chips' fills stacked up line after line at this width. Code blocks keep their box.
 const narrowReadingClass = cn(
 	readingBaseClass,
-	"text-foreground/80",
+	"text-foreground",
 	"[&_:is(h1,h2,h3,h4)]:mt-5 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4)]:text-foreground",
 );
 
@@ -49,9 +52,9 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
 	const [failed, setFailed] = useState(false);
 	const name = alt?.trim() || t("pr.description.image");
 	return (
-		<button aria-label={t("pr.description.openImage", { name })} className={cn("my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
-			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-2xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
-		</button>
+		<Pressable aria-label={t("pr.description.openImage", { name })} className={cn("text-center", "my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
+			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
+		</Pressable>
 	);
 }
 
@@ -59,10 +62,11 @@ function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; s
  * A PR's whole description, in its tab: the body at a readable width, images
  * full size (each opens the gallery). Says why when there is no body to show.
  */
-export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: {
-	cloud: boolean;
+export function PRDescriptionBody({ detailsFailed, detailsUnsupported, narrow = false, pr }: {
 	/** The one read of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
+	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
+	detailsUnsupported?: boolean;
 	/** Set in a narrow column, such as the drawer beside the inspector. */
 	narrow?: boolean;
 	pr: SessionPRSummary;
@@ -83,16 +87,19 @@ export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: 
 	}), [images]);
 
 	let empty: string | undefined;
-	if (!pr.detailsObservedAt) {
-		// Only the local GitHub observer fetches details; elsewhere they never arrive.
-		empty = detailsFailed ? t("pr.description.unavailable") : pr.provider === "github" && !cloud ? t("pr.description.pending") : t("pr.description.unsupported");
+	let none = false;
+	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
+	if (detailsStatus) {
+		// Only GitHub details are read; elsewhere they never arrive.
+		empty = t(prDetailsStatusMessage[detailsStatus]);
 	} else if (!markdown) {
 		empty = t("pr.description.none");
+		none = true;
 	}
 
 	return (
-		<div data-testid="pr-description">
-			{empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
+		<div className={none ? "flex flex-1 flex-col" : undefined} data-testid="pr-description">
+			{none ? <EmptyState className="flex-1 justify-center py-6" scene="prDescription" size="panel" title={empty} /> : empty ? <p className="m-0 text-sm text-passive">{empty}</p> : (
 				<div className={narrow ? narrowReadingClass : readingClass}>
 					{/* Provider content: react-markdown never renders raw HTML. */}
 					<ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>

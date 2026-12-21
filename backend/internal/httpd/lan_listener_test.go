@@ -31,7 +31,7 @@ func TestLANControlBlockMarksRequestContext(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/cues/cue-a/invoke", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil))
 	if recorder.Code != http.StatusNoContent || !seenLAN {
 		t.Fatalf("status=%d seenLAN=%v", recorder.Code, seenLAN)
 	}
@@ -345,12 +345,15 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/system/install/tmux",
 		"/api/v1/system/install/cua-driver",
 		"/api/v1/computer-use/status",
+		"/api/v1/dictation",
+		"/api/v1/dictation/stream",
 		"/api/v1/computer-use/call",
 		"/api/v1/computer-use/remote",
-		"/api/v1/computer-use/remote/target",
-		"/api/v1/computer-use/remote/allow",
+		"/api/v1/computer-use/remote/devices/dev-1",
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
+		"/api/v1/sessions/ao-1/move",
+		"/api/v1/projects/web/move",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",
@@ -433,8 +436,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		t.Fatalf("preview app: got %d want 200", previewResp.StatusCode)
 	}
 
-	// The read-only Codex model routes and the subscription account routes
-	// must stay reachable for mobile and remote desktops.
+	// The read-only Codex model routes, the subscription account routes and
+	// what Orchestrator V2 uses must stay reachable for mobile and remote desktops.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -446,6 +449,10 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		{http.MethodPut, "/api/v1/agents/accounts/sessions/ao-1"},
 		{http.MethodPost, "/api/v1/agents/accounts/acct-1/default"},
 		{http.MethodDelete, "/api/v1/agents/accounts/acct-1"},
+		// Orchestrator V2 on a remote desktop's host.
+		{http.MethodPatch, "/api/v1/settings/orchestrator-mode"},
+		{http.MethodPost, "/api/v1/projects/ao/orchestrator/ensure-chat"},
+		{http.MethodPost, "/api/v1/repo-setup/apply/stream"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
 		req.Header.Set("Authorization", "Bearer secret12")
@@ -697,9 +704,10 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		"/api/v1/remote-computer-use/agent-tools": false,
 		"/api/v1/remote-computer-use/call":        false,
 		"/api/v1/computer-use/remote":             true,
-		"/api/v1/computer-use/remote/allow":       true,
-		"/api/v1/computer-use/remote/target":      true,
+		"/api/v1/computer-use/remote/devices/d1":  true,
 		"/api/v1/computer-use/call":               true,
+		"/api/v1/computer-use/lent/tools":         true,
+		"/api/v1/computer-use/lent/call":          true,
 	} {
 		reached = false
 		recorder := httptest.NewRecorder()

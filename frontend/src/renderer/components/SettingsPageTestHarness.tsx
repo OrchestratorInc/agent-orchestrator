@@ -15,7 +15,7 @@ function Nav() {
 		<>
 			<SettingsSidebarNav layer={layer} />
 			{/* Mirrors the sidebar footer's Back row. */}
-			<Pressable disabled={layer.cueBusy} onClick={layer.close}>{t("settings.back")}</Pressable>
+			<Pressable onClick={layer.close}>{t("settings.back")}</Pressable>
 		</>
 	);
 }

@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -69,6 +70,7 @@ type Status struct {
 	Daemon          DaemonState  `json:"daemon" enum:"running,stopped,unknown" description:"Whether Cua Driver's background service answers."`
 	Permissions     *Permissions `json:"permissions,omitempty" description:"macOS only."`
 	ImageDirectory  string       `json:"imageDirectory" description:"Where screenshots from computer-use calls are saved."`
+	RunsOn          string       `json:"runsOn,omitempty" description:"The other computer this computer's computer-use steps run on, when one serves it."`
 }
 
 // CallRequest runs one driver tool.
@@ -80,7 +82,7 @@ type CallRequest struct {
 	// session the call runs in; empty uses a shared folder and session.
 	SessionID string `json:"sessionId,omitempty" description:"AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another."`
 	// Target is where the calling session was told computer use runs.
-	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check."`
+	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID it runs on. When it no longer matches, the call is refused. Empty skips the check."`
 }
 
 // LocalTarget is CallRequest.Target for computer use on this computer.
@@ -184,6 +186,8 @@ type Service struct {
 	// remoteClients holds the client for the current target (remote.go),
 	// guarded by mu; remoteTLS overrides its TLS settings in tests.
 	remoteClients map[string]*http.Client
+	lender        Lender
+	hostID        string
 	remoteTLS     *tls.Config
 	// activity is which other computers' agents used this one recently, by
 	// caller ID; guarded by mu.
@@ -191,7 +195,7 @@ type Service struct {
 	// remoteCalls cancels the calls from other computers running now, by a
 	// sequence number; guarded by mu, as is remoteSweptAt, when other
 	// computers' screenshot folders were last swept.
-	remoteCalls   map[uint64]context.CancelCauseFunc
+	remoteCalls   map[uint64]trackedCall
 	remoteCallSeq uint64
 	remoteSweptAt time.Time
 	// remoteRunning counts the calls from other computers running now, which
@@ -255,14 +259,14 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("computeruse: drain workers: %w", ctx.Err())
+		return errors.Errorf("computeruse: drain workers: %w", ctx.Err())
 	}
 }
 
 // Status reports install, service, update, and permission state. A driver
 // that is missing is a normal answer, not an error.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	status := Status{Platform: s.goos, Daemon: DaemonUnknown, ImageDirectory: s.images.root}
+	status := Status{Platform: s.goos, Daemon: DaemonUnknown, ImageDirectory: s.images.root, RunsOn: s.runsOn()}
 	binary, err := s.driver.Locate(ctx)
 	if errors.Is(err, ports.ErrComputerUseDriverNotFound) {
 		return status, nil
@@ -358,19 +362,22 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 	stdout, stderr, err := s.driver.Run(ctx, binary, "doctor")
 	report := cleanText(string(stdout) + string(stderr))
 	if err != nil && report == "" {
-		return "", fmt.Errorf("cua-driver doctor: %w", err)
+		return "", errors.Errorf("cua-driver doctor: %w", err)
 	}
 	return report, nil
 }
 
 // Call runs one driver tool and returns its output with images saved to
-// files. With "Run computer use on" set to another computer, the call runs
+// files. With computer use running on another computer, the call runs
 // there instead (remote.go). A stopped service is started once and the call
 // retried.
 func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, error) {
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, invalidTool(tool)
+	}
+	if mac, on := s.lentScreen(); on {
+		return s.callLent(ctx, mac, request)
 	}
 	to, err := s.forwarding(request.SessionID)
 	if err != nil {
@@ -438,7 +445,7 @@ func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, rem
 	if !s.computerUseEnabled(ctx) {
 		return CallResult{}, nil, errDisabled
 	}
-	if !offeredTool(tool) {
+	if !OfferedTool(tool) {
 		return CallResult{}, nil, toolNotOffered(tool)
 	}
 	if err := checkActions(tool, request.Arguments); err != nil {
@@ -639,7 +646,7 @@ func batchFailure(stdout []byte) error {
 		if reason == "" {
 			reason = "failed"
 		}
-		return fmt.Errorf("step %d (%s): %s", step.Index+1, step.Tool, reason)
+		return errors.Errorf("step %d (%s): %s", step.Index+1, step.Tool, reason)
 	}
 	return errors.New("a step in the batch failed")
 }

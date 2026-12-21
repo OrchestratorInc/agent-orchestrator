@@ -2,14 +2,13 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -69,7 +68,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
 	}
 	if in.prompt != "" {
-		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, ""); err != nil {
 			rollback()
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
@@ -81,7 +80,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.project.Config.PostCreate))
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
 	// The outcome event reads this start's steps from the request's trace.
 	bg = carrySpawnTrace(ctx, bg)
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
@@ -187,7 +186,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project)
+		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
 		fetched(nil)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)
 		progress.complete(ctx, domain.SessionProvisionStepFetch)
@@ -453,7 +453,7 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 // Queueing the opening brief again would send the user's task twice.
 func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRecord, releaseHarness func()) (RestoreResult, bool, error) {
 	if (rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || m.chat == nil {
-		return RestoreResult{}, false, fmt.Errorf("retry start %s: %w", rec.ID, ports.ErrChatUnsupported)
+		return RestoreResult{}, false, errors.Errorf("retry start %s: %w", rec.ID, ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionProvisioning, ""); err != nil {
@@ -513,7 +513,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		}
 		return resumed, false, nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
@@ -542,7 +542,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		// a plain restart would leave an empty chat in a blank worktree.
 		fork, err := m.forkRetry(ctx, rec)
 		if err != nil {
-			return RestoreResult{}, false, fmt.Errorf("retry fork %s: %w", rec.ID, err)
+			return RestoreResult{}, false, errors.Errorf("retry fork %s: %w", rec.ID, err)
 		}
 		cfg.Fork = fork
 	}
@@ -642,7 +642,7 @@ func (m *Manager) setProvisionStateCause(
 func (m *Manager) FailInterruptedProvisioning(ctx context.Context) error {
 	recs, err := m.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("list sessions for interrupted starts: %w", err)
+		return errors.Errorf("list sessions for interrupted starts: %w", err)
 	}
 	_, err = m.failInterruptedProvisioningRecords(ctx, recs)
 	return err
@@ -657,7 +657,7 @@ func (m *Manager) failInterruptedProvisioningRecords(ctx context.Context, recs [
 		}
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionFailed,
 			"Orchestrator restarted before this session finished starting"); err != nil {
-			failures = append(failures, fmt.Errorf("session %s: %w", rec.ID, err))
+			failures = append(failures, errors.Errorf("session %s: %w", rec.ID, err))
 			retries = append(retries, rec)
 		}
 	}

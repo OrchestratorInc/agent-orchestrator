@@ -7,17 +7,20 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -101,13 +104,16 @@ type Service struct {
 	log        *slog.Logger
 	now        func() time.Time
 
-	mu       sync.Mutex
-	readings map[string]*reading
-	readSeq  uint64
-	logins   map[string]*login
-	// removing holds accounts being removed. No launch resolves to one, so an
-	// agent cannot start on a login AO is about to delete.
+	mu        sync.Mutex
+	readings  map[string]*reading
+	refreshes map[string]*accountRefresh
+	readSeq   uint64
+	logins    map[string]*login
+
+	backgroundWaiters map[string]bool
+	// removing prevents launches and refreshes while removal is in progress.
 	removing       map[string]bool
+	removed        map[string]bool
 	lastOrg        map[string]seenOrg
 	defaultChanged func(domain.AgentAccountProvider)
 	loginConfirmed func(domain.AgentAccount, time.Time)
@@ -118,6 +124,8 @@ type Service struct {
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
 	keyMu sync.Mutex
+
+	historyMu sync.Mutex
 
 	// identityMu serializes UpdateIdentity's read and write, so two partial
 	// updates never write back a field the other just changed.
@@ -148,7 +156,8 @@ type reading struct {
 	confirmedSeq uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
-	renewalPending bool
+	renewalPending     bool
+	backgroundInterval time.Duration
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -217,7 +226,8 @@ func New(store ports.AgentAccountStore, providers []ports.AgentAccountProviderCL
 	}
 	return &Service{
 		store: store, providers: byProvider, root: filepath.Clean(root), terminals: terminals, log: log,
-		now: func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{},
+		backgroundWaiters: map[string]bool{},
+		now:               func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{},
 	}
 }
 
@@ -244,7 +254,7 @@ func (s *Service) SetLimitLog(log ports.AgentLimitReadingStore) {
 	s.limitLog = log
 }
 
-// KeepReadingLimits reads each account's limits again once its last reading is stale, so the window history keeps going while no screen asks for limits.
+// KeepReadingLimits records window history while no screen asks for limits.
 func (s *Service) KeepReadingLimits(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -256,11 +266,92 @@ func (s *Service) KeepReadingLimits(ctx context.Context, every time.Duration) {
 			if !s.keepingLimits(ctx) {
 				continue
 			}
-			if _, err := s.List(ctx, false); err != nil && ctx.Err() == nil {
+			if err := s.pollLimits(ctx); err != nil && ctx.Err() == nil {
 				s.log.DebugContext(ctx, "background limits read failed", "error", err)
 			}
 		}
 	}
+}
+
+func (s *Service) pollLimits(ctx context.Context) error {
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return err
+	}
+	running, err := s.store.RunningAgentAccounts(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "list running accounts; reading limits as if all were idle", "error", err)
+	}
+	now := s.now()
+	var wg sync.WaitGroup
+	for _, account := range accounts {
+		s.mu.Lock()
+		prev := s.readings[account.ID]
+		if !prev.hasWindows() {
+			due := s.needsReadingLocked(account.ID, false)
+			s.mu.Unlock()
+			if due {
+				wg.Go(func() { s.refreshReading(ctx, account, false) })
+			}
+			continue
+		}
+		reset := prev.resetBy(now)
+		active := running[account.ID]
+		if active || reset {
+			prev.backgroundInterval = freshFor
+		}
+		interval := max(freshFor, prev.backgroundInterval)
+		s.mu.Unlock()
+		if !reset && !prev.endsUnread(now) && now.Sub(prev.at) < interval {
+			continue
+		}
+		wg.Go(func() {
+			r := s.refreshReading(ctx, account, true)
+			if active || reset || !r.hasWindows() || prev.identity != r.identity {
+				return
+			}
+			if reflect.DeepEqual(withoutTimes(*prev.limits), withoutTimes(*r.limits)) {
+				s.mu.Lock()
+				r.backgroundInterval = min(2*interval, 30*time.Minute)
+				s.mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return nil
+}
+
+// withoutTimes drops the times that move between reads of an unused account.
+func withoutTimes(l domain.AgentAccountLimits) domain.AgentAccountLimits {
+	l.FetchedAt, l.AutoResumeResetsAt = time.Time{}, nil
+	l.Windows = slices.Clone(l.Windows)
+	for i := range l.Windows {
+		l.Windows[i].ResetsAt = nil
+	}
+	return l
+}
+
+func (r *reading) hasWindows() bool {
+	return r != nil && r.identityErr == "" && r.limitsErr == "" && r.limits != nil && len(r.limits.Windows) > 0
+}
+
+func (r *reading) resetBy(now time.Time) bool {
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(r.at) && !w.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsUnread reports a window in its last minutes with no recent reading, so the history keeps its final use.
+func (r *reading) endsUnread(now time.Time) bool {
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(now) && w.ResetsAt.Sub(now) <= freshFor && w.ResetsAt.Sub(r.at) > freshFor {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) keepingLimits(ctx context.Context) bool {
@@ -271,12 +362,18 @@ func (s *Service) keepingLimits(ctx context.Context) bool {
 }
 
 func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, orgID, plan string, limits domain.AgentAccountLimits) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
 	if len(limits.Windows) == 0 || !s.keepingLimits(ctx) {
 		return
 	}
 	s.mu.Lock()
 	log := s.limitLog
+	removed := s.removing[account.ID] || s.removed[account.ID]
 	s.mu.Unlock()
+	if removed {
+		return
+	}
 	at := limits.FetchedAt
 	if at.IsZero() {
 		at = s.now()
@@ -309,13 +406,35 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	Refreshing      bool
 }
 
 type seenOrg struct{ id, name string }
 
+type accountRefresh struct {
+	account     domain.AgentAccount
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	waiters     int
+	result      *reading
+	retry       bool
+	published   bool
+	replacement *accountRefresh
+}
+
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh, false)
+}
+
+// ListDisplay reuses cached readings while stale accounts refresh in the background.
+func (s *Service) ListDisplay(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh, true)
+}
+
+func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountView, error) {
 	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -323,7 +442,21 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 	var wg sync.WaitGroup
 	for _, account := range accounts {
 		if s.needsReading(account.ID, refresh) {
-			wg.Go(func() { s.read(ctx, account) })
+			if display && !refresh && s.cachedReading(account.ID) != nil {
+				s.mu.Lock()
+				if !s.backgroundWaiters[account.ID] {
+					s.backgroundWaiters[account.ID] = true
+					go func() {
+						s.refreshReading(context.WithoutCancel(ctx), account, false)
+						s.mu.Lock()
+						delete(s.backgroundWaiters, account.ID)
+						s.mu.Unlock()
+					}()
+				}
+				s.mu.Unlock()
+				continue
+			}
+			wg.Go(func() { s.refreshReading(ctx, account, refresh) })
 		}
 	}
 	wg.Wait()
@@ -333,6 +466,7 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
+		refreshing := display && s.backgroundWaiters[account.ID]
 		s.mu.Unlock()
 		provider := s.providers[account.Provider]
 		// The computer's own login of a provider many computers lack (agy) is
@@ -340,7 +474,7 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -389,6 +523,10 @@ func orgLabel(name, id string) string {
 func (s *Service) needsReading(id string, refresh bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.needsReadingLocked(id, refresh)
+}
+
+func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 	r := s.readings[id]
 	if refresh || r == nil {
 		return true
@@ -405,8 +543,127 @@ func (s *Service) needsReading(id string, refresh bool) bool {
 	return s.now().Sub(r.at) > ttl
 }
 
+func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
+	var replacement *accountRefresh
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		if s.removing[account.ID] || s.removed[account.ID] {
+			s.mu.Unlock()
+			return nil
+		}
+		f := replacement
+		if f == nil {
+			if !s.needsReadingLocked(account.ID, refresh) {
+				r := s.readings[account.ID]
+				s.mu.Unlock()
+				return r
+			}
+			f = s.refreshes[account.ID]
+			if f != nil && f.ctx.Err() != nil {
+				delete(s.refreshes, account.ID)
+				f = nil
+			}
+			if f != nil && (f.account.Provider != account.Provider || f.account.Home != account.Home ||
+				f.account.Email != account.Email || f.account.Plan != account.Plan || f.account.Kind != account.Kind) {
+				s.cancelRefreshLocked(account.ID)
+				f = nil
+			}
+			if f == nil {
+				shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+				f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
+				if s.refreshes == nil {
+					s.refreshes = make(map[string]*accountRefresh)
+				}
+				s.refreshes[account.ID] = f
+				go func() {
+					r := s.probe(shared, account)
+					s.mu.Lock()
+					f.result = r
+					if s.refreshes[account.ID] == f {
+						delete(s.refreshes, account.ID)
+					}
+					close(f.done)
+					s.mu.Unlock()
+				}()
+			}
+		}
+		f.waiters++
+		s.mu.Unlock()
+		var result *reading
+		select {
+		case <-ctx.Done():
+		case <-f.ctx.Done():
+		case <-f.done:
+			result = f.result
+		}
+		s.mu.Lock()
+		if f.published {
+			result = f.result
+		}
+		retry := f.retry && f.ctx.Err() != nil && !f.published
+		replacement = f.replacement
+		f.waiters--
+		if f.waiters == 0 {
+			f.cancel()
+			if s.refreshes[account.ID] == f {
+				delete(s.refreshes, account.ID)
+			}
+		}
+		s.mu.Unlock()
+		if replacement == nil && !retry {
+			return result
+		}
+	}
+	return nil
+}
+
+func (s *Service) cancelRefreshLocked(id string) {
+	if f := s.refreshes[id]; f != nil {
+		f.retry = false
+		f.cancel()
+		delete(s.refreshes, id)
+	}
+}
+
 // read asks the provider's CLI for the account's identity and limits.
 func (s *Service) read(ctx context.Context, account domain.AgentAccount) *reading {
+	s.mu.Lock()
+	if ctx.Err() != nil || s.removing[account.ID] || s.removed[account.ID] {
+		r := s.readings[account.ID]
+		s.mu.Unlock()
+		return r
+	}
+	previous := s.refreshes[account.ID]
+	if previous != nil {
+		s.cancelRefreshLocked(account.ID)
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	f := &accountRefresh{account: account, ctx: waitCtx, cancel: cancel, done: make(chan struct{}), waiters: 1, retry: true}
+	if previous != nil {
+		previous.replacement = f
+	}
+	if s.refreshes == nil {
+		s.refreshes = make(map[string]*accountRefresh)
+	}
+	s.refreshes[account.ID] = f
+	s.mu.Unlock()
+	r := s.probe(ctx, account)
+	s.mu.Lock()
+	f.result = r
+	f.published = r != nil && s.readings[account.ID] == r && f.ctx.Err() == nil
+	if s.refreshes[account.ID] == f {
+		delete(s.refreshes, account.ID)
+	}
+	f.waiters--
+	if f.waiters == 0 {
+		f.cancel()
+	}
+	close(f.done)
+	s.mu.Unlock()
+	return r
+}
+
+func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
 	if provider == nil {
 		return nil
@@ -429,7 +686,18 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		probeErr   error
 	)
 	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
-		probe := reader.ReadAccount(ctx, account.Home)
+		var probe ports.AgentAccountProbe
+		if checked, ok := reader.(ports.AgentAccountCheckedCombinedReader); ok {
+			probe = checked.ReadAccountChecked(ctx, account.Home, func(identity domain.AgentAccountIdentityCheck) bool {
+				s.mu.Lock()
+				known := s.lastOrg[account.ID]
+				s.mu.Unlock()
+				return identity.SignedIn && !account.PerToken() && (account.Device() ||
+					((account.Email == "" || strings.EqualFold(identity.Email, account.Email)) && sameOrg(known.id, identity.OrgID)))
+			})
+		} else {
+			probe = reader.ReadAccount(ctx, account.Home)
+		}
 		identity, err = probe.Identity, probe.IdentityErr
 		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
 	} else {
@@ -526,14 +794,6 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 			s.mu.Unlock()
 		} else {
 			r.limits = &limits
-			email, orgID, plan := identity.Email, identity.OrgID, identity.Plan
-			if email == "" {
-				email = account.Email
-			}
-			if plan == "" {
-				plan = account.Plan
-			}
-			s.recordLimits(ctx, account, email, orgID, plan, limits)
 		}
 	}
 	if err == nil {
@@ -547,6 +807,20 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		return r
 	}
 	s.mu.Lock()
+	if caller.Err() != nil || s.removing[account.ID] || s.removed[account.ID] {
+		s.mu.Unlock()
+		return r
+	}
+	if err == nil && r.limits != nil && r.limitsErr == "" {
+		email, plan := identity.Email, identity.Plan
+		if email == "" {
+			email = account.Email
+		}
+		if plan == "" {
+			plan = account.Plan
+		}
+		defer s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
+	}
 	if prev := s.readings[account.ID]; prev != nil {
 		if prev.confirmedSeq > r.seq {
 			s.mu.Unlock()
@@ -750,6 +1024,28 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	}
 	account, err := s.newSessionAccount(ctx, p)
 	if err != nil {
+		return nil, err
+	}
+	return s.accountLaunchEnv(s.providers[p], account)
+}
+
+// DefaultAccountEnv is the environment of the account marked default for p's
+// harness, signed in or not, with the computer's shared settings brought into
+// its folder first.
+func (s *Service) DefaultAccountEnv(ctx context.Context, harness domain.AgentHarness) (map[string]string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return nil, nil
+	}
+	def, err := s.defaultID(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.find(ctx, def)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.prepare(s.providers[p], account.Home); err != nil {
 		return nil, err
 	}
 	return s.accountLaunchEnv(s.providers[p], account)
@@ -978,7 +1274,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 		}
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, fmt.Errorf("create account folder: %w", err)
+		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}
 	// Linking first means the sign-in never creates a private copy of a shared folder.
 	if err := s.prepare(provider, home); err != nil {
@@ -995,7 +1291,7 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	})
 	if err != nil {
 		discard()
-		return LoginStart{}, fmt.Errorf("open sign-in terminal: %w", err)
+		return LoginStart{}, errors.Errorf("open sign-in terminal: %w", err)
 	}
 	s.mu.Lock()
 	s.logins[id] = &login{id: id, provider: p, home: home, terminal: terminal.HandleID, account: account}
@@ -1029,7 +1325,7 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	provider := s.providers[op.provider]
 	identity, err := provider.Identity(ctx, op.home)
 	if err != nil {
-		return "", nil, fmt.Errorf("check sign-in: %w", err)
+		return "", nil, errors.Errorf("check sign-in: %w", err)
 	}
 	// A per-token method (Anthropic Console, an OpenAI API key) makes a
 	// metered account; any other sign-in must be a subscription. A metered
@@ -1248,7 +1544,7 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	}()
 	if stop != nil {
 		if err := stop(ctx, accountID); err != nil {
-			return fmt.Errorf("%w: %w", ports.ErrAgentAccountInUse, err)
+			return errors.Errorf("%w: %w", ports.ErrAgentAccountInUse, err)
 		}
 	}
 	// A key change under way finishes first; any later one sees the removal.
@@ -1260,14 +1556,22 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 			s.log.Warn("sign out removed account", "account", accountID, "error", err)
 		}
 	}
+	s.historyMu.Lock()
 	if err := s.store.DeleteAgentAccount(ctx, accountID); err != nil {
+		s.historyMu.Unlock()
 		return err
 	}
-	s.removeFolder(account.Home)
 	s.mu.Lock()
+	if s.removed == nil {
+		s.removed = make(map[string]bool)
+	}
+	s.removed[accountID] = true
+	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
+	s.historyMu.Unlock()
+	s.removeFolder(account.Home)
 	s.notifyDefaultChanged(account.Provider)
 	return nil
 }
@@ -1446,13 +1750,13 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")
 	}
 	if r.identityErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account identity: %s", r.identityErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account identity: %s", r.identityErr)
 	}
 	if !r.identity.SignedIn {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountSignedOut
 	}
 	if r.limitsErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account limits: %s", r.limitsErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account limits: %s", r.limitsErr)
 	}
 	if r.limits == nil {
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")

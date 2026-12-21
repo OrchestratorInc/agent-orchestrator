@@ -29,6 +29,25 @@ const claimedEvents = new WeakSet<Event>();
 // exactly as its chord would.
 const localListeners = new Set<(event: AppShortcutEvent) => void>();
 
+// Hooks listening for the chords main matches. They share one subscription to
+// main's shortcut channel: one IPC listener per hook went past Node's default
+// limit of 10 (a MaxListenersExceededWarning, though every hook cleans up).
+const mainListeners = new Set<(event: AppShortcutEvent) => void>();
+let unsubscribeMain: (() => void) | undefined;
+
+function listenToMain(listener: (event: AppShortcutEvent) => void): () => void {
+	mainListeners.add(listener);
+	unsubscribeMain ??= aoBridge.app.onShortcut((event) => {
+		for (const current of Array.from(mainListeners)) current(event);
+	});
+	return () => {
+		mainListeners.delete(listener);
+		if (mainListeners.size > 0) return;
+		unsubscribeMain?.();
+		unsubscribeMain = undefined;
+	};
+}
+
 /** Runs every handler registered for event.id, as if its chord had been pressed. */
 export function runAppShortcut(event: AppShortcutEvent): void {
 	for (const listener of Array.from(localListeners)) listener(event);
@@ -90,7 +109,7 @@ export function useAppShortcut(
 		localListeners.add(listener);
 		// Contextual find is deliberately renderer-owned: main leaves its key
 		// event untouched so focused terminals, editors and dialogs can claim it.
-		const unsubscribe = id === "find-in-chat" ? () => {} : aoBridge.app.onShortcut(listener);
+		const unsubscribe = id === "find-in-chat" ? () => {} : listenToMain(listener);
 		return () => {
 			localListeners.delete(listener);
 			unsubscribe();

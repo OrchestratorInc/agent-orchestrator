@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { formatArtifactCommentBatch, formatArtifactCommentBatches, formatArtifactCommentsWithMessage, parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "./artifact-comment-batch";
 import { MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
@@ -72,6 +73,15 @@ describe("artifact comment batch", () => {
 			expect(message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
 			expect(parseArtifactCommentBatch(message)).not.toBeNull();
 		}
+	});
+
+	it("sends a page selection up to 1200 characters whole, even with every other part at its cap", () => {
+		const quote = "word ".repeat(240).trim();
+		expect(quote).toHaveLength(1199);
+		const comments = [{ place: { kind: "selection" as const, quote: `${quote}s` }, feedback: "f".repeat(1800) }];
+		const [only] = formatArtifactCommentBatches({ path: "p".repeat(500), name: "n".repeat(200), comments });
+		expect(only!.message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+		expect(parseArtifactCommentBatch(only!.message)?.comments).toEqual(comments);
 	});
 
 	it("carries the comments and the user's message as one message, read back as both", () => {

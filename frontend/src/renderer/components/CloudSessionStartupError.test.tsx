@@ -88,7 +88,7 @@ describe("CloudSessionStartupError", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(await screen.findByText(/Preparing the workspace again/)).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Preparing the workspace" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 		expect(screen.queryByTestId("cloud-session-startup-detail")).not.toBeInTheDocument();
 
 		// The same step failed again: the new failure and its output show, and Retry is back.
@@ -125,10 +125,10 @@ describe("CloudSessionStartupError", () => {
 		const { onEvent } = subscribeSessionEvents.mock.calls.at(-1)![0] as { onEvent: (event: unknown) => void };
 		// The old failed run is not the retry's: still preparing.
 		act(() => onEvent(step(2, { runId: "run-1", status: "failed", exitCode: 3 })));
-		expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 		act(() => onEvent(step(5, { runId: "run-2", status: "running" })));
 		expect(await screen.findByText("Running step 1 of 1")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 		act(() => onEvent(step(6, { runId: "run-2", status: "failed", exitCode: 3 })));
 		// The same failure, re-sent with the same `at`.
 		rerender({ ...failure });
@@ -137,7 +137,7 @@ describe("CloudSessionStartupError", () => {
 		expect(screen.getByText("Failed at step 1")).toBeInTheDocument();
 		// Another Retry waits for a run after this one.
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(await screen.findByRole("button", { name: "Retrying…" })).toBeDisabled();
+		expect(await screen.findByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 	});
 
 	it("stops waiting on a retry that nothing picked up", async () => {
@@ -146,7 +146,7 @@ describe("CloudSessionStartupError", () => {
 			requestWorkspaceCheckout.mockResolvedValue({ requested: true });
 			mount({ phase: "failed", code: "repository_checkout_failed", message: "Could not clone the repository.", at: "2026-10-14T10:00:00Z" });
 			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-			expect(await screen.findByRole("button", { name: "Retrying…" })).toBeDisabled();
+			expect(await screen.findByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 			await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
 			expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 		} finally {
@@ -163,7 +163,7 @@ describe("CloudSessionStartupError", () => {
 			requestWorkspaceCheckout.mockRejectedValueOnce(waking).mockRejectedValueOnce(waking).mockResolvedValue({ requested: true });
 			mount({ phase: "failed", code: "project_setup_failed", message: "Setup step 1 failed: exit status 3.", at: "2026-10-14T10:00:00Z" });
 			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-			expect(await screen.findByRole("button", { name: "Retrying…" })).toBeDisabled();
+			expect(await screen.findByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 			expect(screen.queryByText(/Couldn't retry/)).not.toBeInTheDocument();
 			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
 			expect(requestWorkspaceCheckout).toHaveBeenCalledTimes(3);
@@ -302,7 +302,7 @@ describe("CloudSessionStartupError", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
-		expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Retrying", busy: true })).toBeDisabled();
 
 		await act(async () => resolve({ session: { id: "sess-1" } }));
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-sessions"] }));
@@ -338,7 +338,7 @@ describe("CloudSessionStartupError", () => {
 		mount({ phase: "failed", code: "workspace_create_failed", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly.", at: "2026-11-29T00:00:00Z" });
 
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(await screen.findByText("AO Cloud didn't answer in time. Try again.")).toBeInTheDocument();
+		expect(await screen.findByText("Orchestrator Cloud didn't answer in time. Try again.")).toBeInTheDocument();
 		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
 
 		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });

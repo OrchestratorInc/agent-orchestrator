@@ -205,6 +205,15 @@ describe("SessionArtifactsView for a cloud session", () => {
 		expect(screen.getAllByTitle("No preview available")).toHaveLength(2);
 	});
 
+	it("gives a cloud session's videos no live preview slot", async () => {
+		const current = cloudSession();
+		current.artifactFiles = ["a.mp4", "b.mp4", "c.mp4", "d.mp4", "page.html"].map((name, index) => ({ kind: name.endsWith(".html") ? "html" : "file", name, path: name, size: 20, updatedAt: `2026-09-23T00:0${9 - index}:00Z` }));
+		const { container } = renderView(<SessionArtifactsView session={current} />);
+
+		expect(await screen.findAllByTestId("cloud-frame")).toHaveLength(1);
+		expect(container.querySelector("video")).toBeNull();
+	});
+
 	it("sends feedback on an html artifact to the worker through the control plane", async () => {
 		renderView(<SessionArtifactsView session={cloudSession()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
@@ -560,6 +569,31 @@ describe("SessionArtifactsView", () => {
 		]);
 	});
 
+	it("shares the sidebar gallery's four live previews between pages and local videos, and unloads them while hidden", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+		const names = ["no-url.mp4", "clip-0.mp4", "page.html", "clip-1.webm", "clip-2.mov", "clip-3.mp4"];
+		const files: SessionArtifact[] = names.map((name, index) => ({
+			kind: name.endsWith(".html") ? "html" : "file",
+			name,
+			path: name,
+			inlineUrl: name.endsWith(".html") ? `http://ao-inline-artifact.sess-1.localhost/${name}` : undefined,
+			rawUrl: name === "no-url.mp4" ? undefined : `http://127.0.0.1:3002/${name}?raw=true`,
+			size: 20,
+			updatedAt: `2026-09-23T00:0${9 - index}:00Z`,
+		}));
+		vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<h1>Page</h1>")));
+		const { container, rerender, unmount } = renderView(<SessionArtifactsView active session={session(files)} />);
+
+		await vi.waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(1));
+		expect(screen.getAllByRole("listitem")).toHaveLength(6);
+		expect([...container.querySelectorAll("video")].map((video) => new URL(video.src).pathname)).toEqual(["/clip-0.mp4", "/clip-1.webm", "/clip-2.mov"]);
+
+		rerender(<SessionArtifactsView active={false} session={session(files)} />);
+		expect(container.querySelector("video")).toBeNull();
+		unmount();
+		vi.restoreAllMocks();
+	});
+
 	it("caps the sidebar gallery at four live HTML previews", async () => {
 		const pages: SessionArtifact[] = Array.from({ length: 6 }, (_, index) => ({
 			kind: "html",
@@ -754,14 +788,19 @@ describe("SessionArtifactsView", () => {
 	it("zooms an HTML page from the toolbar and its shortcuts, and resets to fit", async () => {
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		const reset = screen.getByRole("button", { name: "Reset zoom" });
+		const zoomOut = screen.getByRole("button", { name: "Zoom out" });
 		expect(reset).toHaveTextContent("100%");
+		expect(zoomOut).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
 		expect(reset).toHaveTextContent("110%");
-		await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-		await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-		expect(reset).toHaveTextContent("90%");
+		expect(zoomOut).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+		expect(reset).toHaveTextContent("125%");
+		await userEvent.click(zoomOut);
+		expect(reset).toHaveTextContent("110%");
 		await userEvent.click(reset);
 		expect(reset).toHaveTextContent("100%");
+		expect(zoomOut).toBeDisabled();
 		act(() => { screen.getByRole("button", { name: "Zoom in" }).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...primaryModifier(), key: "=" })); });
 		expect(reset).toHaveTextContent("110%");
 	});
@@ -1012,7 +1051,7 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("menuitem", { name: "Version history" })).not.toBeInTheDocument();
 	});
 
-	it("shows the open artifact full screen, keeping the same viewer, until Escape", async () => {
+	it("opens the artifact in full screen, keeping the same viewer, until Escape", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		const viewer = screen.getByTestId("artifact-view");
@@ -1021,8 +1060,9 @@ describe("SessionArtifactsView", () => {
 
 		const overlay = screen.getByRole("dialog", { name: "notes.md" });
 		expect(overlay.parentElement).toBe(document.body);
+		expect(overlay).toHaveClass("inset-0");
 		expect(within(overlay).getByTestId("artifact-view")).toBe(viewer);
-		expect(overlay).toHaveFocus();
+		expect(overlay.contains(document.activeElement)).toBe(true);
 		expect(within(overlay).getByRole("button", { name: "Return to panel" })).toBeInTheDocument();
 
 		await userEvent.keyboard("{Escape}");
@@ -1195,28 +1235,44 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
 	});
 
-	it("covers the whole app window without taking the window itself full screen", async () => {
-		const action = vi.spyOn(aoBridge.menu, "action").mockResolvedValue(undefined);
+	it("hides the back button in full screen and shows it again when returned to the panel", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 
-		expect(screen.getByRole("dialog", { name: "notes.md" })).toHaveClass("fixed", "inset-0");
-		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
-		expect(action).not.toHaveBeenCalled();
-		action.mockRestore();
+		const dialog = screen.getByRole("dialog", { name: "notes.md" });
+		expect(within(dialog).queryByRole("button", { name: "Back to artifacts" })).not.toBeInTheDocument();
+
+		await userEvent.click(within(dialog).getByRole("button", { name: "Return to panel" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
+		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
-	it("leaves full screen when going back to the list", async () => {
+	it("keeps full screen open and interactive when interacting with a portaled artifact comment composer", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 
-		await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Back to artifacts" }));
+		const dialog = screen.getByRole("dialog", { name: "notes.md" });
+		await new Promise((resolve) => setTimeout(resolve, 0));
 
-		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(screen.getByRole("list")).toBeInTheDocument();
+		const composerHost = document.createElement("div");
+		composerHost.setAttribute("data-artifact-comment-ui", "");
+		const textarea = document.createElement("textarea");
+		composerHost.append(textarea);
+		document.body.append(composerHost);
+		try {
+			fireEvent.pointerDown(textarea);
+			textarea.focus();
+			expect(textarea).toHaveFocus();
+			expect(dialog).toBeInTheDocument();
+
+			fireEvent.keyDown(textarea, { key: "Escape", bubbles: true });
+			expect(screen.getByRole("dialog", { name: "notes.md" })).toBeInTheDocument();
+		} finally {
+			composerHost.remove();
+		}
 	});
 
 	it("identifies the latest version in both the menu and confirmation when viewing an older revision", async () => {

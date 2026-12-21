@@ -11,7 +11,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -43,7 +43,11 @@ const (
 	// After the provider exits, its output gets this long before the pipes are
 	// closed on a descendant that still holds them.
 	providerPipeDrainDelay = 2 * time.Second
+	// detachedLimit is how long a host runs with no controller attached.
+	detachedLimit = 30 * time.Minute
 )
+
+var detachedCheckInterval = 5 * time.Second
 
 // Protocol selects the provider-wire behavior owned by the host.
 type Protocol string
@@ -76,11 +80,17 @@ const (
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
 	ACPSteerPromptMetaKey = "ao.steerPrompt"
+	// ACPReplacePendingResultMetaKey atomically replaces a matching pending result receipt on continuation.
+	ACPReplacePendingResultMetaKey = "ao.replacePendingResultEventId"
 	// ACPSteerKeepsTurnMetaKey also marks a steer prompt that the agent answers
 	// at once while the turn's earlier prompt keeps the work, as Hermes'
 	// `/steer` command is. Its answer is never the turn's result: the turn
 	// ends with the answer of its last other prompt, success or failure.
 	ACPSteerKeepsTurnMetaKey = "ao.steerKeepsTurn"
+	// ACPChildSessionMetaKey marks a session/load of a subagent's own session,
+	// which AO opens beside the conversation's to follow the child's work. The
+	// host's session stays the conversation's, so a reattach resumes the parent.
+	ACPChildSessionMetaKey = "ao.childSession"
 	// ACPSteerTurnEndedDataKey is set in the error data of a steer prompt the
 	// host refused because the turn it was meant for had already ended. The
 	// agent never saw it, so the guidance can go as a new turn.
@@ -90,6 +100,11 @@ const (
 	// a running prompt handing the turn to a steer prompt. The reattached
 	// controller has no request of its own to match it to.
 	ACPPromptHandoffMethod = "_ao/persistent_prompt_handoff"
+	// ACPClientStateMethod is an AO-private notification asking the host to
+	// keep a controller's state for a session (params: sessionId, state). The
+	// host hands the latest one to the next controller in ACPState.ClientState
+	// and never forwards it to the agent.
+	ACPClientStateMethod = "_ao/persistent_client_state"
 )
 
 var (
@@ -123,6 +138,8 @@ type Descriptor struct {
 
 // Config identifies one provider process and its AO session ownership.
 type Config struct {
+	ShareCodex           bool
+	newSession           *poolRequest
 	ReconnectOnly        bool
 	SessionID            string
 	DataDir              string
@@ -137,8 +154,9 @@ type Config struct {
 // PreparedProvider is resolved only when no compatible live host can be
 // adopted. This keeps launch-only credential rotation out of reconnects.
 type PreparedProvider struct {
-	Env  []string
-	Argv []string
+	ShareClaude bool
+	Env         []string
+	Argv        []string
 }
 
 // ACPState is the connection-scoped state needed to reconstruct an ACP client
@@ -155,10 +173,22 @@ type ACPState struct {
 	// SessionID. Adapters announce it once, as a notification after session
 	// setup, so a controller that reattaches later would otherwise never see it.
 	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	// KeepsClientState says the host keeps ACPClientStateMethod. A host from
+	// before it forwards the notification to the agent, so a controller sends
+	// it only when this is set.
+	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ReplacesPendingResult says the host supports atomic ACPReplacePendingResultMetaKey handoffs.
+	ReplacesPendingResult bool `json:"replacesPendingResult,omitempty"`
+	// ClientState is the latest state a controller asked the host to keep for
+	// SessionID: what it learned from the agent's frames and needs to read
+	// later ones, such as the subagents the agent announced.
+	ClientState json.RawMessage `json:"clientState,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
+	SharedCodex   bool
+	SharedClaude  bool
 	Stdin         io.WriteCloser
 	Stdout        io.Reader
 	Reconnected   bool
@@ -167,14 +197,17 @@ type Transport struct {
 }
 
 type hello struct {
-	Version int    `json:"version"`
-	Token   string `json:"token"`
-	Action  string `json:"action"`
+	NewSession *poolRequest `json:"newSession,omitempty"`
+	Version    int          `json:"version"`
+	Token      string       `json:"token"`
+	Action     string       `json:"action"`
 	// QuickStop on a shutdown: see ShutdownQuick.
 	QuickStop bool `json:"quickStop,omitempty"`
 }
 
 type helloResponse struct {
+	SharedClaude  bool      `json:"sharedClaude,omitempty"`
+	SharedCodex   bool      `json:"sharedCodex,omitempty"`
 	OK            bool      `json:"ok"`
 	Error         string    `json:"error,omitempty"`
 	NextRequestID int64     `json:"nextRequestId,omitempty"`
@@ -249,7 +282,13 @@ func acquireHostLock(dataDir, sessionID string) (func(), error) {
 		_ = os.Remove(path)
 		return nil, err
 	}
-	return func() { _ = os.Remove(path) }, nil
+	return func() {
+		owner, err := os.ReadFile(path) //nolint:gosec // AO-owned path derived from validated session id.
+		// Another host may own the lock by now if the directory was deleted.
+		if err == nil && strings.TrimSpace(string(owner)) == strconv.Itoa(os.Getpid()) {
+			_ = os.Remove(path)
+		}
+	}, nil
 }
 
 func readDescriptorOnce(dataDir, sessionID string) (Descriptor, error) {
@@ -268,7 +307,7 @@ func readDescriptorOnce(dataDir, sessionID string) (Descriptor, error) {
 	}
 	var d Descriptor
 	if err := json.Unmarshal(b, &d); err != nil {
-		return Descriptor{}, fmt.Errorf("decode chat host descriptor: %w", err)
+		return Descriptor{}, errors.Errorf("decode chat host descriptor: %w", err)
 	}
 	if d.SessionID != sessionID || d.Address == "" || d.Token == "" {
 		return Descriptor{}, errors.New("invalid chat host descriptor")
@@ -313,7 +352,7 @@ func randomToken() (string, error) {
 
 func validateDescriptor(cfg Config, d Descriptor) error {
 	if d.Protocol != cfg.Protocol {
-		return fmt.Errorf("%w: host protocol=%q requested=%q", ErrIncompatible, d.Protocol, cfg.Protocol)
+		return errors.Errorf("%w: host protocol=%q requested=%q", ErrIncompatible, d.Protocol, cfg.Protocol)
 	}
 	// Codex raw hosts predate this ACP compatibility contract and retain their
 	// existing version/protocol fencing.
@@ -321,7 +360,7 @@ func validateDescriptor(cfg Config, d Descriptor) error {
 		return nil
 	}
 	if cfg.OwnershipFingerprint == "" || d.OwnershipFingerprint != cfg.OwnershipFingerprint {
-		return fmt.Errorf("%w: provider launch configuration changed", ErrIncompatible)
+		return errors.Errorf("%w: provider launch configuration changed", ErrIncompatible)
 	}
 	return nil
 }
@@ -333,9 +372,12 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		if err := validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
 			return nil, err
 		}
-		transport, attachErr := attach(ctx, d, true)
+		transport, attachErr := attachSession(ctx, d, true, cfg.newSession)
 		if attachErr == nil {
 			return transport, nil
+		}
+		if errors.Is(attachErr, ErrNotRunning) && cfg.newSession != nil {
+			return nil, ErrNotRunning
 		}
 		if errors.Is(attachErr, ErrAttached) {
 			// Desktop updater handoff can briefly start the replacement daemon
@@ -350,7 +392,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 					return nil, ctx.Err()
 				case <-timer.C:
 				}
-				transport, attachErr = attach(ctx, d, true)
+				transport, attachErr = attachSession(ctx, d, true, cfg.newSession)
 				if attachErr == nil {
 					return transport, nil
 				}
@@ -363,7 +405,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		// process observation permits clearing the descriptor and falling back to
 		// native resume in a new host.
 		if processalive.Alive(d.PID) {
-			return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
 		}
 		// Do not remove stale ownership files here. Another starter may have
 		// already reclaimed the dead lock and published a replacement descriptor
@@ -372,7 +414,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		// A malformed or unreadable ownership record is not proof that no host
 		// exists. Fail closed instead of launching a competing process.
-		return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, err)
+		return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, err)
 	}
 	if cfg.ReconnectOnly {
 		return nil, ErrNotRunning
@@ -380,16 +422,28 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if !filepath.IsAbs(cfg.Workdir) {
 		return nil, errors.New("chat host start requires an absolute workdir")
 	}
+	info, err := os.Stat(cfg.Workdir)
+	if err != nil {
+		return nil, hostStartError{err: errors.Errorf("chat host workdir %q: %w", cfg.Workdir, err)}
+	}
+	if !info.IsDir() {
+		return nil, hostStartError{err: errors.Errorf("chat host workdir %q is not a directory", cfg.Workdir)}
+	}
+	share := cfg.ShareCodex
 	if cfg.Prepare != nil {
 		prepared, err := cfg.Prepare(ctx)
 		if err != nil {
 			return nil, err
 		}
+		share = share || prepared.ShareClaude
 		cfg.Env = prepared.Env
 		cfg.Argv = prepared.Argv
 	}
 	if len(cfg.Argv) == 0 {
 		return nil, errors.New("chat host start requires provider argv")
+	}
+	if share {
+		return connectPool(ctx, cfg)
 	}
 	if err := spawnDetached(ctx, cfg); err != nil {
 		return nil, hostStartError{err: err}
@@ -405,7 +459,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
 				return nil, compatibleErr
 			}
-			transport, attachErr := attach(ctx, d, false)
+			transport, attachErr := attachSession(ctx, d, false, cfg.newSession)
 			if attachErr == nil {
 				return transport, nil
 			}
@@ -416,9 +470,9 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
-		return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
+		return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
 	}
-	return nil, hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)}
+	return nil, hostStartError{err: errors.Errorf("start chat host: %w", lastErr)}
 }
 
 // hostStartError marks a detached chat host that could not be launched or
@@ -472,15 +526,15 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 			continue
 		}
 		if shutdownErr := Shutdown(ctx, dataDir, sessionID); shutdownErr != nil {
-			errs = append(errs, fmt.Errorf("reap chat host %s: %w", sessionID, shutdownErr))
+			errs = append(errs, errors.Errorf("reap chat host %s: %w", sessionID, shutdownErr))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
+func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSession *poolRequest) (*Transport, error) {
 	if d.Version != ProtocolVersion {
-		return nil, fmt.Errorf("%w: host=%d daemon=%d", ErrIncompatible, d.Version, ProtocolVersion)
+		return nil, errors.Errorf("%w: host=%d daemon=%d", ErrIncompatible, d.Version, ProtocolVersion)
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
@@ -491,7 +545,7 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	}
 	finishHandshake := bindConnToContext(handshakeCtx, conn)
 	reader := bufio.NewReader(conn)
-	if err := json.NewEncoder(conn).Encode(hello{Version: ProtocolVersion, Token: d.Token, Action: "attach"}); err != nil {
+	if err := json.NewEncoder(conn).Encode(hello{Version: ProtocolVersion, Token: d.Token, Action: "attach", NewSession: newSession}); err != nil {
 		_ = conn.Close()
 		return nil, finishHandshake(err)
 	}
@@ -512,6 +566,8 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	if !response.OK {
 		_ = conn.Close()
 		switch response.Error {
+		case ErrNotRunning.Error():
+			return nil, ErrNotRunning
 		case ErrAttached.Error():
 			return nil, ErrAttached
 		case ErrUnauthorized.Error():
@@ -521,7 +577,8 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 		}
 	}
 	return &Transport{
-		Stdin: conn, Stdout: reader, Reconnected: reconnected,
+		SharedClaude: response.SharedClaude, SharedCodex: response.SharedCodex,
+		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
 		NextRequestID: response.NextRequestID, ACPState: response.ACPState,
 	}, nil
 }
@@ -629,6 +686,10 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	if !response.OK {
 		return errors.New(response.Error)
 	}
+	return waitForHostRelease(ctx, dataDir, sessionID, d.Token)
+}
+
+func waitForHostRelease(ctx context.Context, dataDir, sessionID, token string) error {
 	// The host's own shutdown can take about 6 s: 3 s for the provider to exit
 	// once stdin closes, a 1 s reap, and 2 s for its process group to exit on
 	// SIGTERM before SIGKILL. Wait past that, with room for a loaded machine.
@@ -638,7 +699,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	defer ticker.Stop()
 	for {
 		current, readErr := readShutdownDescriptor(waitCtx, dataDir, sessionID)
-		if readErr == nil && current.Token != d.Token {
+		if readErr == nil && current.Token != token {
 			return nil // A new owner could only publish after the old lock released.
 		}
 		if errors.Is(readErr, os.ErrNotExist) {
@@ -655,7 +716,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 		}
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("wait for chat host shutdown: %w", waitCtx.Err())
+			return errors.Errorf("chat host cleanup pending: %w", waitCtx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -668,16 +729,16 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	releaseLock, err := acquireHostLock(cfg.DataDir, cfg.SessionID)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	defer releaseLock()
 	token, err := randomToken()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -693,11 +754,11 @@ func Run(ctx context.Context, cfg Config) error {
 	configureProviderProcess(child)
 	stdin, err := child.StdinPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	stdout, err := child.StdoutPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The adapter's stderr is the only record of why a turn went silent. Keep it
 	// beside the descriptor instead of discarding it.
@@ -708,7 +769,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and before releasing the host lock.
@@ -722,10 +783,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
-		return err
+		return errors.WithStack(err)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
-	defer func() { _ = os.Remove(path) }()
+	defer func() {
+		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token == token {
+			_ = os.Remove(path)
+		}
+	}()
 
 	h := &host{
 		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token,
@@ -736,16 +801,23 @@ func Run(ctx context.Context, cfg Config) error {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
+	}
+	if cfg.Protocol == protocolCodexPool || cfg.Protocol == protocolClaudePool {
+		h.pool = newProviderPool(h, filepath.Dir(cfg.DataDir), d)
+		defer h.pool.close()
 	}
 	h.cond = sync.NewCond(&h.mu)
 	providerDone := make(chan error, 1)
 	go func() { providerDone <- h.forwardProvider(stdout) }()
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	if h.pool == nil {
+		go h.watchDetached(watchCtx, cfg.DataDir, cfg.SessionID, detachedCheckInterval)
+	}
 	if h.acp != nil {
-		watchCtx, stopWatch := context.WithCancel(ctx)
-		defer stopWatch()
 		go h.watchPromptStall(watchCtx)
 	}
 	acceptDone := make(chan error, 1)
@@ -815,18 +887,26 @@ func Run(ctx context.Context, cfg Config) error {
 	case err := <-acceptDone:
 		if err != nil && !errors.Is(err, net.ErrClosed) {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 	}
 	_ = listener.Close()
 	// A surviving descendant can keep child.Wait blocked on the stderr-copy
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
-	_ = wait()
-	return runErr
+	waitErr := wait()
+	if errors.Is(waitErr, exec.ErrWaitDelay) && child.ProcessState != nil && child.ProcessState.Success() {
+		waitErr = nil
+	}
+	// The provider's output ends when it exits, so report its exit status instead.
+	if errors.Is(runErr, io.EOF) {
+		runErr = waitErr
+	}
+	return errors.WithStack(runErr)
 }
 
 type host struct {
+	pool     *providerPool
 	ctx      context.Context
 	listener net.Listener
 	child    *exec.Cmd
@@ -838,6 +918,7 @@ type host struct {
 	cond             *sync.Cond
 	client           net.Conn
 	clientGeneration uint64
+	detachedSince    time.Time
 	detached         [][]byte
 	detachedBytes    int
 	pendingRequests  map[string]*pendingRequest
@@ -875,7 +956,15 @@ func (h *host) handle(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(request.Token), []byte(h.token)) != 1 {
+	if h.pool != nil {
+		session, err := h.pool.session(request)
+		if err != nil {
+			_ = json.NewEncoder(conn).Encode(helloResponse{Error: err.Error()})
+			_ = conn.Close()
+			return
+		}
+		h = session
+	} else if subtle.ConstantTimeCompare([]byte(request.Token), []byte(h.token)) != 1 {
 		_ = json.NewEncoder(conn).Encode(helloResponse{Error: ErrUnauthorized.Error()})
 		_ = conn.Close()
 		return
@@ -905,7 +994,15 @@ func (h *host) handle(conn net.Conn) {
 	h.client = conn
 	h.clientGeneration++
 	generation := h.clientGeneration
-	response := helloResponse{OK: true, NextRequestID: h.maxRequestID}
+	_, shared := h.stdin.(*pooledSession)
+	if shared {
+		stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
+		defer stop()
+	}
+	response := helloResponse{
+		OK: true, NextRequestID: h.maxRequestID,
+		SharedCodex: shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
 	}
@@ -1007,10 +1104,48 @@ func (h *host) detach(conn net.Conn) {
 	h.mu.Lock()
 	if h.client == conn {
 		h.client = nil
+		h.detachedSince = time.Now()
 		h.bufferPendingRequestsLocked()
 	}
 	h.mu.Unlock()
 	_ = conn.Close()
+}
+
+// watchDetached stops the host while no controller is attached, once its
+// descriptor is gone or names another host, or after detachedLimit.
+func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	h.mu.Lock()
+	if h.detachedSince.IsZero() {
+		h.detachedSince = time.Now()
+	}
+	h.mu.Unlock()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		h.mu.Lock()
+		attached := h.client != nil
+		if attached {
+			h.detachedSince = time.Now()
+		}
+		h.mu.Unlock()
+		if attached {
+			continue
+		}
+		d, err := readDescriptor(dataDir, sessionID)
+		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
+		h.mu.Lock()
+		if h.client != nil {
+			h.detachedSince = time.Now()
+		} else if lost || time.Since(h.detachedSince) >= detachedLimit {
+			h.shutdownOnce.Do(func() { close(h.shutdown) })
+		}
+		h.mu.Unlock()
+	}
 }
 
 // deliverProviderFrameLocked routes one adapter frame to the attached
@@ -1025,12 +1160,18 @@ func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 		}
 	}
 	for h.client == nil && h.detachedBytes+len(frame) > maxDetachedBytes {
+		select {
+		case <-h.shutdown:
+			return
+		default:
+		}
 		h.cond.Wait()
 	}
 	if h.client != nil {
 		if _, writeErr := h.client.Write(frame); writeErr != nil {
 			_ = h.client.Close()
 			h.client = nil
+			h.detachedSince = time.Now()
 			h.bufferPendingRequestsLocked()
 			if _, pending := serverRequestID(frame); !pending && !retainedByACP {
 				h.bufferFrameLocked(frame)
@@ -1079,33 +1220,39 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 	reader := bufio.NewReader(stdout)
 	for {
 		frame, err := reader.ReadBytes('\n')
-		if len(frame) > 0 {
-			h.mu.Lock()
-			retainedByACP := false
-			if h.acp != nil {
-				var relayErr error
-				frame, retainedByACP, relayErr = h.acp.providerFrame(
-					h.ctx, frame, h.clientGeneration, h.client != nil,
-				)
-				if relayErr != nil {
-					h.mu.Unlock()
-					return relayErr
-				}
+		if len(frame) > 0 && h.pool != nil {
+			h.pool.dispatch(frame)
+		} else if len(frame) > 0 {
+			if receiveErr := h.receive(frame); receiveErr != nil {
+				return receiveErr
 			}
-			if len(frame) == 0 {
-				h.mu.Unlock()
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			h.deliverProviderFrameLocked(frame, retainedByACP)
-			h.mu.Unlock()
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+func (h *host) receive(frame []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	select {
+	case <-h.shutdown:
+		return nil
+	default:
+	}
+	retained := false
+	if h.acp != nil {
+		var err error
+		frame, retained, err = h.acp.providerFrame(h.ctx, frame, h.clientGeneration, h.client != nil)
+		if err != nil {
+			return err
+		}
+	}
+	if len(frame) > 0 {
+		h.deliverProviderFrameLocked(frame, retained)
+	}
+	return nil
 }
 
 func serverRequestID(frame []byte) (string, bool) {

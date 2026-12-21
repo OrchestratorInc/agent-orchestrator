@@ -77,6 +77,7 @@ const IDLE_QUIET_DELAY_MS = 250;
 const SWALLOWED_TARGET_METHODS = new Set([
 	"Emulation.setDeviceMetricsOverride",
 	"Emulation.clearDeviceMetricsOverride",
+	"Page.bringToFront",
 ]);
 
 export class AgentBrowserCDPBridge {
@@ -114,6 +115,13 @@ export class AgentBrowserCDPBridge {
 			this.handleConnection(socket, { socket, discoveredTargets: null });
 		});
 		return this.endpoint;
+	}
+
+	hasClient(): boolean {
+		for (const connection of this.connections) {
+			if (connection.socket.readyState === WebSocket.OPEN) return true;
+		}
+		return false;
 	}
 
 	async close(): Promise<void> {
@@ -226,6 +234,9 @@ export class AgentBrowserCDPBridge {
 		physical.quiet = false;
 		physical.waking = (async () => {
 			for (const sessionId of [...physical.runtimeSessions]) {
+				// A frame that detached while an earlier one woke is gone: its detach
+				// already passed, so nothing would ever fail a command sent to it.
+				if (!physical.runtimeSessions.has(sessionId)) continue;
 				// Contexts created or destroyed while Runtime was off were never
 				// reported. Clear them the way a navigation does; enabling Runtime
 				// then reports every live context afresh.

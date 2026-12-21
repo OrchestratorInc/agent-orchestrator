@@ -4,13 +4,13 @@ package kilocode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kilocode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -82,7 +82,7 @@ func withReviewerConfig(argv []string, taskPromptRoot, systemPromptFile string) 
 		}
 		assignmentIndex = i
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(arg, configAssignmentPrefix)), &config); err != nil {
-			return nil, fmt.Errorf("decode Kilo Code launch config: %w", err)
+			return nil, errors.Errorf("decode Kilo Code launch config: %w", err)
 		}
 		break
 	}
@@ -95,11 +95,11 @@ func withReviewerConfig(argv []string, taskPromptRoot, systemPromptFile string) 
 			replaceAgentPrompts(hiddenConfig, "{file:./"+filepath.Base(systemPromptFile)+"}")
 			data, err := json.Marshal(hiddenConfig)
 			if err != nil {
-				return nil, fmt.Errorf("encode Kilo Code hidden reviewer config: %w", err)
+				return nil, errors.Errorf("encode Kilo Code hidden reviewer config: %w", err)
 			}
 			configPath = filepath.Join(taskPromptRoot, "kilo.json")
 			if err := os.WriteFile(configPath, append(data, '\n'), 0o600); err != nil {
-				return nil, fmt.Errorf("write Kilo Code hidden reviewer config: %w", err)
+				return nil, errors.Errorf("write Kilo Code hidden reviewer config: %w", err)
 			}
 			delete(config, "agent")
 		}
@@ -130,7 +130,7 @@ func withReviewerConfig(argv []string, taskPromptRoot, systemPromptFile string) 
 	config["permission"] = permission
 	data, err := json.Marshal(config)
 	if err != nil {
-		return nil, fmt.Errorf("encode Kilo Code reviewer config: %w", err)
+		return nil, errors.Errorf("encode Kilo Code reviewer config: %w", err)
 	}
 	assignment := configAssignmentPrefix + string(data)
 

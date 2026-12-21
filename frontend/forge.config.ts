@@ -11,11 +11,16 @@ import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } 
 import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
+import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+
+// Before anything else: a Node newer than 24 makes `electron-forge package`
+// stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
+assertPackagingNode();
 
 // Default GitHub release target (production). Releases land on Untrivial-ai
 // (the org the repo was transferred to in July 2026; AgentWrapper and aoagents
@@ -44,6 +49,12 @@ const AUTH_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao-app";
 // category; deb/rpm take a list.
 const LINUX_DESKTOP_MAIN_CATEGORY = "Development";
 const LINUX_DESKTOP_CATEGORIES = [LINUX_DESKTOP_MAIN_CATEGORY];
+// ao://sessions/{project}/{session} opens a session from outside the app.
+const SESSION_PROTOCOL = {
+	name: "Orchestrator session link",
+	schemes: ["ao"],
+};
+const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/better-sqlite3",
 	"/node_modules/bindings",
@@ -103,6 +114,37 @@ function setPlistDisplayName(plistPath: string, name: string): void {
 	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(`Setting macOS display name failed: ${result.stderr}`);
+}
+
+function runHelperBuild(script: string, arch: string, label: string): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [path.resolve(script), "--arch", arch], { stdio: "inherit" });
+		child.on("error", reject);
+		child.on("close", (code, signal) => {
+			if (code === 0) resolve();
+			else reject(new Error(`${label} failed (${code ?? signal})`));
+		});
+	});
+}
+
+function macHelpersPresent(arch: string): boolean {
+	const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "x86_64" : undefined;
+	if (!cpu) return false;
+	const binaries = [
+		"update-helper/ao-update-progress",
+		"wake-helper/ao-wake",
+		"dictation-helper/Orchestrator.app/Contents/MacOS/Orchestrator",
+	];
+	const required = [...binaries, "wake-helper/THIRD_PARTY_NOTICES.md"];
+	if (!required.every((rel) => existsSync(path.resolve(rel)))) return false;
+	for (const rel of binaries) {
+		const check = spawnSync("lipo", ["-archs", path.resolve(rel)], { encoding: "utf8" });
+		if (check.status !== 0 || !check.stdout.trim().split(/\s+/).includes(cpu)) return false;
+	}
+	const seal = spawnSync("codesign", ["--verify", "--strict", path.resolve("dictation-helper/Orchestrator.app")], {
+		stdio: "ignore",
+	});
+	return seal.status === 0;
 }
 
 export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
@@ -210,7 +252,7 @@ const config: ForgeConfig = {
 			NSSpeechRecognitionUsageDescription: "Orchestrator turns your speech into message text.",
 			NSMicrophoneUsageDescription: "Orchestrator uses the microphone for dictation and for tools you run in it.",
 		},
-		protocols: [AUTH_PROTOCOL],
+		protocols: [AUTH_PROTOCOL, SESSION_PROTOCOL],
 		appCategoryType: "public.app-category.developer-tools",
 		// App icon. electron-packager appends the per-platform extension
 		// (.icns on macOS, .ico on Windows); Linux menu icons come from the
@@ -266,15 +308,13 @@ const config: ForgeConfig = {
 		prePackage: async (_forgeConfig, platform, arch) => {
 			await prepareNativeDependencies(platform as NodeJS.Platform, arch);
 			if (platform === "darwin") {
-				const helperBuild = spawnSync(process.execPath, [path.resolve("scripts/build-update-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (helperBuild.error) throw helperBuild.error;
-				if (helperBuild.status !== 0) throw new Error("macOS update helper build failed");
-                const wakeBuild = spawnSync(process.execPath, [path.resolve("scripts/build-wake-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-                if (wakeBuild.error) throw wakeBuild.error;
-                if (wakeBuild.status !== 0) throw new Error("macOS wake helper build failed");
-				const dictationBuild = spawnSync(process.execPath, [path.resolve("scripts/build-dictation-helper.mjs"), "--arch", arch], { stdio: "inherit" });
-				if (dictationBuild.error) throw dictationBuild.error;
-				if (dictationBuild.status !== 0) throw new Error("macOS dictation helper build failed");
+				if (process.env.AO_MAC_HELPERS_CACHED !== "1" || !macHelpersPresent(arch)) {
+					await Promise.all([
+						runHelperBuild("scripts/build-update-helper.mjs", arch, "macOS update helper build"),
+						runHelperBuild("scripts/build-wake-helper.mjs", arch, "macOS wake helper build"),
+						runHelperBuild("scripts/build-dictation-helper.mjs", arch, "macOS dictation helper build"),
+					]);
+				}
 			}
 			const { owner, name } = parseReleaseRepo(process.env.AO_RELEASE_REPO);
 			const yml = [
@@ -405,9 +445,9 @@ const config: ForgeConfig = {
 				// the real "agent-orchestrator.exe" (not "Agent Orchestrator.exe").
 				executableName: EXECUTABLE_NAME,
 				icon: "assets/icon.ico",
-				// Keep the installer filename unchanged. electron-builder names it
-				// after productName by default.
-				nsis: { artifactName: "Agent Orchestrator Setup ${version}.${ext}" },
+				// The maker owns the installer file name: it keeps the existing x64
+				// name and appends -arm64 for the ARM64 build, which the shared
+				// Windows update feed needs to tell the two installers apart.
 			},
 			["win32"],
 		),
@@ -437,7 +477,7 @@ const config: ForgeConfig = {
 				appImage: { artifactName: "Agent Orchestrator-${version}.${ext}" },
 				icon: "assets/icon.png",
 				category: LINUX_DESKTOP_MAIN_CATEGORY,
-				protocols: [AUTH_PROTOCOL],
+				protocols: [AUTH_PROTOCOL, SESSION_PROTOCOL],
 			},
 			["linux"],
 		),
@@ -453,7 +493,7 @@ const config: ForgeConfig = {
 					categories: LINUX_DESKTOP_CATEGORIES,
 					maintainer: appPackage.author,
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
+					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},
@@ -466,7 +506,7 @@ const config: ForgeConfig = {
 					// rpmbuild rejects a spec with an empty License field.
 					license: "MIT",
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
+					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},

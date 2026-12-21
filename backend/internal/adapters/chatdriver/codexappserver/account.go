@@ -3,8 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -33,9 +32,10 @@ type accountSpawnFunc func(ctx context.Context, bin, workdir string, env []strin
 // AccountFactory reuses the app-server transport for account-scoped reads
 // without creating a conversation.
 type AccountFactory struct {
-	resolve func(context.Context) (string, error)
-	log     *slog.Logger
-	spawn   accountSpawnFunc
+	resolve    func(context.Context) (string, error)
+	log        *slog.Logger
+	spawn      accountSpawnFunc
+	sqliteHome string
 
 	mu              sync.Mutex
 	capability      map[string]domain.CodexAccountCapabilities
@@ -50,17 +50,17 @@ type capabilityCall struct {
 
 // NewAccountFactory builds a structured Codex account client factory.
 func NewAccountFactory(plugin codexPlugin, log *slog.Logger) *AccountFactory {
-	return NewAccountFactoryWithResolver(plugin.ResolveBinary, log)
+	return NewAccountFactoryWithResolver(plugin.ResolveBinary, "", log)
 }
 
 // NewAccountFactoryWithResolver lets daemon readiness resolve through a fresh
 // adapter instance for every native operation, avoiding binary-path caches.
-func NewAccountFactoryWithResolver(resolve func(context.Context) (string, error), log *slog.Logger) *AccountFactory {
+func NewAccountFactoryWithResolver(resolve func(context.Context) (string, error), sqliteHome string, log *slog.Logger) *AccountFactory {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	f := &AccountFactory{
-		resolve: resolve, log: log, spawn: spawnAccountAppServer,
+		resolve: resolve, log: log, spawn: spawnAccountAppServer, sqliteHome: sqliteHome,
 		capability:      make(map[string]domain.CodexAccountCapabilities),
 		capabilityCalls: make(map[string]*capabilityCall),
 	}
@@ -83,21 +83,25 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	}
 	bin, err := f.resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Codex binary: %w", err)
+		return nil, errors.Errorf("resolve Codex binary: %w", err)
 	}
 	args := []string{"app-server"}
 	if account.Managed {
 		args = []string{"-c", `cli_auth_credentials_store="file"`, "app-server"}
 	}
-	proc, err := f.spawn(ctx, bin, account.Home, envSlice(map[string]string{"CODEX_HOME": account.Home}), args)
+	env := map[string]string{"CODEX_HOME": account.Home}
+	if f.sqliteHome != "" {
+		env["CODEX_SQLITE_HOME"] = f.sqliteHome
+	}
+	proc, err := f.spawn(ctx, bin, account.Home, envSlice(env), args)
 	if err != nil {
-		return nil, fmt.Errorf("launch Codex account client: %w", err)
+		return nil, errors.Errorf("launch Codex account client: %w", err)
 	}
 	client := &accountClient{proc: proc, log: f.log, events: make(chan ports.CodexAccountEvent, 16), done: make(chan struct{})}
 	client.conn = newConn(proc.stdin, proc.stdout, f.log, func(context.Context, serverRequest) (any, error) {
 		return nil, errors.New("server request is not supported by the account client")
 	})
-	if err := initializeConnection(ctx, client.conn); err != nil {
+	if _, err := initializeConnection(ctx, client.conn); err != nil {
 		_ = client.Close()
 		return nil, err
 	}

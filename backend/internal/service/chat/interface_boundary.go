@@ -3,8 +3,8 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -36,7 +36,7 @@ func (s *Service) RecordInterfaceTransitionBoundary(
 		"reason": "interface_handoff_identity_reset",
 	})
 	if err != nil {
-		return fmt.Errorf("encode interface boundary: %w", err)
+		return errors.Errorf("encode interface boundary: %w", err)
 	}
 	return s.store.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 		ID:             s.newID(),

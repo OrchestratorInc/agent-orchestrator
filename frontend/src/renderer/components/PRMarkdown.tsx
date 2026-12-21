@@ -13,7 +13,7 @@ import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 export const githubHtmlClass = cn(
 	"[&_details]:my-1.5 [&_details]:rounded-md [&_details]:border [&_details]:border-border/70 [&_details]:px-2 [&_details]:py-1",
 	"[&_details_details]:border-border/50 [&_details[open]>summary]:mb-1",
-	"[&_summary]:cursor-pointer [&_summary]:font-medium [&_summary]:text-foreground [&_summary]:select-none",
+	"[&_summary]:font-medium [&_summary]:text-foreground [&_summary]:select-none",
 	"[&_summary>*]:inline [&_summary_p]:my-0",
 	"[&_dl]:my-1 [&_dd]:ml-0 [&_dt]:font-semibold [&_dt]:text-foreground",
 	"[&_hr]:my-2 [&_hr]:border-border/70",
@@ -27,7 +27,7 @@ export const githubHtmlClass = cn(
 // The review summary's typography, for PR comments and their preview.
 const bodyClass = cn(
 	// Comment text reads at full contrast, like a PR page; code stays the size of the words around it.
-	"min-w-0 select-text break-words text-xs leading-[1.6] text-foreground/90",
+	"min-w-0 select-text break-words text-xs leading-[1.6] text-foreground",
 	"[&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-2",
 	"[&_code]:rounded [&_code]:bg-muted/70 [&_code]:px-1 [&_code]:py-px [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:text-foreground [&_code]:[overflow-wrap:anywhere]",
 	"[&_h1]:mt-2 [&_h1]:mb-1 [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:mb-1 [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_h3]:font-semibold",

@@ -3,11 +3,11 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -154,7 +154,7 @@ func (s *Service) HandoffUsageLimitedTurns(ctx context.Context) error {
 			}
 			s.handoffMu.Unlock()
 			if err != nil {
-				failures <- fmt.Errorf("account handoff %s: %w", h.turnID, err)
+				failures <- errors.Errorf("account handoff %s: %w", h.turnID, err)
 			}
 		})
 	}
@@ -369,7 +369,7 @@ func (s *Service) noteAccountHandoff(ctx context.Context, h *accountHandoff, ret
 	}
 	detail, err := json.Marshal(fields)
 	if err != nil {
-		return fmt.Errorf("encode account handoff: %w", err)
+		return errors.Errorf("encode account handoff: %w", err)
 	}
 	return s.store.UpsertActivity(ctx, h.conversationID, source.ProviderTurnID, domain.ConversationActivity{
 		ID:             s.newID(),
@@ -455,7 +455,7 @@ func actionableUsageLimitTurn(ctx context.Context, turns Store, source domain.Co
 		return ErrUsageLimitAutoResumeInvalid
 	}
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil {
-		return fmt.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
+		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
 	return validateUsageLimitRetry(ctx, turns, store, source, false)
 }
@@ -475,7 +475,7 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 	if err := actionableUsageLimitTurn(ctx, c.store, source); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return c.retryTurnLocked(ctx, turnID, false)
+	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedSwitchedLogin)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
@@ -489,6 +489,11 @@ func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source d
 func (s *Service) armUsageLimitFallback(ctx context.Context, source domain.ConversationTurn) error {
 	if source.UsageLimit == nil || source.UsageLimit.AutoResume {
 		return nil
+	}
+	if source.UsageLimit.ResetsAt == nil {
+		if err := s.resolveTurnUsageLimitReset(ctx, source); err != nil && !permanentUsageLimitResumeError(err) {
+			return err
+		}
 	}
 	if err := s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true); err != nil && !permanentUsageLimitResumeError(err) {
 		return err

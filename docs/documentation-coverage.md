@@ -2,14 +2,23 @@
 
 Reviewed 4 October 2026. The public desktop guide uses [v0.13.3](https://github.com/Untrivial-ai/agent-orchestrator/releases/tag/v0.13.3), published 1 October 2026 UTC. The original source checks used PR #6166 at `44c6ca8a1f8a9492101f6928033fa7aa830b162f`. The 4 October follow-up checked `f8a8416c5` and incorporated main at `b2461dc59`. The follow-up changes edit documentation, not product behavior. Contributor guides describe that checkout. Cloud availability also depends on the deployed service and the signed-in account.
 
+## 19 December 2026 refresh
+
+The public manual's baseline moved to [v0.16.1](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.1), published 17 December 2026 UTC, checked against `main` after the v0.16.1 release. Claims were compared with the Cobra command tree, `scripts/install.sh`, the `using-ao` skill, the registries and the renderer strings; nothing was exercised on a fresh machine.
+
+- The agent-facing pages were the most out of date. The [agent setup page](../frontend/src/docs/content/agent-setup.mdx) described the one-line installer as a Homebrew or download-link helper; it now installs the headless `ao` under `~/.ao/host`. It also stopped at "the task started" with no way to wait for a result (`ao task wait --until done`), and had no exit-code table, no error-object format and no MCP or skill setup.
+- The hand-written CLI page listed about 25 of the 232 public commands. The [command reference](../frontend/src/docs/content/cli/commands.mdx) is now generated from the CLI at build time (`go run ./cmd/docsref cli`), so it cannot fall behind the release it is built from.
+- The `using-ao` skill, which CI keeps in step with the CLI, is published at `/skills/using-ao/` and linked from `llms.txt`, which now opens with an agent quick start.
+- Features marked "Unreleased" (agent tokens, `ao triage`, `ao mcp`, `ao skills`) shipped in v0.16.1, and the labels were removed.
+
 ## What was checked
 
 | Area | Documentation | Evidence | Remaining check |
 | --- | --- | --- | --- |
 | Desktop installation | [Installation](../frontend/src/docs/content/installation.mdx) | Official release metadata, download URLs, current Homebrew recipe, and release checksums | Fresh installer and Homebrew install/upgrade were not run |
-| Local projects and configuration | [Projects](../frontend/src/docs/content/configuration/projects.mdx), [CLI](../frontend/src/docs/content/cli.mdx), and the embedded project command reference | CLI decoder, daemon request validation, project settings, and focused reproduction of unknown-key and effort loss | Product fixes remain open in #6169 and #5954 |
-| Agent capabilities and accounts | [Agent catalog](../frontend/src/docs/content/plugins/agents/index.mdx) and setup guides | Worker, Chat, and reviewer registries checked separately; Codex settings label checked against stable UI strings | Provider authentication and account switching were not exercised |
-| Local workflows | [Dashboard](../frontend/src/docs/content/dashboard.mdx), [Examples](../frontend/src/docs/content/examples.mdx), and [Review loop](../frontend/src/docs/content/guides/review-loop.mdx) | Renderer controls and CLI/daemon handlers for Automations, Cues, browser profiles, reports, recovery, and reviews | Provider-specific runtime behavior remains unverified |
+| Local projects and configuration | [Projects](../frontend/src/docs/content/configuration/projects.mdx), [CLI](../frontend/src/docs/content/cli/index.mdx), and the embedded project command reference | CLI decoder, daemon request validation, project settings, and focused reproduction of unknown-key and effort loss | Product fixes remain open in #6169 and #5954 |
+| Agent capabilities and accounts | [Agent catalog](https://docs.orchestrator.inc/plugins/agents/) and setup guides | Worker, Chat, and reviewer registries checked separately; Codex settings label checked against stable UI strings | Provider authentication and account switching were not exercised |
+| Local workflows | [Dashboard](../frontend/src/docs/content/dashboard.mdx), [Examples](../frontend/src/docs/content/examples.mdx), and [Review loop](../frontend/src/docs/content/guides/review-loop.mdx) | Renderer controls and CLI/daemon handlers for Automations, browser profiles, reports, recovery, and reviews | Provider-specific runtime behavior remains unverified |
 | Notifications | [Dashboard notifications](../frontend/src/docs/content/plugins/notifiers/dashboard.mdx) and [STATUS](STATUS.md) | `NotificationCenter.tsx` implements one feed with automatic acknowledgement of loaded unread items | Native toast delivery was not exercised |
 | Mobile | [Connect Mobile](../frontend/src/docs/content/configuration/remote-access.mdx) | Desktop Connect Mobile component, daemon bridge, and phone source under `packages/mobile/`, including onboarding, QR v2 pairing, multiple desktops, and the incomplete Tailscale enablement path | [Real-device acceptance and screenshots, #6178](https://github.com/Untrivial-ai/agent-orchestrator/issues/6178) |
 | Cloud sessions | [Cloud guide](../frontend/src/docs/content/guides/cloud.mdx) | Desktop auth, organization selection, project/task UI, Archive/Restore, and control-plane handlers | [Authenticated deployment walkthrough and account limits, #6179](https://github.com/Untrivial-ai/agent-orchestrator/issues/6179) |

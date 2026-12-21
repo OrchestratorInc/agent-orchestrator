@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -11,10 +11,9 @@ import {
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
-	type ExternalLinkProps,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
+import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -45,8 +44,8 @@ import {
 import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
-import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -180,68 +179,23 @@ export function SessionPreviewCardAdapter({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	session: WorkspaceSession;
 }) {
-	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
+	return <DesktopSessionCard interactive={false} live={false} onOpenPR={onOpenPR} session={session} still />;
 }
 
-/** Maps a card link's href to the PR it opens in the app, when it is one of the card's PRs. */
-const CardPRLinkContext = createContext<((href: string) => ((section?: PRTabSection) => void) | undefined) | null>(null);
-
-/** The card's links: its PRs open in the app's PR view when the card offers it, the rest in the browser. */
-function SessionCardLink(props: ExternalLinkProps) {
-	const openFor = useContext(CardPRLinkContext);
-	const open = openFor?.(props.href);
-	if (!open) return <ProductExternalLink {...props} />;
-	return (
-		<AppLink
-			aria-label={props.ariaLabel}
-			className={props.className}
-			href={props.href}
-			noHoverPreview
-			onClick={(event) => {
-				event.stopPropagation();
-				// A modified click still goes to the browser, as on any other link.
-				if (event.metaKey || event.ctrlKey || event.altKey) return;
-				event.preventDefault();
-				open(props.section);
-			}}
-			onPointerDown={(event) => event.stopPropagation()}
-			rel="noopener noreferrer"
-			target="_blank"
-			title={props.title}
-		>
-			{props.children}
-		</AppLink>
-	);
-}
 
 export function ArchivedSessionCardAdapter({
-	compact = false,
-	hidePullRequestProgress = false,
 	hideTerminatedStatus = false,
 	isRestoreDisabled,
-	onDelete,
-	onOpen,
 	isRestoring,
 	restoreAction,
 	restoreError,
-	selected,
 	session,
 }: {
-	/** The archive grid's dense card: branch, PRs and time on one line. */
-	compact?: boolean;
-	/** Drops the "1 of 1 PR merged" line; the PR links already say it. */
-	hidePullRequestProgress?: boolean;
 	hideTerminatedStatus?: boolean;
 	isRestoreDisabled: boolean;
-	/** Asks the host to confirm the delete, for a card inside a list that owns its keys. */
-	onDelete?: () => void;
-	/** Opens the session on click, making this a live board card (hover, menu). */
-	onOpen?: () => void;
 	isRestoring: boolean;
 	restoreAction: (event: MouseEvent<HTMLButtonElement>) => void;
 	restoreError?: string;
-	/** The list's selection, which then replaces the card's own hover fill. */
-	selected?: boolean;
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
@@ -250,13 +204,6 @@ export function ArchivedSessionCardAdapter({
 	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
 	return (
 		<DesktopSessionCard
-			compact={compact}
-			// A grid of many archived cards shows the PRs each session recorded
-			// (and any summary already cached) instead of fetching and polling
-			// one SCM summary per card.
-			live={!compact}
-			selected={selected}
-			hidePullRequestProgress={hidePullRequestProgress}
 			hideTerminatedStatus={hideTerminatedStatus}
 			action={
 				<div className="flex items-center">
@@ -270,7 +217,7 @@ export function ArchivedSessionCardAdapter({
 						/>
 					)}
 					{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
-					{session.cloud ? null : <ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} />}
+					{session.cloud ? null : <ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} session={session} />}
 				</div>
 			}
 			branchAction={
@@ -291,8 +238,7 @@ export function ArchivedSessionCardAdapter({
 					<ArchiveRestoreError message={contentExpired ? t("restoreUnavailable.contentExpired") : restoreError} />
 				)
 			}
-			interactive={Boolean(onOpen)}
-			onOpen={onOpen}
+			interactive={false}
 			session={session}
 		/>
 	);
@@ -303,9 +249,7 @@ function DesktopSessionCard({
 	participants,
 	action,
 	branchAction,
-	compact = false,
 	footer,
-	hidePullRequestProgress = false,
 	hideTerminatedStatus = false,
 	interactive = true,
 	live = true,
@@ -317,15 +261,12 @@ function DesktopSessionCard({
 	onOpenPR,
 	onShare,
 	onTerminate,
-	selected,
 	session,
 	still = false,
 }: {
 	action?: ReactNode;
 	branchAction?: ReactNode;
-	compact?: boolean;
 	footer?: ReactNode;
-	hidePullRequestProgress?: boolean;
 	hideTerminatedStatus?: boolean;
 	interactive?: boolean;
 	/** Fetch and follow the session's PRs and archive state (on by default). */
@@ -339,7 +280,6 @@ function DesktopSessionCard({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
-	selected?: boolean;
 	session: WorkspaceSession;
 	participants?: readonly SessionPerson[];
 	me?: string;
@@ -401,16 +341,12 @@ function DesktopSessionCard({
 									// Always open the confirm; the modal owns its own dismissal.
 									setConfirmOpen(true);
 								}}
-								disabled={termination.isPending}
+								loading={termination.isPending}
 								size="icon-sm"
 								type="button"
 								variant="quiet"
 							>
-								{termination.isPending ? (
-									<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
-								) : (
-									<Archive className="size-icon-sm" aria-hidden="true" />
-								)}
+								<Archive className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						</span>
 					</TooltipTrigger>
@@ -457,8 +393,7 @@ function DesktopSessionCard({
 			}
 			branchAction={branchAction}
 			branchLabel={sessionBranchPresentation(session).naming ? <BranchNamingLabel /> : undefined}
-			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
-			compact={compact}
+			branchIcon={<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />}
 			error={termination.error ?? undefined}
 			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
 			footer={
@@ -471,7 +406,7 @@ function DesktopSessionCard({
 				formatTime: formatTimeCompact,
 				intakeIssue: (id) => t("shell.intakeIssue", { id }),
 				issue: (id) => t("shell.issueLink", { id }),
-				pr: hidePullRequestProgress ? { ...pullRequestLabels(t), progress: undefined } : pullRequestLabels(t),
+				pr: pullRequestLabels(t),
 				updatedAt: (timestamp: string) =>
 					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
 			}}
@@ -506,7 +441,6 @@ function DesktopSessionCard({
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))
 					: withSharedWorkStatus(toBoardSessionPresentation(session, issue), participants, me, t)
 			}
-			selected={selected}
 			still={still}
 			translate={translate}
 		/>
@@ -548,7 +482,7 @@ function DesktopSessionCard({
 }
 
 /** A card has no title to edit in place, so the board renames through a small dialog. */
-function SessionRenameDialog({
+export function SessionRenameDialog({
 	onOpenChange,
 	open,
 	session,
@@ -651,7 +585,7 @@ function BoardArtifactLinks({
 	const latest = sorted.slice(0, expanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	return (
 		<div
-			className="flex min-w-0 flex-col gap-0.5 font-sans text-2xs"
+			className="flex min-w-0 flex-col gap-0.5 font-sans text-caption"
 			data-testid="board-session-artifacts"
 			onPointerLeave={() => {
 				cancelPendingPreview();
@@ -680,6 +614,7 @@ function BoardArtifactLinks({
 								<HoverCardTrigger asChild>
 									<Pressable
 										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -703,7 +638,7 @@ function BoardArtifactLinks({
 										}}
 										type="button"
 									>
-										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
+										<File aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
@@ -716,6 +651,7 @@ function BoardArtifactLinks({
 			{artifacts.length > BOARD_ARTIFACT_LIMIT ? (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 					<Pressable
+						data-telemetry-id="board.artifact_list_toggle"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						className="self-start rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
@@ -732,6 +668,7 @@ function BoardArtifactLinks({
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
+							data-telemetry-id="board.open_artifacts"
 							className="rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
 							onClick={(event) => {
 								event.stopPropagation();
@@ -847,12 +784,9 @@ function toResourcePresentation(
  */
 function ArchiveDeleteButton({
 	isDisabled,
-	onRequest,
 	session,
 }: {
 	isDisabled: boolean;
-	/** When set, the host shows the confirm instead of this button. */
-	onRequest?: () => void;
 	session: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
@@ -870,18 +804,17 @@ function ArchiveDeleteButton({
 							disabled={isDisabled}
 							onClick={(event) => {
 								event.stopPropagation();
-								if (onRequest) onRequest();
-								else setOpen(true);
+								setOpen(true);
 							}}
 							type="button"
 						>
-							<Trash2 className="size-icon-md" aria-hidden="true" />
+							<Trash2 className="size-icon-sm" aria-hidden="true" />
 						</Button>
 					</span>
 				</TooltipTrigger>
 				<TooltipContent side="top">{t("shell.deleteSession")}</TooltipContent>
 			</Tooltip>
-			{onRequest ? null : <DeleteArchivedSessionDialog onOpenChange={setOpen} open={open} session={session} />}
+			<DeleteArchivedSessionDialog onOpenChange={setOpen} open={open} session={session} />
 		</>
 	);
 }
@@ -958,7 +891,8 @@ export function DeleteArchivedSessionDialog({
 		<ConfirmDialog
 			busy={deleting}
 			confirmAriaLabel={t("deleteSession.confirmAria")}
-			confirmLabel={deleting ? t("deleteSession.deleting") : t("deleteSession.confirm")}
+			busyLabel={t("deleteSession.deleting")}
+			confirmLabel={t("deleteSession.confirm")}
 			description={body}
 			destructive
 			error={error}
@@ -1014,11 +948,12 @@ function ArchiveRestoreButton({
 						className="size-control-board-sm"
 						size="none"
 						variant="quiet"
+						loading={isRestoring}
 						disabled={isDisabled}
 						onClick={onClick}
 						type="button"
 					>
-						<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className="size-icon-sm" aria-hidden="true" />
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -1031,7 +966,7 @@ function ArchiveRestoreButton({
 
 function ArchiveRestoreError({ message }: { message?: string }) {
 	return message ? (
-		<div className="border-t border-border px-2 py-1.5 text-2xs text-destructive" role="alert">
+		<div className="border-t border-border px-2 py-1.5 text-caption text-destructive" role="alert">
 			{message}
 		</div>
 	) : null;
@@ -1081,9 +1016,9 @@ function CopyActionButton({
 					type="button"
 				>
 					{copied ? (
-						<Check className="size-icon-2xs text-success" aria-hidden="true" />
+						<Check className="size-icon-xs text-success" aria-hidden="true" />
 					) : (
-						<Copy className="size-icon-2xs" aria-hidden="true" />
+						<Copy className="size-icon-xs" aria-hidden="true" />
 					)}
 				</Button>
 			</TooltipTrigger>

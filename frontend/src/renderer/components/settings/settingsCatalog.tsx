@@ -1,15 +1,18 @@
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, CreditCard, Keyboard, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { ApiKeysSection } from "./ApiKeysSection";
 import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { DictationSection } from "./DictationSection";
+import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -17,6 +20,7 @@ import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
 import { MobileDevicesSection } from "./MobileDevicesSection";
+import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
@@ -60,10 +64,19 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
+	/** Developer mode with the Dictation toggle on — gates the Dictation settings page. */
+	dictation?: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
+	/**
+	 * The offering lists byo_compute and the person administers the org: gates
+	 * the Compute page (bring-your-own compute connections).
+	 */
+	byoCompute?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
+	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
+	signedOut?: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -72,6 +85,8 @@ type CatalogContext = {
 	teams?: TeamsPage;
 	/** The control plane has mentions and answered with the person's alert preferences. */
 	notifications?: boolean;
+	/** The person may make API keys in the signed-in org. */
+	apiKeys?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -129,16 +144,22 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "notifications",
 		icon: Bell,
 		label: (t) => t("settings.notifications"),
-		// Mention alerts: signed in, against a control plane that has mentions
-		// (one from before them has no preferences).
-		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
+		// Always listed: this computer's notifications live here. The mention
+		// switches join them once a control plane with mentions answered.
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "apiKeys",
+		icon: KeyRound,
+		label: (t) => t("settings.apiKeys.title"),
+		visible: ({ cloudEnabled, apiKeys, developerMode }) => cloudEnabled && apiKeys === true && developerMode === true,
+		render: (_t, titleHidden) => <ApiKeysSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
+		visible: ({ cloudEnabled, selfServeBilling, signedOut }) => cloudEnabled && (selfServeBilling || signedOut === true),
 		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
@@ -151,7 +172,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
+				<OtherComputersSection kind="browser" />
 			</>
 		),
 	},
@@ -167,6 +188,14 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.coder.navLabel"),
 		visible: ({ cloudEnabled, customCoder }) => cloudEnabled && customCoder,
 		render: (_t, titleHidden, { singlePage }) => <CoderSettingsSection titleHidden={titleHidden || Boolean(singlePage)} />,
+	},
+	{
+		id: "compute",
+		icon: Cpu,
+		label: (t) => t("settings.compute.navLabel"),
+		visible: ({ cloudEnabled, byoCompute }) => cloudEnabled && byoCompute === true,
+		// Its section heading (Connections) is not the page title, so it shows on its own page too.
+		render: (_t, titleHidden) => <ComputeSettingsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "remoteHosts",
@@ -186,8 +215,16 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				</SettingsSection>
 				{/* Its own section (and card) when devices are paired; renders nothing otherwise. */}
 				<MobileDevicesSection />
+				<UseTailscaleSection />
 			</>
 		),
+	},
+	{
+		id: "dictation",
+		icon: Mic,
+		label: (t) => t("settings.dictation"),
+		visible: ({ dictation }) => Boolean(dictation),
+		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "shortcuts",

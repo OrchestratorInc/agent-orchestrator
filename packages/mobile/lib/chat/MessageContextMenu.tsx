@@ -1,6 +1,6 @@
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type StyleProp, type ViewStyle, type ViewInstance } from "react-native";
 import { haptics } from "../haptics";
 import { useThemeState } from "../ThemeProvider";
 import { chatMenuIcon } from "./chatMenuIcons";
@@ -63,7 +63,7 @@ function AndroidMessageMenu({ children, canEdit, onAction, style }: MessageConte
 	const { scheme } = useThemeState();
 	const items = menuItems(canEdit);
 	const menu = useRef<MenuComponentRef>(null);
-	const wrapper = useRef<View>(null);
+	const wrapper = useRef<ViewInstance>(null);
 	const touch = useRef({ x: 0, y: 0 });
 	const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
 	const teardown = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
