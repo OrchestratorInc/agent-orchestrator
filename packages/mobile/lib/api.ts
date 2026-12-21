@@ -1,5 +1,6 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
 import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./orchestrator/identity";
+import { parseEnsureChat, type EnsureChatAnswer } from "./orchestrator/ensureChat";
 import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
 import { resolveArtifactReference } from "./artifactPageInliner";
 import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
@@ -2212,6 +2213,12 @@ export async function launchOrchestrator(
 		// The daemon's reply names no mode; the next board refresh carries the one it chose.
 		mode: o.mode === "tui" ? "tui" : o.mode === "chat" ? "chat" : mode ?? "chat",
 	};
+}
+
+/** Gets a V2 project orchestrator's home session into Chat: one step, asked again until it answers ready. */
+export async function ensureOrchestratorChat(cfg: ServerConfig, projectId: string): Promise<EnsureChatAnswer> {
+	const res = await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/orchestrator/ensure-chat`, { method: "POST", body: "{}" });
+	return parseEnsureChat(await res.json());
 }
 
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {
