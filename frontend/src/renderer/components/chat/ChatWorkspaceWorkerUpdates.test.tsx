@@ -1773,3 +1773,47 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
 	});
 });
+
+describe("created automation card", () => {
+	const created = (detail: Record<string, unknown> = {}): ConversationActivity => ({
+		kind: "activity", id: "ao-action:automation.created:auto-1", turnId: "t1", sequence: 12, revision: 0, activityKind: "ao_action",
+		status: "completed", summary: "Created an automation", createdAt: at(1),
+		detail: {
+			action: "automation.created", operationId: "auto-1", automationId: "auto-1", displayName: "Workspace summary",
+			harness: "codex", trigger: "schedule", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", paused: true, ...detail,
+		},
+	});
+	const turn = (record: ConversationActivity) => [
+		automation("t1", 1, "Summarize this workspace every morning."), command("t1", 1, "ao automation create"), record,
+		{ ...reply("t1", 1, "Done."), sequence: 13 },
+	];
+
+	it("keeps a created automation in view once the turn folds its work, and opens it", async () => {
+		const open = vi.fn();
+		renderOrchestrator(turn(created()), vi.fn(), [], "worker", "completed", open);
+
+		expect(screen.getByRole("button", { name: /Worked for/ })).toBeInTheDocument();
+		expect(screen.queryByText("ao automation create")).not.toBeInTheDocument();
+		const card = screen.getByTestId("automation-created");
+		expect(card).toHaveTextContent("Created an automation");
+		expect(card).toHaveTextContent("Workspace summary");
+		expect(card).toHaveTextContent(/Daily at 9:00 AM · Codex · Paused/);
+		await userEvent.click(within(card).getByRole("button", { name: "Open" }));
+		expect(open).toHaveBeenCalledWith("ao://automations/auto-1");
+	});
+
+	it("names a when-called automation and offers no Open in a remote host's chat", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={snapshot(turn(created({ trigger: "call", rrule: undefined, paused: false })))} sessionRole="worker" remoteHostId="host-1" onSessionLinkOpen={vi.fn()} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+
+		const card = screen.getByTestId("automation-created");
+		expect(card).toHaveTextContent(/When called · Codex$/);
+		expect(within(card).queryByRole("button")).not.toBeInTheDocument();
+	});
+});

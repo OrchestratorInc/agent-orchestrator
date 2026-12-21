@@ -460,3 +460,25 @@ func TestSpawnMarksARoutineWorker(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomationCreatedRecordsOnCallerOnly(t *testing.T) {
+	svc, st, _ := actionFixture(t)
+	automation := domain.Automation{
+		ID: "automation-1", DisplayName: "Fix new Sentry errors", Harness: "claude-code",
+		Trigger: domain.AutomationTriggerCall, Enabled: false,
+	}
+	svc.RecordAutomationCreated(context.Background(), automation)
+	if got := actionsNamed(st.activities, actionAutomationCreated); len(got) != 0 {
+		t.Fatalf("automation made in the app wrote activities: %+v", got)
+	}
+
+	svc.RecordAutomationCreated(caller.With(context.Background(), "mer-1"), automation)
+	created := actionsNamed(st.activities, actionAutomationCreated)
+	if len(created) != 1 || created[0].ConversationID != "conv-mer" || created[0].Status != domain.ActivityStatusCompleted {
+		t.Fatalf("created = %+v, want one completed action in mer-1's chat", created)
+	}
+	detail := decodeAction(t, created[0])
+	if detail.AutomationID != "automation-1" || detail.DisplayName != "Fix new Sentry errors" || detail.Trigger != "call" || !detail.Paused || detail.Harness != "claude-code" {
+		t.Fatalf("detail = %+v", detail)
+	}
+}

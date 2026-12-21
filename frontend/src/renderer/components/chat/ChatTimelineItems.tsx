@@ -186,7 +186,8 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { actionDetailLines, describeConversationActivity, isAutomationCreated, isSpawnFailure } from "./activity-action";
+import { AutomationCreatedCard } from "./AutomationCreatedCard";
 import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -2841,6 +2842,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	// A worker the daemon recorded starting reads as it does under a reply: its row, not the record's details.
+	else if (isAutomationCreated(activity)) content = <AutomationCreatedCard activity={activity} remote={remoteHost} />;
 	else if (activity.activityKind === "ao_action") content = spawnedWorker(activity) ? <SpawnedStepRow activity={activity} /> : <AOActionRow activity={activity} />;
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	automations: [] as Array<Record<string, unknown>>,
 	remoteAutomations: [] as Array<{ hostId: string; data?: Array<Record<string, unknown>>; error: Error | null; isLoading: boolean }>,
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
+	refetchAutomations: vi.fn(),
 	create: vi.fn(),
 	update: vi.fn(),
 	runLocal: vi.fn(),
@@ -99,7 +100,7 @@ vi.mock("../hooks/useAgentModelsQuery", () => ({
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) }));
 vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useAutomations")>(),
-	useAutomations: () => ({ data: mocks.automations, isLoading: false, error: null }),
+	useAutomations: () => ({ data: mocks.automations, isLoading: false, error: null, refetch: mocks.refetchAutomations }),
 	useRemoteAutomations: () => mocks.remoteAutomations,
 	useCreateAutomation: () => ({ mutateAsync: mocks.create, isPending: false, error: null }),
 	useUpdateAutomation: () => ({ mutateAsync: mocks.update, isPending: false, error: null }),
@@ -1122,6 +1123,17 @@ describe("AutomationsView", () => {
 		mocks.automations = [{ ...base, id: "paused", displayName: "Paused review", enabled: false }];
 		renderView();
 		expect(automationRow("Paused review")).toHaveAccessibleName(/^Paused review .*Demo.*Paused$/);
+	});
+
+	it("opens a linked automation the cached list does not have yet once the list is read again", async () => {
+		const triage = { id: "a1", projectId: "demo", displayName: "Morning triage", prompt: "Review", kind: "worker", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "UTC", enabled: true };
+		mocks.automations = [triage];
+		mocks.refetchAutomations.mockImplementationOnce(async () => {
+			mocks.automations = [triage, { ...triage, id: "a2", displayName: "Weekly recap" }];
+			return { isSuccess: true };
+		});
+		renderView(<AutomationsView initialAutomationId="a2" />);
+		expect(await screen.findByRole("complementary", { name: "Weekly recap" })).toBeInTheDocument();
 	});
 
 	it("opens details in a side panel and surfaces failed toggles", async () => {

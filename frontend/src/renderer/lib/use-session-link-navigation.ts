@@ -213,7 +213,9 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 			openProjectSettings(plan.projectId, { ...(plan.section ? { section: plan.section } : {}), ...(remoteHostId ? { hostId: remoteHostId } : {}) });
 			reveal();
 		} else {
-			const to = plan.open === "project" ? projectNavigateTarget(plan.projectId, remoteHostId) : { to: plan.open };
+			const to = plan.open === "project"
+				? projectNavigateTarget(plan.projectId, remoteHostId)
+				: plan.open === "/automations" && plan.automation ? { to: plan.open, search: { automation: plan.automation } } : { to: plan.open };
 			// A page can hold the navigation for a confirmation (an attachment still
 			// preparing); the section is looked for once the route actually changes.
 			const destination = router.buildLocation(to).pathname;

@@ -244,7 +244,14 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 			Payload: map[string]any{"template_id": created.TemplateID, "use_case": created.UseCase},
 		})
 	}
+	if recorder, ok := s.spawner.(createdRecorder); ok {
+		recorder.RecordAutomationCreated(ctx, created)
+	}
 	return created, nil
+}
+
+type createdRecorder interface {
+	RecordAutomationCreated(context.Context, domain.Automation)
 }
 
 // Get returns one automation definition with its latest and active runs.

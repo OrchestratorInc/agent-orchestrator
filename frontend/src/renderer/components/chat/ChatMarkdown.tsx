@@ -185,6 +185,9 @@ export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: stri
 		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
 	</ChatPathMenuContext.Provider>;
 }
+export function useChatAoLinkOpen(): ((url: string) => void) | undefined {
+	return useContext(OpenChatLink).openSession;
+}
 /** Opens the links to this chat's subagents in its Subagents tab; `open` says whether it took one. */
 export function ChatSubagentLinks({ open, children }: { open: (sessionId: string) => boolean; children: ReactNode }) {
 	const parent = useContext(OpenChatLink);

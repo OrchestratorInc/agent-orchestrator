@@ -19,7 +19,7 @@ import { findSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "./settings-focu
 export type AppLinkTarget =
 	| { kind: "settings"; section?: string; anchor?: string }
 	| { kind: "artifacts"; anchor?: string }
-	| { kind: "automations"; anchor?: string }
+	| { kind: "automations"; automation?: string; anchor?: string }
 	| { kind: "project"; projectId: string; anchor?: string }
 	| { kind: "projectSettings"; projectId: string; section?: string; anchor?: string };
 
@@ -95,7 +95,8 @@ export function parseAppLink(value: string): AppLinkTarget | undefined {
 	const [head, id, sub, section, ...rest] = segments as string[];
 	const withAnchor = <T extends object>(target: T) => (anchor ? { ...target, anchor } : target);
 	if (head === "settings" && sub === undefined) return withAnchor({ kind: "settings" as const, ...(id ? { section: id } : {}) });
-	if ((head === "artifacts" || head === "automations") && id === undefined) return withAnchor({ kind: head as "artifacts" | "automations" });
+	if (head === "artifacts" && id === undefined) return withAnchor({ kind: "artifacts" as const });
+	if (head === "automations" && sub === undefined) return withAnchor({ kind: "automations" as const, ...(id ? { automation: id } : {}) });
 	if (head !== "projects" || !id || rest.length > 0) return undefined;
 	if (sub === undefined) return withAnchor({ kind: "project" as const, projectId: id });
 	if (sub !== "settings") return undefined;
@@ -111,7 +112,7 @@ export type AppLinkPlan =
 	| { open: "settings"; section?: GlobalSettingsSection; anchor?: string; notice?: string }
 	| { open: "projectSettings"; projectId: string; section?: ProjectSettingsSection; anchor?: string; notice?: string }
 	| { open: "project"; projectId: string; anchor?: string }
-	| { open: "/artifacts" | "/automations"; anchor?: string }
+	| { open: "/artifacts" | "/automations"; automation?: string; anchor?: string }
 	| { open: "/"; notice: string };
 
 /**
@@ -131,8 +132,9 @@ export function planAppLink(target: AppLinkTarget, findProject?: (projectId: str
 				: { open: "settings", notice: `Settings has no ${quoted(target.section)} section, so it opened on General.` };
 		}
 		case "artifacts":
+			return { open: "/artifacts", ...anchor };
 		case "automations":
-			return { open: `/${target.kind}`, ...anchor };
+			return { open: "/automations", ...(target.automation ? { automation: target.automation } : {}), ...anchor };
 		case "project":
 		case "projectSettings": {
 			const project = findProject?.(target.projectId);

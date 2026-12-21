@@ -9,6 +9,7 @@ describe("parseAppLink", () => {
 		expect(parseAppLink("ao://settings/mobile#keep-awake")).toEqual({ kind: "settings", section: "mobile", anchor: "keep-awake" });
 		expect(parseAppLink("ao://artifacts")).toEqual({ kind: "artifacts" });
 		expect(parseAppLink("ao://automations#runs")).toEqual({ kind: "automations", anchor: "runs" });
+		expect(parseAppLink("ao://automations/automation-1")).toEqual({ kind: "automations", automation: "automation-1" });
 		expect(parseAppLink("ao://projects/my%20app")).toEqual({ kind: "project", projectId: "my app" });
 		expect(parseAppLink("ao://projects/app/settings")).toEqual({ kind: "projectSettings", projectId: "app" });
 		expect(parseAppLink("ao://projects/app/settings/scripts#setup")).toEqual({ kind: "projectSettings", projectId: "app", section: "scripts", anchor: "setup" });
@@ -22,6 +23,7 @@ describe("parseAppLink", () => {
 			"ao://settings//x",
 			"ao://settings/a/b",
 			"ao://artifacts/x",
+			"ao://automations/a/b",
 			"ao://projects",
 			"ao://projects/app/board",
 			"ao://projects/app/settings/a/b",
@@ -50,6 +52,7 @@ describe("planAppLink", () => {
 		expect(planAppLink(parseAppLink("ao://settings/computer-use#x")!)).toEqual({ open: "settings", section: "computerUse", anchor: "x" });
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/environment")!, exists)).toEqual({ open: "projectSettings", projectId: "app", section: "environment" });
 		expect(planAppLink(parseAppLink("ao://artifacts#top")!)).toEqual({ open: "/artifacts", anchor: "top" });
+		expect(planAppLink(parseAppLink("ao://automations/automation-1")!)).toEqual({ open: "/automations", automation: "automation-1" });
 		expect(planAppLink(parseAppLink("ao://projects/app")!, exists)).toEqual({ open: "project", projectId: "app" });
 	});
 
