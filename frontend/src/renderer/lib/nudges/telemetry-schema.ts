@@ -17,16 +17,18 @@ export function isNudgeEvent(event: string): boolean {
 	return EVENT_NAMES.has(event);
 }
 
-export const NUDGE_KINDS = ["near_limit", "upgrade", "try_cloud", "reengage"] as const;
-export const NUDGE_SURFACES = ["chat", "usage", "settings", "new_chat", "home"] as const;
-export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits"] as const;
+export const NUDGE_KINDS = ["near_limit", "upgrade", "try_cloud", "agent_switch"] as const;
+export const NUDGE_SURFACES = ["chat", "usage", "settings", "new_chat"] as const;
+export const NUDGE_ACTIONS = ["upgrade", "see_usage", "try_cloud", "sign_in", "start_task", "continue_on_credits", "open_selector", "switch_agent", "show_me"] as const;
 const NUDGE_LEVELS = ["warn", "urgent", "full"] as const;
 const NUDGE_SCOPES = ["window", "week"] as const;
 const NUDGE_PLANS = ["free", "starter", "pro", "scale", "other"] as const;
-const NUDGE_DISMISSALS = ["snooze", "never"] as const;
+// close, open_selector, switched, timeout and show_me: how the agent switch coachmark ended (each for good).
+const NUDGE_DISMISSALS = ["snooze", "never", "close", "open_selector", "switched", "timeout", "show_me"] as const;
 
 export type NudgeSurface = (typeof NUDGE_SURFACES)[number];
 export type NudgeAction = (typeof NUDGE_ACTIONS)[number];
+export type NudgeDismissal = (typeof NUDGE_DISMISSALS)[number];
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
 	return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;

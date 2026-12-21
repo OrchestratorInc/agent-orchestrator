@@ -1,7 +1,9 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sendTextToChat } from "../../lib/chat-context-bus";
 import { chatDraftScopeKey } from "../../lib/chat-drafts";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import type { CloudCpMentionCandidates } from "../../lib/cloud-cp/types";
@@ -218,6 +220,50 @@ describe("mention chips", () => {
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "team", id: "t-platform", name: "Platform" }]);
 	});
 
+	it("replaces the live trigger range on pointer pick before the deferred snapshot runs", async () => {
+		const { field, onSend } = renderComposer({ mentions: mentions() });
+		await typeInLexicalEditor(field, "@");
+		fireEvent.click(within(screen.getByRole("listbox")).getByText("People"));
+		const benRow = within(screen.getByRole("listbox")).getByText("Ben Ortiz");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "B");
+		});
+		fireEvent.mouseDown(benRow);
+		fireEvent.click(benRow);
+		expect(field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Ben Ortiz");
+		expect(lexicalEditorText(field)).toBe("@Ben Ortiz ");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe("@Ben Ortiz");
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "person", id: "u-ben", name: "Ben Ortiz" }]);
+	});
+
+	it("rejects a stale pointer pick when the live trigger moved to a different key", async () => {
+		const candidates = {
+			people: [
+				{ userId: "u-alice", name: "Alice", present: true, inSession: true },
+				{ userId: "u-bob", name: "Bob", present: true, inSession: true },
+			],
+			teams: [],
+		};
+		const { field } = renderComposer({ mentions: mentions({ candidates }) });
+		await typeInLexicalEditor(field, "@A");
+		const aliceRow = within(screen.getByRole("listbox")).getByText("Alice");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			field.focus();
+			editor.update(() => $getRoot().selectEnd(), { discrete: true });
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, " @B");
+		});
+		fireEvent.mouseDown(aliceRow);
+		fireEvent.click(aliceRow);
+		expect(field.querySelector("[data-composer-token]")).toBeNull();
+		expect(lexicalEditorText(field)).toBe("@A @B");
+	});
+
 	it("sends a message without chips as before, with no tokens", async () => {
 		const { field, onSend } = renderComposer({ mentions: mentions() });
 		await typeInLexicalEditor(field, "no one named");
@@ -269,9 +315,9 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
+		await waitFor(() => expect(readDraftMentions(chatDraftScopeKey({ sessionId: "session-1", incarnation: "session-1" }))).toEqual([
 			{ kind: "person", id: "u-chen", name: "Chen Wei" },
-		]);
+		]));
 		first.view.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-1" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
@@ -284,7 +330,7 @@ describe("mention chips", () => {
 		await typeInLexicalEditor(first.field, "@che");
 		await userEvent.keyboard("{Enter}");
 		await typeInLexicalEditor(first.field, "hi");
-		expect(readDraftMentions(scope)).toHaveLength(1);
+		await waitFor(() => expect(readDraftMentions(scope)).toHaveLength(1));
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(first.onSend).toHaveBeenCalled());
 		await waitFor(() => expect(localStorage.getItem(`ao.chatDraftMentions:${scope}`)).toBeNull());
@@ -370,5 +416,51 @@ describe("a refused send with chips", () => {
 		first.unmount();
 		const second = renderComposer({ mentions: mentions(), draftSessionId: "session-refused" });
 		await waitFor(() => expect(second.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei"));
+	});
+
+	it("skips redundant localStorage writes for repeated empty mention lists", () => {
+		const scope = "mentions-empty-cache";
+		const removeSpy = vi.spyOn(window.localStorage, "removeItem");
+		const setSpy = vi.spyOn(window.localStorage, "setItem");
+		try {
+			writeDraftMentions(scope, []);
+			expect(removeSpy).toHaveBeenCalledTimes(1);
+			expect(setSpy).not.toHaveBeenCalled();
+			removeSpy.mockClear();
+			setSpy.mockClear();
+			writeDraftMentions(scope, []);
+			writeDraftMentions(scope, []);
+			expect(removeSpy).not.toHaveBeenCalled();
+			expect(setSpy).not.toHaveBeenCalled();
+		} finally {
+			removeSpy.mockRestore();
+			setSpy.mockRestore();
+		}
+	});
+
+	it("preserves pending debounced mentions when external text is added to the chat", async () => {
+		const sessionId = "session-add-to-chat-mentions";
+		const scope = chatDraftScopeKey({ sessionId, incarnation: sessionId });
+		const first = renderComposer({ mentions: mentions(), draftSessionId: sessionId });
+		await typeInLexicalEditor(first.field, "@che");
+		await userEvent.keyboard("{Enter}");
+		await typeInLexicalEditor(first.field, "check this");
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+		const cancelSpy = vi.spyOn(window, "cancelAnimationFrame");
+		try {
+			act(() => {
+				expect(sendTextToChat(sessionId, "quoted line")).toBe(true);
+			});
+			expect(readDraftMentions(scope)).toEqual([{ kind: "person", id: "u-chen", name: "Chen Wei" }]);
+			expect(first.field.querySelector('[data-composer-token="person"]')).toHaveTextContent("Chen Wei");
+			first.view.unmount();
+			expect(rafSpy).toHaveBeenCalled();
+			for (const result of rafSpy.mock.results) {
+				expect(cancelSpy).toHaveBeenCalledWith(result.value);
+			}
+		} finally {
+			rafSpy.mockRestore();
+			cancelSpy.mockRestore();
+		}
 	});
 });

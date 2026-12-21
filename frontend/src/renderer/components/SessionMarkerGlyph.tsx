@@ -1,8 +1,7 @@
 import { CircleAlert, GitMerge, GitPullRequest, QuestionMark } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
-
-const SPINNER_SPOKES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
+import { Spinner } from "./ui/spinner";
 
 export const SESSION_MARKER_ICONS = {
 	input: { Icon: QuestionMark, tone: "text-status-in-review" },
@@ -28,22 +27,38 @@ export function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
 	);
 }
 
+let workingRowObserver: IntersectionObserver | undefined;
+
+function observeWorkingRow(spinner: HTMLSpanElement | null) {
+	if (!spinner || typeof IntersectionObserver === "undefined") return;
+	const row = spinner.closest("[data-session-row]");
+	if (!row) return;
+	const margin = { rootMargin: "180px 0px", scrollMargin: "180px 0px" };
+	workingRowObserver ??= new IntersectionObserver((entries) => {
+		for (const { target, isIntersecting } of entries) {
+			if (target.querySelector("[data-session-spinner]")) target.toggleAttribute("data-working-offscreen", !isIntersecting);
+		}
+	}, margin);
+	workingRowObserver.observe(row);
+	return () => {
+		workingRowObserver?.unobserve(row);
+		row.removeAttribute("data-working-offscreen");
+	};
+}
+
 export function SessionActivityGlyph({ state, ...rest }: {
 	state: "working" | "fixing_ci" | "unread" | "read";
 } & Record<`data-${string}`, string | undefined>) {
 	if (state === "working" || state === "fixing_ci") {
 		return (
-			<span
+			<Spinner
+				ref={rest["data-session-spinner"] !== undefined ? observeWorkingRow : undefined}
 				className={cn(
-					"session-spinner -mx-0.5 size-icon-xs",
+					"-mx-0.5 size-icon-xs",
 					state === "fixing_ci" ? "text-status-validating" : "text-status-working",
 				)}
 				{...rest}
-			>
-				{SPINNER_SPOKES.map((spoke) => (
-					<span key={spoke} />
-				))}
-			</span>
+			/>
 		);
 	}
 	return (
