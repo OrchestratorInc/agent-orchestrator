@@ -173,6 +173,8 @@ import {
 import {
 	confirmUnsafeChatDraftLeave,
 	createChatDraftFlushGate,
+	isChatDraftQuitTeardownActive,
+	shouldBypassChatDraftWindowCloseGate,
 	shouldPreventUnsafeChatDraftClose,
 } from "./main/chat-draft-unload";
 import {
@@ -1603,11 +1605,17 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
+		const quitTeardownActive = isChatDraftQuitTeardownActive({
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		});
 		if (
-			chatDraftRisks.length > 0 &&
-			(chatDraftQuitConfirmed ||
-				chatDraftWindowCloseConfirmed ||
-				confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog))
+			quitTeardownActive ||
+			(chatDraftRisks.length > 0 &&
+				(chatDraftQuitConfirmed ||
+					chatDraftWindowCloseConfirmed ||
+					confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog)))
 		) {
 			// Electron uses preventDefault here to ignore beforeunload and continue
 			// leaving.
@@ -1621,13 +1629,22 @@ async function createWindowInternal(): Promise<void> {
 	});
 
 	mainWindow.on("close", (event) => {
+		const quitTeardownState = {
+			agentQuitCleanupComplete,
+			agentQuitCleanupInProgress: agentQuitCleanupPromise !== null,
+			browserQuitRequested,
+		};
+		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
 		// A close leaves the app on Linux; on macOS and Windows it only hides
 		// to the tray when the tray is up.
-		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
+		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
 		if (
-			!systemSessionEnding &&
-			!chatDraftQuitConfirmed &&
-			!chatDraftWindowCloseConfirmed &&
+			!shouldBypassChatDraftWindowCloseGate({
+				...quitTeardownState,
+				systemSessionEnding,
+				chatDraftQuitConfirmed,
+				chatDraftWindowCloseConfirmed,
+			}) &&
 			chatDraftFlushGate.intercept(() => {
 				if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
 			})
@@ -1637,7 +1654,7 @@ async function createWindowInternal(): Promise<void> {
 		}
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
-			chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
+			quitTeardownActive || chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
 			(options) => dialog.showMessageBoxSync(options),
 			chatDraftDialog,
 		);
@@ -1647,10 +1664,10 @@ async function createWindowInternal(): Promise<void> {
 			event.preventDefault();
 			return;
 		}
-		if (chatDraftRisks.length > 0) chatDraftWindowCloseConfirmed = true;
+		if (chatDraftRisks.length > 0 && !quitTeardownActive) chatDraftWindowCloseConfirmed = true;
 		// Without the tray, closing the last visible window quits, so it can ask
 		// for exit feedback first; hidden helper windows do not count. With the tray only a real quit asks (before-quit).
-		if (process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
+		if (!quitTeardownActive && process.platform !== "darwin" && !trayController && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
 			return;
 		}
@@ -6082,12 +6099,11 @@ setUpdateRestartFailureHandler(() => {
 let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
+	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
 	if (
 		!systemSessionEnding &&
 		!chatDraftQuitConfirmed &&
-		!agentQuitCleanupComplete &&
-		!agentQuitCleanupPromise &&
-		!browserQuitRequested &&
+		!quitTeardownActive &&
 		chatDraftFlushGate.intercept(() => app.quit())
 	) {
 		event.preventDefault();
@@ -6097,7 +6113,7 @@ app.on("before-quit", (event) => {
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
 	// once confirmed, the re-entered quit reaches the gate.
-	const chatDraftConfirmPending = chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
+	const chatDraftConfirmPending = !quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed;
 	if (!chatDraftConfirmPending && exitFeedbackGate.intercept(() => app.quit())) {
 		event.preventDefault();
 		return;
@@ -6107,7 +6123,7 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
+	if (!quitTeardownActive && chatDraftRisks.length > 0 && !chatDraftQuitConfirmed) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
 			chatDraftRisks,

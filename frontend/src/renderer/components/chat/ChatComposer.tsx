@@ -185,10 +185,12 @@ import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference
 import { aoBridge } from "../../lib/bridge";
 import {
 	chatDraftDialogCopy,
-	getChatDraftBoundaries,
+	flushAndGetWindowChatDraftRisks,
 	getWindowChatDraftRisks,
 	registerChatDraftFlusher,
+	registerRetainedChatDraftFlusher,
 	setChatDraftBoundary,
+	setWindowChatDraftRisk,
 } from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -239,6 +241,26 @@ export function pendingDraftFlushCountForTest(scopeKey?: string): number {
 const MAX_FAILED_INACTIVE_DRAFT_WRITES = 16;
 const failedInactiveDraftWrites = new Map<string, { scope: ChatDraftScope; text: string; revision: number }>();
 
+function syncFailedInactiveDraftRisk(): void {
+	setWindowChatDraftRisk("persistence-failed", failedInactiveDraftWrites.size > 0);
+	const risks = getWindowChatDraftRisks();
+	aoBridge.app?.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+}
+
+function flushFailedInactiveDraftWrites(): void {
+	if (failedInactiveDraftWrites.size === 0) return;
+	let changed = false;
+	for (const [scopeKey, entry] of Array.from(failedInactiveDraftWrites.entries())) {
+		const retried = writeChatComposerText(entry.scope, entry.text, undefined, entry.revision);
+		if (retried.ok && retried.draft.composer.text === entry.text) {
+			failedInactiveDraftWrites.delete(scopeKey);
+			changed = true;
+		}
+	}
+	if (changed) syncFailedInactiveDraftRisk();
+}
+registerRetainedChatDraftFlusher(flushFailedInactiveDraftWrites);
+
 function rememberFailedInactiveDraftWrite(scopeKey: string, scope: ChatDraftScope, text: string, revision: number): void {
 	failedInactiveDraftWrites.delete(scopeKey);
 	if (failedInactiveDraftWrites.size >= MAX_FAILED_INACTIVE_DRAFT_WRITES) {
@@ -246,10 +268,18 @@ function rememberFailedInactiveDraftWrite(scopeKey: string, scope: ChatDraftScop
 		if (oldest !== undefined) failedInactiveDraftWrites.delete(oldest);
 	}
 	failedInactiveDraftWrites.set(scopeKey, { scope, text, revision });
+	syncFailedInactiveDraftRisk();
 }
 
 function clearFailedInactiveDraftWrite(scopeKey: string | undefined): void {
-	if (scopeKey) failedInactiveDraftWrites.delete(scopeKey);
+	if (!scopeKey || !failedInactiveDraftWrites.delete(scopeKey)) return;
+	syncFailedInactiveDraftRisk();
+}
+
+export function clearFailedInactiveDraftWritesForTest(): void {
+	if (failedInactiveDraftWrites.size === 0) return;
+	failedInactiveDraftWrites.clear();
+	setWindowChatDraftRisk("persistence-failed", false);
 }
 
 function isEmptyStoredDraft(draft: ChatSessionDraft): boolean {
@@ -1036,8 +1066,6 @@ export const ChatComposer = memo(function ChatComposer({
 	const activeDraftScopeKeyRef = useRef(draftScopeKey);
 	activeDraftScopeKeyRef.current = draftScopeKey;
 	const mountedRef = useRef(true);
-	const boundarySessionIdRef = useRef(boundarySessionId);
-	boundarySessionIdRef.current = boundarySessionId;
 	const syncComposerDraftBoundaryRef = useRef<(nextTextError: string | null) => void>(() => {});
 	const draftWriteSeq = useRef(0);
 	const pendingDraftPersist = useRef<{ scope: ChatDraftScope | undefined; scopeKey: string | undefined; text: string; mentions: readonly ComposerMention[] } | null>(null);
@@ -1132,7 +1160,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const onEditorBlur = useCallback(() => flushPendingDraftPersist(true, false), [flushPendingDraftPersist]);
 	useLayoutEffect(() => {
 		mountedRef.current = true;
-		if (unsavedText.current) clearFailedInactiveDraftWrite(activeDraftScopeKeyRef.current);
+		if (unsavedText.current) {
+			syncComposerDraftBoundaryRef.current("chat.draft.saveFailed");
+			clearFailedInactiveDraftWrite(activeDraftScopeKeyRef.current);
+		}
 		setHasText(hasTextRef.current);
 		if (deferredPersistenceError.current !== undefined) {
 			const nextError = deferredPersistenceError.current;
@@ -1166,9 +1197,8 @@ export const ChatComposer = memo(function ChatComposer({
 		const onFlush = () => flushPendingDraftPersist();
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
 			flushPendingDraftPersist();
-			const sessionId = boundarySessionIdRef.current;
-			if (!sessionId || getChatDraftBoundaries(sessionId).length === 0) return;
-			const windowRisks = getWindowChatDraftRisks();
+			const windowRisks = flushAndGetWindowChatDraftRisks();
+			if (windowRisks.length === 0) return;
 			aoBridge.app?.setChatDraftRisk?.(windowRisks, chatDraftDialogCopy(windowRisks));
 			event.preventDefault();
 			event.returnValue = "";

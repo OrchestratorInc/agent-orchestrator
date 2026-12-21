@@ -1533,6 +1533,17 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}),
 		[],
 	);
+	useEffect(() => {
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			const risks = flushAndGetWindowChatDraftRisks();
+			if (risks.length === 0) return;
+			aoBridge.app.setChatDraftRisk?.(risks, chatDraftDialogCopy(risks));
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
+	}, []);
 
 	// A folder was dropped on the app's taskbar icon/shortcut (main process,
 	// cold start or an already-running instance) — feeds the same drop flow as

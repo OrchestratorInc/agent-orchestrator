@@ -37,6 +37,31 @@ export function shouldPreventUnsafeChatDraftClose(
 	return !confirmUnsafeChatDraftLeave(risks, showMessageBoxSync, copy);
 }
 
+export type ChatDraftQuitTeardownState = {
+	agentQuitCleanupComplete: boolean;
+	agentQuitCleanupInProgress: boolean;
+	browserQuitRequested: boolean;
+};
+
+export function isChatDraftQuitTeardownActive(state: ChatDraftQuitTeardownState): boolean {
+	return state.agentQuitCleanupComplete || state.agentQuitCleanupInProgress || state.browserQuitRequested;
+}
+
+export function shouldBypassChatDraftWindowCloseGate(
+	state: ChatDraftQuitTeardownState & {
+		systemSessionEnding: boolean;
+		chatDraftQuitConfirmed: boolean;
+		chatDraftWindowCloseConfirmed: boolean;
+	},
+): boolean {
+	return (
+		state.systemSessionEnding ||
+		state.chatDraftQuitConfirmed ||
+		state.chatDraftWindowCloseConfirmed ||
+		isChatDraftQuitTeardownActive(state)
+	);
+}
+
 export const CHAT_DRAFT_FLUSH_TIMEOUT_MS = 1_000;
 
 export function createChatDraftFlushGate(deps: {

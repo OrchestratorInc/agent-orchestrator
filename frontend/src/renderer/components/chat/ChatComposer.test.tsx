@@ -10,10 +10,15 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within }
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, createRef } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { $getRoot, $isTextNode, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import { useUiStore } from "../../stores/ui-store";
-import { ChatComposer, pendingDraftFlushCountForTest, type ChatComposerHandle } from "./ChatComposer";
+import {
+	ChatComposer,
+	clearFailedInactiveDraftWritesForTest,
+	pendingDraftFlushCountForTest,
+	type ChatComposerHandle,
+} from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { sendReferenceToChat } from "../../lib/chat-context-bus";
@@ -120,7 +125,11 @@ const png = (name = "shot.png") =>
 	new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 const textFile = (name = "notes.txt") => new File(["hello"], name, { type: "text/plain" });
 
-beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" }));
+beforeEach(() => {
+	clearFailedInactiveDraftWritesForTest();
+	useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
+});
+afterEach(() => clearFailedInactiveDraftWritesForTest());
 
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
@@ -4965,6 +4974,7 @@ describe("debounced draft persistence", () => {
 		} finally {
 			view.unmount();
 			setItem.mockRestore();
+			clearFailedInactiveDraftWritesForTest();
 		}
 		expect(pendingChatDraftFlusherCountForTest()).toBe(0);
 
@@ -4998,8 +5008,77 @@ describe("debounced draft persistence", () => {
 			unloadView.unmount();
 			unloadSetItem.mockRestore();
 			publishRisk.mockRestore();
+			clearFailedInactiveDraftWritesForTest();
 		}
 		expect(pendingChatDraftFlusherCountForTest()).toBe(0);
+	});
+
+	it("keeps persistence-failed in the window close snapshot after an unmount save fails under full localStorage until recovered and saved", async () => {
+		const sessionA = "inactive-failed-draft-close-a";
+		const sessionB = "inactive-failed-draft-close-b";
+		const unsavedA = "draft retained after Cmd+N";
+		const unsavedB = "second inactive retained draft";
+		const storage = window.localStorage;
+		const write = storage.setItem.bind(storage);
+		let blockA = true;
+		let blockB = true;
+		const setItem = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+			const text = JSON.parse(value).composer?.text;
+			if ((blockA && text === unsavedA) || (blockB && text === unsavedB)) {
+				throw new DOMException("full", "QuotaExceededError");
+			}
+			write(key, value);
+		});
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		let viewA: ReturnType<typeof render> | undefined;
+		let viewB: ReturnType<typeof render> | undefined;
+		let remountedA: ReturnType<typeof render> | undefined;
+		try {
+			viewA = render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionA} />);
+			await typeInComposer(screen.getByLabelText("Message the agent"), unsavedA);
+			expect(readChatSessionDraft(sessionA).composer.text).toBe("");
+
+			publishRisk.mockClear();
+			viewA.unmount();
+			viewA = undefined;
+
+			expect(pendingChatDraftFlusherCountForTest()).toBe(0);
+			expect(getChatDraftBoundary(sessionA)).toBeUndefined();
+			expect(getWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+			expect(flushAndGetWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+			expect(publishRisk).toHaveBeenLastCalledWith(
+				["persistence-failed"],
+				expect.objectContaining({ detail: expect.stringContaining("could not be saved locally") }),
+			);
+
+			viewB = render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionB} />);
+			await typeInComposer(screen.getByLabelText("Message the agent"), unsavedB);
+			viewB.unmount();
+			viewB = undefined;
+
+			blockA = false;
+			remountedA = render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionA} />);
+			await waitFor(() => expect(readChatSessionDraft(sessionA).composer.text).toBe(unsavedA));
+			remountedA.unmount();
+			remountedA = undefined;
+
+			expect(getWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+			expect(flushAndGetWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+
+			blockB = false;
+			publishRisk.mockClear();
+			expect(flushAndGetWindowChatDraftRisks()).toEqual([]);
+			expect(getWindowChatDraftRisks()).toEqual([]);
+			expect(readChatSessionDraft(sessionB).composer.text).toBe(unsavedB);
+			expect(publishRisk).toHaveBeenLastCalledWith([], expect.objectContaining({ stay: "Stay" }));
+		} finally {
+			viewA?.unmount();
+			viewB?.unmount();
+			remountedA?.unmount();
+			setItem.mockRestore();
+			publishRisk.mockRestore();
+			clearFailedInactiveDraftWritesForTest();
+		}
 	});
 
 	it("preserves a follow-up draft whose hidden Activity flush hits storage quota when the earlier optimistic send resolves", async () => {
