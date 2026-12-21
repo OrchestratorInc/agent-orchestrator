@@ -129,6 +129,19 @@ hide nonmatching cards and their arrows. Use **Task tree** to see groups.
 - If another writer changed an item, reopen it before editing. If the
   result of a save is uncertain, use **Retry save** to reuse its request ID.
 
+### Update the desktop app
+
+Use **Check for updates** at the bottom of the sidebar. If a release is available,
+the sidebar shows the download and restart controls. AO uses the releases from
+`georgeyhere/agent-orchestrator`. The Windows installer targets the current app
+directory so the pilot launcher can still find the app.
+
+The fork must publish a compatible installer and update metadata before the first
+update can work. The desktop control updates the local app only. The native
+queue service and worker CLI on the-closet still require a separate deployment.
+Check their compatibility before you install an update that changes the queue
+protocol.
+
 ### Enroll the human planning client
 
 The optional desktop credential is separate from both worker credentials.
