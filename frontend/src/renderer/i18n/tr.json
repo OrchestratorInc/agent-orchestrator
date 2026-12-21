@@ -3300,7 +3300,6 @@
 	"shell.archivedSessionsAria_other": "Arşivlenen oturumlar, {{count}}",
 	"shell.archivedSessions": "Arşivlenen oturumlar",
 	"shell.sessions": "Oturumlar",
-	"shell.noProject": "Proje yok",
 	"shell.orchestrators": "Orkestratörler",
 	"shell.orchestratorsOptions": "Orkestratör seçenekleri",
 	"shell.resizeSections": "Orkestratörler ve Oturumlar boyutunu değiştirin",

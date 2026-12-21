@@ -3343,7 +3343,6 @@
 	"shell.archivedSessionsAria_other": "Архивные сессии: {{count}}",
 	"shell.archivedSessions": "Архивные сессии",
 	"shell.sessions": "Сессии",
-	"shell.noProject": "Без проекта",
 	"shell.orchestrators": "Оркестраторы",
 	"shell.orchestratorsOptions": "Параметры оркестраторов",
 	"shell.resizeSections": "Изменить размер разделов оркестраторов и сессий",

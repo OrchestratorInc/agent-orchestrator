@@ -3481,8 +3481,7 @@ function ScratchpadSection({
 					count={sessions.length}
 					data-scratchpad-label=""
 					expanded={!collapsed}
-					icon={<ProjectlessMark className="size-4" />}
-					label={t("shell.noProject")}
+					label={t("remote.standalone")}
 					onToggle={toggleCollapsed}
 					telemetryId="sidebar.no_project"
 				/>
@@ -3937,11 +3936,6 @@ const ListSessionRow = memo(function ListSessionRow({
 	);
 });
 
-/** The dashed tile that stands in for a project's icon on a session without one. */
-function ProjectlessMark({ className }: { className?: string }) {
-	return <span aria-hidden="true" className={cn("inline-flex shrink-0 rounded-xs border border-dashed border-passive/70", className)} data-projectless-mark="" />;
-}
-
 /**
  * A Detailed row's second line: the session's PRs (else the project, or the branch), then where the
  * session runs when that is not this computer (the cloud, or a remote machine
@@ -3951,7 +3945,7 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	session: WorkspaceSession;
 	project?: SessionRowProject;
 	cloud: boolean;
-	/** Listed under its project's (or No project's) label, which already says where it belongs. */
+	/** Listed under its group label, which already says where it belongs. */
 	grouped: boolean;
 	hostLabel?: string;
 }) {
@@ -3962,15 +3956,11 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("shell.noProject"));
-	// Only the bare "No project" fallback takes the dashed mark; a transcript line reads on its own.
-	const projectless = !project && !prLine && !session.branch && !session.latestMessage && !grouped;
+	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("remote.standalone"));
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : projectless ? (
-				<ProjectlessMark className="size-icon-sm" />
 			) : null}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
 				{label}

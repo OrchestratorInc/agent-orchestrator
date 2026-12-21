@@ -2806,7 +2806,6 @@
 	"shell.archivedSessionsAria_other": "アーカイブ済みセッション、{{count}} 件",
 	"shell.archivedSessions": "アーカイブ済みセッション",
 	"shell.sessions": "セッション",
-	"shell.noProject": "プロジェクトなし",
 	"shell.orchestrators": "オーケストレーター",
 	"shell.orchestratorsOptions": "オーケストレーターのオプション",
 	"shell.resizeSections": "オーケストレーターとセッションのサイズを変更",

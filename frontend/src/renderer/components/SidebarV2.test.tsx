@@ -708,14 +708,13 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
 	});
 
-	it("leaves No project off a session's second line when the list is grouped by project", () => {
+	it("leaves Standalone off a session's second line when the list is grouped by project", () => {
 		useSidebarViewStore.setState({ groupBy: "projects", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
-		// Its group's label already says No project.
+		expect(document.querySelector("[data-scratchpad-label] [data-group-label]")).toHaveTextContent("Standalone");
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).not.toHaveTextContent("No project");
-		expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+		expect(detail).not.toHaveTextContent("Standalone");
 	});
 
 	it("shows a chat's latest reply on its second line when nothing else would fill it", () => {
@@ -729,19 +728,17 @@ describe("Sessions view menu (group by, density)", () => {
 
 			const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
 			expect(detail).toHaveTextContent("The build is green now.");
-			expect(detail).not.toHaveTextContent("No project");
-			expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+			expect(detail).not.toHaveTextContent("Standalone");
 			cleanup();
 		}
 	});
 
-	it("marks a projectless session's second line with the dashed tile and its label", () => {
+	it("shows Standalone on an ungrouped session without a project or reply", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).toHaveTextContent("No project");
-		expect(detail?.querySelector("[data-projectless-mark]")).toBeInTheDocument();
+		expect(detail).toHaveTextContent("Standalone");
 		// A session on this computer says nothing about where it runs.
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();
 	});

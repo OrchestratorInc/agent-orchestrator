@@ -2806,7 +2806,6 @@
 	"shell.archivedSessionsAria_other": "Archivierte Sitzungen, {{count}}",
 	"shell.archivedSessions": "Archivierte Sitzungen",
 	"shell.sessions": "Sitzungen",
-	"shell.noProject": "Kein Projekt",
 	"shell.orchestrators": "Orchestratoren",
 	"shell.orchestratorsOptions": "Orchestrator-Optionen",
 	"shell.resizeSections": "Größe von Orchestratoren und Sitzungen anpassen",

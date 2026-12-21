@@ -2806,7 +2806,6 @@
 	"shell.archivedSessionsAria_other": "보관된 세션, {{count}}개",
 	"shell.archivedSessions": "보관된 세션",
 	"shell.sessions": "세션",
-	"shell.noProject": "프로젝트 없음",
 	"shell.orchestrators": "오케스트레이터",
 	"shell.orchestratorsOptions": "오케스트레이터 옵션",
 	"shell.resizeSections": "오케스트레이터 및 세션 크기 조정",

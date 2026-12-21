@@ -2864,7 +2864,6 @@
 	"shell.archivedSessionsAria_other": "Sessões arquivadas, {{count}}",
 	"shell.archivedSessions": "Sessões arquivadas",
 	"shell.sessions": "Sessões",
-	"shell.noProject": "Sem projeto",
 	"shell.orchestrators": "Orquestradores",
 	"shell.orchestratorsOptions": "Opções de orquestradores",
 	"shell.resizeSections": "Redimensionar Orquestradores e Sessões",
