@@ -24,11 +24,12 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { AppSymbol } from "../AppSymbol";
+import { isAppActive, subscribeAppActive } from "../appStatePoll";
 import { authHeaders, httpBase } from "../config";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { Spinner } from "../Spinner";
@@ -1405,6 +1406,8 @@ const TimelineItem = memo(function TimelineItem({
 				</>
 			);
 		}
+		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
+		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1534,7 +1537,7 @@ function SystemSignal({ icon, title, detail, danger }: { icon: keyof typeof Feat
  * store, and doing that for every bubble would defeat TimelineItem's memo.
  */
 function StagedAttachments({ sessionId, paths, spaced }: { sessionId: string; paths: string[]; spaced: boolean }) {
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const styles = useThemedStyles(makeStyles);
 	const tileSize = attachmentTileSize(paths.filter(isImageAttachment).length);
 	return <View style={[styles.attachments, spaced && styles.attachmentsSpaced]}>
@@ -1909,9 +1912,25 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	useEffect(() => {
 		if (!running) return;
-		setNowMs(Date.now());
-		const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-		return () => clearInterval(timer);
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const start = () => {
+			setNowMs(Date.now());
+			if (!timer) timer = setInterval(() => setNowMs(Date.now()), 1_000);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((active) => {
+			if (active) start();
+			else stop();
+		});
+		return () => {
+			stop();
+			unsubscribe();
+		};
 	}, [running, turn.id]);
 	const duration = elapsed(turn.startedAt ?? turn.requestedAt, turn.completedAt);
 	const workingDuration = running ? workingElapsedLabel(turn.startedAt ?? turn.requestedAt, nowMs) : undefined;

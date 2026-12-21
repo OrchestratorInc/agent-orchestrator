@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -72,11 +73,19 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	api.access.Check = gate.check
 	api.conversations.Root = r
 	r.Use(gate.middleware)
-	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode}
+	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
 	}
 	r.Use(guard.middleware)
+	v2Guard := &v2OrchestratorGuard{routes: r, mode: deps.LoadOrchestratorMode}
+	if v2Guard.mode == nil && deps.OrchestratorMode != nil {
+		v2Guard.mode = func(ctx context.Context) (domain.OrchestratorMode, error) { return deps.OrchestratorMode(ctx), nil }
+	}
+	if deps.Sessions != nil {
+		v2Guard.orchestrator = orchestratorSessionCheck(deps.Sessions)
+	}
+	r.Use(v2Guard.middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -629,17 +638,7 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 // Wake policy can alter host power and remains desktop/loopback-only.
 func mountAwake(r chi.Router, c *controllers.AwakeController) {
 	r.Get("/api/v1/awake", c.Status)
-	r.Get("/api/v1/awake/observations", c.Observe)
 	r.Post("/api/v1/awake/sessions", c.Start)
-	r.Post("/api/v1/awake/sessions/{awakeId}/end", c.End)
-	r.Post("/api/v1/awake/sessions/{awakeId}/extend", c.Extend)
-	r.Put("/api/v1/awake/settings", c.Settings)
-	r.Put("/api/v1/awake/rules", c.Rules)
-	r.Post("/api/v1/awake/low-power/authorize", c.AuthorizeLowPower)
-	r.Post("/api/v1/awake/low-power/revoke", c.RevokeLowPower)
 	r.Post("/api/v1/awake/stop", c.Stop)
 	r.Post("/api/v1/awake/resume", c.Resume)
-	r.Post("/api/v1/awake/recover", c.Recover)
-	r.Delete("/api/v1/awake/history", c.ClearHistory)
-	r.Post("/api/v1/awake/downloads", c.Downloads)
 }

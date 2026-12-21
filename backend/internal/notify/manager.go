@@ -4,6 +4,7 @@ package notify
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -56,6 +57,8 @@ type Manager struct {
 	telemetry *notifytelemetry.Recorder
 	onRepeat  func(domain.NotificationRecord)
 	hidden    func(context.Context, domain.SessionID) bool
+	// orchestrator is set after the manager already receives intents.
+	orchestrator atomic.Pointer[OrchestratorWaiting]
 }
 
 // Deps configures a Manager.
@@ -94,6 +97,13 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
+// OrchestratorWaiting says how a V2 orchestrator's needs-input notification reads: its name and the question source asks.
+// muted keeps it out of the app and the phone; ok is false for any other session.
+type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
+
+// SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
+func (m *Manager) SetOrchestratorWaiting(read OrchestratorWaiting) { m.orchestrator.Store(&read) }
+
 // Notify stores one notification intent and publishes it after persistence.
 // Duplicate unread rows are treated as a clean no-op.
 func (m *Manager) Notify(ctx context.Context, intent Intent) error {
@@ -116,6 +126,12 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 	if m.owner != nil {
 		if id, name := m.owner(ctx, intent.SessionID); id != intent.SessionID {
 			intent.SessionID, intent.SessionDisplayName = id, name
+		}
+	}
+	if read := m.orchestrator.Load(); read != nil && intent.Type == domain.NotificationNeedsInput {
+		if name, question, muted, ok := (*read)(ctx, intent.SessionID, source); ok {
+			intent.SessionDisplayName, intent.Body = name, domain.NotificationLine(question)
+			intent.BotOnly = intent.BotOnly || muted
 		}
 	}
 	rec, err := enrich(intent)
@@ -215,6 +231,12 @@ func (m *Manager) publishResolved(ctx context.Context, resolved []domain.Notific
 		if err := m.publisher.Publish(ctx, event); err != nil {
 			return errors.Errorf("notify publish resolved: %w", err)
 		}
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		return errors.Errorf("notify publish read changed: %w", err)
 	}
 	return nil
 }
