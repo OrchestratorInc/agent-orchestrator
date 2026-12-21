@@ -1419,6 +1419,12 @@ describe("updateStreamGraphemes", () => {
 			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸",
 			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D",
 			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D\uDE00",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C\uDDF8",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C\uDFFD",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D\uDCBB",
 			"Rolled back",
 		];
 		for (const step of steps) {

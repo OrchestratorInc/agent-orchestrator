@@ -338,12 +338,21 @@ export function updateStreamGraphemes(cache: StreamGraphemeCache, nextText: stri
 	if (cache.text === nextText) return cache.graphemes;
 	if (cache.graphemes.length > 0 && nextText.startsWith(cache.text)) {
 		const suffix = nextText.slice(cache.text.length);
-		const seam = cache.graphemes.pop()! + suffix;
-		for (const { segment } of STREAM_GRAPHEME_SEGMENTER.segment(seam)) {
-			cache.graphemes.push(segment);
+		const lastCodeUnit = cache.text.charCodeAt(cache.text.length - 1);
+		const completesSurrogate =
+			lastCodeUnit >= 0xd800 &&
+			lastCodeUnit <= 0xdbff &&
+			suffix.length > 0 &&
+			suffix.charCodeAt(0) >= 0xdc00 &&
+			suffix.charCodeAt(0) <= 0xdfff;
+		if (!completesSurrogate) {
+			const seam = cache.graphemes.pop()! + suffix;
+			for (const { segment } of STREAM_GRAPHEME_SEGMENTER.segment(seam)) {
+				cache.graphemes.push(segment);
+			}
+			cache.text = nextText;
+			return cache.graphemes;
 		}
-		cache.text = nextText;
-		return cache.graphemes;
 	}
 	cache.graphemes = streamGraphemes(nextText);
 	cache.text = nextText;
