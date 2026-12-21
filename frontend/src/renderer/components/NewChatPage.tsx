@@ -34,6 +34,7 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { ChatWorkspace } from "./chat/ChatWorkspace";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { spawnAttachmentPaths, stagedAttachmentParts, withSpawnAttachmentReferences } from "./chat/messageAttachments";
+import { attachmentNameKey, rememberAttachmentName } from "../lib/chat-attachment-names";
 import { decodeSentAttachment, rememberSentAttachments, type SentAttachmentSource } from "../lib/sent-attachment-previews";
 import { markQuickDetailsEntry } from "../lib/quick-details-entry";
 import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-bus";
@@ -408,16 +409,19 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			bytes: attachment.file?.size ?? Math.floor((attachment.data.length * 3) / 4),
 			file: attachment.file ?? (attachment.data ? decodeSentAttachment(attachment.data, attachment.mimeType) : undefined),
 		}));
+		const showInSession = (sessionId: string) => {
+			if (previews.length === 0) return;
+			held.forEach(({ name }, index) => {
+				if (name) rememberAttachmentName(attachmentNameKey(paths[index]!, sessionId), name);
+			});
+			rememberSentAttachments(previews, sessionId);
+		};
 		// The page's message tiles belong to its draft chat; its inline images to the prepared worktree's session.
-		if (previews.length > 0) {
-			rememberSentAttachments(previews, draftId);
-			if (preparedId) rememberSentAttachments(previews, preparedId);
-		}
+		showInSession(draftId);
+		if (preparedId) showInSession(preparedId);
 		return {
 			text: withSpawnAttachmentReferences(text, paths),
-			showInSession: (sessionId: string) => {
-				if (previews.length > 0) rememberSentAttachments(previews, sessionId);
-			},
+			showInSession,
 		};
 	};
 

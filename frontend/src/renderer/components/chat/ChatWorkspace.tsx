@@ -258,6 +258,7 @@ import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type
 import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
+import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
@@ -1944,9 +1945,10 @@ function ChatWorkspaceContent({
 			const message = queuedMessages.find((queued) => queued.turnId === turnId)?.message;
 			if (!message) return;
 			const parts = stagedAttachmentParts(text);
+			const originalNames = readAttachmentNames();
 			// Paths and native blocks have no shared persisted identity.
 			const attachments: StoredComposerAttachment[] = parts.attachments.map((path) => ({
-				id: path, name: attachmentName(path), path,
+				id: path, name: originalNames[path] ?? attachmentName(path), path,
 			}));
 			(message.content ?? []).forEach((item, index) => {
 				attachments.push({ id: `content-${index}`, contentIndex: index, contentType: item.type,
