@@ -2202,7 +2202,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	subagents := s.subagentActivity(ctx)
+	subagents, subagentsOK := s.subagentActivity(ctx)
 	overlaid := make([]domain.SessionRecord, len(filtered))
 	for i, rec := range filtered {
 		overlaid[i] = withSubagentActivity(rec, subagents)
@@ -2218,7 +2218,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
 		sess.LastTurnError = turnErrors[rec.ID]
-		if livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		if subagentsOK && (livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat) {
 			hasRunning := s.hasRunningTools(rec.ID) || subagents[rec.ID] == domain.ActivityActive
 			sess.TurnStalled, sess.TurnSilentForMs = deriveTurnStall(rec, liveness[rec.ID], hasRunning, now)
 		}
@@ -2811,7 +2811,7 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
-	subagents := s.subagentActivity(ctx)
+	subagents, subagentsOK := s.subagentActivity(ctx)
 	rec = withSubagentActivity(rec, subagents)
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
@@ -2844,7 +2844,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	liveness, livenessOK := s.conversationLiveness(ctx, []domain.SessionRecord{rec})
-	if livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+	if subagentsOK && (livenessOK || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat) {
 		hasRunning := s.hasRunningTools(rec.ID) || subagents[rec.ID] == domain.ActivityActive
 		sess.TurnStalled, sess.TurnSilentForMs = deriveTurnStall(rec, liveness[rec.ID], hasRunning, s.now())
 	}
@@ -2857,17 +2857,17 @@ type liveSubagentLister interface {
 
 // subagentActivity maps each session with working subagents to active, or to
 // the state of one that needs the user.
-func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
+func (s *Service) subagentActivity(ctx context.Context) (map[domain.SessionID]domain.ActivityState, bool) {
 	lister, ok := s.store.(liveSubagentLister)
 	if !ok {
-		return nil
+		return nil, true
 	}
 	rows, err := lister.ListLiveSubagents(ctx)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Warn("list live subagents", "err", err)
 		}
-		return nil
+		return nil, false
 	}
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
 	for _, row := range rows {
@@ -2888,7 +2888,7 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 			}
 		}
 	}
-	return out
+	return out, true
 }
 
 // withSubagentActivity shows a chat as working, or as needing the user, while

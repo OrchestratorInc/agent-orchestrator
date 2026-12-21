@@ -25,7 +25,10 @@ func TestChatShowsItsSubagentsState(t *testing.T) {
 		{ID: "asks-1", ParentSessionID: "asks", Activity: domain.ActivityActive},
 		{ID: "asks-1-1", ParentSessionID: "asks-1", Activity: domain.ActivityWaitingInput},
 	}}}
-	subagents := s.subagentActivity(context.Background())
+	subagents, ok := s.subagentActivity(context.Background())
+	if !ok {
+		t.Fatal("expected subagentActivity to succeed")
+	}
 	for _, tc := range []struct {
 		id        domain.SessionID
 		own, want domain.ActivityState
