@@ -133,6 +133,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
+		m.dropPRFeedback(id, o.URL)
 		_, err := m.archiveMerged(ctx, id)
 		return err
 	}
@@ -364,9 +365,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// The session's flush sends these with its other PRs' feedback and any
 	// "review done" notice, which goes after the comments it reports on.
-	if exited && len(nudges) > 0 {
-		m.allowAgentWake(id)
-	}
+	m.recordReviewFeedback(id, nudges, exited)
 	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
 		return err
 	}

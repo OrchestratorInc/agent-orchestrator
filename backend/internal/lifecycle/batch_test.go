@@ -471,6 +471,7 @@ func TestReviewFeedbackWakesAnExitedChatAgent(t *testing.T) {
 	failing := []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}
 	requested := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
 	summaryOnly := func(st *fakeStore) {
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", Review: domain.ReviewChangesRequest}}
 		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "rework this", AutoInjectReview: true}}
 	}
 	cases := []struct {
@@ -581,5 +582,156 @@ func TestStoppingAResumedAgentDoesNotWakeItForHeldReview(t *testing.T) {
 	}
 	if wakes != 1 {
 		t.Fatalf("wakes = %d, want none after the user stopped the agent", wakes)
+	}
+}
+
+func TestReplayedObservationPreservesExhaustedWakeBudget(t *testing.T) {
+	m, st, _ := newManager()
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = exitedChat("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	wakes := 0
+	m.SetAgentWaker(wakeWith(st, &wakes, errors.New("usage limited")))
+
+	_ = m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+	for range maxAgentWakes {
+		now = now.Add(agentWakeRetryDelay)
+		_ = m.flushFeedback(ctx, "mer-1")
+	}
+	if wakes != maxAgentWakes {
+		t.Fatalf("wakes = %d, want %d", wakes, maxAgentWakes)
+	}
+
+	now = now.Add(agentWakeRetryDelay)
+	ciObs := ports.PRObservation{
+		Fetched: true,
+		URL:     "pr1",
+		CI:      domain.CIFailing,
+		Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ciObs); err != nil {
+		t.Fatalf("replayed observation returned unexpected err: %v", err)
+	}
+	if wakes != maxAgentWakes {
+		t.Fatalf("replayed observation refilled budget: wakes = %d, want %d", wakes, maxAgentWakes)
+	}
+
+	st.comments["pr1"] = append(st.comments["pr1"], comment("2", "also fix that"))
+	now = now.Add(agentWakeRetryDelay)
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err == nil {
+		t.Fatal("new review feedback should attempt a fresh wake and surface its error")
+	}
+	if wakes != maxAgentWakes+1 {
+		t.Fatalf("wakes = %d, want %d after new review comment", wakes, maxAgentWakes+1)
+	}
+}
+
+func TestClosedOrResolvedPRDoesNotWakeOnRetry(t *testing.T) {
+	t.Run("closed PR observation drops pending wake", func(t *testing.T) {
+		m, st, _ := newManager()
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		rec := exitedChat("mer-1")
+		rec.TerminateOnPRMerge = false
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+		wakes := 0
+		m.SetAgentWaker(wakeWith(st, &wakes, errors.New("usage limited")))
+
+		_ = m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+		if wakes != 1 {
+			t.Fatalf("wakes = %d, want 1", wakes)
+		}
+		st.prs["mer-1"][0].Closed = true
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Closed: true}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 1 {
+			t.Fatalf("wakes = %d, want no retry after PR closed", wakes)
+		}
+	})
+
+	t.Run("stored PR closed or thread resolved stops retry before observation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*fakeStore)
+		}{
+			{name: "pr closed in store", mutate: func(st *fakeStore) { st.prs["mer-1"][0].Closed = true }},
+			{name: "thread resolved in store", mutate: func(st *fakeStore) { st.comments["pr1"][0].Resolved = true }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				m, st, _ := newManager()
+				now := time.Now()
+				m.clock = func() time.Time { return now }
+				rec := exitedChat("mer-1")
+				rec.TerminateOnPRMerge = false
+				st.sessions["mer-1"] = rec
+				st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+				st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+				wakes := 0
+				m.SetAgentWaker(wakeWith(st, &wakes, errors.New("usage limited")))
+
+				_ = m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"})
+				tc.mutate(st)
+				now = now.Add(agentWakeRetryDelay)
+				if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+					t.Fatal(err)
+				}
+				if wakes != 1 {
+					t.Fatalf("wakes = %d, want 1 (no retry once stale)", wakes)
+				}
+			})
+		}
+	})
+}
+
+func TestHeldReviewBeforeExitDoesNotWakeOnCIUpdateAndDeliversOnResume(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.Mode = domain.SessionModeChat
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+	wakes := 0
+	m.SetAgentWaker(wakeWith(st, &wakes, nil))
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+		t.Fatal(err)
+	}
+	if wakes != 0 || len(msg.sent()) != 0 {
+		t.Fatalf("while waiting input: wakes = %d, sent = %q; want held", wakes, msg.sent())
+	}
+
+	rec.Activity.State = domain.ActivityExited
+	st.sessions["mer-1"] = rec
+	ciObs := ports.PRObservation{
+		Fetched: true,
+		URL:     "pr1",
+		CI:      domain.CIFailing,
+		Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ciObs); err != nil {
+		t.Fatal(err)
+	}
+	if wakes != 0 || len(msg.sent()) != 0 {
+		t.Fatalf("after exit + CI update: wakes = %d, sent = %q; want no wake", wakes, msg.sent())
+	}
+
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if wakes != 0 {
+		t.Fatalf("manual resume triggered wake: wakes = %d", wakes)
+	}
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
+		t.Fatalf("manual resume: want held review delivered, got %q", got)
 	}
 }
