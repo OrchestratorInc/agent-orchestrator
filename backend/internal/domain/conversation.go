@@ -204,6 +204,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.
@@ -516,6 +519,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -782,6 +787,24 @@ var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
 // WithoutRelayHeader returns text without its RelayHeader.
 func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
+}
+
+// TurnStart is who started a turn, from the message that led it, and the last
+// thing the agent said in it.
+type TurnStart struct {
+	TurnID          string
+	Origin          MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  bool
+	// FirstUserMessage marks the conversation's first user message: a spawned
+	// session's opening task.
+	FirstUserMessage bool
+	Reply            string
+}
+
+// UserSent reports whether the user's own message started the turn.
+func (t TurnStart) UserSent() bool {
+	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.

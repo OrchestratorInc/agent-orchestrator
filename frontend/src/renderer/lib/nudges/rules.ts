@@ -62,7 +62,13 @@ export interface TryCloudNudge {
 	key: "try_cloud";
 }
 
-export type Nudge = NearLimitNudge | UpgradeNudge | ReengageNudge | TryCloudNudge;
+/** The one-time coachmark on a chat's agent selector (lib/agent-switch-coachmark.ts). */
+export interface AgentSwitchNudge {
+	kind: "agent_switch";
+	key: "agent_switch";
+}
+
+export type Nudge = NearLimitNudge | UpgradeNudge | ReengageNudge | TryCloudNudge | AgentSwitchNudge;
 export type NudgeKind = Nudge["kind"];
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */

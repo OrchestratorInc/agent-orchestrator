@@ -1954,6 +1954,146 @@ func TestSpawn_InheritsChatOrchestratorPermissions(t *testing.T) {
 	}
 }
 
+type claudePermissionDefaults domain.PermissionMode
+
+func (claudePermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d claudePermissionDefaults) DefaultPermissions(_ context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	if harness != domain.HarnessClaudeCode {
+		return ""
+	}
+	return domain.PermissionMode(d)
+}
+
+func TestSpawn_AppWidePermissionFillsInWhatNothingCloserSets(t *testing.T) {
+	const (
+		ask    = domain.PermissionModeDefault
+		edits  = domain.PermissionModeAcceptEdits
+		auto   = domain.PermissionModeAuto
+		bypass = domain.PermissionModeBypassPermissions
+	)
+	for _, tc := range []struct {
+		name                   string
+		app, project, spawn    domain.PermissionMode
+		parentKind             domain.SessionKind
+		parentPermission, want domain.PermissionMode
+	}{
+		{name: "app default", app: bypass, want: bypass},
+		{name: "project wins", app: bypass, project: edits, want: edits},
+		{name: "spawn wins", app: bypass, spawn: ask, want: ask},
+		{name: "orchestrator's own mode wins", app: bypass, parentKind: domain.KindOrchestrator, parentPermission: edits, want: edits},
+		{name: "never looser than a worker parent", app: bypass, parentKind: domain.KindWorker, parentPermission: auto, want: auto},
+		{name: "stricter than a worker parent", app: edits, parentKind: domain.KindWorker, parentPermission: bypass, want: edits},
+		{name: "is not a ceiling", app: edits, spawn: bypass, parentKind: domain.KindWorker, parentPermission: bypass, want: bypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			m.defaults = claudePermissionDefaults(tc.app)
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Permissions: tc.spawn}}
+			if tc.parentKind != "" {
+				cfg.ParentSessionID = "mer-0"
+				st.sessions["mer-0"] = domain.SessionRecord{
+					ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: domain.HarnessClaudeCode,
+					Metadata: domain.SessionMetadata{Permissions: tc.parentPermission},
+				}
+			}
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) || rec.Metadata.Permissions != tc.want {
+				t.Fatalf("launched in %q, saved %q; want %q", got, rec.Metadata.Permissions, tc.want)
+			}
+		})
+	}
+}
+
+type changingPermissionDefaults struct{ reads []domain.PermissionMode }
+
+func (*changingPermissionDefaults) DefaultSessionMode(context.Context) domain.SessionMode {
+	return domain.SessionModeTUI
+}
+
+func (d *changingPermissionDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	mode := d.reads[0]
+	if len(d.reads) > 1 {
+		d.reads = d.reads[1:]
+	}
+	return mode
+}
+
+func TestSpawn_AppWidePermissionIsCheckedAgainstTheParentOnce(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{domain.PermissionModeAcceptEdits, domain.PermissionModeBypassPermissions}}
+	st.sessions["mer-0"] = domain.SessionRecord{
+		ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAcceptEdits) || rec.Metadata.Permissions != domain.PermissionModeAcceptEdits {
+		t.Fatalf("launched in %q, saved %q; want the accept-edits that was checked against the auto parent", got, rec.Metadata.Permissions)
+	}
+}
+
+// A V2 orchestrator runs with permissions bypassed; its workers run in Auto
+// unless the project sets a worker permission, and it cannot hand them bypass.
+func TestSpawn_V2OrchestratorWorkersRunInAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v2        bool
+		project   domain.PermissionMode
+		requested domain.PermissionMode
+		want      domain.PermissionMode
+		wantError bool
+	}{
+		{"V2 worker defaults to auto", true, "", "", domain.PermissionModeAuto, false},
+		{"V2 worker cannot be given bypass", true, "", domain.PermissionModeBypassPermissions, "", true},
+		{"V2 worker may be stricter", true, "", domain.PermissionModeAcceptEdits, domain.PermissionModeAcceptEdits, false},
+		{"project worker permission still wins in V2", true, domain.PermissionModeBypassPermissions, "", domain.PermissionModeBypassPermissions, false},
+		{"V1 worker inherits the orchestrator's mode", false, "", "", domain.PermissionModeBypassPermissions, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			mode := domain.OrchestratorModeV1
+			if tc.v2 {
+				mode = domain.OrchestratorModeV2
+			}
+			m.SetOrchestratorMode(modeSetting(&mode))
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			st.projects["mer"] = project
+			st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode}
+			st.conversations["mer-0"] = domain.ConversationRecord{
+				SessionID: "mer-0", Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeBypassPermissions},
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.wantError {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.want) {
+				t.Fatalf("worker permission environment = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: domain.KindWorker}
@@ -2789,6 +2929,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 
 func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports.Agent) (*Manager, *fakeStore, *fakeWorkspace) {
 	t.Helper()
+	return newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+}
+
+// newExitedResumeManagerWith is newExitedResumeManager with a messenger the
+// test keeps, to read what was sent.
+func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent ports.Agent, messenger *fakeMessenger) (*Manager, *fakeStore, *fakeWorkspace) {
+	t.Helper()
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	st.sessions["mer-1"] = domain.SessionRecord{
@@ -2809,7 +2956,7 @@ func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports
 	ws := &fakeWorkspace{}
 	m := New(Deps{
 		Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
-		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+		Messenger: messenger, Lifecycle: &fakeLCM{store: st},
 		DataDir:     t.TempDir(),
 		LookPath:    func(string) (string, error) { return "/bin/true", nil },
 		Executable:  func() (string, error) { return "/opt/ao", nil },
@@ -7751,6 +7898,8 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"Orchestrator desktop Browser panel",
 		"agent.browsers.get(\"iab\")",
 		"same live page the user sees",
+		"skip `commands/browser.md` for routine actions",
+		"`tab select <id> [--show]`",
 		"`ao preview <path from the workspace root>`",
 	} {
 		if !strings.Contains(systemPrompt, want) {
@@ -8003,31 +8152,31 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
 	}
 	for _, want := range []string{
-		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one",
+		"Create a deliverable only when the user asks for a durable output or needs one to make a decision",
 		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"chat or terminal reply",
-		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
-		"Other working material goes in the system temp directory unless the user asked for it",
-		"the scripts that generate the deliverable",
-		"Register and attach only the entry file",
-		"Leave supporting files unregistered unless separately requested",
+		"plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files",
+		"never into the git workspace",
+		"system temp directory",
+		"registering only the entry file",
 		"does not authorize publishing it",
-		"it makes a private link only the user can open, and only the user makes a link public",
-		// A feedback round revises the artifact it already made.
-		"A later round on the same thread or topic is a revision, not a new deliverable",
-		"to retitle it, rename it with `mv` to an unused name",
-		// A terminal session has no thread, so a requested before/after goes on the page.
-		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Keep internal review visuals in the system temp directory.",
-		"neither `ao report --artifact` nor a kept render registers one",
+		"run `ao artifact share <path>` only when the user asks for a link or project rules require one",
+		"only the user makes a link public",
 		"the `commands/artifact.md` guide",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
 		}
 	}
-	if strings.Contains(sp, "naturally document-shaped") {
-		t.Fatal("system prompt must not require files for ordinary summaries")
+	for _, unwanted := range []string{
+		"naturally document-shaped",
+		"embed small assets",
+		"Download saves only the selected file",
+		"rename it with `mv` to an unused name",
+	} {
+		if strings.Contains(sp, unwanted) {
+			t.Fatalf("system prompt retained verbose artifact mechanics %q", unwanted)
+		}
 	}
 	// Only a chat session has a thread to show a page in.
 	const inThread = "A chart, table, or diagram that answers a question goes in the thread with `html_render`, not here."
@@ -8041,12 +8190,62 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	if !strings.Contains(chatPrompt, inThread) {
 		t.Fatalf("chat session prompt missing %q", inThread)
 	}
+}
+
+func TestSystemPrompt_AutomationWorkerIncludesWorkerReportsWithoutOrchestrator(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	runID := domain.AutomationRunID("run-1")
+	st.sessions["mer-auto"] = domain.SessionRecord{ID: "mer-auto", ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID}
+	st.sessions["mer-solo"] = domain.SessionRecord{ID: "mer-solo", ProjectID: "mer", Kind: domain.KindWorker}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	autoPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-auto", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt automation: %v", err)
+	}
+	for _, want := range []string{"## Worker Reports", "ao report --done --note <text>", "ao report --needs-input --note <text>"} {
+		if !strings.Contains(autoPrompt, want) {
+			t.Fatalf("automation worker prompt missing %q:\n%s", want, autoPrompt)
+		}
+	}
+
+	soloPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-solo", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt solo: %v", err)
+	}
+	if strings.Contains(soloPrompt, "## Worker Reports") {
+		t.Fatalf("solo worker prompt unexpectedly included Worker Reports:\n%s", soloPrompt)
+	}
+}
+
+func TestSystemPrompt_ChildWorkerWithTerminatedParentIncludesWorkerReports(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	st.sessions["mer-parent"] = domain.SessionRecord{ID: "mer-parent", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	st.sessions["mer-child"] = domain.SessionRecord{ID: "mer-child", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-parent"}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+
+	got, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-child", "", false)
+	if err != nil {
+		t.Fatalf("buildSystemPrompt child with terminated parent: %v", err)
+	}
 	for _, want := range []string{
-		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Show one-off feedback visuals in the thread with `html_render`.",
+		"## Worker Reports",
+		"Report meaningful progress to Orchestrator:",
+		"ao report --done --note <text>",
+		"send your final report (`ao report --done`)",
+		"on your own after your final report",
 	} {
-		if !strings.Contains(chatPrompt, want) {
-			t.Fatalf("chat session prompt missing %q", want)
+		if !strings.Contains(got, want) {
+			t.Fatalf("child worker prompt missing %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"mer-parent", "the active project orchestrator"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("child worker with terminated parent unexpectedly mentioned %q:\n%s", unwanted, got)
 		}
 	}
 }

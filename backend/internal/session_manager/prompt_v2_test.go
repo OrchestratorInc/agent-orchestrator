@@ -1,8 +1,12 @@
 package sessionmanager
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
@@ -10,16 +14,14 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 	v2 := orchestratorV2SystemPrompt(project)
 
 	for _, want := range []string{
-		"Keep the work moving toward your objective",
+		"move the work toward your objective without waiting to be asked",
 		"- Your ID: mer (pass it as `--orchestrator <id>`)",
-		"`ao session ls --orchestrator mer` - list your workers.",
-		`ao spawn --orchestrator mer --name "<label>" --prompt "<clear worker task>"`,
-		`ao spawn --orchestrator mer --name "<label>" --issue <issue-id>`,
-		`ao orchestrator set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
+		"`ao session ls --orchestrator mer`",
+		`ao spawn --orchestrator mer --name "<label, at most 100 characters>" --prompt "<task>"`,
+		`ao orchestrator set-config mer --orchestrator-rules|--agent-rules "<text>"`,
 		"`ao orchestrator routine add|list|remove|pause|resume`",
-		"`ao orchestrator pause|unpause <id>`",
+		"`ao orchestrator pause|unpause|set-config mer`",
 		"`ao://sessions/{orchestrator-id}/{session-id}`",
-		"`{orchestrator-id}` is your ID",
 	} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
@@ -31,14 +33,60 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 		}
 	}
 
-	// The only "project" left is in names the user cannot rename: MCP tools,
-	// the session env var and the app's board route.
-	rest := v2
-	for _, fixed := range []string{"project_instructions_get", "project_instructions_update", "AO_PROJECT_ID", "ao://projects/"} {
-		rest = strings.ReplaceAll(rest, fixed, "")
+}
+
+func TestV2PromptsNeverSayProject(t *testing.T) {
+	const userRules = "Update the project's rules file and the {project-id} docs."
+	for _, rootManaged := range []bool{true, false} {
+		for _, requestReview := range []bool{true, false} {
+			mgr := v2ScopeManager(t, domain.OrchestratorModeV2)
+			store := mgr.store.(*fakeStore)
+			project := store.projects["mer"]
+			project.Kind, project.RootManaged = domain.ProjectKindWorkspace, rootManaged
+			project.Config.AgentRules, project.Config.OrchestratorRules = userRules, userRules
+			project.Config.WorkersRequestReview = requestReview
+			store.projects["mer"] = project
+			prompts := map[string]string{
+				"orchestrator": scopePrompt(t, mgr, domain.KindOrchestrator, "mer-orchestrator"),
+				"worker":       scopePrompt(t, mgr, domain.KindWorker, "mer-1"),
+			}
+			routine, err := mgr.buildSystemPrompt(context.Background(), domain.KindWorker, chatTestProject, "mer-1", domain.RequestedOutputRoutine, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompts["routine worker"] = routine
+			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompts["subagent"] = subagent
+			for name, prompt := range prompts {
+				if !strings.Contains(prompt, userRules) {
+					t.Errorf("%s prompt reworded the user's rules", name)
+				}
+				// What is left is names the user cannot rename: MCP tools, the session env var, the app's board route and file paths.
+				rest := prompt
+				for _, fixed := range []string{userRules, "project_instructions_get", "project_instructions_update", "AO_PROJECT_ID", "ao://projects/", filepath.ToSlash(mgr.dataDir), "/project-files/"} {
+					rest = strings.ReplaceAll(rest, fixed, "")
+				}
+				if i := strings.Index(strings.ToLower(rest), "project"); i >= 0 {
+					t.Errorf("%s prompt still says project: %q", name, rest[max(0, i-80):min(len(rest), i+80)])
+				}
+			}
+		}
 	}
-	if i := strings.Index(strings.ToLower(rest), "project"); i >= 0 {
-		t.Fatalf("V2 prompt still says project: %q", rest[max(0, i-80):min(len(rest), i+80)])
+}
+
+func TestV2WordingKeepsConfiguredValues(t *testing.T) {
+	const path, repo = "/repo/{project-id}", "docs/{project-id}"
+	prompt := buildSystemPromptText(systemPromptConfig{
+		Role: sessionPromptRoleWorker, V2: true, OrchestratorSessionID: "a-1", Project: promptProject{ID: "demo", Name: "/repo/{project-id}", Path: path + "/{project-id}"},
+		AdditionalSections: []string{"## Project repos\n\n- docs: " + repo}, RepoNames: []string{"docs", repo},
+	})
+	for _, want := range []string{"- Path: " + path + "/{project-id}", "## Your Repos\n\n- docs: " + repo, "{orchestrator-id}"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("worker prompt is missing %q", want)
+		}
 	}
 }
 
@@ -64,13 +112,13 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 	}
 }
 
-func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
+func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2 := orchestratorV2SystemPrompt(project)
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"don't message it to do so", "In a wake, the user never sees the text you write"} {
+	for _, want := range []string{"A done worker stops its own monitors, so don't message it to.", "On a wake, only what you write after your last command reaches the user"} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
@@ -78,10 +126,10 @@ func TestV2WorkersStopTheirOwnMonitorsAndWakeTextStaysPrivate(t *testing.T) {
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", true, true); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", false, false, true, true, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
 	}
 }
@@ -106,17 +154,46 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 	}
 }
 
+func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"})
+	for _, want := range []string{
+		"List the existing ones first.",
+		"If one already does a similar job, change that one, never add a second beside it.",
+		"remove it and add the new version under the same name",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+}
+
 // A V2 orchestrator writes only its artifacts folder, so it is never told the
 // user can confirm direct code edits; V1 keeps that escape hatch.
 func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
-	const only = "You can write files only in your artifacts folder"
+	const only = "You can write only in your artifacts folder"
+	const merge = "Merge only when they ask and your rules allow it"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
-	if !strings.Contains(v2, only) || strings.Contains(v2, insists) {
+	if !strings.Contains(v2, "Never change code yourself") || !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
 		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
 	}
 	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
 		t.Fatal("V1 prompt keeps its code-change confirmation rule")
+	}
+}
+
+func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"})
+	for _, want := range []string{
+		"Start subagents freely",
+		"`ao subagent start \"<brief>\"`",
+		"it reads and reports, and never changes code",
+		"The default, `--run-as worker`, starts a hidden worker for each run",
+		"never to start a visible worker",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
 	}
 }

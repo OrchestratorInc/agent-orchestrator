@@ -6,7 +6,7 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -20,6 +20,7 @@ import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { refreshAfterCreate } from "../lib/created-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -338,11 +339,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		useUiStore.getState().requestNewTask(projectId, hostId);
 	}, [hostId, navigate, projectId, task.isCoderCloudProject]);
 
-	// Load the session page's code now: a first visit otherwise renders the
-	// router's empty pending frame between this page and the session.
-	useEffect(() => {
-		void router.preloadRoute(sessionNavigateTarget(projectId, "preload", hostId)).catch(() => undefined);
-	}, [hostId, projectId, router]);
+	useEffect(
+		() => scheduleAfterPaint(() => {
+			void router.preloadRoute(sessionNavigateTarget(projectId, "preload", hostId)).catch(() => undefined);
+		}),
+		[hostId, projectId, router],
+	);
 
 	const openSession = async (
 		sessionId: string,
@@ -362,7 +364,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
 		}
 		// A Cloud task is already on the board (the launch refreshed the Cloud list).
-		if (!taskRef.current.isCloudProject) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
 		// After the composer settles this send, so its draft never outlives the page.
@@ -1063,11 +1065,44 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 	);
 }
 
+function scheduleAfterPaint(task: () => void): () => void {
+	let cancelled = false;
+	let idleId: number | undefined;
+	let timeoutId: ReturnType<typeof setTimeout> | undefined;
+	const run = () => {
+		if (!cancelled) task();
+	};
+	const frameId = window.requestAnimationFrame(() => {
+		if (cancelled) return;
+		if (typeof window.requestIdleCallback === "function") {
+			idleId = window.requestIdleCallback(run, { timeout: 1000 });
+		} else {
+			timeoutId = setTimeout(run, 0);
+		}
+	});
+	return () => {
+		cancelled = true;
+		window.cancelAnimationFrame(frameId);
+		if (idleId !== undefined && typeof window.cancelIdleCallback === "function") {
+			window.cancelIdleCallback(idleId);
+		}
+		if (timeoutId !== undefined) clearTimeout(timeoutId);
+	};
+}
+
 /** Shown while a paired phone has the app open, so a task started here can be followed there. */
 function MobileConnected() {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { data } = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, refetchInterval: 10_000, retry: false });
+	const [ready, setReady] = useState(false);
+	useEffect(() => scheduleAfterPaint(() => setReady(true)), []);
+	const { data } = useQuery({
+		queryKey: mobileDevicesQueryKey,
+		queryFn: fetchDevices,
+		enabled: ready,
+		refetchInterval: ready ? 10_000 : false,
+		retry: false,
+	});
 	const live = data?.filter((device) => device.live && isPhone(device)) ?? [];
 	if (live.length === 0) return null;
 	return (

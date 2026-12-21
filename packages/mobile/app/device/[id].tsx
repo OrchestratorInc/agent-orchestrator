@@ -1,3 +1,4 @@
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { Feather } from "../../lib/icons";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
@@ -94,7 +95,7 @@ function SessionDeviceContent() {
 	}, [lease?.device.name, navigation]);
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="smartphone" title="This device belongs to another machine" message="Open it from that machine's session." action={<Button title="Open board" icon="activity" onPress={() => router.navigate("/")} />} /></View>;
-	if (!config && connection === "closed") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="The device shows once the app reconnects." /></View>;
+	if (!config && connection === "closed") return <View style={styles.center}><MachineOfflineState message="The device shows once the app reconnects." /></View>;
 	if (!config || lease === undefined) {
 		return <View style={styles.center}>
 			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <ActivityIndicator color={t.accent} />}

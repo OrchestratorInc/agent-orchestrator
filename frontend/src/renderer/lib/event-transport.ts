@@ -1,11 +1,12 @@
 import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
-import { setEventsConnectionState } from "./events-connection";
+import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
-import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
 import { conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
@@ -318,11 +319,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
-								if (typeof payload?.reviewId === "string") {
+								if (payload?.reviewSurface === true && sessionId) {
+									invalidate(sessionReviewsQueryKey(sessionId, hostId));
+									if (typeof payload.reviewId === "string" && payload.reviewId) {
+										invalidate(["reviewer-conversation", hostId, payload.reviewId]);
+									}
+									conversationOnly = true;
+								} else if (typeof payload?.reviewId === "string") {
 									invalidate(["reviewer-conversation", hostId, payload.reviewId]);
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
@@ -509,6 +516,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (disposed) return;
 				let conversationOnly = false;
 				let modelCatalogOnly = false;
+				let reviewSurfaceOnly = false;
 				let idOnlySessionUpdate = false;
 				// The sessions whose PR summaries this event can change; none means all.
 				const prSummarySessions: string[] = [];
@@ -542,6 +550,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								? (decoded.payload as {
 										conversationId?: unknown;
 										reviewId?: unknown;
+										reviewSurface?: unknown;
+										reviewerConfigChanged?: unknown;
 										interfaceTransitionId?: unknown;
 										activity?: unknown;
 										shellTerminalHandleId?: unknown;
@@ -554,7 +564,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								: undefined;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
 						// Tasks of a chat with no readable provider are read again when its session changes.
-						if (decoded.type === "session_updated" && typeof decoded.sessionId === "string" && decoded.sessionId
+						if (decoded.type === "session_updated" && payload?.reviewSurface !== true && typeof decoded.sessionId === "string" && decoded.sessionId
 							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
 							pendingTaskSessions.add(decoded.sessionId);
 						}
@@ -573,6 +583,26 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// inspector shows it instead of a stale verdict.
 						if (
 							(decoded.type === "review_run_created" || decoded.type === "review_run_updated") &&
+							typeof decoded.sessionId === "string" &&
+							decoded.sessionId
+						) {
+							pendingReviewSessions.add(decoded.sessionId);
+						}
+						if (
+							decoded.type === "session_updated" &&
+							payload?.reviewSurface === true &&
+							typeof decoded.sessionId === "string" &&
+							decoded.sessionId
+						) {
+							pendingReviewSessions.add(decoded.sessionId);
+							if (typeof payload.reviewId === "string" && payload.reviewId) {
+								pendingReviewerConversations.add(payload.reviewId);
+							}
+							reviewSurfaceOnly = true;
+						}
+						if (
+							decoded.type === "session_updated" &&
+							payload?.reviewerConfigChanged === true &&
 							typeof decoded.sessionId === "string" &&
 							decoded.sessionId
 						) {
@@ -615,6 +645,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							decoded.type === "session_updated" &&
 							typeof decoded.sessionId === "string" &&
 							decoded.sessionId &&
+							payload?.reviewSurface !== true &&
 							typeof payload?.conversationId !== "string" &&
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
@@ -637,7 +668,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// cannot target a conversation cache precisely.
 					}
 				}
-				if (!conversationOnly && !modelCatalogOnly) {
+				if (!conversationOnly && !modelCatalogOnly && !reviewSurfaceOnly) {
 					// Older daemons send only the session ID for both PR reports and usage updates.
 					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
 					else workspaceInvalidationPending = true;
@@ -661,7 +692,23 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const next = listed;
 				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
 				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
-				if (projectLeft) invalidate(sessionScmSummaryQueryKey());
+				if (projectLeft) {
+					invalidate(sessionScmSummaryQueryKey());
+				} else if (Array.isArray(cacheEvent.query.state.data)) {
+					for (const project of cacheEvent.query.state.data as WorkspaceSummary[]) {
+						for (const session of project.sessions ?? []) {
+							const prs = session.prs ?? [];
+							if (prs.length === 0) continue;
+							const key = sessionScmSummaryQueryKey(session.id);
+							if (queryClient.getQueryState(key)?.fetchStatus === "fetching") continue;
+							const cached = queryClient.getQueryData<{ prs?: SessionPRSummary[] }>(key);
+							if (!cached) continue;
+							const cachedPrs = cached.prs ?? [];
+							const missing = prs.some((pr) => !cachedPrs.some((summary) => samePRUrl(summary.url, pr.url) || samePRUrl(summary.htmlUrl, pr.url)));
+							if (missing) invalidate(key);
+						}
+					}
+				}
 				if (projectLeft || projectArrived || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
 			});
 
@@ -702,6 +749,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				source?.close();
 				source = undefined;
 				sourceBaseUrl = baseUrl;
+				if (getEventsConnectionState() === "connected") setEventsConnectionState("idle");
 				lastFrameAt = performance.now();
 				try {
 					// Start at the newest event. Without a cursor the daemon replays the

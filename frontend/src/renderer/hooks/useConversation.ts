@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
@@ -28,15 +29,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
+import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
+import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -462,7 +466,72 @@ const REMOTE_OLDER_PAGE_SIZE = 100;
 // Each tool output in a page is cut to its head and tail; fetchActivityOutput reads a whole one.
 const OUTPUT_LIMIT = 512;
 const remoteConversationRefreshErrorKey = (sessionId: string, hostId: string) => ["remote-conversation-refresh-error", hostId, sessionId] as const;
-const CONFIG_OPTIONS_POLL_INTERVAL_MS = 5_000;
+const MAX_FULL_CONVERSATIONS = 2;
+const MAX_CACHED_CONVERSATIONS = 5;
+const CONVERSATION_GC_TIME_MS = 10 * 60_000;
+interface ConversationLruEntry {
+	queryKey: readonly unknown[];
+	sessionId: string;
+	hostId?: string;
+}
+
+const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
+
+function hasActiveTurnOrDispatch(
+	queryClient: QueryClient,
+	entryUiKey: string,
+	data: InfiniteData<ConversationSnapshot> | undefined,
+): boolean {
+	const dispatchTracking = queryClient.getQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey);
+	if (dispatchTracking?.[entryUiKey]) return true;
+	const livePage = data?.pages[0];
+	if (!livePage) return false;
+	if (livePage.controller.state === "busy") return true;
+	return livePage.turns.some((turn) => turn.state === "running" || turn.state === "queued");
+}
+
+function touchConversationLru(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	let lru = conversationLruByClient.get(queryClient);
+	if (!lru) {
+		lru = new Map();
+		conversationLruByClient.set(queryClient, lru);
+	}
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const queryKey = conversationQueryKey(sessionId, hostId);
+	lru.delete(uiKey);
+	lru.set(uiKey, { queryKey, sessionId, hostId });
+	if (lru.size <= MAX_FULL_CONVERSATIONS) return;
+	const entries = Array.from(lru.entries());
+	const total = entries.length;
+	for (let i = 0; i < total; i++) {
+		const [entryUiKey, entry] = entries[i]!;
+		if (entryUiKey === uiKey) continue;
+		const rankFromNewest = total - i;
+		if (rankFromNewest <= MAX_FULL_CONVERSATIONS) continue;
+		const query = queryClient.getQueryCache().find({ queryKey: entry.queryKey, exact: true });
+		if (!query) {
+			lru.delete(entryUiKey);
+			continue;
+		}
+		if (query.getObserversCount() > 0 || query.state.fetchStatus !== "idle") continue;
+		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
+		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
+		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
+			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
+			lru.delete(entryUiKey);
+		} else if (data && data.pages.length > 1) {
+			const wasInvalidated = query.state.isInvalidated;
+			queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(entry.queryKey, {
+				pages: [data.pages[0]!],
+				pageParams: [data.pageParams[0]],
+			});
+			if (wasInvalidated) {
+				void queryClient.invalidateQueries({ queryKey: entry.queryKey, exact: true, refetchType: "none" });
+			}
+		}
+	}
+}
 const CONFIG_OPTION_WRITE_TIMEOUT_MS = 60_000;
 /**
  * A send with no answer by now is treated as unanswered: the composer keeps it as
@@ -486,6 +555,10 @@ export const SKILLS_REQUEST_TIMEOUT_MS = 10_000;
 export const EMPTY_SKILLS_GRACE_MS = 20_000;
 export const EMPTY_SKILLS_RECHECK_MS = 2_000;
 const NO_SKILLS: ChatSkill[] = [];
+const NO_LOCAL_ECHOS: ConversationLocalEcho[] = [];
+const NO_MODELS: ChatModel[] = [];
+const NO_CONFIG_OPTIONS: ChatConfigOption[] = [];
+const NO_FILE_PATHS: string[] = [];
 
 /**
  * Answers that will never change on a retry. SESSION_MODE_MISMATCH is permanent
@@ -529,7 +602,10 @@ function conversationPageQuery(hostId: string | undefined, beforeSequence?: numb
 }
 
 async function fetchConversationPage(sessionId: string, hostId?: string, beforeSequence?: number): Promise<ConversationSnapshot> {
-	return toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId, beforeSequence)));
+	// A sidebar hover reads the chat before it opens: its photos and videos load then too.
+	if (!hostId) warmChatMedia(page.items);
+	return page;
 }
 
 export async function fetchRecentConversation(sessionId: string, hostId?: string): Promise<ConversationSnapshot> {
@@ -839,6 +915,7 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	const answers = acceptedAnswers.get(hashKey(key));
 	let latest: ConversationSnapshot;
 	const priorControllerState = prior?.controller.state;
 	try {
@@ -846,6 +923,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		if (prior && floor >= 1) {
 			const settled = settledConversationRows(prior, floor);
 			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: OUTPUT_LIMIT }, settled));
+			if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
 			// The digest is rechecked against the current page: another write may land during the read.
@@ -870,6 +948,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		}
 		throw error;
 	}
+	if (acceptedAnswers.get(hashKey(key)) !== answers) return refreshRemoteConversation(queryClient, sessionId, hostId);
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
@@ -959,6 +1038,34 @@ async function rereadUncoveredUnsettledActivities(queryClient: QueryClient, key:
 				const read = fresh.get(item.id);
 				return read && read.revision > item.revision ? read : item;
 			}),
+		})),
+	});
+}
+
+const acceptedAnswers = new Map<string, number>();
+
+function pendingActivityId(queryClient: QueryClient, key: QueryKey, requestId: string): string | undefined {
+	return queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages
+		.flatMap((page) => page.items)
+		.reduce<ConversationItem | undefined>((latest, item) =>
+			item.kind === "activity" && item.status === "pending" && item.requestId === requestId && (!latest || item.sequence > latest.sequence) ? item : latest, undefined)?.id;
+}
+
+function settleAnsweredRequest(
+	queryClient: QueryClient,
+	key: QueryKey,
+	activityId: string | undefined,
+	answer: (activity: ConversationActivity) => Partial<ConversationActivity>,
+): void {
+	acceptedAnswers.set(hashKey(key), (acceptedAnswers.get(hashKey(key)) ?? 0) + 1);
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
+		...current,
+		pages: current.pages.map((page) => ({
+			...page,
+			items: page.items.map((item) =>
+				item.kind === "activity" && item.status === "pending" && item.id === activityId
+					? { ...item, ...answer(item), status: "resolved" }
+					: item),
 		})),
 	});
 }
@@ -1141,6 +1248,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 		try {
 			do {
 				missed = false;
+				const answers = acceptedAnswers.get(hash);
 				// Marking an already stale query stale again records nothing, so take the
 				// mark off while reading for an event during the read to be seen.
 				const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
@@ -1197,6 +1305,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
 					}
 				}
+				if (acceptedAnswers.get(hash) !== answers) continue;
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
@@ -1230,7 +1339,11 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) => fetchConversationPage(sessionId, hostId, pageParam),
+		queryFn: async ({ client, pageParam }) => {
+			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			touchConversationLru(client, sessionId, hostId);
+			return page;
+		},
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged
@@ -1239,7 +1352,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		// useConversation), so a cached chat is never refetched whole on open.
 		staleTime: Infinity,
 		refetchOnMount: false,
-		gcTime: 30 * 60_000,
+		gcTime: CONVERSATION_GC_TIME_MS,
 		// A mode mismatch is authoritative for this committed controller epoch, so
 		// retrying the same request cannot help and would leave the surface loading
 		// instead of explaining why there is no conversation. Only genuinely
@@ -1275,6 +1388,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
+		touchConversationLru(queryClient, sessionId, hostId);
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
 		if (cached?.data === undefined) return;
 		// A cached remote page (an earlier visit, a prefetch, or the disk copy) shows
@@ -1396,7 +1510,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			if (error) throw switchOutcomeUnknown(response.status, error) ? error : new ProviderSwitchFailed(error);
 			return data;
 		},
-		onSuccess: () => refreshAfterProviderSwitch(queryClient, sessionId, hostId),
+		onSuccess: () => {
+			markAgentSwitched(sessionId);
+			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
+		},
 		// With no clear answer the daemon may have switched, so what it runs is read back.
 		onError: (error) => {
 			if (!(error instanceof ProviderSwitchFailed)) void refreshAfterProviderSwitch(queryClient, sessionId, hostId).catch(() => {});
@@ -1637,6 +1754,8 @@ export function useConversationCommands(
 
 	const resolve = useMutation({
 		mutationFn: async (input: { requestId: string; decisionId: string }) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve",
 				{
@@ -1649,7 +1768,8 @@ export function useConversationCommands(
 					body: { decisionId: input.decisionId },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, (activity) => ({ detail: { ...activity.detail, decision: input.decisionId } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -1661,6 +1781,8 @@ export function useConversationCommands(
 			action: "accept" | "decline" | "cancel";
 			content?: Record<string, unknown>;
 		}) => {
+			const key = conversationQueryKey(sessionId as string, hostId);
+			const answered = pendingActivityId(queryClient, key, input.requestId);
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve",
 				{
@@ -1673,7 +1795,8 @@ export function useConversationCommands(
 					body: { action: input.action, content: input.content },
 				},
 			);
-			if (error && !(hostId && apiErrorCode(error) === "CHAT_REQUEST_NOT_PENDING")) throw error;
+			if (error && apiErrorCode(error) !== "CHAT_REQUEST_NOT_PENDING") throw error;
+			settleAnsweredRequest(queryClient, key, error ? undefined : answered, () => ({ inputResponse: { action: input.action, content: input.content } }));
 		},
 		onSettled: hostId ? invalidate : undefined,
 		onSuccess: hostId ? undefined : invalidate,
@@ -2142,107 +2265,225 @@ export function useConversationCommands(
 	const autoResumeTargetsCurrentSession = autoResume.variables?.targetSessionId === sessionId;
 	const editTargetsCurrentSession = editMessage.variables?.targetSessionId === sessionId;
 
-	return {
-		send: (input: string | ConversationSendInput, whenReady?: Promise<void>) => {
-			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-			const clientMessageId = (typeof input === "string" ? undefined : input.clientMessageId) ?? crypto.randomUUID();
-			const normalizedInput: ConversationSendInput = typeof input === "string"
-				? { text: input }
-				: {
-					...input,
-					text: input.text.trim() || (input.excerpts?.length
-						? `Use the attached ${input.excerpts.length} chat excerpt(s) as context`
-						: input.text),
-				};
-			// React cannot disable the composer until its next render. Claim the
-			// session in the shared registry synchronously so two Enter events in the
-			// same tick cannot both cross the transport boundary.
-			if (!claimConversationDispatch(queryClient, stateSessionId as string, clientMessageId, "send")) {
-				return Promise.reject(new Error("Conversation work is already being sent for this session."));
-			}
-			recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-			const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-			if (!terminated && !whenReady) return send.mutateAsync(variables);
-			// An archived chat is restored by sending to it. The message shows at once,
-			// as any send's does, and goes out only after the restore succeeded, so it
-			// lands after it. A failed restore sent nothing: the composer gets the draft
-			// back with the reason, and the session stays archived.
-			const echo = {
-				...sendLocalEcho(clientMessageId, normalizedInput),
-				providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
+	const sendCommand = useLatestCallback((input: string | ConversationSendInput, whenReady?: Promise<void>) => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		const clientMessageId = (typeof input === "string" ? undefined : input.clientMessageId) ?? crypto.randomUUID();
+		const normalizedInput: ConversationSendInput = typeof input === "string"
+			? { text: input }
+			: {
+				...input,
+				text: input.text.trim() || (input.excerpts?.length
+					? `Use the attached ${input.excerpts.length} chat excerpt(s) as context`
+					: input.text),
 			};
-			addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
-			return (whenReady ?? resume.mutateAsync()).then(
-				() => send.mutateAsync(variables),
-				(error: unknown) => {
-					releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
-					releaseConversationLocalEcho(queryClient, stateKey(sessionId), clientMessageId);
-					throw error;
-				},
-			);
-		},
+		// React cannot disable the composer until its next render. Claim the
+		// session in the shared registry synchronously so two Enter events in the
+		// same tick cannot both cross the transport boundary.
+		if (!claimConversationDispatch(queryClient, stateSessionId as string, clientMessageId, "send")) {
+			return Promise.reject(new Error("Conversation work is already being sent for this session."));
+		}
+		recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
+		const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
+		if (!terminated && !whenReady) return send.mutateAsync(variables);
+		// An archived chat is restored by sending to it. The message shows at once,
+		// as any send's does, and goes out only after the restore succeeded, so it
+		// lands after it. A failed restore sent nothing: the composer gets the draft
+		// back with the reason, and the session stays archived.
+		const echo = {
+			...sendLocalEcho(clientMessageId, normalizedInput),
+			providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
+		};
+		addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
+		return (whenReady ?? resume.mutateAsync()).then(
+			() => send.mutateAsync(variables),
+			(error: unknown) => {
+				releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
+				releaseConversationLocalEcho(queryClient, stateKey(sessionId), clientMessageId);
+				throw error;
+			},
+		);
+	});
+	const echoBeforeSend = useLatestCallback((
+		echo: Pick<ConversationLocalEcho, "clientMessageId" | "text" | "excerpts">,
+		providerSwitch?: { targetHarness: string; display: ConversationSwitchDisplay },
+	) => {
+		if (!stateSessionId || !sessionId) return;
+		addConversationLocalEcho(queryClient, stateSessionId, {
+			...echo,
+			createdAt: new Date().toISOString(),
+			providerSwitch: switchEcho(providerSwitch?.display, providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
+		});
+	});
+	const dropEcho = useLatestCallback((clientMessageId: string) => {
+		if (stateSessionId) releaseConversationLocalEcho(queryClient, stateSessionId, clientMessageId);
+	});
+	const resolveCommand = useLatestCallback((requestId: string, decisionId: string) => resolve.mutate({ requestId, decisionId }));
+	const resolveInputCommand = useLatestCallback((
+		requestId: string,
+		action: "accept" | "decline" | "cancel",
+		content?: Record<string, unknown>,
+	) => resolveInput.mutateAsync({ requestId, action, content }));
+	const interruptCommand = useLatestCallback(() => {
+		if (!sessionId) return;
+		const key = activeStopKey;
+		if (key) {
+			if (stopRequestedRef.current === key) return;
+			stopRequestedRef.current = key;
+			setStopRequestedKey(key);
+		}
+		interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
+			// Nothing was stopping: the turn had not started, or it already ended.
+			// The refetch shows which, and Stop stays usable if it is still there.
+			onSuccess: (stopped) => {
+				if (key && !stopped) releaseStop(key);
+			},
+			// The Stop did not land, so the turn is still the user's to stop.
+			onError: () => {
+				if (key) releaseStop(key);
+			},
+		});
+	});
+	const resumeAgentCommand = useLatestCallback(() => resume.mutateAsync());
+	const compactCommand = useLatestCallback(() => compact.mutateAsync());
+	const chooseSettingsCommand = useLatestCallback((settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }));
+	const restartAgentCommand = useLatestCallback(restartAgent);
+	const chooseStartSettingsCommand = useLatestCallback(async (settings: TurnSettings) => {
+		await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });
+		await restartAgent();
+	});
+	const rollbackCommand = useLatestCallback((turnId: string, filePlanId?: string) => rollback.mutateAsync({ turnId, filePlanId }));
+	const previewRollbackCommand = useLatestCallback(async (turnId: string) => {
+		const { data, error } = await clientForSessionHost(hostId).GET(
+			"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/rollback",
+			{
+				params: { path: { sessionId: sessionId as string, turnId } },
+				signal: AbortSignal.timeout(10_000),
+			},
+		);
+		if (error) throw error;
+		return data;
+	});
+	const setAutoResumeCommand = useLatestCallback((turnId: string, enabled: boolean) => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		return autoResume.mutateAsync({ targetSessionId: sessionId, sourceTurnId: turnId, enabled });
+	});
+	const retryTurnCommand = useLatestCallback((turnId: string) => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		const requestId = crypto.randomUUID();
+		if (!claimConversationDispatch(queryClient, stateSessionId as string, requestId, "retry", turnId)) {
+			return Promise.reject(new Error("Conversation work is already being sent for this session."));
+		}
+		return retryTurn.mutateAsync({
+			requestId,
+			sourceTurnId: turnId,
+			targetSessionId: sessionId,
+		});
+	});
+	const autoResumePending = autoResume.isPending && autoResumeTargetsCurrentSession;
+	const autoResumeError = autoResumeTargetsCurrentSession && autoResume.error
+		? apiErrorMessage(autoResume.error) : undefined;
+	const autoResumeTurnId = autoResumeTargetsCurrentSession ? autoResume.variables?.sourceTurnId : undefined;
+	const retryPending = trackedDispatch?.operation === "retry" ||
+		(retryTurn.isPending && retryTargetsCurrentSession);
+	const retryError = retryTargetsCurrentSession && retryTurn.error
+		? apiErrorMessage(retryTurn.error)
+		: undefined;
+	const retryTurnId = trackedDispatch?.operation === "retry"
+		? trackedDispatch.sourceTurnId
+		: retryTargetsCurrentSession
+			? retryTurn.variables?.sourceTurnId
+			: undefined;
+	const retryControl = useMemo(
+		() => ({
+			setAutoResume: setAutoResumeCommand,
+			autoResumePending,
+			autoResumeError,
+			autoResumeTurnId,
+			retry: retryTurnCommand,
+			pending: retryPending,
+			error: retryError,
+			turnId: retryTurnId,
+		}),
+		[
+			autoResumeError,
+			autoResumePending,
+			autoResumeTurnId,
+			retryError,
+			retryPending,
+			retryTurnCommand,
+			retryTurnId,
+			setAutoResumeCommand,
+		],
+	);
+	const editMessageCommand = useLatestCallback(async (turnId: string, text: string, clientMessageId?: string): Promise<ChatEditOutcome> => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		const requestId = clientMessageId ?? crypto.randomUUID();
+		if (!claimConversationDispatch(queryClient, stateSessionId as string, requestId, "edit", turnId)) {
+			return Promise.reject(new Error("Conversation work is already being sent for this session."));
+		}
+		try {
+			await editMessage.mutateAsync({
+				requestId,
+				sourceTurnId: turnId,
+				targetSessionId: sessionId,
+				text,
+			});
+			return { status: "accepted" };
+		} catch (error) {
+			const outcome = editNonAcceptance(error);
+			if (outcome) return outcome;
+			throw error;
+		}
+	});
+	const activateBranchCommand = useLatestCallback((branchId: string) => activateBranch.mutateAsync(branchId));
+	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
+		try {
+			if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
+			await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
+			return { status: "accepted" };
+		} catch (error) {
+			const outcome = steerNonAcceptance(error);
+			if (outcome) return outcome;
+			throw error;
+		}
+	});
+	const promoteQueuedTurnCommand = useLatestCallback((turnId: string) => promoteQueuedTurn.mutateAsync(turnId));
+	const cancelQueuedTurnCommand = useLatestCallback((turnId: string) => cancelQueuedTurn.mutateAsync(turnId));
+	const editQueuedTurnCommand = useLatestCallback((turnId: string, text: string, options?: QueuedMessageEditOptions) => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		return editQueuedTurn.mutateAsync({ turnId, text, ...options });
+	});
+	const reorderQueuedTurnsCommand = useLatestCallback((turnIds: string[]) => {
+		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
+		return reorderQueuedTurns.mutateAsync(turnIds);
+	});
+
+	return {
+		send: sendCommand,
 		pendingAcceptedTurnId:
 			trackedDispatch?.state === "accepted" ? trackedDispatch.turnId : undefined,
 		acknowledgeAcceptedTurn,
-		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? [] : [],
+		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
 		/** Shows a message at once while the agent switch it waits for runs. */
-		echoBeforeSend: (
-			echo: Pick<ConversationLocalEcho, "clientMessageId" | "text" | "excerpts">,
-			providerSwitch?: { targetHarness: string; display: ConversationSwitchDisplay },
-		) => {
-			if (!stateSessionId || !sessionId) return;
-			addConversationLocalEcho(queryClient, stateSessionId, {
-				...echo,
-				createdAt: new Date().toISOString(),
-				providerSwitch: switchEcho(providerSwitch?.display, providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
-			});
-		},
+		echoBeforeSend,
 		/** Takes back a message shown before a send that never went out. */
-		dropEcho: (clientMessageId: string) => {
-			if (stateSessionId) releaseConversationLocalEcho(queryClient, stateSessionId, clientMessageId);
-		},
-		resolve: (requestId: string, decisionId: string) => resolve.mutate({ requestId, decisionId }),
-		resolveInput: (
-			requestId: string,
-			action: "accept" | "decline" | "cancel",
-			content?: Record<string, unknown>,
-		) => resolveInput.mutateAsync({ requestId, action, content }),
-		interrupt: () => {
-			if (!sessionId) return;
-			const key = activeStopKey;
-			if (key) {
-				if (stopRequestedRef.current === key) return;
-				stopRequestedRef.current = key;
-				setStopRequestedKey(key);
-			}
-			interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
-				// Nothing was stopping: the turn had not started, or it already ended.
-				// The refetch shows which, and Stop stays usable if it is still there.
-				onSuccess: (stopped) => {
-					if (key && !stopped) releaseStop(key);
-				},
-				// The Stop did not land, so the turn is still the user's to stop.
-				onError: () => {
-					if (key) releaseStop(key);
-				},
-			});
-		},
+		dropEcho,
+		resolve: resolveCommand,
+		resolveInput: resolveInputCommand,
+		interrupt: interruptCommand,
 		/** Stop landed for the running turn, which the agent is still winding down. */
 		stoppingTurn,
-		resumeAgent: () => resume.mutateAsync(),
+		resumeAgent: resumeAgentCommand,
 		resumingAgent,
 		resumeError: resume.error ? apiErrorMessage(resume.error) : undefined,
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
-		compact: () => compact.mutateAsync(),
+		compact: compactCommand,
 		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
-		chooseSettings: (settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }),
+		chooseSettings: chooseSettingsCommand,
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
-		chooseStartSettings: async (settings: TurnSettings) => {
-			await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });
-			await restartAgent();
-		},
-		restartAgent,
+		chooseStartSettings: chooseStartSettingsCommand,
+		restartAgent: restartAgentCommand,
 		/** A compaction is in flight provider-side and takes seconds, so it reads as
 		 *  its own state rather than folding into the generic busy flag, which also
 		 *  gates the composer. */
@@ -2260,20 +2501,10 @@ export function useConversationCommands(
 					: undefined,
 		/** Rolls back to a turn, restoring the files a preview listed when given
 		 *  that preview's planId. */
-		rollback: (turnId: string, filePlanId?: string) => rollback.mutateAsync({ turnId, filePlanId }),
+		rollback: rollbackCommand,
 		/** What rolling back to a turn would restore on disk, read fresh each time
 		 *  the confirmation opens because the worktree keeps changing. */
-		previewRollback: async (turnId: string) => {
-			const { data, error } = await clientForSessionHost(hostId).GET(
-				"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/rollback",
-				{
-					params: { path: { sessionId: sessionId as string, turnId } },
-					signal: AbortSignal.timeout(10_000),
-				},
-			);
-			if (error) throw error;
-			return data;
-		},
+		previewRollback: previewRollbackCommand,
 		rollbackPending: rollback.isPending,
 		rollbackError:
 			apiErrorCode(rollback.error) === "CHAT_ROLLBACK_FILES_CHANGED"
@@ -2281,61 +2512,8 @@ export function useConversationCommands(
 				: rollback.error
 					? apiErrorMessage(rollback.error)
 					: undefined,
-		retryControl: {
-			setAutoResume: (turnId: string, enabled: boolean) => {
-				if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-				return autoResume.mutateAsync({ targetSessionId: sessionId, sourceTurnId: turnId, enabled });
-			},
-			autoResumePending: autoResume.isPending && autoResumeTargetsCurrentSession,
-			autoResumeError: autoResumeTargetsCurrentSession && autoResume.error
-				? apiErrorMessage(autoResume.error) : undefined,
-			autoResumeTurnId: autoResumeTargetsCurrentSession ? autoResume.variables?.sourceTurnId : undefined,
-			retry: (turnId: string) => {
-				if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-				const requestId = crypto.randomUUID();
-				if (!claimConversationDispatch(queryClient, stateSessionId as string, requestId, "retry", turnId)) {
-					return Promise.reject(new Error("Conversation work is already being sent for this session."));
-				}
-				return retryTurn.mutateAsync({
-					requestId,
-					sourceTurnId: turnId,
-					targetSessionId: sessionId,
-				});
-			},
-			pending:
-				trackedDispatch?.operation === "retry" ||
-				(retryTurn.isPending && retryTargetsCurrentSession),
-			error:
-				retryTargetsCurrentSession && retryTurn.error
-					? apiErrorMessage(retryTurn.error)
-					: undefined,
-			turnId:
-				trackedDispatch?.operation === "retry"
-					? trackedDispatch.sourceTurnId
-					: retryTargetsCurrentSession
-						? retryTurn.variables?.sourceTurnId
-						: undefined,
-		},
-		editMessage: async (turnId: string, text: string, clientMessageId?: string): Promise<ChatEditOutcome> => {
-			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-			const requestId = clientMessageId ?? crypto.randomUUID();
-			if (!claimConversationDispatch(queryClient, stateSessionId as string, requestId, "edit", turnId)) {
-				return Promise.reject(new Error("Conversation work is already being sent for this session."));
-			}
-			try {
-			await editMessage.mutateAsync({
-				requestId,
-				sourceTurnId: turnId,
-				targetSessionId: sessionId,
-				text,
-			});
-			return { status: "accepted" };
-			} catch (error) {
-				const outcome = editNonAcceptance(error);
-				if (outcome) return outcome;
-				throw error;
-			}
-		},
+		retryControl,
+		editMessage: editMessageCommand,
 		editMessagePending:
 			trackedDispatch?.operation === "edit" ||
 			(editMessage.isPending && editTargetsCurrentSession),
@@ -2343,7 +2521,7 @@ export function useConversationCommands(
 			editTargetsCurrentSession && editMessage.error
 				? apiErrorMessage(editMessage.error)
 				: undefined,
-		activateBranch: (branchId: string) => activateBranch.mutateAsync(branchId),
+		activateBranch: activateBranchCommand,
 		activateBranchPending: activateBranch.isPending,
 		activateBranchDisabled: hasActiveTurn,
 		activateBranchTarget: activateBranch.variables,
@@ -2353,27 +2531,11 @@ export function useConversationCommands(
 				: activateBranch.error
 					? apiErrorMessage(activateBranch.error)
 					: undefined,
-		steer: async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
-			try {
-				if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-				await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
-				return { status: "accepted" };
-			} catch (error) {
-				const outcome = steerNonAcceptance(error);
-				if (outcome) return outcome;
-				throw error;
-			}
-		},
-		promoteQueuedTurn: (turnId: string) => promoteQueuedTurn.mutateAsync(turnId),
-		cancelQueuedTurn: (turnId: string) => cancelQueuedTurn.mutateAsync(turnId),
-		editQueuedTurn: (turnId: string, text: string, options?: QueuedMessageEditOptions) => {
-			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-			return editQueuedTurn.mutateAsync({ turnId, text, ...options });
-		},
-		reorderQueuedTurns: (turnIds: string[]) => {
-			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
-			return reorderQueuedTurns.mutateAsync(turnIds);
-		},
+		steer: steerCommand,
+		promoteQueuedTurn: promoteQueuedTurnCommand,
+		cancelQueuedTurn: cancelQueuedTurnCommand,
+		editQueuedTurn: editQueuedTurnCommand,
+		reorderQueuedTurns: reorderQueuedTurnsCommand,
 		promoteQueuedTurnPendingTurnId: promoteQueuedTurn.isPending
 			? promoteQueuedTurn.variables
 			: undefined,
@@ -2469,6 +2631,7 @@ function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
 	return {
 		status: "not-accepted",
 		reason: steerRefusal(error) ?? apiErrorMessage(error),
+		code,
 	};
 }
 
@@ -2518,7 +2681,7 @@ export function useConversationModels(sessionId: string | undefined, enabled: bo
 	return {
 		// An empty list is a real answer: this agent offers no choice, so the picker
 		// hides itself rather than showing an error the user cannot act on.
-		models: query.data ?? [],
+		models: query.data ?? NO_MODELS,
 		isLoading: query.isLoading,
 		/**
 		 * The provider has answered, with models or an error. Until then a chat can
@@ -2550,11 +2713,6 @@ function toChatConfigOptions(options: WireConfigOption[] | undefined): ChatConfi
 export function useConversationConfigOptions(sessionId: string | undefined, enabled: boolean, hostId?: string) {
 	const queryClient = useQueryClient();
 	const queryKey = conversationConfigOptionsQueryKey(sessionId ?? "", hostId);
-	// Set for as long as a selection is being written. Cancelling in-flight reads
-	// only closes half the race — without also holding the poll, the interval can
-	// start a fresh read mid-write whose pre-change catalog lands after the
-	// mutation's own result and reverts the picker the user just used.
-	const [writing, setWriting] = useState(false);
 	// Picks can overlap while one is being saved: each is written after the one before
 	// it, and only the newest one's answer replaces the catalog.
 	const writes = useRef({
@@ -2580,10 +2738,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		// ACP can push a replacement catalog when one option changes. Until the
-		// renderer consumes daemon change events, a light poll keeps those updates
-		// visible without coupling them to conversation history polling.
-		refetchInterval: writing ? false : CONFIG_OPTIONS_POLL_INTERVAL_MS,
+		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
@@ -2615,7 +2770,6 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		onMutate: async ({ optionId, value }) => {
 			writes.current.open += 1;
 			writes.current.pendingByOption.set(optionId, (writes.current.pendingByOption.get(optionId) ?? 0) + 1);
-			setWriting(true);
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<ChatConfigOption[]>(queryKey);
 			queryClient.setQueryData<ChatConfigOption[]>(queryKey, previous?.map((option) => option.id !== optionId ? option
@@ -2641,7 +2795,6 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			else writes.current.pendingByOption.delete(optionId);
 			if (writes.current.open === 0) {
 				writes.current.confirmed = undefined;
-				setWriting(false);
 				if (configOptionsChangedWhileWriting.delete(JSON.stringify(queryKey))) void queryClient.invalidateQueries({ queryKey });
 			}
 		},
@@ -2710,11 +2863,12 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 	const readError = query.error && !query.data && apiErrorCode(query.error) !== "CHAT_CONTROLLER_NOT_READY"
 		? query.error
 		: undefined;
+	const setOption = useLatestCallback(async (optionId: string, value: ChatConfigOptionValue) =>
+		(await mutation.mutateAsync({ optionId, value })).options);
 	return {
-		options: query.data ?? [],
+		options: query.data ?? NO_CONFIG_OPTIONS,
 		loaded: query.data !== undefined,
-		setOption: async (optionId: string, value: ChatConfigOptionValue) =>
-			(await mutation.mutateAsync({ optionId, value })).options,
+		setOption,
 		pending: mutation.isPending,
 		error: mutation.error || readError ? apiErrorMessage(mutation.error ?? readError) : undefined,
 	};
@@ -2883,7 +3037,7 @@ export function useWorkspaceFilePaths(sessionId: string | undefined, enabled: bo
 		return subscribeWorkspaceFileChanges(sessionId, queryClient);
 	}, [enabled, hostId, queryClient, sessionId]);
 	return {
-		paths: query.data?.paths ?? [],
+		paths: query.data?.paths ?? NO_FILE_PATHS,
 		truncated: query.data?.truncated ?? false,
 		isLoading: query.isLoading,
 	};
@@ -3030,6 +3184,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 						status: server.status as McpServer["status"],
 						error: server.error || undefined,
 						failureReason: server.failureReason || undefined,
+						origin: server.origin || undefined,
 					}),
 				)
 			: undefined,

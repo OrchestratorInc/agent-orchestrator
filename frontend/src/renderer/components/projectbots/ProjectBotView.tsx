@@ -1,19 +1,16 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { type OrchestratorTarget, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
-import { type BotCharacter, type BotColor, botLookToken, isBotColor, parseBotLook } from "../../lib/bot-palette";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
-import { BotIdentityContent } from "../bots/BotIdentityContent";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
 
 /** Where a project's orchestrator lives: its host's daemon, this machine's, or Orchestrator Cloud. */
 export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | "cloudOrgId"> | undefined, hostId?: string): OrchestratorTarget {
@@ -35,47 +32,22 @@ export function useProjectWorkspace(projectId: string, hostId?: string): { works
 }
 
 /**
- * Asked once, the first time a project opens in V2: its orchestrator's look and
- * name (the project's by default), in the same pop-up that makes a bot. Save
- * and closing it both mark it set up; the switch to Chat runs behind it.
+ * The first time a project opens in V2 its orchestrator keeps the look and name
+ * it was given (the project's name, a colour and the first character) and is
+ * marked set up, with nothing asked: they change in its panel.
  */
-function SetUpOrchestratorDialog({ bot, projectId, target }: { bot: OrchestratorIdentityView; projectId: string; target: OrchestratorTarget }) {
-	const { t } = useTranslation();
-	const setBot = useSetOrchestratorIdentity(projectId, target);
-	const initial = parseBotLook(bot.color);
-	const [name, setName] = useState(bot.name);
-	const [color, setColor] = useState<BotColor>(isBotColor(initial.color) ? initial.color : "blue");
-	const [character, setCharacter] = useState<BotCharacter>(initial.character);
-	const save = () => {
-		const next = name.trim();
-		const look = botLookToken(color, character);
-		setBot.mutate({
-			name: next && (bot.nameSet || next !== bot.name) ? next : undefined,
-			color: look !== bot.color ? look : undefined,
-			setUp: true,
-		});
-	};
-	const skip = () => {
-		if (!setBot.isPending) setBot.mutate({ setUp: true });
-	};
-	return (
-		<Dialog open onOpenChange={(open) => { if (!open) skip(); }}>
-			<BotIdentityContent
-				title={t("projectBots.setup.title")}
-				name={name}
-				onNameChange={setName}
-				color={color}
-				onColorChange={setColor}
-				character={character}
-				onCharacterChange={setCharacter}
-				submitLabel={t("projectBots.nameCard.save")}
-				busy={setBot.isPending}
-				error={setBot.error ? apiErrorMessage(setBot.error, t("projectBots.saveFailed")) : undefined}
-				onSubmit={save}
-				onClose={skip}
-			/>
-		</Dialog>
-	);
+function useMarkOrchestratorSetUp(bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
+	const { mutate } = useSetOrchestratorIdentity(projectId, target);
+	const needed = Boolean(bot && !bot.setUp);
+	// Once per orchestrator: a failed save is asked again on its next open, not in a loop.
+	// Keyed by host as well: a local and a host orchestrator can share a project id.
+	const key = `${orchestratorTargetKey(target)}:${projectId}`;
+	const marked = useRef("");
+	useEffect(() => {
+		if (!needed || marked.current === key) return;
+		marked.current = key;
+		mutate({ setUp: true });
+	}, [needed, key, mutate]);
 }
 
 function ensureChatNotice(result: EnsureChatResult | undefined, t: TFunction): { text: string; alert: boolean } {
@@ -110,6 +82,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const bot = workspace?.identity;
 	const target = orchestratorTargetOf(workspace, hostId);
 	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline);
+	useMarkOrchestratorSetUp(offline ? undefined : bot, projectId, target);
 	const homeId = ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
@@ -148,7 +121,6 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 	return (
 		<>
-			{bot.setUp ? null : <SetUpOrchestratorDialog bot={bot} projectId={projectId} target={target} />}
 			<ProjectOrchestrator
 				workspace={workspace}
 				bot={bot}

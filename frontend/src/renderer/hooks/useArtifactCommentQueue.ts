@@ -1,199 +1,153 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { formatArtifactCommentBatches, type ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
+import type { ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import type { ActiveFileAnnotationTarget, FileAnnotationModel } from "../components/WorkspaceDiffView";
-import { apiErrorException } from "../lib/api-error-exception";
-import { apiErrorMessage } from "../lib/api-client";
-import { clientForSessionHost } from "../lib/host-clients";
-import {
-	artifactCommentsKey,
-	artifactCommentsSessionKey,
-	useArtifactCommentsStore,
-	usePendingArtifactComments,
-	type ArtifactCommentSender,
-	type PendingArtifactComment,
-	unsentArtifactComments,
-} from "../stores/artifact-comments-store";
+import { sendErrorMessage, type SessionMessageSender } from "../components/artifact-comments/ArtifactChatDock";
+import { sendFileNotes } from "../components/artifact-comments/send-file-notes";
+import { heldArtifactNoteIds } from "../components/chat/ArtifactNotesCards";
+import { artifactCommentsKey, deliveredThreads, threadNoteText, useArtifactCommentsStore, useArtifactThreads, type PendingArtifactComment } from "../stores/artifact-comments-store";
+import { useUiStore } from "../stores/ui-store";
 
-export type ArtifactCommentQueueStatus = "idle" | "sending" | "sent" | "error";
+/** An artifact beyond its path, as the views that list it know it. */
+export type ArtifactIdentity = {
+	/** Kept across renames; unset for a file AO does not track yet. */
+	id?: string;
+	/** Paths the file had before, most recent first. */
+	previousPaths?: readonly string[];
+	/** The file's current version (its last change), stamped on each new comment. */
+	version?: string;
+	/** Another file was renamed from this one's path: comments kept under the path may be that file's. */
+	pathShared?: boolean;
+};
+
+/** What follows adding a comment: nothing, the chat box, or sending it now. */
+export type ArtifactCommentThen = "note" | "chat" | "send";
 
 /** What a comment box was opened on, in the words the agent gets. */
-export function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlace {
+function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlace {
 	if (target.quote != null) return { kind: "selection", quote: target.quote };
 	// A picked element with no text is told by what it is, not found again by its text.
 	if (target.element != null) return { kind: "described", where: target.element };
 	if (target.side !== "file" || target.line != null) {
 		const line = target.newLine ?? target.line;
-		if (line != null) return target.lineText != null ? { kind: "line", line, code: target.lineText } : { kind: "line", line };
+		if (line != null) {
+			const endLine = target.endLine != null && target.endLine > line ? target.endLine : undefined;
+			return { kind: "line", line, ...(endLine === undefined ? {} : { endLine }), ...(target.lineText != null ? { code: target.lineText } : {}) };
+		}
 	}
 	return { kind: "file" };
 }
 
-/** The daemon's (or another host's) send to a session, as file feedback uses. */
-export function daemonArtifactCommentSender(sessionId: string, hostId: string | undefined, fallbackError: string): ArtifactCommentSender {
-	return async (message) => {
-		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {
-			params: { path: { sessionId } },
-			body: { message, userAuthored: true },
-		});
-		if (error) throw apiErrorException(error, fallbackError);
-	};
-}
-
-/**
- * Sends `comments` on one artifact to its agent, as few whole messages as
- * fit the send limit (usually one). While a message is on its way its
- * comments are out of view and out of any other send, but still saved; each
- * message's comments are dropped only once it is accepted. A failed message
- * stops the rest and leaves its comments, and those after it, to send again;
- * a restart mid-send brings them back.
- */
-export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender): Promise<void> {
-	if (comments.length === 0) return;
-	const ids = comments.map((comment) => comment.id);
-	const store = useArtifactCommentsStore.getState();
-	store.markSending(key, ids);
-	const messages = formatArtifactCommentBatches({ path, name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
-	let sent = 0;
-	try {
-		for (const { message, count } of messages) {
-			await send(message);
-			store.settle(key, ids.slice(sent, sent + count));
-			sent += count;
-		}
-	} catch (error) {
-		store.unmarkSending(key, ids.slice(sent));
-		throw error;
-	}
-}
-
-/**
- * The unsent comments on one artifact and what can be done with them: add one,
- * remove one, send one at once, or send them all. While `focused`, this is the
- * artifact the session's chat sends comments for along with a message.
- */
-export function useArtifactCommentQueue({ focused = true, hostId, name, path, sendMessage, sessionId }: {
-	focused?: boolean;
+/** The comment threads on one unpublished artifact; `comments` is each open thread's place and first comment. */
+export function useArtifactCommentQueue({ artifact, canSend = true, hostId, name, onSent, path, sendMessage, sessionId }: {
+	/** Who the file is beyond its path: its identity, which a rename keeps, and its version. */
+	artifact?: ArtifactIdentity;
+	/** The session takes messages: unset for an archived or deleted one, whose comments stay here. */
+	canSend?: boolean;
 	hostId?: string;
 	name: string;
+	/** Runs once every comment asked for was sent, as the Artifacts page opens the session. */
+	onSent?: () => void;
 	path: string;
-	/** Sends to a cloud session's worker; without it the daemon sends. */
-	sendMessage?: ArtifactCommentSender;
+	/** A cloud session's send; unset, the daemon's. */
+	sendMessage?: SessionMessageSender;
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
-	const key = artifactCommentsKey(sessionId, path, hostId);
-	const comments = usePendingArtifactComments(key);
-	const fallbackError = t("files.feedbackError");
-	const send = useMemo<ArtifactCommentSender>(
-		() => sendMessage ?? daemonArtifactCommentSender(sessionId, hostId, fallbackError),
-		[fallbackError, hostId, sendMessage, sessionId],
-	);
-	const [status, setStatus] = useState<ArtifactCommentQueueStatus>("idle");
-	const [error, setError] = useState("");
-	/** How many comments the last send carried, for the "Sent N comments" notice. */
-	const [sentCount, setSentCount] = useState(0);
-	const sentTimer = useRef<number | null>(null);
-	useEffect(() => () => {
-		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
-	}, []);
-
-	// Keyed by session alone: the chat names the same session whichever host it is on.
-	const sessionKey = artifactCommentsSessionKey(sessionId);
-	// Each view holds the focus while it shows; when the newest closes, the one under it has it again.
-	const [focusToken] = useState(() => Symbol("artifact-comments-focus"));
+	const artifactId = artifact?.id || undefined;
+	const key = artifactCommentsKey(sessionId, path, hostId, artifactId);
+	const threads = useArtifactThreads(key);
+	const comments = useMemo(() => threads.filter((thread) => !thread.resolvedAt).map((thread): PendingArtifactComment => ({
+		id: thread.id, place: thread.place, feedback: thread.comments[0]?.body ?? "", createdAt: thread.createdAt, ...(thread.stamp ? { stamp: thread.stamp } : {}),
+	})), [threads]);
+	const stamp = artifact?.version;
+	// Comments kept before AO tracked the file, or on a path it was renamed from, move to the file's own list.
+	const previousPaths = (artifact?.previousPaths ?? []).join("\u0000");
+	const pathShared = Boolean(artifact?.pathShared);
 	useEffect(() => {
-		if (!focused) return;
-		useArtifactCommentsStore.getState().holdFocus(sessionKey, focusToken, { key, path, name, send });
-	}, [focusToken, focused, key, name, path, send, sessionKey]);
-	useEffect(() => {
-		if (!focused) return;
-		return () => useArtifactCommentsStore.getState().releaseFocus(sessionKey, focusToken);
-	}, [focusToken, focused, sessionKey]);
+		const from = [...(pathShared ? [] : [path]), ...(previousPaths ? previousPaths.split("\u0000") : [])].map((other) => artifactCommentsKey(sessionId, other, hostId));
+		useArtifactCommentsStore.getState().adopt(key, { sessionId, hostId, artifactId, path, name }, artifactId ? from : []);
+	}, [artifactId, hostId, key, name, path, pathShared, previousPaths, sessionId]);
 
-	/** Sends `list`; resolves whether it went, the error kept in `error`. */
-	const run = useCallback(async (list: readonly PendingArtifactComment[]): Promise<boolean> => {
-		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
-		setStatus("sending");
-		setError("");
-		try {
-			await sendArtifactComments(key, path, name, list, send);
-			setSentCount(list.length);
-			setStatus("sent");
-			// Long enough to reach View in chat.
-			sentTimer.current = window.setTimeout(() => {
-				sentTimer.current = null;
-				setStatus("idle");
-			}, 5000);
-			return true;
-		} catch (sendError) {
-			setStatus("error");
-			setError(apiErrorMessage(sendError, fallbackError));
-			return false;
-		}
-	}, [fallbackError, key, name, path, send]);
-	/** Sends one saved comment: Send to agent from its popover. */
-	const sendOne = useCallback((id: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key).filter((comment) => comment.id === id)), [key, run]);
+	const owner = useMemo(() => ({ sessionId, hostId, artifactId, path, name }), [artifactId, hostId, name, path, sessionId]);
+	/** "tooLong" when a thread is too long for a message; "waiting" when an earlier message carries one. */
+	const send = useCallback(async (threadIds?: readonly string[]) => {
+		const store = useArtifactCommentsStore.getState();
+		const open = (store.pending[key]?.threads ?? []).filter((thread) => !thread.resolvedAt && (!threadIds || threadIds.includes(thread.id)));
+		// A thread a chat message carries now, or holds for its retry, is not added again: it would reach the agent twice.
+		const held = heldArtifactNoteIds(sessionId, hostId);
+		const going = new Set((store.pending[key]?.comments ?? []).filter((note) => note.threadId && (store.sending.includes(note.id) || held.has(note.id))).map((note) => note.threadId));
+		const idle = open.filter((thread) => !going.has(thread.id));
+		const unsent = threadIds ? idle : idle.filter((thread) => deliveredThreads.get(thread.id) !== threadNoteText(thread));
+		// With every thread delivered, sending again means all of them.
+		for (const thread of unsent.length > 0 || going.size > 0 ? unsent : idle) store.addThreadToChat(key, thread.id, undefined, held);
+		// Only the open threads' notes: one put in the chat box before its thread was resolved stays there.
+		const openIds = new Set(open.map((thread) => thread.id));
+		const notes = new Map((useArtifactCommentsStore.getState().pending[key]?.comments ?? []).filter((note) => note.threadId && openIds.has(note.threadId)).map((note) => [note.id, note]));
+		const outcome = await sendFileNotes(key, owner, sendMessage, t("remote.sendFailed"), new Set(notes.keys()), threadIds ? undefined : (ids) => {
+			for (const id of ids) deliveredThreads.set(notes.get(id)!.threadId!, notes.get(id)!.feedback);
+		});
+		const finished = outcome.left === 0 && outcome.held === 0;
+		if (finished && !threadIds) for (const id of openIds) deliveredThreads.delete(id);
+		if (finished && outcome.sent > 0) onSent?.();
+		return outcome.left > 0 ? "tooLong" : outcome.held > 0 ? "waiting" : outcome.sent > 0 ? "sent" : "tooLong";
+	}, [hostId, key, onSent, owner, sendMessage, sessionId, t]);
 
-	/** Keeps a comment on `place` on the file's list, to send with the others. */
-	const addAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
-		if (!feedback.trim()) return;
-		useArtifactCommentsStore.getState().add(key, name, { place, feedback: feedback.trim() });
-		setStatus((current) => (current === "error" ? current : "idle"));
-	}, [key, name]);
-	/**
-	 * Sends one comment on `place` straight away, leaving the others where they
-	 * are. It is saved on the file's list first, so a failed send keeps it there
-	 * to send again; an accepted one drops it.
-	 */
-	const sendAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
-		if (!feedback.trim()) return Promise.resolve(false);
-		const id = useArtifactCommentsStore.getState().add(key, name, { place, feedback: feedback.trim() });
-		return sendOne(id);
-	}, [key, name, sendOne]);
-	const add = useCallback((target: FileAnnotationTarget, feedback: string) => addAt(artifactCommentPlace(target), feedback), [addAt]);
-	const sendNow = useCallback((target: FileAnnotationTarget, feedback: string) => sendAt(artifactCommentPlace(target), feedback), [sendAt]);
-	const sendAll = useCallback(() => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key)), [key, run]);
-	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
-	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
+	/** `then`: "chat" also puts the thread in the chat box; "send" sends it to the agent now. */
+	const addAt = useCallback((place: ArtifactCommentPlace, feedback: string, then: ArtifactCommentThen = "note") => {
+		if (place.kind === "file" && !feedback.trim()) return;
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(key, owner, { place, body: feedback.trim(), ...(stamp ? { stamp } : {}) });
+		if (!id) return;
+		// A session that takes no messages has a chat box that never sends: the thread stays on the file alone.
+		if (then === "chat" && canSend) store.addThreadToChat(key, id);
+		if (then !== "send" || !canSend) return;
+		const { showGlobalToast } = useUiStore.getState();
+		void send([id]).then(
+			(outcome) => (outcome === "sent" ? showGlobalToast(t("browser.sent"), undefined, "success") : showGlobalToast(t(sendOutcomeKey(outcome)), undefined, "error")),
+			(error: unknown) => showGlobalToast(sendErrorMessage(error, t), undefined, "error"),
+		);
+	}, [canSend, key, owner, send, stamp, t]);
+	const add = useCallback((target: FileAnnotationTarget, feedback: string, then: ArtifactCommentThen = "note") => addAt(artifactCommentPlace(target), feedback, then), [addAt]);
 
-	return { key, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendOne, sendAll, remove, clear };
+	return { key, owner, comments, threads, add, addAt, canSend, send };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;
 
-/**
- * An artifact's comment boxes, kept for sending together: a box's Add comment
- * puts its comment on the artifact's list and closes it, and Send now sends
- * just that comment, in the same one-message form. Closing a box (Cancel,
- * Escape) still drops what it held.
- */
+/** What to say when a send left threads in the chat box. */
+export function sendOutcomeKey(outcome: "tooLong" | "waiting"): "artifactComments.local.tooLong" | "artifactComments.local.waiting" {
+	return outcome === "waiting" ? "artifactComments.local.waiting" : "artifactComments.local.tooLong";
+}
+
+/** Comment boxes as note boxes: a comment becomes a thread on the file; Escape drops the box's text. */
 export function useQueuedArtifactAnnotation(annotation: FileAnnotationModel, queue: ArtifactCommentQueue, enabled = true): FileAnnotationModel {
-	const { add, sendNow, sendAll } = queue;
+	const { add, canSend } = queue;
 	return useMemo<FileAnnotationModel>(() => {
 		if (!enabled) return annotation;
-		const keep = (target: ActiveFileAnnotationTarget, text: string) => {
-			add(target, text);
+		const keep = (target: ActiveFileAnnotationTarget, text: string, then: ArtifactCommentThen = "note") => {
+			add(target, text, then);
 			annotation.cancel(target);
 		};
 		return {
 			...annotation,
-			add: keep,
+			add: (target, text) => keep(target, text),
+			addToChat: (target, text) => keep(target, text, "chat"),
+			sendInChat: (target, text) => keep(target, text, "send"),
+			sendInChatDisabled: !canSend,
+			// Every way a box would send leaves its note on the file instead.
 			submit: async (target, text) => {
 				if (target) {
-					const draft = text ?? annotation.draftFor(target);
-					annotation.cancel(target);
-					await sendNow(target, draft);
+					keep(target, text ?? annotation.draftFor(target));
 					return;
 				}
-				// Every written box joins the list, and the list goes as one message.
+				// Every written box; an empty one opened last is not a note yet.
 				for (const open of annotation.targets) {
 					const draft = annotation.draftFor(open);
 					if (draft.trim()) keep(open, draft);
 				}
-				await sendAll();
 			},
 		};
-	}, [add, annotation, enabled, sendAll, sendNow]);
+	}, [add, annotation, canSend, enabled]);
 }

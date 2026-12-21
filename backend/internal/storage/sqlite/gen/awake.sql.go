@@ -20,17 +20,6 @@ func (q *Queries) GetAwakeDocument(ctx context.Context) (string, error) {
 	return document, err
 }
 
-const hasAwakeAgentActivity = `-- name: HasAwakeAgentActivity :one
-SELECT CAST(EXISTS(SELECT 1 FROM sessions WHERE is_terminated = 0 AND activity_state = 'active') AS INTEGER)
-`
-
-func (q *Queries) HasAwakeAgentActivity(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasAwakeAgentActivity)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const saveAwakeDocument = `-- name: SaveAwakeDocument :exec
 UPDATE awake_state SET document = ? WHERE id = 1
 `
