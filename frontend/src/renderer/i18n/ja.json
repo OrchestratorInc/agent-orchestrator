@@ -267,6 +267,7 @@
 	"settings.harness.sync.not_installed": "{{host}}: インストールされていません",
 	"settings.harness.sync.current": "{{host}}: すでに最新です",
 	"settings.harness.sync.unconfirmed": "{{host}}: 未更新（更新を確認できませんでした）",
+	"settings.harness.sync.active": "{{host}}: そちらで既に更新中",
 	"settings.harness.sync.busy": "{{host}}: 未更新（セッションが使用中）",
 	"settings.harness.sync.failed": "{{host}}: 未更新: {{detail}}",
 	"settings.harness.sync.timeout": "{{host}}: 時間内に応答がありません。そのマシンを確認してください",

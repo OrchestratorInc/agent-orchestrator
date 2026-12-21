@@ -272,6 +272,7 @@
 	"settings.harness.sync.not_installed": "{{host}}: no está instalado allí",
 	"settings.harness.sync.current": "{{host}}: ya está actualizado",
 	"settings.harness.sync.unconfirmed": "{{host}}: sin actualizar, no se pudo confirmar la actualización allí",
+	"settings.harness.sync.active": "{{host}}: ya se está actualizando allí",
 	"settings.harness.sync.busy": "{{host}}: sin actualizar, una sesión allí lo está usando",
 	"settings.harness.sync.failed": "{{host}}: sin actualizar: {{detail}}",
 	"settings.harness.sync.timeout": "{{host}}: no respondió a tiempo, revisa ese equipo",

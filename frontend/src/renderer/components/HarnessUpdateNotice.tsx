@@ -158,7 +158,8 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			if (result.advisory) startedUpdates.current.set(agentId, result.advisory);
 			if (result.error) setErrors((current) => ({ ...current, [agentId]: result.error }));
 			if (!result.job) return undefined;
-			if (useUiStore.getState().syncHarnessUpdates) {
+			// Only an update started by a click here syncs; automatic updates stay on this machine.
+			if (!reservation && !isFailedInstallJob(result.job) && useUiStore.getState().syncHarnessUpdates) {
 				const generation = (syncGenerations.current.get(agentId) ?? 0) + 1;
 				syncGenerations.current.set(agentId, generation);
 				void syncHarnessUpdateToHosts(queryClient, agentId).then((results) => {
@@ -440,7 +441,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 		icon={<AgentAvatar className="size-icon-lg shrink-0" decorative provider={agentId} />}
 		title={t("settings.harness.sync.title", { agent: agentLabel(agentId) })}>
 		<ul tabIndex={0} aria-label={t("settings.harness.sync.title", { agent: agentLabel(agentId) })} className="mt-2 max-h-[min(280px,calc(100dvh-240px))] space-y-0.5 overflow-y-auto overscroll-contain">
-			{results.map((result) => <li key={result.hostId} className={cn("break-words text-caption", result.outcome === "skipped" && result.reason !== "not_installed" && result.reason !== "current" ? "text-warning" : "text-muted-foreground")}>
+			{results.map((result) => <li key={result.hostId} className={cn("break-words text-caption", result.outcome === "skipped" && result.reason !== "not_installed" && result.reason !== "current" && result.reason !== "active" ? "text-warning" : "text-muted-foreground")}>
 				{result.outcome === "started"
 					? t("settings.harness.sync.started", { host: result.label, version: versionLabel(result.version) })
 					: t(`settings.harness.sync.${result.reason}`, { host: result.label, detail: result.detail ?? "" })}

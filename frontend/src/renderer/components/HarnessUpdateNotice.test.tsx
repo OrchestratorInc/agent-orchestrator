@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { friendlyVersion, HarnessUpdateNotice, noticeCoversLiveBrowser } from "./HarnessUpdateNotice";
 import { useHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { apiClient } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
@@ -253,6 +254,7 @@ describe("startup harness update notice", () => {
 		expect(await screen.findByText("Claude Code on your other hosts")).toBeTruthy();
 		expect(screen.getByText("tryy: not updated, not connected")).toBeTruthy();
 		publishSavedRemoteHosts([]);
+		useUiStore.setState({ syncHarnessUpdates: false });
 	});
 
 	it("hands an update another machine started here to the sidebar, without a click", async () => {
@@ -805,6 +807,33 @@ describe("harness updates while sessions run", () => {
 		await waitFor(() => expect(installs).toEqual([{ agent: "claude-code", body: { method: "official-installer", operation: "update", expectedVersion: "2.1.292" } }]));
 		expect(screen.queryByRole("region")).toBeNull();
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("keeps automatic updates and updates that failed here off the other hosts", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: true });
+		const log = vi.spyOn(aoBridge.remotes, "logHarnessSync");
+		try {
+			useHarnessAutoUpdateStore.setState({ enabled: true });
+			const first = mountNotice();
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+			first.unmount();
+			useHarnessAutoUpdateStore.setState({ enabled: false });
+			autoAttemptedReleases.clear();
+			installs.length = 0;
+			installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+			mountNotice();
+			await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+		} finally {
+			log.mockRestore();
+			publishSavedRemoteHosts([]);
+			useUiStore.setState({ syncHarnessUpdates: false });
+		}
 	});
 
 	it("shows no card and starts nothing for an automatic update whose sessions must end first", async () => {

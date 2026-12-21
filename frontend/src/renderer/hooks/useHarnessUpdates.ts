@@ -48,7 +48,8 @@ export function installJobsQueryOptions(hostId?: string) {
 		queryKey: installJobsQueryKeyForHost(hostId),
 		queryFn: () => fetchInstallJobs(hostId),
 		retry: false,
-		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : INSTALL_JOB_IDLE_POLL_MS,
+		// Idle polling stays local, so an update another machine synced here still shows.
+		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : !hostId || hostId === LOCAL_HOST ? INSTALL_JOB_IDLE_POLL_MS : false,
 	});
 }
 
@@ -133,8 +134,8 @@ function syncInstallerMethods(queryClient: QueryClient, advisory: AgentUpdateAdv
 	return advisory;
 }
 
-export async function fetchUpdateAdvisory(agentId: AgentId, hostId?: string, refresh = false, signal?: AbortSignal): Promise<AgentUpdateAdvisory> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, ...(refresh ? { query: { refresh: true } } : {}) }, ...(signal ? { signal } : {}) });
+export async function fetchUpdateAdvisory(agentId: AgentId, hostId?: string, refresh = false): Promise<AgentUpdateAdvisory> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, ...(refresh ? { query: { refresh: true } } : {}) } });
 	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.updateCheckUnavailable"));
 	return data;
 }
@@ -242,7 +243,7 @@ export function installRequestPending(): boolean {
 	return pendingInstallRequests.size > 0;
 }
 
-export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "busy" | "failed" | "timeout";
+export type HarnessSyncSkipReason = "offline" | "not_installed" | "current" | "unconfirmed" | "active" | "busy" | "failed" | "timeout";
 
 /** How long one host may take to answer before it is reported on its own. */
 export const HARNESS_SYNC_HOST_TIMEOUT_MS = 30_000;
@@ -266,6 +267,8 @@ async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentI
 	const deadline = new Promise<HarnessSyncResult>((resolve) => {
 		timer = setTimeout(() => {
 			controller.abort();
+			// The update may have started there anyway, so read that host's jobs again.
+			void queryClient.invalidateQueries({ queryKey: installJobsQueryKeyForHost(host.hostId) });
 			resolve({ ...base, outcome: "skipped", reason: "timeout" });
 		}, HARNESS_SYNC_HOST_TIMEOUT_MS);
 	});
@@ -277,13 +280,17 @@ async function syncHarnessUpdateToHost(queryClient: QueryClient, agentId: AgentI
 }
 
 async function requestHarnessUpdateOnHost(queryClient: QueryClient, agentId: AgentId, host: SavedRemoteHost, base: { hostId: string; label: string }, signal: AbortSignal): Promise<HarnessSyncResult> {
-	let advisory: AgentUpdateAdvisory;
+	let response;
 	try {
-		advisory = await fetchUpdateAdvisory(agentId, host.hostId, true, signal);
+		response = await clientForSessionHost(host.hostId).GET("/api/v1/agents/{agent}/update-advisory", { params: { path: { agent: agentId }, query: { refresh: true } }, signal });
 	} catch (error) {
+		if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
 		return { ...base, outcome: "skipped", reason: "offline", detail: error instanceof Error ? error.message : String(error) };
 	}
 	if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
+	// The host answered, so an error here (such as an older AO without this check) is not "offline".
+	if (response.error || !response.data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(response.error, appI18n.t("settings.harness.updateCheckUnavailable")) };
+	const advisory = response.data;
 	queryClient.setQueryData(updateAdvisoryQueryKey(agentId, host.hostId), advisory);
 	if (!advisory.binaryPath && !advisory.currentVersion?.trim()) return { ...base, outcome: "skipped", reason: "not_installed" };
 	if (advisory.status === "current" || advisory.status === "ahead_of_latest") return { ...base, outcome: "skipped", reason: "current" };
@@ -296,7 +303,7 @@ async function requestHarnessUpdateOnHost(queryClient: QueryClient, agentId: Age
 			signal,
 		});
 		if (signal.aborted) return { ...base, outcome: "skipped", reason: "timeout" };
-		if (apiErrorCode(error) === "INSTALL_ACTIVE") return { ...base, outcome: "started", version: advisory.latestVersion ?? "" };
+		if (apiErrorCode(error) === "INSTALL_ACTIVE") return { ...base, outcome: "skipped", reason: "active" };
 		if (harnessInUseFromError(error)) return { ...base, outcome: "skipped", reason: "busy" };
 		if (error || !data) return { ...base, outcome: "skipped", reason: "failed", detail: apiErrorMessage(error, appI18n.t("settings.harness.updateFailed")) };
 		if (isFailedInstallJob(data)) return { ...base, outcome: "skipped", reason: "failed", detail: data.error || appI18n.t("settings.harness.updateFailed") };

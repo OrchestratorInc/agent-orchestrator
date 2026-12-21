@@ -267,6 +267,7 @@
 	"settings.harness.sync.not_installed": "{{host}}：未安装",
 	"settings.harness.sync.current": "{{host}}：已是最新",
 	"settings.harness.sync.unconfirmed": "{{host}}：未更新，无法确认该主机上的更新",
+	"settings.harness.sync.active": "{{host}}：那边已在更新",
 	"settings.harness.sync.busy": "{{host}}：未更新，有会话正在使用",
 	"settings.harness.sync.failed": "{{host}}：未更新：{{detail}}",
 	"settings.harness.sync.timeout": "{{host}}：未及时响应，请检查该机器",

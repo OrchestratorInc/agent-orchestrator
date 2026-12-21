@@ -228,6 +228,7 @@
 	"settings.harness.sync.not_installed": "{{host}}: orada kurulu değil",
 	"settings.harness.sync.current": "{{host}}: zaten güncel",
 	"settings.harness.sync.unconfirmed": "{{host}}: güncellenmedi, güncelleme orada doğrulanamadı",
+	"settings.harness.sync.active": "{{host}}: orada zaten güncelleniyor",
 	"settings.harness.sync.busy": "{{host}}: güncellenmedi, oradaki bir oturum kullanıyor",
 	"settings.harness.sync.failed": "{{host}}: güncellenmedi: {{detail}}",
 	"settings.harness.sync.timeout": "{{host}}: zamanında yanıt vermedi, o makineyi kontrol et",
