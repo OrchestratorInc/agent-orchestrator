@@ -2348,7 +2348,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-2" />);
 
 		expect(screen.getByRole("status")).toHaveTextContent("Paused by Coder");
-		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
+		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2", { reason: "open" }));
 		expect(cloudResumeMock).toHaveBeenCalledTimes(1);
 	});
 
@@ -2359,7 +2359,7 @@ describe("SessionView", () => {
 		session.runtimeConnected = false;
 		session.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
 		render(<SessionView sessionId="sess-2" />);
-		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
+		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2", { reason: "open" }));
 		// The checkout would follow the resume; let that chain settle first.
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 		expect(checkout).not.toHaveBeenCalled();
@@ -2390,7 +2390,7 @@ describe("SessionView", () => {
 				startupError: code ? { code, message: "The conversation could not be restored.", at: "2026-11-23T20:30:00Z" } : undefined,
 			};
 			const view = render(<SessionView sessionId={id} />);
-			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id));
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id, { reason: "open" }));
 			if (prepares) {
 				await waitFor(() => expect(checkout).toHaveBeenCalledWith("cloud-org", id));
 			} else {
@@ -2421,7 +2421,7 @@ describe("SessionView", () => {
 				startupError: { code, message: "Setup step 1 failed: exit status 3.", at: "2026-10-19T13:21:45Z" },
 			};
 			const view = render(<SessionView sessionId={id} />);
-			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id));
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id, { reason: "open" }));
 			if (prepares) {
 				await waitFor(() => expect(checkout).toHaveBeenCalledWith("cloud-org", id));
 			} else {

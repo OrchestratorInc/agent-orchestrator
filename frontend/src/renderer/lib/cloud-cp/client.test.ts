@@ -592,6 +592,12 @@ describe("cloud control-plane session lifecycle", () => {
 			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/resume",
 			expect.objectContaining({ method: "POST" }),
 		);
+		// What asked for the resume goes with it.
+		await client.resumeSession("org/1", "session/1", { reason: "shell" });
+		expect(fetchMock).toHaveBeenLastCalledWith(
+			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/resume?reason=shell",
+			expect.objectContaining({ method: "POST" }),
+		);
 	});
 
 	it("gets Docker workspace summary and encodes selected diff paths", async () => {

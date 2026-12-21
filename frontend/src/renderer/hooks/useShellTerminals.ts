@@ -373,7 +373,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			// Explicitly resume the cloud session before opening its shell, so a
 			// paused sandbox is woken rather than the shell attaching to nothing.
 			// Shared with any resume of the session already in flight.
-			await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId);
+			await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId, "shell");
 			const current = queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [];
 			const shell: ShellTerminal = {
 				handleId: `cloud-shell-${crypto.randomUUID()}`,

@@ -1209,7 +1209,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudResumeRef = useRef("");
 	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
 		if (!session?.cloud) return;
-		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
+		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id, "open");
 		// A worker that just said it is still preparing the workspace is already
 		// doing what this asks; the request would only wait on it. A recorded
 		// startup failure (a checkout or conversation restore) is not being

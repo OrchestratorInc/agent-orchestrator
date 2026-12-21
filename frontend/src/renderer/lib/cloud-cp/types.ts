@@ -2294,6 +2294,15 @@ export interface CloudCpSessionDeletedResponse {
 	artifactsDeleted?: boolean;
 }
 
+/**
+ * What made the desktop ask to resume a session, sent as `?reason=` on the
+ * resume call so the control plane can tell wakes apart: opening the session or
+ * its Chat, opening a shell, or a Retry the person clicked (`restart`, explicit
+ * intent, not a passive open). The desktop does not resume on typing or on send
+ * today. A control plane that does not read it ignores it.
+ */
+export type CloudCpResumeReason = "open" | "typing" | "shell" | "send" | "restart";
+
 /** POST /orgs/{orgId}/sessions/{sessionId}/resume accepts user resume intent. */
 export interface CloudCpResumeSessionResponse {
 	session: {

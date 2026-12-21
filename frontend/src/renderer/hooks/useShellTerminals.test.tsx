@@ -288,7 +288,7 @@ describe("useOpenShellTerminal", () => {
 		))!;
 
 		expect(postMock).not.toHaveBeenCalled();
-		expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "cloud-session");
+		expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "cloud-session", { reason: "shell" });
 		expect(shell).toMatchObject({
 			projectId: "cloud-project",
 			sessionId: "cloud-session",
@@ -822,6 +822,8 @@ describe("a shell tab whose create request fails", () => {
 		expect(listed(queryClient)).toHaveLength(1);
 		expect(adoptedShellHandle(pending.handleId)).toBe(listed(queryClient)?.[0]?.handleId);
 		expect(cloudResumeMock).toHaveBeenCalledTimes(2);
+		// The refused call and its retry both say a shell asked.
+		expect(cloudResumeMock.mock.calls.map((call) => call[2])).toEqual([{ reason: "shell" }, { reason: "shell" }]);
 
 		window.localStorage.removeItem("ao.cloudShellTerminals");
 		reloadCloudShellTerminalsForTest();

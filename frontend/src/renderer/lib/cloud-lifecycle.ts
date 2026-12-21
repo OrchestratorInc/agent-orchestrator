@@ -1,6 +1,7 @@
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp/errors";
+import type { CloudCpResumeReason } from "./cloud-cp/types";
 import { startsInPlace } from "./cloud-offering";
 import {
 	CLOUD_STARTUP_ERROR_CODES,
@@ -256,10 +257,13 @@ export function subscribeCloudSessionStartRequests(listener: () => void): () => 
 /**
  * Asks the control plane to resume a cloud session, sharing a request already
  * in flight for it: opening a session asks from both its view and its Chat,
- * and one request wakes it. Other sessions resume in parallel.
+ * and one request wakes it. Other sessions resume in parallel. `reason` (what
+ * asked: opening the session, a shell) goes with the request; a caller that
+ * joins a request in flight does not send another, so the first one's reason
+ * is the one sent.
  */
-export function resumeCloudSession(client: Pick<CloudCpClient, "resumeSession">, orgId: string, sessionId: string): Promise<unknown> {
-	return shareStartRequest("resume", orgId, sessionId, () => client.resumeSession(orgId, sessionId));
+export function resumeCloudSession(client: Pick<CloudCpClient, "resumeSession">, orgId: string, sessionId: string, reason?: CloudCpResumeReason): Promise<unknown> {
+	return shareStartRequest("resume", orgId, sessionId, () => (reason ? client.resumeSession(orgId, sessionId, { reason }) : client.resumeSession(orgId, sessionId)));
 }
 
 /**

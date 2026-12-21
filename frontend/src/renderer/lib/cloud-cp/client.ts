@@ -171,6 +171,7 @@ import type { CloudCpCreditLedger,
 	CloudCpHarnessVersionsResponse,
 	CloudCpSessionDeletedResponse,
 	CloudCpSessionListResponse,
+	CloudCpResumeReason,
 	CloudCpResumeSessionResponse,
 	CloudCpRestoreSessionResponse,
 	CloudCpForkSessionResponse,
@@ -665,7 +666,8 @@ export interface CloudCpClient {
 	resumeSession(
 		orgId: string,
 		sessionId: string,
-		options?: CloudCpRequestOptions,
+		/** reason is sent as `?reason=`: what asked for the resume. */
+		options?: CloudCpRequestOptions & { reason?: CloudCpResumeReason },
 	): Promise<CloudCpResumeSessionResponse>;
 	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Docker-only changed-file summary for a cloud session. */
@@ -1637,6 +1639,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
+				query: { reason: o?.reason },
 				signal: o?.signal,
 			}),
 		requestWorkspaceCheckout: (orgId, sessionId, o) =>

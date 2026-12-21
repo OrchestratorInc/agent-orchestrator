@@ -2490,7 +2490,7 @@ export function CloudSessionChatSurface({
 		if (!cloud || !ready || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
+		resumeCloudSession(client, cloud.orgId, session.id, "open").catch((error: unknown) => {
 			// A session deleted under this view says so; any other refusal leaves
 			// the session's own lifecycle state to explain itself.
 			if (active && error instanceof CloudCpError && error.code === "SESSION_TERMINATED") setWakeError(error);

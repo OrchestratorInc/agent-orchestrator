@@ -78,7 +78,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 		setRestartError(undefined);
 		// A startup retry that fails says so as the failure card does, in the
 		// app's language.
-		void (retryStartup ? retryCloudSessionStartup(client, orgId, session.id) : resumeCloudSession(client, orgId, session.id))
+		void (retryStartup ? retryCloudSessionStartup(client, orgId, session.id) : resumeCloudSession(client, orgId, session.id, "restart"))
 			.then(() => refreshCloudSessionLifecycle(queryClient))
 			.catch((error: unknown) => setRestartError(retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error)));
 	};
