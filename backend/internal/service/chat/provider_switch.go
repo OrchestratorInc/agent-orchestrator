@@ -50,6 +50,54 @@ func (s *Service) SetTargetEnvPreparer(preparer TargetEnvPreparer) {
 	s.targetEnv = preparer
 }
 
+// SetAgentReadiness lets a switch whose target could not start mark that agent for a recheck.
+func (s *Service) SetAgentReadiness(readiness ports.AgentReadinessProvider) {
+	s.agentReadiness = readiness
+}
+
+func (s *Service) recheckSwitchTarget(target domain.AgentHarness, err error) {
+	if s.agentReadiness == nil || target == "" {
+		return
+	}
+	id := string(target)
+	switch {
+	case targetFailureIs(err, ports.ErrAgentBinaryNotFound):
+		s.agentReadiness.InvalidateAgentInstallation(id)
+	case targetFailureIs(err, ports.ErrChatAuthRequired), targetFailureIs(err, ports.ErrAgentAuthRequired):
+		s.agentReadiness.InvalidateAgentAuthentication(id)
+	case targetFailureIs(err, ports.ErrChatDriverUnavailable), targetFailureIs(err, ports.ErrChatDriverIncompatible):
+	default:
+		return
+	}
+	s.agentReadiness.RecheckAgent(id)
+}
+
+type sourceRestoreError struct{ error }
+
+func (e sourceRestoreError) Unwrap() error { return e.error }
+
+// targetFailureIs is errors.Is that skips the source's restore or resume failure.
+func targetFailureIs(err, sentinel error) bool {
+	switch e := err.(type) { //nolint:errorlint // walks the tree itself to skip sourceRestoreError
+	case nil, sourceRestoreError:
+		return false
+	case interface{ Unwrap() []error }:
+		for _, inner := range e.Unwrap() {
+			if targetFailureIs(inner, sentinel) {
+				return true
+			}
+		}
+		return false
+	}
+	if err == sentinel { //nolint:errorlint // compares this node only; the walk unwraps
+		return true
+	}
+	if match, ok := err.(interface{ Is(error) bool }); ok && match.Is(sentinel) { //nolint:errorlint // this node's own Is
+		return true
+	}
+	return targetFailureIs(errors.Unwrap(err), sentinel)
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -561,6 +609,7 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		report.finish(err)
 	}
 	if err != nil {
+		s.recheckSwitchTarget(request.TargetHarness, err)
 		return err
 	}
 	if s.agentChoices != nil && before != request.TargetHarness {
@@ -637,9 +686,9 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 				return s.coldSwitchProvider(ctx, id, request, result, err)
 			}
 			if resumed {
-				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: fmt.Sprintf("the chat's %s agent has exited and could not be started to hand over: %v", stored.Harness, err), Cause: err}
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: fmt.Sprintf("the chat's %s agent has exited and could not be started to hand over: %v", stored.Harness, err), Cause: sourceRestoreError{err}}
 			}
-			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "the chat's agent could not be woken: " + err.Error(), Cause: err}
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "the chat's agent could not be woken: " + err.Error(), Cause: sourceRestoreError{err}}
 		}
 	}
 	owner := domain.SessionConversationOwner(id)
@@ -743,7 +792,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			restoreCtx, cancelRestore := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 			defer cancelRestore()
 			if restoreErr := s.restoreClosedSourceController(restoreCtx, id, source, activeBranch, startCfg, sourceDriver); restoreErr != nil {
-				err = errors.Join(err, restoreErr)
+				err = errors.Join(err, sourceRestoreError{restoreErr})
 			}
 			source.AbortHandoff()
 		}
@@ -779,7 +828,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// no provider behind it.
 	restore := func(err error) error {
 		if restoreErr := s.restoreClosedSourceController(operationCtx, id, source, activeBranch, startCfg, sourceDriver); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+			return errors.Join(err, sourceRestoreError{restoreErr})
 		}
 		abortSource = false
 		return err

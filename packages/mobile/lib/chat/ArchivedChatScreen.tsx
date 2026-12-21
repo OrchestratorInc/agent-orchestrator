@@ -1,0 +1,225 @@
+import { useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { mobileReachablePreviewURL, type DashboardSession } from "../api";
+import { AppSymbol } from "../AppSymbol";
+import { userFacingError } from "../connectionError";
+import { rowDividerWidth } from "../divider";
+import { FreshnessLine } from "../FreshnessLine";
+import { haptics } from "../haptics";
+import { InlineBanner } from "../InlineBanner";
+import { openGitHub } from "../openGitHub";
+import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
+import { canRestore } from "../sessionStatus";
+import { useApp } from "../store";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import type { Theme } from "../theme";
+import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
+import { Button, EmptyState } from "../ui";
+import { useRefreshActions } from "../useRefreshActions";
+import { workerActionSymbol } from "../worker-action-model";
+import { artifactLink, sessionLink } from "./automationMessages";
+import { ChatLinkProvider } from "./ChatMarkdown";
+import { ChatTimeline } from "./ChatTimeline";
+import { useChatPushTiming } from "./chatPushTiming";
+import { errorBanner } from "./conversationBanners";
+import { ConversationTitle } from "./ConversationTitle";
+import { conversationProjectLabel } from "./conversationHeaderModel";
+import { useMobileConversation } from "./useConversation";
+
+export const RESTORE_FAILED_COPY = "Couldn't restore this session.";
+export const RESTORE_OFFLINE_COPY = "Unavailable while this machine is offline.";
+
+const nothing = async () => {};
+
+/**
+ * An archived worker's conversation, read-only: its history, paged as the live
+ * chat pages it, with Restore where the composer would be. Nothing here can
+ * send, steer, answer a request, roll back, fork or edit, and none of the live
+ * chat's agent, account, preview or interface requests are made. Restoring
+ * makes it a live session, and the route shows the ordinary chat in its place.
+ */
+export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const navigation = useNavigation();
+	const router = useRouter();
+	const insets = useSafeAreaInsets();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, restore, refreshHost, waitForConnection } = useApp();
+	const conversation = useMobileConversation(config, machine, session.id, {
+		waitForConnection,
+		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
+	});
+	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(session.id, conversation.snapshot);
+	const snapshot = conversation.snapshot;
+	useSessionContentShown(Boolean(snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable);
+
+	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
+		if (currentHostId) await refreshHost(currentHostId);
+		await conversation.refresh();
+	});
+
+	const title = session.displayName || session.issueTitle || session.issueLabel || snapshot?.title || session.id;
+	const projectName = conversationProjectLabel(session, projects);
+	const harness = snapshot?.harness || session.harness || "Agent";
+	useLayoutEffect(() => {
+		navigation.setOptions({ headerTitle: () => <ConversationTitle title={title} subtitle={projectName} harness={harness} /> });
+	}, [harness, navigation, projectName, title]);
+	useLayoutEffect(() => () => navigation.setOptions({ headerTitle: undefined }), [navigation]);
+
+	const openLink = useCallback((url: string) => {
+		const target = sessionLink(url);
+		if (target) {
+			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: currentHostId } });
+			return;
+		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: currentHostId } });
+			return;
+		}
+		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);
+	}, [config?.host, currentHostId, router]);
+	const nameOfSession = useCallback((sessionId: string) => sessions.find((candidate) => candidate.id === sessionId)?.displayName || undefined, [sessions]);
+
+	// The board's restore: the session's machine must be reachable, one request
+	// at a time, and a failure stays here with its reason. Success needs nothing
+	// more: the route shows the live chat once the session is live.
+	const offline = connection !== "open";
+	const restorable = canRestore(session);
+	const [restoring, setRestoring] = useState(false);
+	const [restoreError, setRestoreError] = useState<string>();
+	const restoringRef = useRef(false);
+	const mounted = useRef(true);
+	useEffect(() => () => { mounted.current = false; }, []);
+	// One Restore at a time across the app (see restoreGate).
+	const restoreInFlight = useRestoreInFlight();
+	const restoreSession = useCallback(async () => {
+		if (restoringRef.current || offline || !restorable) return;
+		const gateKey = `archived-chat\n${currentHostId ?? ""}\n${session.id}`;
+		if (!beginRestore(gateKey)) return;
+		restoringRef.current = true;
+		setRestoring(true);
+		setRestoreError(undefined);
+		try {
+			await restore(session.id, currentHostId ?? undefined);
+			if (mounted.current) haptics.success();
+		} catch (cause) {
+			if (!mounted.current) return;
+			haptics.error();
+			setRestoreError(userFacingError(cause, RESTORE_FAILED_COPY));
+		} finally {
+			endRestore(gateKey);
+			restoringRef.current = false;
+			if (mounted.current) setRestoring(false);
+		}
+	}, [currentHostId, offline, restorable, restore, session.id]);
+
+	const bar = (
+		<View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
+			<View style={styles.barRow}>
+				<AppSymbol name="archive" size={iconSize.md} color={t.textSecondary} />
+				<View style={styles.barCopy}>
+					<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.barTitle}>Archived</Text>
+					{restoreError ? (
+						<Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.barError}>{restoreError}</Text>
+					) : restorable && offline ? (
+						<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.barNote}>{RESTORE_OFFLINE_COPY}</Text>
+					) : null}
+				</View>
+				{restorable ? (
+					<Button
+						title="Restore"
+						variant="secondary"
+						icon={workerActionSymbol("restore")}
+						loading={restoring}
+						disabled={offline || (restoreInFlight && !restoring)}
+						onPress={() => void restoreSession()}
+					/>
+				) : null}
+			</View>
+		</View>
+	);
+
+	const loadError = conversation.error ? errorBanner("load", conversation.error) : undefined;
+	const [dismissedError, setDismissedError] = useState<string>();
+
+	let content: ReactNode;
+	if (conversation.unavailable) {
+		content = <Centered><EmptyState icon="warning" title="Conversation unavailable" message={conversation.unavailable.message} /></Centered>;
+	// Offline before loading: with no saved history the conversation stays
+	// "loading" until a machine answers, so an archived row opened offline would
+	// spin for good.
+	} else if (!snapshot && linkHealth === "phone-offline") {
+		content = <Centered><EmptyState icon="offline" title="You're offline" message="This conversation loads once this phone is back online." /></Centered>;
+	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
+		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
+	} else if (!snapshot && unreachable) {
+		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
+		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
+	} else if (!snapshot && conversation.errorUnreachable) {
+		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
+	} else if (!snapshot) {
+		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+	} else {
+		content = timelineMounted ? (
+			<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
+				<ChatTimeline
+					snapshot={snapshot}
+					liveReplies={conversation.liveReplies}
+					loadingOlder={conversation.loadingOlder}
+					olderError={conversation.olderError}
+					onLoadOlder={conversation.loadOlder}
+					// A request left open when the session ended cannot be answered.
+					approvalPending
+					inputPending
+					onDecide={nothing}
+					onResolveInput={nothing}
+					emptyHeading="No messages"
+				/>
+			</ChatLinkProvider>
+		) : null;
+	}
+
+	return (
+		<View style={styles.screen} testID="archived-chat">
+			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
+			{/* A refresh that failed over saved history, as the live chat shows it:
+			    the machine can answer the board and still fail this conversation. */}
+			{snapshot && loadError && dismissedError !== loadError.key ? (
+				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry"
+					onPress={() => void conversation.refresh()} onDismiss={() => setDismissedError(loadError.key)} />
+			) : null}
+			<View style={styles.conversation}>{content}</View>
+			{bar}
+		</View>
+	);
+}
+
+/** A state filling the conversation's place; one the reader must know of is announced. */
+function Centered({ children, alert = true }: { children: ReactNode; alert?: boolean }) {
+	const styles = useThemedStyles(makeStyles);
+	return <View accessibilityRole={alert ? "alert" : undefined} style={styles.center}>{children}</View>;
+}
+
+const makeStyles = (t: Theme) => StyleSheet.create({
+	screen: { flex: 1, backgroundColor: t.bgBase },
+	conversation: { flex: 1 },
+	center: { flex: 1, justifyContent: "center", backgroundColor: t.bgBase },
+	bar: {
+		borderTopWidth: rowDividerWidth,
+		borderTopColor: t.borderSubtle,
+		backgroundColor: t.bgBase,
+		paddingLeft: space.lg,
+		paddingRight: space.md,
+		paddingTop: space.sm,
+	},
+	barRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget },
+	barCopy: { flex: 1, minWidth: 0, gap: space.hair },
+	barTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "500" },
+	barNote: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	barError: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+});

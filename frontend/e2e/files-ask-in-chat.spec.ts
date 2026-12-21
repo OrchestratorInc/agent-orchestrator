@@ -229,9 +229,9 @@ test.describe("Add to chat from highlighted code", () => {
 		const add = toolbar.getByRole("button", { name: "Add to chat", exact: true });
 		if (mode === "chat") {
 			await add.hover();
-			// The chat tooltip draws the keys beside the label and spells them out
-			// in hidden text for screen readers; both are in its accessible copy.
-			const tooltip = mac ? "Add to chat (Control + Option + Shift + J)⌃⌥⇧J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ";
+			// The button says Add to chat; its tooltip is the keys alone, drawn as
+			// glyphs and spelled out in hidden text for screen readers.
+			const tooltip = mac ? "Control + Option + Shift + J⌃⌥⇧J" : "Ctrl + Alt + Shift + JCtrlAltShiftJ";
 			await expect(page.getByRole("tooltip")).toHaveText(tooltip);
 		} else await expect(add).toHaveAttribute("title", hint);
 		await page.keyboard.press("ControlOrMeta+L");

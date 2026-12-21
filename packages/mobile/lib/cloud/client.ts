@@ -75,6 +75,11 @@ type SendOptions = {
 	idempotencyKey?: string;
 	signal?: AbortSignal;
 	timeoutMs?: number;
+	/**
+	 * A 403 here is this route's own answer (an action only owners and admins
+	 * may take), not a sign the organization is stale: the owner isn't told.
+	 */
+	resourceForbidden?: boolean;
 };
 
 export type CloudClientOptions = {
@@ -247,7 +252,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				answered = true;
 				answer = response;
 				noteRequestAnswered(startedAt);
-				if (!response.ok) throw await refusal(response, url);
+				if (!response.ok) throw await refusal(response, url, init.resourceForbidden);
 				return read ? read(response) : response as unknown as T;
 			});
 		} catch (cause) {
@@ -261,8 +266,8 @@ export function createCloudClient(options: CloudClientOptions) {
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
-	async function refusal(response: Response, url: string): Promise<CloudError> {
-		if (response.status === 403) options.onForbidden?.(url);
+	async function refusal(response: Response, url: string, resourceForbidden = false): Promise<CloudError> {
+		if (response.status === 403 && !resourceForbidden) options.onForbidden?.(url);
 		const error = await errorFromResponse(response);
 		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
@@ -307,6 +312,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The organization's plan, its limits and usage. Any member may read it. */
 		getBilling: (orgId: string, signal?: AbortSignal) =>
 			json<CloudBillingSummary>("GET", `${org(orgId)}/billing`, { signal }),
+		/**
+		 * Turns running on credits past the plan's usage limits on or off. Owners
+		 * and admins only (403 ORG_ADMIN_REQUIRED otherwise); 404 CREDITS_DISABLED
+		 * where the control plane doesn't meter credits.
+		 */
+		setCreditOverflow: (orgId: string, enabled: boolean) =>
+			json<{ enabled: boolean }>("PUT", `${org(orgId)}/billing/credits/overflow`, { body: { enabled }, resourceForbidden: true }),
 
 		// ---- GitHub App
 		listGitHubInstallations: (orgId: string) =>

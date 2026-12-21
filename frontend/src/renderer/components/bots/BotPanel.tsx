@@ -58,7 +58,7 @@ function NameField({ bot }: { bot: BotView }) {
 				aria-label={t("bots.name")}
 				value={name}
 				maxLength={64}
-				disabled={ops.updating}
+				disabled={ops.updating || ops.readOnly}
 				// Plain text, with no fill even while it is being edited.
 				data-field="none"
 				onChange={(event) => setName(event.target.value)}
@@ -228,7 +228,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					disabled={ops.updating}
+					disabled={ops.updating || ops.readOnly}
 					onChange={(color) => ops.update({ color })}
 				/>
 				<NameField bot={bot} />
@@ -240,7 +240,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					<BotSessionList />
 				</Section>
 			) : null}
-			<BotReposSection bot={bot} capped />
+			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);
 }

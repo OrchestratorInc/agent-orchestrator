@@ -758,6 +758,7 @@ export function useMobileConversation(
 			else if (
 				!options?.reviewId &&
 				event.type === "session_updated" &&
+				payload?.reviewSurface !== true &&
 				typeof payload?.interfaceTransitionId !== "string" &&
 				typeof payload?.shellTerminalHandleId !== "string" &&
 				sessionUpdateRefreshesChat(payload, controllerStateRef.current)

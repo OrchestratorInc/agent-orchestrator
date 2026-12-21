@@ -26,6 +26,7 @@ import {
 } from "./useSessionInterfaceTransition";
 import {
 	chatDraftDiscardWarning,
+	flushPendingChatDrafts,
 	getChatDraftBoundaries,
 	subscribeChatDraftBoundaries,
 	type ChatDraftBoundaryKind,
@@ -133,6 +134,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		() => getChatDraftBoundaries(owner),
 	);
 	const confirmUnsafeDraftLeave = useCallback((): Promise<DraftDecision> => {
+		flushPendingChatDrafts();
 		const active = getChatDraftBoundaries(owner);
 		if (active.length === 0) return Promise.resolve({ kind: "safe" });
 		const pending = pendingDraftDecisionRef.current;
