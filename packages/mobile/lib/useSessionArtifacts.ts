@@ -4,7 +4,7 @@ import { isAppActive } from "./appStatePoll";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
-import { useApp } from "./store";
+import { useAppSelector, useAppSnapshot } from "./store";
 
 type Fetched = { sessionId: string; artifacts: SessionArtifact[] };
 
@@ -23,8 +23,8 @@ const UNLISTED_POLL_MS = 10_000;
  * read the list came from; until then a file shows none.
  */
 export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend | null) {
-	const { sessions, refresh } = useApp();
-	const listed = sessions.find((session) => session.id === sessionId)?.artifacts;
+	const getAppState = useAppSnapshot();
+	const listed = useAppSelector((state) => sessionId ? state.sessions.find((session) => session.id === sessionId)?.artifacts : undefined);
 	const [fetched, setFetched] = useState<Fetched | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string>();
@@ -73,8 +73,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [load]));
 
 	const reload = useCallback(async () => {
-		await Promise.all([load(), refresh().catch(() => {})]);
-	}, [load, refresh]);
+		await Promise.all([load(), getAppState().refresh().catch(() => {})]);
+	}, [load, getAppState]);
 
 	const base = listed ?? (fetched?.sessionId === sessionId ? fetched.artifacts : undefined);
 
