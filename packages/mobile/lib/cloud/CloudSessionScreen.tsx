@@ -739,12 +739,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		}
 		const artifact = artifactLink(url);
 		if (artifact) {
-			if (isShared && orgId) rememberSessionOrg(artifact.sessionId, orgId);
-			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
+			const openArtifact = () => router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
+			if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {
+				openArtifact();
+				return;
+			}
+			void client.getSession(orgId, artifact.sessionId).then(() => rememberSessionOrg(artifact.sessionId, orgId), () => undefined).finally(openArtifact);
 			return;
 		}
 		void openGitHub(url);
-	}, [isShared, orgId, router]);
+	}, [client, isShared, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);

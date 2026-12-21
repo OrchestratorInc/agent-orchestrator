@@ -146,10 +146,14 @@ describe("ao://sessions links in the conversation", () => {
 		expect(body.indexOf("artifactLink(url)")).toBeLessThan(body.indexOf("openGitHub("));
 	});
 
-	it("tells the artifact viewer which organization a shared Cloud chat's artifact link lives in", () => {
+	// Away from the active organization (a shared chat, or a member chat of another
+	// organization), the target is this chat's organization's only once Cloud has it there.
+	it("records a Cloud artifact link's organization only after Cloud confirms the target is there", () => {
 		const openLink = cloudScreenSource.slice(cloudScreenSource.indexOf("const openLink = useCallback"));
 		const body = openLink.slice(openLink.indexOf("const artifact = artifactLink(url);"), openLink.indexOf("}, ["));
-		expect(body).toMatch(/if \(isShared && orgId\) rememberSessionOrg\(artifact\.sessionId, orgId\);\s*router\.push\(\{ pathname: "\/artifact\/\[sessionId\]"/);
+		expect(body).toContain("if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {");
+		expect(body).toContain("void client.getSession(orgId, artifact.sessionId).then(() => rememberSessionOrg(artifact.sessionId, orgId), () => undefined).finally(openArtifact);");
+		expect(body).not.toContain("isShared");
 	});
 });
 
