@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { heldByEscapeSurface, SAME_ESCAPE_MS } from "../../lib/artifact-escape";
 import { useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
-import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { ShownLocalNote, UnplacedNoteBox, useDismissShown } from "./LocalArtifactComments";
 import { describeElementBy } from "../ArtifactSelectionAsk";
-import { commentBridgeTheme } from "./useCommentBridge";
-import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
+import { noteBridgeTheme } from "./useCommentBridge";
+import { placeBeside, useArtifactOverlay } from "./artifact-overlay";
 
 type FrameBox = { x: number; y: number; w: number; h: number };
 
@@ -50,6 +51,7 @@ export function frameScale(frame: HTMLIFrameElement, at: DOMRect): number {
 
 /** Places `popover` beside a box in the frame: under it, or above it without room. */
 function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIFrameElement | null, box: FrameBox | null) {
+	const overlay = useArtifactOverlay();
 	useLayoutEffect(() => {
 		const popover = popoverRef.current;
 		if (!popover || !frame || !box) return;
@@ -57,11 +59,11 @@ function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIF
 			const at = frame.getBoundingClientRect();
 			// The box is in the frame's own CSS px; a Cloud or host page's frame zooms with a scale transform.
 			const scale = frameScale(frame, at);
-			const top = at.top + box.y * scale;
-			const bottom = at.top + (box.y + box.h) * scale;
-			const below = bottom + GAP;
-			popover.style.top = `${below + popover.offsetHeight <= window.innerHeight - GAP ? below : Math.max(GAP, top - GAP - popover.offsetHeight)}px`;
-			popover.style.left = `${Math.min(Math.max(GAP, at.left + box.x * scale), window.innerWidth - popover.offsetWidth - GAP)}px`;
+			const anchor = { top: at.top + box.y * scale, bottom: at.top + (box.y + box.h) * scale, left: at.left + box.x * scale };
+			const placed = placeBeside(overlay, anchor, popover.offsetWidth, popover.offsetHeight, GAP);
+			popover.style.top = `${placed.top}px`;
+			popover.style.left = `${placed.left}px`;
+			popover.style.maxHeight = `${placed.maxHeight}px`;
 		};
 		place();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
@@ -71,7 +73,7 @@ function usePlaceBeside(popoverRef: RefObject<HTMLElement | null>, frame: HTMLIF
 			observer?.disconnect();
 			window.removeEventListener("resize", place);
 		};
-	}, [box, frame, popoverRef]);
+	}, [box, frame, overlay, popoverRef]);
 }
 
 /**
@@ -95,12 +97,14 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
-	const [theme] = useState(() => commentBridgeTheme());
+	const [theme] = useState(() => noteBridgeTheme());
 	// Where each picked element is in the frame, by its comment box's key: every open box keeps its place.
 	const [pickedBoxes, setPickedBoxes] = useState<Record<string, FrameBox>>({});
 	// The box last picked, shown over the other open boxes.
 	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const [shownBox, setShownBox] = useState<FrameBox | null>(null);
+	// The page reported it can't find the shown thread's text: its box opens at the bottom.
+	const [shownLost, setShownLost] = useState(false);
 	const target = annotation.targets.find((open) => isPickedTarget(open) && open.path === path && fileAnnotationKey(open) === activeKey)
 		?? annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
 	const targetKey = target ? fileAnnotationKey(target) : null;
@@ -137,7 +141,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 		return () => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { comments: { on: false } } }, "*");
 	}, [frame]);
 	useEffect(() => {
-		if (!reveal) setShownBox(null);
+		setShownBox(null);
+		setShownLost(false);
 	}, [reveal]);
 
 	const annotationRef = useRef(annotation);
@@ -146,6 +151,38 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const followedKey = target && (targetKey === activeKey || target.quote) ? targetKey : null;
 	const stateRef = useRef({ shownId, targetKey, followedKey });
 	stateRef.current = { shownId, targetKey, followedKey };
+	// Closes one layer (box, shown note, comment mode); false lets the Escape go on (closing the preview, say).
+	const escapeOneLayer = useCallback((): boolean => {
+		const model = annotationRef.current;
+		const open = model.targets.find((item) => isPickedTarget(item) && fileAnnotationKey(item) === stateRef.current.targetKey);
+		if (open) model.cancel(open);
+		else if (stateRef.current.shownId) setShown(null);
+		else if (useArtifactCommentsStore.getState().pickingFor === key) setPicking(null);
+		else return false;
+		return true;
+	}, [key, setPicking, setShown]);
+	// When the page's report of a press closed a layer, so main's report of it, coming second, does nothing.
+	const pageEscapeAtRef = useRef(Number.NEGATIVE_INFINITY);
+	// In a preview or full screen main dispatches the page's Escape on the frame: it is handled here first.
+	useEffect(() => {
+		if (!frame) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.target !== frame || event.defaultPrevented) return;
+			if (performance.now() - pageEscapeAtRef.current < SAME_ESCAPE_MS) {
+				pageEscapeAtRef.current = Number.NEGATIVE_INFINITY;
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				return;
+			}
+			// An open menu over the page takes it (one closing still matches [role='menu']).
+			if (Array.from(document.querySelectorAll("[role='menu'][data-state='open']")).some((menu) => menu.getClientRects().length > 0)) return;
+			if (!escapeOneLayer()) return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [escapeOneLayer, frame]);
 	useEffect(() => {
 		if (!frame) return;
 		const onMessage = (event: MessageEvent) => {
@@ -178,22 +215,24 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 					setPickedBoxes((boxes) => (pickKey in boxes ? { ...boxes, [pickKey]: box } : boxes));
 				}
 			} else if (method === "ao/commentMark") {
-				if (typeof params.id === "string") setShown({ key, id: params.id });
+				if (typeof params.id === "string") useArtifactCommentsStore.getState().toggleShown(key, params.id);
 			} else if (method === "ao/commentRect") {
-				if (params.id === stateRef.current.shownId) setShownBox(isBox(params.rect) ? params.rect : null);
+				if (params.id === stateRef.current.shownId) {
+					setShownBox(isBox(params.rect) ? params.rect : null);
+					setShownLost(!isBox(params.rect));
+				}
 			} else if (method === "ao/commentEscape") {
-				const open = model.targets.find((item) => isPickedTarget(item) && fileAnnotationKey(item) === stateRef.current.targetKey);
-				if (open) model.cancel(open);
-				else if (stateRef.current.shownId) setShown(null);
-				else setPicking(null);
+				// Main reports the same press inside a preview, full screen or Find (above).
+				if (!heldByEscapeSurface(frame) && escapeOneLayer()) pageEscapeAtRef.current = performance.now();
 			}
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [frame, key, path, setPicking, setShown]);
+	}, [escapeOneLayer, frame, key, path, setPicking, setShown]);
 
 	const composerRef = useRef<HTMLDivElement>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
+	const overlay = useArtifactOverlay();
 	usePlaceBeside(composerRef, frame, target ? pickedBox : null);
 	usePlaceBeside(cardRef, frame, shownBox);
 	const shown = shownIndex >= 0 ? comments[shownIndex]! : null;
@@ -204,29 +243,31 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			{target && pickedBox
 				? createPortal(
 					<div
-						className="z-overlay w-96 max-w-[calc(100vw-1rem)] [&_form]:shadow-lg"
+						className="z-overlay"
 						data-artifact-comment-ui=""
 						ref={composerRef}
 						style={{ left: 0, position: "fixed", top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
 					>
 						<FileAnnotationComposer annotation={annotation} autoFocus key={targetKey} target={target} />
 					</div>,
-					document.body,
+					overlay.container,
 				)
 				: null}
 			{shown && shownBox
 				? createPortal(
 					<div
-						className={`fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
+						className="fixed flex flex-col"
 						data-artifact-comment-ui=""
 						ref={cardRef}
-						style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
+						// No higher: its "Delete this thread?" dialog opens over it.
+						style={{ left: 0, top: 0, zIndex: "var(--z-overlay)" }}
 					>
-						<ShownLocalCommentCard comment={shown} number={shownIndex + 1} queue={queue} />
+						<ShownLocalNote comment={shown} key={shown.id} queue={queue} />
 					</div>,
-					document.body,
+					overlay.container,
 				)
 				: null}
+			{shown && shownLost && shown.place.kind === "selection" ? <UnplacedNoteBox comment={shown} key={shown.id} queue={queue} /> : null}
 		</>
 	);
 }

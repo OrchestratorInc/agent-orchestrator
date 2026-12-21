@@ -147,6 +147,8 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
+	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
+	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -657,6 +659,10 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	if lane.Target == "" {
 		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
 			message = wake.Text
+		}
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
+		if note := c.composer.SubagentNote(ctx); note != "" {
+			message += "\n\n" + note
 		}
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))

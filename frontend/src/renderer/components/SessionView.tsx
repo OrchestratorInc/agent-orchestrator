@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import {
 	Activity,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -137,6 +138,8 @@ import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
 import { useBrowserView } from "../hooks/useBrowserView";
+import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
+import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
@@ -194,6 +197,8 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	getWindowChatDraftRisks,
+	setWindowChatDraftRisk,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -828,8 +833,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	});
 	useEffect(
-		() => () => aoBridge.app.setChatDraftRisk?.([]),
-		[sessionId],
+		() => () => {
+			const remaining = getWindowChatDraftRisks(uiSessionId);
+			if (remaining.length > 0) aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+			else aoBridge.app.setChatDraftRisk?.([]);
+		},
+		[sessionId, uiSessionId],
 	);
 	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
 	// The session's own organization decides whether it can be shared (feature=share).
@@ -1766,7 +1775,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[chatDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
-		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
+		setWindowChatDraftRisk("unsaved-files", cloudDirtyPaths.length > 0);
+		return () => setWindowChatDraftRisk("unsaved-files", false);
+	}, [cloudDirtyPaths.length]);
+	useEffect(() => {
+		const windowRisks = getWindowChatDraftRisks();
+		const published = windowRisks.length > 0 ? windowRisks : draftRisks;
+		aoBridge.app.setChatDraftRisk?.(published, chatDraftDialogCopy(published));
 	}, [draftRisks, t]);
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
@@ -2174,6 +2189,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		previewUrl,
 		previewRevision,
 	});
+	const shellBrowserLink = useContext(AppBrowserLinkContext);
+	const cloudBrowserLink = useSessionBrowserLink(session, browserView.openLink);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: session?.id,
 		hostId,
@@ -3429,12 +3446,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
 	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
 	// is actually visible (not covered by Settings or a starting chat).
+	const hasSession = Boolean(session);
 	useLayoutEffect(() => {
 		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
 		if (!surface || !mainViewVisible) return;
 		surface.setAttribute("data-native-rounded-body", "");
 		return () => surface.removeAttribute("data-native-rounded-body");
-	}, [mainViewVisible]);
+	}, [mainViewVisible, hasSession]);
 	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
@@ -4338,7 +4356,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					for (const path of request.paths) setCenterFileDirty(path, false);
 					// The main process must not ask again about files the person chose to drop.
 					cloudDirtyPathsRef.current = [];
-					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					setWindowChatDraftRisk("unsaved-files", false);
+					if (request.kind === "quit") {
+						const remaining = getWindowChatDraftRisks();
+						aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+					}
 					request.resolve(true);
 				}}
 				onSave={async () => {
@@ -4358,7 +4380,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						finishCloseCenterFile(request.path);
 					} else {
 						cloudDirtyPathsRef.current = [];
-						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						setWindowChatDraftRisk("unsaved-files", false);
+						if (request.kind === "quit") {
+							const remaining = getWindowChatDraftRisks();
+							aoBridge.app.setChatDraftRisk?.(remaining, chatDraftDialogCopy(remaining));
+						}
 						request.resolve(true);
 					}
 					return true;
@@ -4429,11 +4455,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				: null}
 		</div>
 	);
+	const browserLink = !session?.cloud ? shellBrowserLink : session.kind === "worker" && !terminated ? cloudBrowserLink : undefined;
 	// The maximized Browser covers the whole app without hiding it, so videos
 	// under it learn to pause from the main-view flag. File panes keep their
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
-	return <MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>{view}</MainViewVisibleContext.Provider>;
+	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+			<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+		</MainViewVisibleContext.Provider>
+	);
 }
 
 /** The key a terminal target's tab has in the strips and the split layout. */
