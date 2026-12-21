@@ -141,7 +141,7 @@ const shellMocks = vi.hoisted(() => {
 			cancelQueries: vi.fn(),
 			prefetchQuery: vi.fn(async () => undefined),
 			refetchQueries: vi.fn(async () => undefined),
-			getQueriesData: vi.fn(() => []),
+			getQueriesData: vi.fn((_filters?: { queryKey?: readonly unknown[] }): unknown[] => []),
 			setQueryData: vi.fn(),
 			setQueriesData: vi.fn(),
 		},
