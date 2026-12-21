@@ -1,7 +1,7 @@
 import type { components } from "../../api/schema";
 
-export type MoveLocalFile = components["schemas"]["MoveLocalFile"];
-export type MoveLocalFileLimits = components["schemas"]["MoveLocalFileLimits"];
+export type MoveLocalFile = components["schemas"]["ControllersMoveLocalFile"];
+export type MoveLocalFileLimits = components["schemas"]["ControllersMoveLocalFileLimits"];
 
 /** A file from outside the worktree the person chose to copy. */
 export interface MoveLocalFileChoice {

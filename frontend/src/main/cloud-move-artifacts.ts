@@ -371,7 +371,6 @@ export function createMoveArtifacts(deps: MoveArtifactsDeps) {
 		const left: MoveArtifactLeft[] = [];
 		const files: MoveArtifactsDownloaded["files"] = [];
 		const leave = (file: MoveArtifactFile, reason: string) => left.push({ path: file.path, size: file.size, reason });
-		const resolve = (file: MoveArtifactFile) => (file.localPath ? resolveLocalFile(file) : resolveShareFile(deps.dataDir(), input.sessionId, file.path));
 
 		const names = new Set<string>();
 		const wanted: CloudMoveArtifactFile[] = [];
