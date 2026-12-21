@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -224,7 +225,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 
-	missingSnapshot := ""
+	prBaseName, missingSnapshot := "", ""
 	if target.hasPR {
 		sha, ref, ok, snapshotMissing, known := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
 		if !known {
@@ -234,6 +235,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 		if ok {
 			base, baseRef = sha, ref
+			prBaseName = strings.TrimSpace(target.pr.TargetBranch)
 		}
 		if snapshotMissing {
 			missingSnapshot = strings.TrimSpace(target.pr.BaseSHA)
@@ -250,7 +252,8 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 			return nil
 		}
 		state.Commits, state.Behind = ahead, behind
-		state.Base, state.BaseRef = branchBaseNames(baseRef)
+		name, display := branchBaseNames(baseRef)
+		state.Base, state.BaseRef = cmp.Or(prBaseName, name), display
 		// Both sides must have moved since they split for a merge to conflict.
 		// merge-tree needs git 2.38; an older git leaves conflicts unreported
 		// rather than dropping the other facts. The tips fingerprint above keeps

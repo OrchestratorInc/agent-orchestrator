@@ -415,6 +415,12 @@ func TestReconcileBranchStateCountsAgainstThePRTargetOfAStaleFork(t *testing.T) 
 		t.Fatalf("after upstream moved: branch state = %+v, want %+v", got, want)
 	}
 
+	runGit(t, repo, "remote", "rename", "upstream", "team/upstream")
+	want.BaseRef = "team/upstream/main"
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("after remote rename: branch state = %+v, want %+v", got, want)
+	}
+
 	writes := st.writes
 	reconcileWith(t, svc, st, "ao-1")
 	if st.writes != writes {
