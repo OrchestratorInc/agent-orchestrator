@@ -41,8 +41,8 @@ type sessionTopEntry struct {
 	// missing reading must never serialize as a genuine zero-byte, zero-process
 	// measurement, which automation consuming --json cannot tell apart from
 	// "we don't know".
-	RSSBytes     *uint64 `json:"rssBytes"`
-	ProcessCount *int    `json:"processCount"`
+	RSSBytes       *uint64  `json:"rssBytes"`
+	ProcessCount   *int     `json:"processCount"`
 	GPUPercent     *float64 `json:"gpuPercent,omitempty"`
 	GPUMeasured    *bool    `json:"gpuMeasured,omitempty"`
 	GPUMemoryBytes *uint64  `json:"gpuMemoryBytes,omitempty"`

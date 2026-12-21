@@ -152,7 +152,7 @@ func (r *MemoryReader) gpuSample(ctx context.Context) procmem.GPUSample {
 	r.mu.Unlock()
 	sample := r.deps.ReadGPU(ctx)
 	r.mu.Lock()
-	r.cachedGPU, r.cachedGPUAt = sample, now
+	r.cachedGPU, r.cachedGPUAt = sample, r.deps.Now()
 	r.mu.Unlock()
 	return sample
 }

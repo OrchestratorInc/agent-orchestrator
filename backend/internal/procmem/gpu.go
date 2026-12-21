@@ -47,9 +47,12 @@ var (
 func parseIOAccelerator(out string) (util float64, used uint64, ok bool) {
 	for _, match := range ioAcceleratorUtilPattern.FindAllStringSubmatch(out, -1) {
 		value, err := strconv.ParseFloat(match[1], 64)
-		if err == nil && value > util {
+		if err != nil {
+			continue
+		}
+		ok = true
+		if value > util {
 			util = value
-			ok = true
 		}
 	}
 	for _, match := range ioAcceleratorMemPattern.FindAllStringSubmatch(out, -1) {
@@ -99,7 +102,7 @@ func parseNvidiaComputeApps(out string) map[int]uint64 {
 		if err1 != nil || err2 != nil || pid <= 0 {
 			continue
 		}
-		result[pid] = uint64(mib * 1024 * 1024)
+		result[pid] += uint64(mib * 1024 * 1024)
 	}
 	return result
 }
@@ -125,7 +128,7 @@ func parseNvidiaPmon(out string) map[int]float64 {
 			continue
 		}
 		if util, err := strconv.ParseFloat(fields[3], 64); err == nil {
-			result[pid] = util
+			result[pid] += util
 		}
 	}
 	return result

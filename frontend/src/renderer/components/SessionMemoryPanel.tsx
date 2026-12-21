@@ -837,7 +837,7 @@ export function sessionReport(
 		tree.forEach(({ process }, i) => {
 			const category = categories.get(process.pid);
 			const type = category ? `  ${t(`shell.memoryCategory.${category}`)}` : "";
-			const gpu = process.gpuMeasured ? `  GPU ${formatCPU(process.gpuPercent)}` : "";
+			const gpu = process.gpuMeasured ? `  GPU ${formatCPU(process.gpuPercent)}` : process.gpuMemoryBytes > 0 ? `  GPU ${formatMemory(process.gpuMemoryBytes)}` : "";
 			lines.push(`  ${names[i].padEnd(width)}  ${formatMemory(process.rssBytes).padStart(8)}  ${formatCPU(process.cpuPercent).padStart(4)}${gpu}${type}`);
 		});
 	}
@@ -1074,7 +1074,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 						{showAll ? null : other.cpu >= 1 ? formatCPU(other.cpu) : "·"}
 					</td>
 					<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.gpu)}>
-						{showAll ? null : other.gpuMeasured ? (other.gpu >= 1 ? formatCPU(other.gpu) : "·") : other.gpuBytes > 0 ? formatMemory(other.gpuBytes) : "·"}
+						{showAll ? null : other.gpuMeasured ? (other.gpu >= 1 ? formatCPU(other.gpu) : "·") : other.gpuBytes > 0 ? formatMemory(other.gpuBytes) : "—"}
 					</td>
 					<td className={cn("whitespace-nowrap py-1 tabular-nums text-settings-muted", cell.memory)}>{showAll ? null : formatMemory(other.bytes)}</td>
 					{showAll ? <td /> : <ShareCell bytes={other.bytes} maxBytes={maxBytes} />}
@@ -1108,7 +1108,7 @@ function ProcessRow({ maxBytes, row }: { maxBytes: number; row: ProcessListRow }
 			</td>
 			<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.cpu)}>{row.cpu >= 1 ? formatCPU(row.cpu) : "·"}</td>
 			<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.gpu)}>
-				{row.gpuMeasured ? (row.gpu >= 1 ? formatCPU(row.gpu) : "·") : row.gpuBytes > 0 ? formatMemory(row.gpuBytes) : "·"}
+				{row.gpuMeasured ? (row.gpu >= 1 ? formatCPU(row.gpu) : "·") : row.gpuBytes > 0 ? formatMemory(row.gpuBytes) : "—"}
 			</td>
 			<td className={cn("whitespace-nowrap py-1 tabular-nums text-settings-muted", cell.memory)}>{formatMemory(row.bytes)}</td>
 			<ShareCell bytes={row.bytes} maxBytes={maxBytes} />
@@ -1219,29 +1219,62 @@ function graphX0(count: number): number {
 
 /** The graph's top: the first of 10, 25, 50 and 100% that clears every
  * sample, so a quiet machine still draws a shape. */
-export function graphCeiling(values: number[]): number {
-	const peak = Math.max(0, ...values);
+export function graphCeiling(values: readonly (number | undefined)[]): number {
+	const peak = Math.max(0, ...values.filter((v): v is number => v !== undefined));
 	return [10, 25, 50].find((step) => peak <= step) ?? 100;
 }
 
-/** Each sample as an "x,y" point in graph units, `ceiling` at the top. */
-function graphPoints(values: number[], ceiling: number): string[] {
+/** Each sample as an "x,y" point in graph units, `ceiling` at the top. A missing sample is null: a gap, not a zero. */
+function graphPoints(values: readonly (number | undefined)[], ceiling: number): (string | null)[] {
 	const step = graphWidth / (sampleHistoryLength - 1);
 	const x0 = graphX0(values.length);
-	return values.map((v, i) => `${(x0 + i * step).toFixed(1)},${(graphHeight - (Math.min(ceiling, Math.max(0, v)) / ceiling) * graphHeight).toFixed(1)}`);
+	return values.map((v, i) =>
+		v === undefined ? null : `${(x0 + i * step).toFixed(1)},${(graphHeight - (Math.min(ceiling, Math.max(0, v)) / ceiling) * graphHeight).toFixed(1)}`,
+	);
 }
 
-/** An SVG path along the samples, newest on the right. */
-export function linePath(values: number[], ceiling = 100): string {
+/** An SVG path along the samples, newest on the right, breaking at missing samples. */
+export function linePath(values: readonly (number | undefined)[], ceiling = 100): string {
 	if (values.length === 0) return "";
-	const points = graphPoints(values, ceiling);
-	return points.length > 1 ? `M${points[0]} L${points.slice(1).join(" L")}` : `M${points[0]}`;
+	const runs: string[] = [];
+	let run: string[] = [];
+	for (const point of graphPoints(values, ceiling)) {
+		if (point === null) {
+			if (run.length > 0) runs.push(`M${run.join(" L")}`);
+			run = [];
+		} else {
+			run.push(point);
+		}
+	}
+	if (run.length > 0) runs.push(`M${run.join(" L")}`);
+	return runs.join(" ");
 }
 
-/** The same samples closed down to the baseline: the area under a line. */
-function areaPoints(values: number[], ceiling: number): string {
+/** The same samples closed down to the baseline: the area under a line, per uninterrupted run. */
+function areaPoints(values: readonly (number | undefined)[], ceiling: number): string {
 	if (values.length < 2) return "";
-	return [...graphPoints(values, ceiling), `${graphWidth},${graphHeight}`, `${graphX0(values.length).toFixed(1)},${graphHeight}`].join(" ");
+	const step = graphWidth / (sampleHistoryLength - 1);
+	const x0 = graphX0(values.length);
+	const points = graphPoints(values, ceiling);
+	const polys: string[] = [];
+	let run: string[] = [];
+	let runStart = 0;
+	const flush = (endIndex: number) => {
+		if (run.length > 1) {
+			polys.push([...run, `${(x0 + endIndex * step).toFixed(1)},${graphHeight}`, `${(x0 + runStart * step).toFixed(1)},${graphHeight}`].join(" "));
+		}
+		run = [];
+	};
+	points.forEach((point, i) => {
+		if (point === null) {
+			flush(i - 1);
+			return;
+		}
+		if (run.length === 0) runStart = i;
+		run.push(point);
+	});
+	flush(points.length - 1);
+	return polys.join(" ");
 }
 
 /**
@@ -1291,7 +1324,7 @@ function GpuGraphs({ current, history }: { current: GPUSample; history: GPUSampl
 					testId="session-gpu-ao"
 					title={t("shell.gpuGraphAO")}
 					value={current.ao}
-					values={history.map((s) => s.ao ?? 0)}
+					values={history.map((s) => s.ao)}
 				/>
 			) : (
 				<MetricCard testId="session-gpu-ao" title={t("shell.gpuGraphAO")} value="—">
@@ -1327,7 +1360,7 @@ function CpuGraphs({ current, history }: { current: CPUSample; history: CPUSampl
 }
 
 /** One line over the samples, newest on the right, its area filled. */
-function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string; stroke: string; testId: string; title: string; value: number; values: number[] }) {
+function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string; stroke: string; testId: string; title: string; value: number; values: readonly (number | undefined)[] }) {
 	// The figure in the corner counts too: it can be a reading the history has not taken yet.
 	const ceiling = graphCeiling([...values, value]);
 	return (

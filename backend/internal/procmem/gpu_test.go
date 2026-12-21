@@ -93,3 +93,22 @@ func TestCollectNvidiaMergesPerProcessReadings(t *testing.T) {
 		t.Fatalf("per-process = %+v", entry)
 	}
 }
+
+func TestParseIOAcceleratorZeroUtilizationIsSupported(t *testing.T) {
+	out := `"PerformanceStatistics" = {"Device Utilization %"=0,"In use system memory"=2048}`
+	util, used, ok := parseIOAccelerator(out)
+	if !ok || util != 0 || used != 2048 {
+		t.Fatalf("got util=%v used=%d ok=%v, want supported idle reading", util, used, ok)
+	}
+}
+
+func TestNvidiaParsersAccumulateAcrossDevices(t *testing.T) {
+	apps := parseNvidiaComputeApps("1234, 512\n1234, 256\n")
+	if apps[1234] != 768*1024*1024 {
+		t.Fatalf("apps = %v, want summed memory", apps)
+	}
+	pmon := parseNvidiaPmon("    0   1234  C    55    10    0    0    0    0\n    1   1234  C    20    10    0    0    0    0\n")
+	if pmon[1234] != 75 {
+		t.Fatalf("pmon = %v, want summed utilization", pmon)
+	}
+}
