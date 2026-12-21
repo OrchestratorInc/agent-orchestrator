@@ -3,12 +3,17 @@ package sessionmanager
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 )
 
 // statefulLauncher is live from a successful start until it is stopped.
@@ -690,6 +695,247 @@ func TestEarlyAgentWarmFastPathTrimsSpawnStoreWrites(t *testing.T) {
 		}
 		if got := runningProvisionStep(stored.ProvisionSteps); got != domain.SessionProvisionStepAgent {
 			t.Fatalf("running step = %q, want agent (%+v)", got, stored.ProvisionSteps)
+		}
+	})
+}
+
+type memAgentAccountStore struct {
+	mu       sync.Mutex
+	accounts []domain.AgentAccount
+	defaults map[domain.AgentAccountProvider]string
+	bindings map[domain.SessionID]string
+}
+
+func (s *memAgentAccountStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.accounts), nil
+}
+
+func (s *memAgentAccountStore) CreateAgentAccount(_ context.Context, account domain.AgentAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accounts = append(s.accounts, account)
+	return nil
+}
+
+func (*memAgentAccountStore) UpdateAgentAccountKeyHint(context.Context, string, string) error {
+	return nil
+}
+
+func (*memAgentAccountStore) UpdateAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+
+func (*memAgentAccountStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return map[string]domain.AgentAccountLabel{}, nil
+}
+
+func (*memAgentAccountStore) SetDeviceAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+
+func (*memAgentAccountStore) DeleteAgentAccount(context.Context, string) error { return nil }
+
+func (s *memAgentAccountStore) GetAgentAccountDefault(_ context.Context, p domain.AgentAccountProvider) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.defaults[p]
+	return id, ok, nil
+}
+
+func (s *memAgentAccountStore) SetAgentAccountDefault(_ context.Context, p domain.AgentAccountProvider, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.defaults == nil {
+		s.defaults = map[domain.AgentAccountProvider]string{}
+	}
+	s.defaults[p] = id
+	return nil
+}
+
+func (s *memAgentAccountStore) BindSessionAgentAccount(_ context.Context, id domain.SessionID, _ domain.AgentAccountProvider, accountID string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bindings == nil {
+		s.bindings = map[domain.SessionID]string{}
+	}
+	s.bindings[id] = accountID
+	return nil
+}
+
+func (s *memAgentAccountStore) GetSessionAgentAccount(_ context.Context, id domain.SessionID, _ domain.AgentAccountProvider) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	accountID, ok := s.bindings[id]
+	return accountID, ok, nil
+}
+
+func (*memAgentAccountStore) RunningAgentAccounts(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
+func (*memAgentAccountStore) AgentAccountUsageSince(context.Context, time.Time) ([]domain.AgentAccountUsage, error) {
+	return nil, nil
+}
+
+type stubClaudeAccountProvider struct {
+	signedInAs map[string]string
+}
+
+func (*stubClaudeAccountProvider) Provider() domain.AgentAccountProvider {
+	return domain.AgentAccountProviderClaude
+}
+
+func (p *stubClaudeAccountProvider) Identity(_ context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
+	email, ok := p.signedInAs[home]
+	return domain.AgentAccountIdentityCheck{SignedIn: ok, LoggedIn: ok, Email: email}, nil
+}
+
+func (*stubClaudeAccountProvider) Limits(context.Context, string) (domain.AgentAccountLimits, error) {
+	return domain.AgentAccountLimits{}, nil
+}
+
+func (*stubClaudeAccountProvider) LoginArgv(context.Context) ([]string, error) {
+	return []string{"claude"}, nil
+}
+
+func (*stubClaudeAccountProvider) Logout(context.Context, string) error { return nil }
+func (*stubClaudeAccountProvider) Prepare(string) error                 { return nil }
+
+func (*stubClaudeAccountProvider) LaunchEnv(home string) map[string]string {
+	if home == "" {
+		return nil
+	}
+	return map[string]string{"CLAUDE_CONFIG_DIR": home}
+}
+
+func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
+	setupClaudeAccounts := func(t *testing.T, dataDir string, signedIn func(bHome string) map[string]string) (*agentaccounts.Service, string) {
+		t.Helper()
+		ctx := context.Background()
+		acctStore := &memAgentAccountStore{}
+		root := t.TempDir()
+		bHome := filepath.Join(root, "claude", "acct-b")
+		if err := os.MkdirAll(bHome, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := acctStore.CreateAgentAccount(ctx, domain.AgentAccount{
+			ID: "acct-b", Provider: domain.AgentAccountProviderClaude, Home: bHome, Email: "b@example.com", CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		provider := &stubClaudeAccountProvider{signedInAs: signedIn(bHome)}
+		accounts := agentaccounts.New(acctStore, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+		accounts.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool {
+			if p != domain.AgentAccountProviderClaude {
+				return false
+			}
+			configured, err := harnessendpoint.ForDataDir(dataDir).Configured(string(domain.HarnessClaudeCode))
+			return err == nil && configured
+		})
+		if _, err := accounts.List(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		return accounts, bHome
+	}
+
+	claudeCatalog := tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "sonnet", Efforts: []string{"high"}},
+	}}}
+
+	t.Run("unusable default falls back then custom endpoint switches back to default", func(t *testing.T) {
+		ctx := context.Background()
+		m, _, launcher, token := newTaskAgentManager(t)
+		m.modelCatalog = claudeCatalog
+		accounts, bHome := setupClaudeAccounts(t, m.dataDir, func(bHome string) map[string]string {
+			return map[string]string{bHome: "b@example.com"}
+		})
+		m.agentAccounts = accounts
+		revBefore := accounts.DefaultAccountRevision(domain.HarnessClaudeCode)
+
+		early := asyncChatSpawnConfig("")
+		early.Harness = domain.HarnessClaudeCode
+		early.AgentConfig.Model = "sonnet"
+		early.AgentConfig.Effort = "high"
+		m.StartTaskAgent(token, early)
+		if len(launcher.started) != 1 {
+			t.Fatalf("early starts = %d, want 1", len(launcher.started))
+		}
+		if got, err := accounts.SessionAccountID(ctx, "mer-1", domain.HarnessClaudeCode); err != nil || got != "acct-b" {
+			t.Fatalf("prepared account = %q (err=%v), want fallback acct-b", got, err)
+		}
+		if launcher.started[0].Env["ANTHROPIC_BASE_URL"] != "" || launcher.started[0].Env["CLAUDE_CONFIG_DIR"] != bHome {
+			t.Fatalf("early env = %v, want native fallback acct-b", launcher.started[0].Env)
+		}
+
+		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
+			BaseURL: "https://gateway.example.com",
+			APIKey:  "sk-endpoint",
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.Harness = domain.HarnessClaudeCode
+		send.AgentConfig.Model = "sonnet"
+		send.AgentConfig.Effort = "high"
+		if _, _, _, err := m.Spawn(ctx, send); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := accounts.SessionAccountID(ctx, "mer-1", domain.HarnessClaudeCode); err != nil || got != "device-claude" {
+			t.Fatalf("send account = %q (err=%v), want default device-claude", got, err)
+		}
+		if revAfter := accounts.DefaultAccountRevision(domain.HarnessClaudeCode); revAfter <= revBefore {
+			t.Fatalf("DefaultAccountRevision after custom endpoint = %d, want > %d", revAfter, revBefore)
+		}
+		if len(launcher.started) != 2 || len(launcher.stopped) != 1 {
+			t.Fatalf("starts = %d, stops = %d; want fallback process stopped and gateway process started", len(launcher.started), len(launcher.stopped))
+		}
+		if got := launcher.started[1].Env; got["ANTHROPIC_BASE_URL"] != "https://gateway.example.com" || got["ANTHROPIC_AUTH_TOKEN"] != "sk-endpoint" || got["CLAUDE_CONFIG_DIR"] != "" {
+			t.Fatalf("send env = %v, want gateway env on default account", got)
+		}
+	})
+
+	t.Run("usable default restarts early agent when custom endpoint is enabled", func(t *testing.T) {
+		ctx := context.Background()
+		m, _, launcher, token := newTaskAgentManager(t)
+		m.modelCatalog = claudeCatalog
+		accounts, _ := setupClaudeAccounts(t, m.dataDir, func(string) map[string]string {
+			return map[string]string{"": "a@example.com"}
+		})
+		m.agentAccounts = accounts
+
+		early := asyncChatSpawnConfig("")
+		early.Harness = domain.HarnessClaudeCode
+		early.AgentConfig.Model = "sonnet"
+		early.AgentConfig.Effort = "high"
+		m.StartTaskAgent(token, early)
+		if len(launcher.started) != 1 {
+			t.Fatalf("early starts = %d, want 1", len(launcher.started))
+		}
+
+		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
+			BaseURL: "https://gateway.example.com",
+			APIKey:  "sk-endpoint",
+		}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.Harness = domain.HarnessClaudeCode
+		send.AgentConfig.Model = "sonnet"
+		send.AgentConfig.Effort = "high"
+		if _, _, _, err := m.Spawn(ctx, send); err != nil {
+			t.Fatal(err)
+		}
+		if len(launcher.started) != 2 || len(launcher.stopped) != 1 {
+			t.Fatalf("starts = %d, stops = %d; want native process restarted on gateway", len(launcher.started), len(launcher.stopped))
+		}
+		if got := launcher.started[1].Env; got["ANTHROPIC_BASE_URL"] != "https://gateway.example.com" || got["ANTHROPIC_AUTH_TOKEN"] != "sk-endpoint" {
+			t.Fatalf("send env = %v, want gateway env", got)
 		}
 	})
 }

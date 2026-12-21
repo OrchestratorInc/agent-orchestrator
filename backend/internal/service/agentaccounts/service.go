@@ -25,7 +25,6 @@ import (
 
 	"github.com/google/uuid"
 
-	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
@@ -121,6 +120,7 @@ type Service struct {
 	keyCheck       KeyCheck
 	uiLogin        UILogin
 	customEndpoint func(domain.AgentAccountProvider) bool
+	endpointPolicy map[domain.AgentAccountProvider]bool
 
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
@@ -1075,7 +1075,11 @@ func (s *Service) SetLoginConfirmed(confirmed func(domain.AgentAccount, time.Tim
 
 // DefaultAccountRevision returns a monotonic token that changes whenever the
 // account selected for a new default-account session may change.
-func (s *Service) DefaultAccountRevision(domain.AgentHarness) uint64 {
+func (s *Service) DefaultAccountRevision(harness domain.AgentHarness) uint64 {
+	if p, ok := domain.AgentAccountProviderFor(harness); ok {
+		_, rev := s.observeEndpointPolicy(p)
+		return rev
+	}
 	return s.defaultRevision.Load() + 1
 }
 
@@ -1127,7 +1131,7 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	}
 	// A custom Codex model provider, or a custom endpoint set for the
 	// provider's harness, does not use the account's sign-in.
-	if (p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider()) || s.usesCustomEndpoint(p) {
+	if active, _ := s.observeEndpointPolicy(p); active {
 		return account, nil
 	}
 	r := s.cachedReading(account.ID)

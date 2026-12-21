@@ -28,7 +28,8 @@ type earlyAgent struct {
 	autoCompactWindow string
 	systemPrompt      string
 	// projectEnv is the project's environment the agent was launched with.
-	projectEnv map[string]string
+	projectEnv  map[string]string
+	endpointEnv map[string]string
 }
 
 func (a *earlyAgent) matches(b *earlyAgent) bool { return a != nil && reflect.DeepEqual(a, b) }
@@ -258,13 +259,31 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	return nil
 }
 
+func (m *Manager) earlyAgentEndpointEnv(harness domain.AgentHarness, projectEnv map[string]string) (map[string]string, error) {
+	endpointEnv, err := m.loadHarnessEndpointEnv(harness, projectEnv, envKeysCaseInsensitive)
+	if err != nil {
+		return nil, err
+	}
+	if len(endpointEnv) == 0 {
+		return nil, nil
+	}
+	return endpointEnv, nil
+}
+
 func (m *Manager) earlyAgentFor(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig, systemPrompt string, projectEnv map[string]string, knownAccountID string, useKnownAccount bool) (*earlyAgent, error) {
+	endpointEnv, err := m.earlyAgentEndpointEnv(cfg.Harness, projectEnv)
+	if err != nil {
+		return nil, err
+	}
 	agent := &earlyAgent{
 		harness: cfg.Harness, agentConfig: cfg.AgentConfig, fastMode: cfg.FastMode,
 		autoCompactWindow: cfg.AutoCompactWindow, systemPrompt: systemPrompt,
 	}
 	if len(projectEnv) > 0 {
 		agent.projectEnv = projectEnv
+	}
+	if len(endpointEnv) > 0 {
+		agent.endpointEnv = endpointEnv
 	}
 	if m.agentAccounts != nil {
 		if useKnownAccount {
@@ -328,13 +347,17 @@ func (m *Manager) agentDefaultRevision(harness domain.AgentHarness) uint64 {
 	return tracker.DefaultAccountRevision(harness)
 }
 
-func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string) bool {
+func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string, projectEnv map[string]string) bool {
 	if prep == nil || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
+		return false
+	}
+	endpointEnv, err := m.earlyAgentEndpointEnv(harness, projectEnv)
+	if err != nil {
 		return false
 	}
 	prep.agentMu.Lock()
 	defer prep.agentMu.Unlock()
-	if prep.agent == nil || prep.agent.harness != harness {
+	if prep.agent == nil || prep.agent.harness != harness || !reflect.DeepEqual(prep.agent.endpointEnv, endpointEnv) {
 		return false
 	}
 	if accountID != "" {

@@ -805,6 +805,48 @@ func TestDefaultSignInFollowsTheAccountNewSessionsStartOn(t *testing.T) {
 	}
 }
 
+func TestDefaultAccountRevisionTracksEndpointPolicyChanges(t *testing.T) {
+	svc := New(&memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}, nil, t.TempDir(), fakeTerminals{}, nil)
+	var customEnabled atomic.Bool
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool {
+		return p == domain.AgentAccountProviderClaude && customEnabled.Load()
+	})
+
+	rev0 := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAgain := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAgain != rev0 {
+		t.Fatalf("unchanged revision = %d, want %d", revAgain, rev0)
+	}
+
+	customEnabled.Store(true)
+	revEnabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEnabled <= rev0 {
+		t.Fatalf("revision after enabling custom endpoint = %d, want > %d", revEnabled, rev0)
+	}
+
+	svc.NotifyCustomEndpointChanged()
+	revEdited := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEdited <= revEnabled {
+		t.Fatalf("revision after NotifyCustomEndpointChanged = %d, want > %d", revEdited, revEnabled)
+	}
+
+	customEnabled.Store(false)
+	revDisabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revDisabled <= revEdited {
+		t.Fatalf("revision after disabling custom endpoint = %d, want > %d", revDisabled, revEdited)
+	}
+
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	revCodex0 := svc.DefaultAccountRevision(domain.HarnessCodex)
+	cfg := "model_provider = \"proxy\"\n[model_providers.proxy]\nenv_key = \"PROXY_KEY\"\nrequires_openai_auth = false\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if revCodex1 := svc.DefaultAccountRevision(domain.HarnessCodex); revCodex1 <= revCodex0 {
+		t.Fatalf("codex revision after custom model_provider = %d, want > %d", revCodex1, revCodex0)
+	}
+}
+
 // The data directory may be reached through a symlink now, though the account
 // was made under its real path. Removal still deletes the folder, and still
 // refuses anything outside the account root.
