@@ -13,7 +13,6 @@ import {
 	CalendarClock,
 	CheckCheck,
 	CircleAlert,
-	Eraser,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestArrow,
@@ -23,6 +22,7 @@ import {
 	MessageSquareDot,
 	MessageSquare,
 	RotateCcw,
+	Trash2,
 	X,
 } from "@/components/app-icons";
 import { createPortal } from "react-dom";
@@ -1561,7 +1561,7 @@ function NotificationRowTrailing({
 				type="button"
 				variant="quiet"
 			>
-				<Eraser className="size-icon-sm" aria-hidden="true" />
+				<Trash2 className="size-icon-sm" aria-hidden="true" />
 			</Button>
 			<span
 				className={cn(
