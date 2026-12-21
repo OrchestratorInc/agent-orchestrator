@@ -6064,4 +6064,3 @@ describe("Sidebar pins in their home group", () => {
 		act(() => useViewPreferencesStore.getState().setSessionTree(false));
 	});
 });
-
