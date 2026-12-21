@@ -4930,6 +4930,181 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
+	function mockSettingsDefaults(settings: Record<string, unknown>, project: Record<string, unknown> = {}) {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("claude-code", "Claude Code")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "claude-code"], ...settings } };
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-c", label: "GPT C", efforts: ["low", "high"], defaultEffort: "low" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: project } } };
+		});
+	}
+
+	function launcher(projectId: string) {
+		const ref: { task?: ReturnType<typeof useTaskLaunch> } = {};
+		function Launcher() { ref.task = useTaskLaunch({ projectId }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		return ref;
+	}
+
+	it("starts a task without a project on the Settings default agent and model before the last pick", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "claude-code", agents: {} },
+		}));
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+	});
+
+	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+	});
+
+	it("keeps the project's worker model over the agent's Settings default", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex", agentConfig: { model: "gpt-c" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-c"));
+	});
+
+	it("leaves an untouched Settings default for the daemon, so a refused one falls back, but sends a pick", async () => {
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: undefined, effort: undefined });
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, model: "gpt-c" }));
+		await waitFor(() => expect(ref.task?.launchSnapshot().model).toBe("gpt-c"));
+	});
+
+	it("never treats a switched-off, unavailable Settings model as a custom ID", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"],
+					harnessDefaults: { codex: { defaultModel: "gpt-b", disabledModels: ["gpt-b"] } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B", unavailableReason: "Needs a newer Codex" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const shown: string[] = [];
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "proj-1" });
+			shown.push(task.turnSettings.model ?? "");
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(task.turnSettings.model).toBe("gpt-a");
+		expect(shown).not.toContain("gpt-b");
+	});
+
+	it("falls back to the agent's default when a custom-ID catalog does not list the Settings model", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") {
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], harnessDefaults: { codex: { defaultModel: "gpt-retired" } } } };
+			}
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, customModelEntry: "direct", refreshRecommended: false, models: [
+					{ id: "gpt-a", label: "GPT A", isDefault: true },
+					{ id: "gpt-b", label: "GPT B" },
+				] } };
+			}
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex" } } } } };
+		});
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(ref.task?.turnSettings.model).toBe("gpt-a");
+	});
+
+	it("sends the shown Settings model and effort when the daemon would give this agent the project's base model", async () => {
+		// The daemon applies a project's base model and effort to every agent, so
+		// a Settings default left to it would lose to them on another agent.
+		mockSettingsDefaults(
+			{ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } },
+			{ worker: { agent: "claude-code" }, agentConfig: { model: "opus", effort: "low" } },
+		);
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
+		act(() => ref.task?.agent.onChange("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: "gpt-b", effort: "high" });
+	});
+
+	it("keeps the project's effort over the Settings effort", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+	});
+
+	it("applies a Settings effort saved without a model", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		// The model is sent, so the daemon would not add the saved effort: it is sent with it.
+		const snapshot = ref.task?.launchSnapshot();
+		expect(snapshot?.effort).toBe("high");
+	});
+
+	it("sends a picked effort at the catalog default while leaving the Settings model to the daemon", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		act(() => ref.task?.chooseTurnSettings({ ...ref.task.turnSettings, reasoningEffort: "low" }));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("low"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ model: undefined, effort: "low" });
+	});
+
+	it("starts a mode-list agent on its Settings default mode", async () => {
+		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], standaloneDefault: { agent: "amp", model: "low" } } };
+			if (path.includes("/models")) {
+				return { data: { agent: "amp", selectionMode: "mode", allowCustom: false, refreshRecommended: false,
+					models: [{ id: "high", label: "High", isDefault: true }, { id: "low", label: "Low" }] } };
+			}
+			return { data: { status: "ok", project: { config: {} } } };
+		});
+		h.post.mockResolvedValueOnce({ data: { session: { id: "standalone-1" } } });
+		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Low"));
+		fireEvent.click(screen.getByText("Start task"));
+		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.anything()));
+		const body = h.post.mock.calls.find(([route]) => route === "/api/v1/sessions")?.[1]?.body as { model?: string; harness?: string };
+		expect(body.harness).toBe("amp");
+		expect(body.model).toBeUndefined();
+	});
+
+	it("puts the agent's Settings default ahead of the model last picked in a project that names none", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: "codex", agents: { codex: { model: "gpt-c", mode: "" } } },
+		}));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+	});
+
 	it("gives the new chat page a project-pinned model the catalog lacks, noted, and never as its default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
