@@ -152,7 +152,7 @@ test("queued image edits preserve attachments and the ordinary draft @T0", async
 	await expect(page.getByText("Queued message edits cannot include attachments.")).toHaveCount(0);
 
 	await page.getByRole("button", { name: "Edit queued message" }).click();
-	await expect(page.getByLabel("Remove attachment-queue.png")).toBeVisible();
+	await expect(page.getByLabel("Remove screenshot.png")).toBeVisible();
 	await expect(field).toHaveText(/^Inspect the screenshot Image 1\s*$/);
 	await field.fill("Inspect it carefully");
 	await page.getByRole("button", { name: "Send message", exact: true }).click();
@@ -161,7 +161,7 @@ test("queued image edits preserve attachments and the ordinary draft @T0", async
 	expect(edits[2].attachments).toBeUndefined();
 	expect(message.content).toHaveLength(1);
 	await page.getByRole("button", { name: "Edit queued message" }).click();
-	await page.getByLabel("Remove attachment-queue.png").click();
+	await page.getByLabel("Remove screenshot.png").click();
 	await page.getByLabel("Remove Image 1", { exact: true }).click();
 	await page.getByRole("button", { name: "Send message", exact: true }).click();
 	await expect.poll(() => edits.length).toBe(4);
