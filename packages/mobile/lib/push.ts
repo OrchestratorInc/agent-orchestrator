@@ -51,6 +51,38 @@ export function onManualPushRegistration(refresh: () => void): () => void {
 	return () => { if (refreshConnectedPush === refresh) refreshConnectedPush = undefined; };
 }
 
+// Registrars other than the paired machines (Orchestrator Cloud) that only ever
+// register with permission already granted, so they hear when it arrives.
+const grantListeners = new Set<() => void>();
+export function onPushPermissionGranted(listener: () => void): () => void {
+	grantListeners.add(listener);
+	return () => { grantListeners.delete(listener); };
+}
+
+/**
+ * Whether the app may still show its own notification screen: a phone that can
+ * receive pushes and has not answered the OS prompt yet. Answered either way,
+ * the choice lives in system settings and the screen has nothing to offer.
+ */
+export async function shouldOfferPushPrompt(): Promise<boolean> {
+	if (!Device.isDevice) return false;
+	const current = await Notifications.getPermissionsAsync();
+	return current.status === "undetermined" && current.canAskAgain !== false;
+}
+
+/**
+ * Spends the one-shot OS prompt, for a screen where the person just chose to
+ * turn notifications on. Granted, every paired machine and Cloud register now.
+ */
+export async function askForPushPermission(): Promise<boolean> {
+	await ensureAndroidChannel();
+	const { status } = await Notifications.requestPermissionsAsync();
+	if (status !== "granted") return false;
+	refreshConnectedPush?.();
+	for (const listener of grantListeners) listener();
+	return true;
+}
+
 function orderedMutation<T>(action: () => Promise<T>): Promise<T> {
 	const result = mutationTail.then(action, action);
 	mutationTail = result.then(() => undefined, () => undefined);
