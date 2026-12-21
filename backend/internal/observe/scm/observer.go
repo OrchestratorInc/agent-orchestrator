@@ -2140,7 +2140,12 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// merge queue place moves either guard, so without this read such a
 			// PR would never refresh.
 			last := o.Cache.LastPRFetchAt[key]
-			if last.IsZero() || now.Sub(last) > o.maxPRSnapshotAge(s) {
+			maxAge := DefaultPRMaxAge
+			if s.repo.Provider == "gitlab" && s.session.Activity.State != domain.ActivityActive &&
+				s.known.CI != "" && s.known.CI != domain.CIPending && s.known.Mergeability != domain.MergeUnknown {
+				maxAge = 20 * time.Minute
+			}
+			if last.IsZero() || now.Sub(last) > maxAge {
 				candidate = true
 			}
 		}

@@ -144,7 +144,7 @@ func TestCache_ConcurrentAccess(t *testing.T) {
 				c.setForkProject("gitlab.com", iid, "org/repo")
 				c.getForkProject("gitlab.com", iid)
 				c.shouldSkipRepoPRListGuard("gitlab.com", "org/repo", `"e1"`)
-				c.recordRepoPRListGuard("gitlab.com", "org/repo", `"e1"`, `"e1"`, true, false)
+				c.recordRepoPRListGuard("gitlab.com", "org/repo", `"e1"`, `"e1"`, true, false, 0)
 				c.shouldSkipCommitChecksGuard("gitlab.com", "org/repo", "sha", "h1")
 				c.recordCommitChecksGuard("gitlab.com", "org/repo", "sha", "h1", "h1", true, true)
 			}
@@ -195,7 +195,7 @@ func TestRepoPRListGuard_AdaptiveBackoffAndReset(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"message":"boom"}`)
 			return
 		}
-		if r.URL.Query().Get("state") == "all" {
+		if r.URL.Query().Get("per_page") == "100" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, curBody)
 			return
@@ -295,7 +295,8 @@ func TestRepoPRListGuard_AdaptiveBackoffAndReset(t *testing.T) {
 		t.Fatalf("ListPRsByRepo discovering MRs should reset guard backoff: hits=%d, want %d", hits.Load(), before+1)
 	}
 
-	if _, err := p.MergePullRequest(ctx, ports.SCMMergeRequest{
+	_, writer := testServer(t, mux)
+	if _, err := writer.MergePullRequest(ctx, ports.SCMMergeRequest{
 		PR:              ports.SCMPRRef{Repo: repo, Number: 1},
 		Method:          ports.SCMMergeSquash,
 		ExpectedHeadSHA: strings.Repeat("a", 40),
@@ -307,10 +308,10 @@ func TestRepoPRListGuard_AdaptiveBackoffAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	if hits.Load() != before+1 {
-		t.Fatalf("MergePullRequest should reset guard backoff: hits=%d, want %d", hits.Load(), before+1)
+		t.Fatalf("a merge through another provider instance should end guard backoff: hits=%d, want %d", hits.Load(), before+1)
 	}
 
-	clock.advance(time.Minute)
+	clock.advance(repoGuardMaxInterval)
 	mu.Lock()
 	status = http.StatusInternalServerError
 	mu.Unlock()
@@ -470,20 +471,22 @@ func TestCommitChecksGuard_CIStateAwareAdaptiveBackoff(t *testing.T) {
 		}
 	}
 
-	mu.Lock()
-	payload = `not-json`
-	mu.Unlock()
-	rBad, err := p.CommitChecksGuard(ctx, repo, "sha-bad", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before = hits.Load()
-	clock.advance(30 * time.Second)
-	if _, err := p.CommitChecksGuard(ctx, repo, "sha-bad", rBad.ETag); err != nil {
-		t.Fatal(err)
-	}
-	if hits.Load() != before+1 {
-		t.Fatalf("unknown payload must fail open without throttling: hits=%d, want %d", hits.Load(), before+1)
+	for _, badBody := range []string{`not-json`, `null`, `[{"id":3,"status":"future_status","sha":"sha-bad"}]`} {
+		mu.Lock()
+		payload = badBody
+		mu.Unlock()
+		rBad, err := p.CommitChecksGuard(ctx, repo, "sha-bad", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = hits.Load()
+		clock.advance(30 * time.Second)
+		if _, err := p.CommitChecksGuard(ctx, repo, "sha-bad", rBad.ETag); err != nil {
+			t.Fatal(err)
+		}
+		if hits.Load() != before+1 {
+			t.Fatalf("payload %s must fail open without throttling: hits=%d, want %d", badBody, hits.Load(), before+1)
+		}
 	}
 
 	clock.advance(time.Minute)
@@ -503,6 +506,60 @@ func TestCommitChecksGuard_CIStateAwareAdaptiveBackoff(t *testing.T) {
 	}
 	if hits.Load() != before+2 {
 		t.Fatalf("failed commit guard must retry immediately: hits=%d, want %d", hits.Load(), before+2)
+	}
+}
+
+func TestRepoPRListGuard_DetectsMergeBelowNewestOpenMR(t *testing.T) {
+	merged := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v4/projects/myorg%2Fapp/merge_requests", func(w http.ResponseWriter, r *http.Request) {
+		body := `[{"iid":2,"state":"opened"}]`
+		if merged && r.URL.Query().Get("state") == "all" {
+			body = `[{"iid":1,"state":"merged"}]`
+		}
+		etag := fmt.Sprintf("%q", body)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		_, _ = fmt.Fprint(w, body)
+	})
+	_, p := testServer(t, mux)
+	clock := &syntheticClock{t: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
+	p.cache.now = clock.now
+	repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "app", Repo: "myorg/app"}
+
+	first, err := p.RepoPRListGuard(context.Background(), repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged = true
+	clock.advance(repoGuardMaxInterval)
+	res, err := p.RepoPRListGuard(context.Background(), repo, first.ETag)
+	if err != nil || res.NotModified {
+		t.Fatalf("merge of an older open MR went unnoticed: res=%+v err=%v", res, err)
+	}
+}
+
+func TestCommitChecksGuard_ForgetsCommitsNoLongerPolled(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v4/projects/myorg%2Fapp/pipelines", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[{"id":1,"status":"success"}]`)
+	})
+	_, p := testServer(t, mux)
+	clock := &syntheticClock{t: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
+	p.cache.now = clock.now
+	repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "app", Repo: "myorg/app"}
+
+	for i := 0; i < 200; i++ {
+		if _, err := p.CommitChecksGuard(context.Background(), repo, fmt.Sprintf("sha-%d", i), ""); err != nil {
+			t.Fatal(err)
+		}
+		clock.advance(time.Minute)
+	}
+	if got := len(p.cache.commitGuard); got > 20 {
+		t.Fatalf("commit guard kept %d entries for commits no longer polled", got)
 	}
 }
 

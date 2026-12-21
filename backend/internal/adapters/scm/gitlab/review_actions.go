@@ -46,6 +46,7 @@ func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 		return err
 	}
 	reviewerIDs := appendReviewerID(existing, reviewerID)
+	defer repoWrites.Add(1)
 	resp, err := client.doMERGE(ctx, path, nil, struct {
 		ReviewerIDs []int `json:"reviewer_ids"`
 	}{ReviewerIDs: reviewerIDs})
@@ -54,9 +55,6 @@ func (p *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 			return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return err
-	}
-	if p.cache != nil {
-		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return nil
 }
@@ -82,15 +80,13 @@ func (p *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMRev
 		projectPath(request.PR.Repo.Owner, request.PR.Repo.Name), request.PR.Number, url.PathEscape(threadID))
 	q := url.Values{}
 	q.Set("resolved", "true")
+	defer repoWrites.Add(1)
 	resp, err := client.doMERGE(ctx, path, q, nil)
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound {
 			return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		}
 		return err
-	}
-	if p.cache != nil {
-		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return nil
 }

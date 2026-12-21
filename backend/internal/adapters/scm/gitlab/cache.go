@@ -2,8 +2,10 @@ package gitlab
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,7 +37,11 @@ const (
 	commitGuardBaseInterval = 1 * time.Minute
 	commitGuardStepInterval = 2 * time.Minute
 	commitGuardMaxInterval  = 5 * time.Minute
+	guardEntryTTL           = 15 * time.Minute
 )
+
+// repoWrites is package-wide because the daemon's write actions and its observer use separate Providers.
+var repoWrites atomic.Uint64
 
 // cacheEntry stores a cached value alongside the instant it was fetched.
 // Lookups compare fetchedAt against the domain's TTL to decide freshness;
@@ -90,6 +96,7 @@ type repoGuardEntry struct {
 	lastETag        string
 	unchangedStreak int
 	empty           bool
+	writes          uint64
 }
 
 type commitGuardEntry struct {
@@ -175,16 +182,18 @@ func (c *cache) shouldSkipRepoPRListGuard(host, repo, etag string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.repoGuard[repoGuardKey(host, repo)]
-	if !ok || e.lastETag != etag || e.unchangedStreak <= 0 {
+	if !ok || e.lastETag != etag || e.unchangedStreak <= 0 || e.writes != repoWrites.Load() {
 		return false
 	}
 	return c.now().Sub(e.lastCheckedAt) < repoGuardInterval(e.unchangedStreak, e.empty)
 }
 
-func (c *cache) recordRepoPRListGuard(host, repo, reqETag, respETag string, notModified, empty bool) {
+func (c *cache) recordRepoPRListGuard(host, repo, reqETag, respETag string, notModified, empty bool, writes uint64) {
 	key := repoGuardKey(host, repo)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
+	maps.DeleteFunc(c.repoGuard, func(_ string, e repoGuardEntry) bool { return now.Sub(e.lastCheckedAt) > guardEntryTTL })
 	if respETag == "" {
 		delete(c.repoGuard, key)
 		return
@@ -214,10 +223,11 @@ func (c *cache) recordRepoPRListGuard(host, repo, reqETag, respETag string, notM
 		streak = 0
 	}
 	c.repoGuard[key] = repoGuardEntry{
-		lastCheckedAt:   c.now(),
+		lastCheckedAt:   now,
 		lastETag:        respETag,
 		unchangedStreak: streak,
 		empty:           isEmpty,
+		writes:          writes,
 	}
 }
 
@@ -244,6 +254,8 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 	key := commitGuardKey(host, repo, headSHA)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
+	maps.DeleteFunc(c.commitGuard, func(_ string, e commitGuardEntry) bool { return now.Sub(e.lastCheckedAt) > guardEntryTTL })
 	if !ok || respETag == "" {
 		delete(c.commitGuard, key)
 		return
@@ -253,7 +265,7 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 	}
 	if !terminal {
 		c.commitGuard[key] = commitGuardEntry{
-			lastCheckedAt:   c.now(),
+			lastCheckedAt:   now,
 			lastETag:        respETag,
 			unchangedStreak: 0,
 			terminal:        false,
@@ -274,7 +286,7 @@ func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag s
 		streak = 0
 	}
 	c.commitGuard[key] = commitGuardEntry{
-		lastCheckedAt:   c.now(),
+		lastCheckedAt:   now,
 		lastETag:        respETag,
 		unchangedStreak: streak,
 		terminal:        true,

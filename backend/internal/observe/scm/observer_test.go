@@ -2884,6 +2884,50 @@ func TestPoll_StaleOpenPRForcedRefreshAfterMaxAge(t *testing.T) {
 	}
 }
 
+func TestSelectRefreshCandidates_IdleSettledGitLabMRUsesLongerMaxAge(t *testing.T) {
+	now := time.Unix(100000, 0).UTC()
+	for _, tc := range []struct {
+		name         string
+		provider     string
+		activity     domain.ActivityState
+		ci           domain.CIState
+		mergeability domain.Mergeability
+		age          time.Duration
+		want         bool
+	}{
+		{"github idle", "github", domain.ActivityIdle, domain.CIPassing, domain.MergeMergeable, 6 * time.Minute, true},
+		{"gitlab active", "gitlab", domain.ActivityActive, domain.CIPassing, domain.MergeMergeable, 6 * time.Minute, true},
+		{"gitlab pending CI", "gitlab", domain.ActivityIdle, domain.CIPending, domain.MergeMergeable, 6 * time.Minute, true},
+		{"gitlab empty CI", "gitlab", domain.ActivityIdle, "", domain.MergeMergeable, 6 * time.Minute, true},
+		{"gitlab mergeability computing", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeUnknown, 6 * time.Minute, true},
+		{"gitlab settled within 20m", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeMergeable, 19 * time.Minute, false},
+		{"gitlab settled past 20m", "gitlab", domain.ActivityIdle, domain.CIPassing, domain.MergeMergeable, 21 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := testRepo
+			repo.Provider = tc.provider
+			known := knownPR(1)
+			known.Provider, known.CI, known.Mergeability = tc.provider, tc.ci, tc.mergeability
+			s := &subject{
+				session: domain.SessionRecord{Activity: domain.Activity{State: tc.activity}},
+				repo:    repo,
+				known:   known,
+				hasPR:   true,
+			}
+			provider := &fakeProvider{checkGuards: map[string]ports.SCMGuardResult{commitKey(repo, known.HeadSHA): {NotModified: true}}}
+			obs := newTestObserver(testStoreWithSession(), provider, &fakeLifecycle{}, now)
+			key := keyForTrackedPR(known, repo)
+			obs.Cache.LastPRFetchAt[key] = now.Add(-tc.age)
+			guards := map[string]repoGuardState{prKey(repo, 0): {result: ports.SCMGuardResult{NotModified: true}, hadETag: true}}
+
+			got := obs.selectRefreshCandidates(context.Background(), map[string]*subject{key: s}, guards, nil, nil, nil, now)
+			if got.candidateKeys[key] != tc.want {
+				t.Fatalf("candidate = %v, want %v", got.candidateKeys[key], tc.want)
+			}
+		})
+	}
+}
+
 // TestDiscoverSubjects_NonGitPathDoesNotBackfill confirms the backfill is
 // best-effort: a non-git project path leaves RepoOriginURL empty without
 // erroring or persisting a stub, so the project is simply skipped.

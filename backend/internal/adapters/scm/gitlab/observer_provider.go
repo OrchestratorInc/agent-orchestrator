@@ -147,7 +147,7 @@ func makeGitLabRepo(host, owner, name string) ports.SCMRepo {
 // RepoPRListGuard
 // ---------------------------------------------------------------------------
 
-// RepoPRListGuard returns an ETag-based guard for the open merge-request list
+// RepoPRListGuard returns an ETag-based guard for the merge-request list
 // of a project, allowing the observer to skip unchanged data.
 func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error) {
 	if p.cache != nil && p.cache.shouldSkipRepoPRListGuard(repo.Host, repo.Repo, etag) {
@@ -155,7 +155,7 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 	}
 	path := fmt.Sprintf("/projects/%s/merge_requests", projectPath(repo.Owner, repo.Name))
 	q := url.Values{
-		"state":    {"opened"},
+		"state":    {"all"},
 		"order_by": {"updated_at"},
 		"sort":     {"desc"},
 		"per_page": {"1"},
@@ -165,12 +165,13 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 		return ports.SCMGuardResult{}, err
 	}
 
+	writes := repoWrites.Load()
 	resp, err := hc.doRESTWithETag(ctx, path, q, etag)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
 	if p.cache != nil {
-		p.cache.recordRepoPRListGuard(repo.Host, repo.Repo, etag, resp.ETag, resp.NotModified, isEmptyJSONList(resp.Body))
+		p.cache.recordRepoPRListGuard(repo.Host, repo.Repo, etag, resp.ETag, resp.NotModified, isEmptyJSONList(resp.Body), writes)
 	}
 	return ports.SCMGuardResult{
 		ETag:        resp.ETag,
@@ -442,7 +443,7 @@ func isEmptyJSONList(body []byte) bool {
 
 func classifyPipelineGuardBody(body []byte) (terminal, ok bool) {
 	var pipelines []restPipeline
-	if err := json.Unmarshal(body, &pipelines); err != nil {
+	if err := json.Unmarshal(body, &pipelines); err != nil || pipelines == nil {
 		return false, false
 	}
 	if len(pipelines) == 0 {

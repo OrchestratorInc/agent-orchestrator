@@ -42,6 +42,7 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 		return err
 	}
 	path := fmt.Sprintf("/projects/%s/merge_requests/%d", projectPath(request.PR.Repo.Owner, request.PR.Repo.Name), request.PR.Number)
+	defer repoWrites.Add(1)
 	resp, err := client.doMERGE(ctx, path, nil, struct {
 		StateEvent string `json:"state_event"`
 	}{StateEvent: event})
@@ -56,9 +57,6 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 	}
 	if mr.State != want {
 		return errors.Errorf("%w: merge request state is %q, want %q", ports.ErrSCMRejected, mr.State, want)
-	}
-	if p.cache != nil {
-		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return nil
 }
@@ -85,6 +83,7 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 	} else {
 		path += "/notes"
 	}
+	defer repoWrites.Add(1)
 	resp, err := client.doPOST(ctx, path, nil, struct {
 		Body string `json:"body"`
 	}{Body: request.Body})
@@ -108,9 +107,6 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 	body := note.Body
 	if body == "" {
 		body = request.Body
-	}
-	if p.cache != nil {
-		p.cache.resetRepoPRListGuard(request.PR.Repo.Host, request.PR.Repo.Repo)
 	}
 	return ports.SCMCommentResult{
 		ID:        strconv.Itoa(note.ID),
