@@ -5,7 +5,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
+import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
 import * as chatApi from "./chat/api";
 import { UNREACHABLE_ACTION_COPY, UnreachableError, userFacingError } from "./connectionError";
 import type { ServerConfig } from "./config";
@@ -167,6 +167,15 @@ describe("mobile Chat API boundaries", () => {
 	it("treats a repo already in the project as added", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(response({ error: "conflict", code: "PROJECT_REPO_ALREADY_ADDED", message: "already added" }, 409));
 		await expect(addProjectRepo(cfg, "p-9", "/repos/app")).resolves.toBeUndefined();
+	});
+
+	it("switches one orchestrator notification and answers the machine's saved choice", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(response({ defaultSessionMode: "chat", orchestratorNotifications: { needsYou: true, routines: true } }));
+		await expect(setOrchestratorNotifications(cfg, { routines: true })).resolves.toEqual({ needsYou: true, routines: true });
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
+		expect(String(url)).toMatch(/\/api\/v1\/settings\/orchestrator-notifications$/);
+		expect(init?.method).toBe("PATCH");
+		expect(JSON.parse(String(init?.body))).toEqual({ routines: true });
 	});
 
 	it("carries a worker's order and read state from the daemon to the board", async () => {

@@ -1425,10 +1425,21 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
 		orchestratorMode: parseOrchestratorMode(data?.orchestratorMode),
-		orchestratorNotifications: data?.orchestratorNotifications && typeof data.orchestratorNotifications === "object"
-			? { needsYou: data.orchestratorNotifications.needsYou !== false, routines: data.orchestratorNotifications.routines === true }
-			: undefined,
+		orchestratorNotifications: parseOrchestratorNotifications(data?.orchestratorNotifications),
 	};
+}
+
+function parseOrchestratorNotifications(value: unknown): OrchestratorNotifications | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const raw = value as { needsYou?: unknown; routines?: unknown };
+	return { needsYou: raw.needsYou !== false, routines: raw.routines === true };
+}
+
+/** Switches what this machine's orchestrators notify about; answers the saved choice. */
+export async function setOrchestratorNotifications(cfg: ServerConfig, update: Partial<OrchestratorNotifications>): Promise<OrchestratorNotifications> {
+	const res = await req(cfg, `${API}/settings/orchestrator-notifications`, { method: "PATCH", body: JSON.stringify(update) });
+	const data = await res.json().catch(() => undefined);
+	return parseOrchestratorNotifications(data?.orchestratorNotifications) ?? { needsYou: true, routines: false, ...update };
 }
 
 /**
