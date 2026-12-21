@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import type { OrchestratorLink } from "../api";
+import type { HostedProjectRow } from "../hostedRows";
+import { orchestratorListSections, previewLine } from "./orchestratorList";
+
+const identity = (name: string, color = "violet.listener") => ({ name, color, nameSet: true, setUp: true });
+
+function row(id: string, hostId: string, link: Partial<OrchestratorLink> | null, withIdentity = true): HostedProjectRow {
+	return {
+		project: { id, name: id, hostId, hostName: hostId, ...(withIdentity ? { identity: identity(`${id} bot`) } : {}) } as HostedProjectRow["project"],
+		link: link ? ({ id: `${id}-1`, projectId: id, projectName: id, mode: "chat", hasRuntime: true, isTerminal: false, ...link } as OrchestratorLink) : null,
+		workers: [],
+		section: "coordinating",
+		action: link ? "open" : "start",
+		detail: "",
+		activityAt: null,
+		urgency: 0,
+	} as HostedProjectRow;
+}
+
+const v2 = (hostId: string) => (hostId === "mac" ? "v2" : "v1");
+
+describe("orchestratorListSections", () => {
+	it("lists a V2 machine's orchestrators newest first and keeps the rest as projects", () => {
+		const older = row("site", "mac", { status: "idle", latestMessage: "Reviewed #812.\nBoth green.", activityAt: "2026-12-21T10:00:00Z", unread: true });
+		const newer = row("release", "mac", { status: "idle", latestMessage: "Ship tonight?", activityAt: "2026-12-21T12:00:00Z" });
+		const linux = row("infra", "linux", null);
+		const { orchestrators, projects } = orchestratorListSections([older, linux, newer], v2);
+		expect(orchestrators.map((entry) => [entry.name, entry.preview, entry.unread, entry.look])).toEqual([
+			["release bot", "Ship tonight?", false, "violet.listener"],
+			["site bot", "Reviewed #812.", true, "violet.listener"],
+		]);
+		expect(projects).toEqual([linux]);
+	});
+	it("says what a busy, waiting or unstarted orchestrator is doing", () => {
+		const { orchestrators } = orchestratorListSections([
+			row("a", "mac", { status: "working", latestMessage: "x", activityAt: "2026-12-21T12:00:00Z" }),
+			row("b", "mac", { status: "needs_input", activityAt: "2026-12-21T11:00:00Z" }),
+			row("c", "mac", null),
+		], v2);
+		expect(orchestrators.map((entry) => [entry.preview, entry.state])).toEqual([
+			["Working", "working"],
+			["Needs your input", "needs-you"],
+			["Not started", "off"],
+		]);
+	});
+});
+
+describe("previewLine", () => {
+	it("keeps the first line, without markdown marks, cut at a word", () => {
+		expect(previewLine("\n**Done.** All green\nmore")).toBe("Done. All green");
+		const long = `${"word ".repeat(40)}end`;
+		const preview = previewLine(long);
+		expect(preview.endsWith("…")).toBe(true);
+		expect(preview.length).toBeLessThanOrEqual(141);
+	});
+});

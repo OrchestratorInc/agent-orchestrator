@@ -189,6 +189,12 @@ export type OrchestratorLink = {
 	isRestorable?: boolean;
 	/** Its project's Orchestrator V2 identity; absent from a daemon before V2. */
 	identity?: OrchestratorIdentity;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
+	/** A reply the person hasn't read yet. */
+	unread?: boolean;
+	/** When the chat last moved: a message either way, else its last event. */
+	activityAt?: string | null;
 };
 
 export type ProjectInfo = {
@@ -332,6 +338,8 @@ type WireSession = {
 	replyAt?: string | null;
 	readAt?: string | null;
 	unread?: boolean;
+	/** The chat's latest message, the person's or the agent's. */
+	latestMessage?: string;
 	previewUrl?: string;
 	isPinned?: boolean;
 	pinnedAt?: string | null;
@@ -468,7 +476,21 @@ function mapOrchestrator(s: WireSession, projectName: string, identity?: Orchest
 		hasRuntime: !s.isTerminated,
 		isTerminal: !!s.isTerminated,
 		isRestorable: !!s.isTerminated,
+		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
+		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
+		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt, s.lastEventAt, s.updatedAt),
 	};
+}
+
+/** The newest of some ISO times, or null when none is set. */
+function latestOf(...times: Array<string | null | undefined>): string | null {
+	let best: string | null = null;
+	let bestAt = -Infinity;
+	for (const time of times) {
+		const at = time ? Date.parse(time) : NaN;
+		if (!Number.isNaN(at) && at > bestAt) { best = time as string; bestAt = at; }
+	}
+	return best;
 }
 
 // ---- Low-level fetch with friendly errors ----------------------------------
