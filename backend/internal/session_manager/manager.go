@@ -656,6 +656,8 @@ type Manager struct {
 	computerUseSpawns map[domain.SessionID]computerUseSnapshot
 	connectorsMu      sync.Mutex
 	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
+	aoMCPMu           sync.Mutex
+	aoMCP             func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
 	// devicesOffered reports whether devices are on (Developer mode) and the
 	// user opted in; nil is off.
 	devicesMu      sync.Mutex
