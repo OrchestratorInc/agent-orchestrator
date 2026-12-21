@@ -567,7 +567,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
-				if (!hostId && input.seedChat) {
+				const startedInChat = data.session?.mode ? data.session.mode === "chat" : Boolean(input.seedChat);
+				if (!hostId && startedInChat) {
 					const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
 					const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
 					seedDelegatedConversation(queryClient, data.workerId, {
@@ -636,7 +637,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
-			if (!hostId && input.seedChat) {
+			const startedInChat = data.session.mode ? data.session.mode === "chat" : Boolean(input.seedChat);
+			if (!hostId && startedInChat) {
 				const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
 				const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
 				seedDelegatedConversation(queryClient, data.session.id, {

@@ -5939,4 +5939,34 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 		await act(async () => { await launched.launch("Run on low-effort model"); });
 		expect(delegated()[0]).toMatchObject({ projectId: "proj-b", effort: "low" });
 	});
+
+	it("seeds the local conversation cache only when the created session commits in Chat mode", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		let nextMode: "tui" | "chat" = "tui";
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: `worker-${nextMode}`, session: { id: `worker-${nextMode}`, projectId: "proj-1", mode: nextMode } } }
+			: { data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "catalog", allowCustom: false, models: [{ id: "gpt-6", label: "GPT-6", isDefault: true }] } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launched = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(launched.effectiveInterface).toBe("chat"));
+
+		await act(async () => { await launched.launch("Fell back to TUI"); });
+		expect(queryClient.getQueryData(["conversation", "worker-tui"])).toBeUndefined();
+
+		nextMode = "chat";
+		await act(async () => { await launched.launch("Started in Chat"); });
+		expect(queryClient.getQueryData(["conversation", "worker-chat"])).toMatchObject({
+			pages: [expect.objectContaining({ sessionId: "worker-chat", mode: "chat" })],
+		});
+	});
 });

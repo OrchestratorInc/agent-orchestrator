@@ -6,7 +6,7 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -360,7 +360,10 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
-		const sessionChat = !taskRef.current.isCloudProject && interfaceMode === "chat";
+		const createdMode = target.hostId
+			? queryClient.getQueryData<Array<{ id: string; mode?: "chat" | "tui" }>>([...workspaceQueryKeyForHost(target.hostId), "sessions"])?.find((session) => session.id === sessionId)?.mode
+			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost())?.flatMap((workspace) => workspace.sessions).find((session) => session.id === sessionId)?.mode;
+		const sessionChat = !taskRef.current.isCloudProject && (createdMode ?? interfaceMode) === "chat";
 		if (sessionChat) {
 			markQuickDetailsEntry(sessionUiKey(sessionId, target.hostId));
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
