@@ -53,6 +53,13 @@ describe("KeyboardShortcutsDialog", () => {
 		expect(screen.queryByText("Dictate")).toBeNull();
 	});
 
+	it("finds the numbered orchestrator shortcut in V2", () => {
+		render(<KeyboardShortcutsDialog open orchestratorV2 onOpenChange={vi.fn()} isMac />);
+		expect(screen.queryByText("Jump to session 1–9")).toBeNull();
+		search("orchestrator");
+		expect(within(row("Jump to orchestrator 1–9")).getByText("⌘1–9")).toBeInTheDocument();
+	});
+
 	it("draws keys as Cmd+K does, lists alternatives inline, and spells them out for screen readers", () => {
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
 

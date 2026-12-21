@@ -3112,6 +3112,7 @@
 	"shortcut.history-back": "戻る",
 	"shortcut.history-forward": "進む",
 	"shortcut.jump-to-session": "セッション 1–9 に移動",
+	"shortcut.jump-to-orchestrator": "オーケストレーター 1–9 に移動",
 	"shortcut.keyboard-shortcuts": "キーボードショートカットを表示",
 	"shortcut.model-picker": "モデルを選択",
 	"shortcut.dictate": "音声入力",

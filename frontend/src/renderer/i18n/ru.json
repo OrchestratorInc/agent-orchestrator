@@ -3727,6 +3727,7 @@
 	"shortcut.history-back": "Перейти назад",
 	"shortcut.history-forward": "Перейти вперёд",
 	"shortcut.jump-to-session": "Перейти к сессии 1–9",
+	"shortcut.jump-to-orchestrator": "Перейти к оркестратору 1–9",
 	"shortcut.keyboard-shortcuts": "Показать горячие клавиши",
 	"shortcut.model-picker": "Выбрать модель",
 	"shortcut.dictate": "Диктовка",

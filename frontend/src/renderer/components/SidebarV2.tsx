@@ -186,9 +186,9 @@ import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { orchestratorActivityTime, recentOrchestratorProjectIds, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
+import { orchestratorActivityTime, useSidebarViewStore, type SidebarDensity, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
 import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
-import { applyOrder, FLAT_SESSION_ORDER_KEY, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
+import { FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -199,7 +199,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { isProjectBotWorkspace, ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -833,7 +833,7 @@ export const SidebarV2 = memo(function SidebarV2({
 	const groupBy = useSidebarViewStore((state) => state.groupBy);
 	const density = useSidebarViewStore((state) => state.density);
 
-	// Keyboard navigation (⌘⇧[ / ⌘⇧], ⌘1-9, attention jumps) can land on a row
+	// Keyboard navigation (⌘⇧[ / ⌘⇧], attention jumps) can land on a row
 	// that is scrolled out, in a collapsed project or inside a closed section.
 	// Open whatever hides the active session, then scroll its row into view.
 	// Only a change of session triggers this, so a project the user collapses
@@ -956,7 +956,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		useSidebarOrderStore.getState().reconcileProjectOrder(workspaces.map((workspace) => workspace.id));
 	}, [workspaces, pendingCreatedProjectIds]);
 	const orderedWorkspaces = useMemo(
-		() => pinnedFirst(applyOrder(workspaces, (workspace) => workspace.id, projectOrder, "start"), (workspace) => workspace.id, pinnedProjectIds),
+		() => orderedSidebarProjects(workspaces, projectOrder, pinnedProjectIds),
 		[pinnedProjectIds, projectOrder, workspaces],
 	);
 
@@ -969,6 +969,14 @@ export const SidebarV2 = memo(function SidebarV2({
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
 		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
 	}, [orderedWorkspaces]);
+	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
+	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
+	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
+	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
+	const listedBots = useMemo(
+		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }),
+		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt],
+	);
 	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
@@ -1374,8 +1382,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				{isCollapsedRail ? (
 					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-orchestrators-rail="">
 						<ProjectOrchestratorsRail
-							workspaces={workspaces}
-							remoteWorkspaces={remoteWorkspaces}
+							workspaces={listedBots}
 							renderOrchestrator={({ orchestrator, active, working, open }) => (
 								<SidebarMenuItem key={orchestrator.id}>
 									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
@@ -1415,7 +1422,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								avatars={projectAvatars}
 								onOpenSettings={(projectId, cloudOrgId, hostId) =>
 									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
-								projects={projectWorkspaces}
+								listed={listedBots}
 								remoteProjects={remoteProjects}
 								selection={selection}
 							/>
@@ -2638,17 +2645,15 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 	return { id: STANDALONE_WORKSPACE_ID, name, kind: STANDALONE_PROJECT_KIND, path: "" };
 }
 
-type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceSummary["identity"]> };
-
 function OrchestratorsSection({
-	projects,
+	listed,
 	remoteProjects,
 	selection,
 	avatars,
 	activeSessionId,
 	onOpenSettings,
 }: {
-	projects: readonly WorkspaceSummary[];
+	listed: readonly BotWorkspace[];
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
@@ -2657,40 +2662,13 @@ function OrchestratorsSection({
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
-	const savedProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
-	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
+	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
-	const sort = useSidebarViewStore((state) => state.orchestratorSort);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
-	const allProjects = useMemo(
-		() => [...projects, ...remoteProjects.map((item) => item.workspace)].filter(
-			(project): project is BotWorkspace => isProjectBotWorkspace(project),
-		),
-		[projects, remoteProjects],
-	);
-	const projectIds = useMemo(
-		() => savedProjectIds ?? recentOrchestratorProjectIds(allProjects, orchestratorActivityAt),
-		[savedProjectIds, allProjects, orchestratorActivityAt],
-	);
-	const byId = useMemo(
-		() => new Map(allProjects.map((project) => [sessionUiKey(project.id, project.hostId), project])),
-		[allProjects],
-	);
-	const listed = useMemo(() => {
-		const added = projectIds.flatMap((id) => {
-			const project = byId.get(id);
-			return project ? [project] : [];
-		});
-		if (sort === "manual") return applyOrder(added, (project) => sessionUiKey(project.id, project.hostId), orchestratorOrder, "end");
-		if (sort === "name") return [...added].sort((a, b) => a.identity.name.localeCompare(b.identity.name));
-		const activityOf = (project: WorkspaceSummary) =>
-			orchestratorActivityTime(project, orchestratorActivityAt[sessionUiKey(project.id, project.hostId)]);
-		return [...added].sort((a, b) => activityOf(b) - activityOf(a));
-	}, [byId, orchestratorActivityAt, orchestratorOrder, projectIds, sort]);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
@@ -2708,8 +2686,8 @@ function OrchestratorsSection({
 	useEffect(() => clearDropTransitionFrame, [clearDropTransitionFrame]);
 
 	const handleRowRemove = useCallback((projectId: string) => {
-		removeOrchestrator(projectId, projectIds);
-	}, [projectIds, removeOrchestrator]);
+		removeOrchestrator(projectId, listedIds);
+	}, [listedIds, removeOrchestrator]);
 
 	const handleSortChange = useCallback((value: string) => {
 		const next = value as SidebarOrchestratorSort;

@@ -3711,6 +3711,7 @@
 	"shortcut.history-back": "Go back",
 	"shortcut.history-forward": "Go forward",
 	"shortcut.jump-to-session": "Jump to session 1–9",
+	"shortcut.jump-to-orchestrator": "Jump to orchestrator 1–9",
 	"shortcut.keyboard-shortcuts": "Show keyboard shortcuts",
 	"shortcut.model-picker": "Choose model",
 	"shortcut.dictate": "Dictate",

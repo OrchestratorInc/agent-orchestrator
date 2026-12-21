@@ -3174,6 +3174,7 @@
 	"shortcut.history-back": "Revenir en arrière",
 	"shortcut.history-forward": "Aller en avant",
 	"shortcut.jump-to-session": "Aller à la session 1–9",
+	"shortcut.jump-to-orchestrator": "Aller à l’orchestrateur 1–9",
 	"shortcut.keyboard-shortcuts": "Afficher les raccourcis clavier",
 	"shortcut.model-picker": "Choisir le modèle",
 	"shortcut.dictate": "Dicter",

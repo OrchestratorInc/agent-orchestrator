@@ -51,6 +51,8 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
@@ -129,7 +131,7 @@ import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
 import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
-import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
+import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
@@ -1456,7 +1458,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		// The palette's own list claims the digits while it is open.
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
-		const target = index === undefined ? undefined : sidebarSessionOrder()[index];
+		if (index === undefined) return;
+		if (orchestratorV2) {
+			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
+			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			if (bot) void navigate(projectBotTarget(bot));
+			return;
+		}
+		const target = sidebarSessionOrder()[index];
 		if (target) openNavSession(target);
 	});
 	useAppShortcut("previous-attention-session", () => navigateSession(-1, true));
@@ -1836,6 +1846,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
+					orchestratorV2={orchestratorV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
