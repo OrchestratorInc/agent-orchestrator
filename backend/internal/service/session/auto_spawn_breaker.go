@@ -96,9 +96,10 @@ type autoSpawnStreak struct {
 type autoSpawnBreaker struct {
 	mu      sync.Mutex
 	streaks map[autoSpawnKey]*autoSpawnStreak
-	// fallbacks holds the Chat keys whose last default-mode start fell back
-	// to Terminal, so the next such start is admitted as that Terminal launch.
-	fallbacks map[autoSpawnKey]bool
+	// fallbacks holds when each Chat key's last default-mode start fell back
+	// to Terminal. For a cooldown after that, such starts launch in Terminal
+	// and are admitted as that launch; after it, Chat is tried again.
+	fallbacks map[autoSpawnKey]time.Time
 }
 
 // current returns key's streak, dropping it when the project's agent settings
@@ -179,7 +180,7 @@ func (b *autoSpawnBreaker) collectClears(attempt *autoSpawnAttempt) {
 // relaunch moves an unsettled attempt to the mode the start actually ran in,
 // so a default Chat start that fell back to Terminal counts as, and recovers,
 // that Terminal launch. It is not refused: the start already ran.
-func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.SessionMode) {
+func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.SessionMode, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if attempt.settled || mode == "" || attempt.key.mode == mode {
@@ -194,9 +195,9 @@ func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.Sessi
 		chat.mode = domain.SessionModeChat
 		if mode == domain.SessionModeTUI {
 			if b.fallbacks == nil {
-				b.fallbacks = map[autoSpawnKey]bool{}
+				b.fallbacks = map[autoSpawnKey]time.Time{}
 			}
-			b.fallbacks[chat] = true
+			b.fallbacks[chat] = now
 		} else {
 			delete(b.fallbacks, chat)
 		}
@@ -214,10 +215,15 @@ func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.Sessi
 	attempt.state = streak
 }
 
-func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey) bool {
+func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.fallbacks[key]
+	at, ok := b.fallbacks[key]
+	if ok && !now.Before(at.Add(autoSpawnCooldown)) {
+		delete(b.fallbacks, key)
+		return false
+	}
+	return ok
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -240,6 +246,11 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 			for key, streak := range attempt.clears {
 				if b.streaks[key] == streak {
 					delete(b.streaks, key)
+				}
+			}
+			for key := range b.fallbacks {
+				if key.sameLaunch(attempt.key) {
+					delete(b.fallbacks, key)
 				}
 			}
 		}
@@ -326,7 +337,7 @@ func (s *Service) AutoSpawnPauses(ctx context.Context, project domain.ProjectRec
 
 // spawnUnlessAutoPaused runs spawn, refusing an automatic start whose project
 // launch configuration is paused, and keeps the breaker's counts.
-func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
+func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
 	var attempt *autoSpawnAttempt
 	if cfg.ProjectID != "" && s.store != nil {
 		project, ok, err := s.store.GetProject(ctx, string(cfg.ProjectID))
@@ -339,15 +350,17 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			requested := requestedSpawnMode(cfg.RequestedMode, harness)
 			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg.Kind, requested), agent: byAgent}
 			implicit := s.implicitChat(ctx, cfg.Kind, requested, key.mode)
-			if implicit && s.autoSpawns.fallsBack(key) {
-				key.mode = domain.SessionModeTUI
-			}
+			// A default-mode start whose Chat is known to fall back launches in
+			// Terminal, so admission and launch use one mode.
+			terminal := implicit && s.autoSpawns.fallsBack(key, s.now())
 			var pause *domain.AutoSpawnPause
-			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
-			if pause != nil && implicit && key.mode == domain.SessionModeChat && chatFallbackCode(pause.ErrorCode) {
-				// The manager falls back to Terminal for this failure, so the start
-				// is admitted and counted as the Terminal launch it becomes.
+			if !terminal {
+				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+				terminal = pause != nil && implicit && chatFallbackCode(pause.ErrorCode)
+			}
+			if terminal {
 				key.mode = domain.SessionModeTUI
+				cfg.RequestedMode = domain.SessionModeTUI
 				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
 			}
 			if pause != nil && byAgent {
@@ -362,11 +375,11 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, pause.Message),
 					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
-			attempt.implicit = implicit
+			attempt.implicit = implicit && !terminal
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
 	}
-	sess, promptBytes, systemPromptBytes, err := spawn(ctx)
+	sess, promptBytes, systemPromptBytes, err := spawn(ctx, cfg)
 	if err != nil || sess.ProvisionState != domain.SessionProvisionProvisioning {
 		s.settleAutoSpawn(attempt, err == nil, err)
 	}
@@ -379,7 +392,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if attempt == nil {
 		return
 	}
-	s.autoSpawns.relaunch(attempt, attempt.trace.Facts().Mode)
+	s.autoSpawns.relaunch(attempt, attempt.trace.Facts().Mode, s.now())
 	if ready {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return

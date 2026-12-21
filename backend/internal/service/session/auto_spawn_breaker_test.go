@@ -120,7 +120,7 @@ func TestAutoSpawnResumesWhenProjectAgentSettingsChange(t *testing.T) {
 func openBreakerAttempt(t *testing.T, svc *Service, cfg ports.SpawnConfig) *autoSpawnAttempt {
 	t.Helper()
 	var attempt *autoSpawnAttempt
-	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context) (domain.Session, int, int, error) {
+	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context, _ ports.SpawnConfig) (domain.Session, int, int, error) {
 		attempt = autoSpawnAttemptFrom(ctx)
 		return domain.Session{SessionRecord: domain.SessionRecord{ProvisionState: domain.SessionProvisionProvisioning}}, 0, 0, nil
 	})
@@ -782,6 +782,31 @@ func TestDefaultChatFallbackCountsAndRecoversAsTerminal(t *testing.T) {
 	}
 	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil {
 		t.Fatalf("intake after a manual Terminal success = %v, want the fallback's pause ended", err)
+	}
+}
+
+func TestKnownFallbackLaunchesTerminalUntilChatIsRetried(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	launched := domain.SessionModeTUI
+	fc := &fakeCommander{}
+	fc.spawnHook = func(ctx context.Context) { sessionmanager.NoteSpawnLaunch(ctx, launched, false) }
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("first default start = %v with mode %q, want it left to the manager", err, fc.spawnedCfg.RequestedMode)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != domain.SessionModeTUI {
+		t.Fatalf("start after a fallback = %v with mode %q, want it launched in Terminal", err, fc.spawnedCfg.RequestedMode)
+	}
+	now = now.Add(autoSpawnCooldown)
+	launched = domain.SessionModeChat
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("start after the cooldown = %v with mode %q, want Chat tried again", err, fc.spawnedCfg.RequestedMode)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("start after a Chat launch = %v with mode %q, want it left to the manager", err, fc.spawnedCfg.RequestedMode)
 	}
 }
 

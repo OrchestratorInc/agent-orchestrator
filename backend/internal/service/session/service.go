@@ -740,7 +740,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return domain.Session{}, 0, 0, err
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	return s.spawnUnlessAutoPaused(ctx, cfg, s.spawn)
 }
 
 // placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
