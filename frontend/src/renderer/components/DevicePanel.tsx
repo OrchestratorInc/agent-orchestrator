@@ -44,7 +44,7 @@ const FOLD_LEAD_MS = 3000;
 const screenShape = (screen: ScreenConfig) => `${screen.screenId} ${screen.orientation} ${screen.width}x${screen.height}`;
 // Under devicesQueryKey, so invalidating the status refreshes it too.
 const deviceSupportQueryKey = ["devices", "support"] as const;
-const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
+export const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
 
 async function fetchDeviceStatus(): Promise<DeviceStatus> {
 	const { data, error } = await apiClient.GET("/api/v1/devices");
