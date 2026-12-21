@@ -5,10 +5,10 @@ import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
 import type { WorkspaceSummary } from "../types/workspace";
 
-const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
+const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessionMock, hasTrustedApiBaseUrlMock, listProjectsMock, listStandaloneAgentsMock, listSessionArtifactsMock, listSessionsMock, listSharedProjectSessionsMock, listSharedProjectsIfChangedMock, listSharedProjectsMock, remoteGetMock } = vi.hoisted(
 	() => ({
 		captureRendererEventMock: vi.fn().mockResolvedValue(undefined),
-		cloudState: { ready: false, org: undefined as { id: string } | undefined },
+		cloudState: { ready: false, org: undefined as { id: string } | undefined, userId: "guest-user" },
 		getMock: vi.fn(),
 		getSessionMock: vi.fn(),
 		hasTrustedApiBaseUrlMock: vi.fn(() => true),
@@ -18,6 +18,7 @@ const { captureRendererEventMock, cloudState, getMock, getProjectMock, getSessio
 		listSessionArtifactsMock: vi.fn(),
 		listSessionsMock: vi.fn(),
 		listSharedProjectSessionsMock: vi.fn(),
+		listSharedProjectsIfChangedMock: vi.fn(),
 		listSharedProjectsMock: vi.fn(),
 		remoteGetMock: vi.fn(),
 	}),
@@ -43,10 +44,11 @@ vi.mock("./useCloudCp", () => ({
 			listSessions: listSessionsMock,
 			listSharedProjectSessions: listSharedProjectSessionsMock,
 			listSharedProjects: listSharedProjectsMock,
+			listSharedProjectsIfChanged: listSharedProjectsIfChangedMock,
 		},
 		ready: cloudState.ready,
 		baseUrl: "https://cp.example.com",
-		userId: "guest-user",
+		userId: cloudState.userId,
 	}),
 }));
 
@@ -86,6 +88,7 @@ beforeEach(() => {
 	hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(true);
 	cloudState.ready = false;
 	cloudState.org = undefined;
+	cloudState.userId = "guest-user";
 	listProjectsMock.mockReset();
 	getProjectMock.mockReset();
 	listStandaloneAgentsMock.mockReset().mockResolvedValue({ items: [], page: { hasMore: false } });
@@ -93,6 +96,8 @@ beforeEach(() => {
 	listSessionArtifactsMock.mockReset();
 	listSharedProjectSessionsMock.mockReset();
 	listSharedProjectsMock.mockReset().mockResolvedValue({ shared: [] });
+	// A control plane without conditional reads: every read is the whole list.
+	listSharedProjectsIfChangedMock.mockReset().mockImplementation(async () => ({ notModified: false, etag: null, ...(await listSharedProjectsMock()) }));
 	remoteGetMock.mockReset();
 });
 
@@ -207,6 +212,115 @@ describe("cloud sessions shared with this person", () => {
 		const session = result.current.data![0]!.sessions[0]!;
 		expect(session.id).toBe("with-files");
 		expect(session.artifactFiles).toBeUndefined();
+	});
+
+	describe("conditional reads of the shared list", () => {
+		const share = (id = "p-shared") => ({ grant: { role: "viewer" }, project: { ...sharedProject, id }, sharedByName: "Owner" });
+		const changed = (etag: string | null, shared: unknown[]) => ({ notModified: false, etag, shared });
+		const unchanged = (etag: string) => ({ notModified: true, etag });
+		const sentEtags = () => listSharedProjectsIfChangedMock.mock.calls.map(([options]) => (options as { etag?: string } | undefined)?.etag);
+		const sessionIds = (data: WorkspaceSummary[] | undefined) => data?.[0]?.sessions.map((session) => session.id).sort();
+		// The query's result once a refetch finished; a rendered result may still show the one before it.
+		const refetched = async (refetch: () => Promise<{ data?: WorkspaceSummary[]; error: unknown }>) => {
+			let next: { data?: WorkspaceSummary[]; error: unknown } | undefined;
+			await act(async () => { next = await refetch(); });
+			return next!;
+		};
+
+		beforeEach(() => {
+			listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("s-1")] });
+		});
+
+		it("sends the last list's ETag and keeps the same data on 304, with no error", async () => {
+			listSharedProjectsIfChangedMock.mockResolvedValueOnce(changed('W/"v1"', [share()])).mockResolvedValueOnce(unchanged('W/"v1"'));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(result.current.data).toHaveLength(1));
+			const first = result.current.data;
+
+			const next = await refetched(() => result.current.refetch());
+
+			expect(sentEtags()).toEqual([undefined, 'W/"v1"']);
+			expect(next.data).toBe(first);
+			expect(next.error).toBeNull();
+			expect(listSharedProjectsMock).not.toHaveBeenCalled();
+		});
+
+		it("still reads each shared project's sessions when the list is unchanged", async () => {
+			listSharedProjectsIfChangedMock.mockResolvedValueOnce(changed('W/"v1"', [share()])).mockResolvedValueOnce(unchanged('W/"v1"'));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(sessionIds(result.current.data)).toEqual(["s-1"]));
+
+			listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("s-1"), sharedSession("s-2")] });
+			const next = await refetched(() => result.current.refetch());
+
+			expect(sentEtags()).toEqual([undefined, 'W/"v1"']);
+			expect(sessionIds(next.data)).toEqual(["s-1", "s-2"]);
+		});
+
+		it("reads plainly every time from a control plane without ETags", async () => {
+			listSharedProjectsIfChangedMock.mockResolvedValueOnce(changed(null, [share()])).mockResolvedValueOnce(changed(null, [share(), share("p-other")]));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+			const next = await refetched(() => result.current.refetch());
+
+			expect(sentEtags()).toEqual([undefined, undefined]);
+			expect(next.data).toHaveLength(2);
+		});
+
+		it("follows an ETag that changes, keeping the newer list", async () => {
+			listSharedProjectsIfChangedMock
+				.mockResolvedValueOnce(changed('W/"v1"', [share()]))
+				.mockResolvedValueOnce(changed('W/"v2"', [share(), share("p-other")]))
+				.mockResolvedValueOnce(unchanged('W/"v2"'));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+			const second = await refetched(() => result.current.refetch());
+			expect(second.data).toHaveLength(2);
+			const third = await refetched(() => result.current.refetch());
+
+			expect(sentEtags()).toEqual([undefined, 'W/"v1"', 'W/"v2"']);
+			expect(third.data).toBe(second.data);
+		});
+
+		it("stops sending an ETag once the control plane stops giving one", async () => {
+			listSharedProjectsIfChangedMock
+				.mockResolvedValueOnce(changed('W/"v1"', [share()]))
+				.mockResolvedValueOnce(changed(null, [share()]))
+				.mockResolvedValueOnce(changed(null, [share()]));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+			await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+			await act(async () => { await result.current.refetch(); });
+			await act(async () => { await result.current.refetch(); });
+
+			expect(sentEtags()).toEqual([undefined, 'W/"v1"', undefined]);
+		});
+
+		it("falls back to a plain read when a 304 comes with no list kept", async () => {
+			listSharedProjectsIfChangedMock.mockResolvedValueOnce(unchanged('W/"v1"'));
+			const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+
+			await waitFor(() => expect(sessionIds(result.current.data)).toEqual(["s-1"]));
+			expect(sentEtags()).toEqual([undefined]);
+			expect(listSharedProjectsMock).toHaveBeenCalledTimes(1);
+			expect(result.current.error).toBeNull();
+		});
+
+		it("keeps each person's list and ETag apart", async () => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+			const sameClient = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+			listSharedProjectsIfChangedMock.mockResolvedValueOnce(changed('W/"a"', [share()])).mockResolvedValueOnce(changed('W/"b"', [share()]));
+			const { result, rerender } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper: sameClient });
+			await waitFor(() => expect(result.current.data).toHaveLength(1));
+
+			cloudState.userId = "other-user";
+			rerender();
+			await act(async () => { await result.current.refetch(); });
+
+			expect(sentEtags()).toEqual([undefined, undefined]);
+		});
 	});
 });
 

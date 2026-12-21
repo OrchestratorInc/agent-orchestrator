@@ -3197,6 +3197,15 @@ export interface CloudCpSharedProject {
 	source?: "link" | "direct" | "team";
 }
 
+/**
+ * listSharedProjectsIfChanged: the list with the ETag to send next time, or
+ * notModified when the If-None-Match ETag still matches (HTTP 304). etag is
+ * null when the control plane sent none (it does not answer conditionally).
+ */
+export type CloudCpSharedProjectsConditionalResult =
+	| { notModified: true; etag: string }
+	| { notModified: false; etag: string | null; shared: CloudCpSharedProject[] };
+
 /** A named group of people in a workspace that sessions and projects are shared with. */
 export interface CloudCpTeam {
 	id: string;

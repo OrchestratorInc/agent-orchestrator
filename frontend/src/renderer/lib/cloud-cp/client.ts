@@ -154,6 +154,7 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateShareLinkRequest,
 	CloudCpShareLink,
 	CloudCpSharedProject,
+	CloudCpSharedProjectsConditionalResult,
 	CloudCpCreateShareGrantsRequest,
 	CloudCpShareAccess,
 	CloudCpShareCandidate,
@@ -843,6 +844,12 @@ export interface CloudCpClient {
 	/** Redeems a link by its short code, which names no organization. */
 	redeemShareLinkCode(code: string, options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject }>;
 	listSharedProjects(options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject[] }>;
+	/**
+	 * listSharedProjects with the last ETag: notModified instead of the list
+	 * when nothing in it changed. A control plane without conditional reads
+	 * always answers with the list and a null etag.
+	 */
+	listSharedProjectsIfChanged(options?: CloudCpRequestOptions & { etag?: string }): Promise<CloudCpSharedProjectsConditionalResult>;
 	/** The sessions of a project shared with the caller that their grant reaches. */
 	listSharedProjectSessions(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSession[] }>;
 	/**
@@ -1910,6 +1917,17 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", "/share-links/redeem", { body: { code }, signal: o?.signal }),
 		listSharedProjects: (o) =>
 			requestJson("GET", "/shared/projects", { signal: o?.signal }),
+		listSharedProjectsIfChanged: async (o) => {
+			const response = await send("GET", "/shared/projects", {
+				headers: o?.etag === undefined ? undefined : { "If-None-Match": o.etag },
+				passStatuses: [304],
+				signal: o?.signal,
+			});
+			const etag = response.headers.get("ETag");
+			if (response.status === 304) return { notModified: true, etag: etag ?? o?.etag ?? "" };
+			const { shared } = (await response.json()) as { shared: CloudCpSharedProject[] };
+			return { notModified: false, etag, shared };
+		},
 		listSharedProjectSessions: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal: o?.signal }),
 		leaveSharedProject: (orgId, projectId, o) =>

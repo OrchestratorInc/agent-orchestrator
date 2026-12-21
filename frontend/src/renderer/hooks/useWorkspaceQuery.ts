@@ -1130,6 +1130,41 @@ async function withSharedArtifactFiles(
 }
 
 /**
+ * Per query client, each person's last shared projects list with its ETag,
+ * so the next read asks only whether it changed (If-None-Match).
+ */
+const sharedProjectLists = new WeakMap<QueryClient, Map<string, { etag: string; shared: CloudCpSharedProject[] }>>();
+
+/**
+ * The projects and sessions shared with this person. A control plane that
+ * answers conditionally gets the last list's ETag and says 304 when nothing
+ * in it changed; the kept list is then used as it is. A list without an
+ * ETag is not kept, so a control plane without conditional reads gets a
+ * plain read every time.
+ */
+async function readSharedProjects(
+	queryClient: QueryClient,
+	client: Pick<CloudCpClient, "listSharedProjects" | "listSharedProjectsIfChanged">,
+	key: string,
+): Promise<CloudCpSharedProject[]> {
+	let lists = sharedProjectLists.get(queryClient);
+	if (!lists) {
+		lists = new Map();
+		sharedProjectLists.set(queryClient, lists);
+	}
+	const kept = lists.get(key);
+	const response = await client.listSharedProjectsIfChanged({ etag: kept?.etag });
+	if (!response.notModified) {
+		if (response.etag) lists.set(key, { etag: response.etag, shared: response.shared });
+		else lists.delete(key);
+		return response.shared;
+	}
+	if (kept) return kept.shared;
+	// A 304 with no list kept to reuse: read the whole list once, plainly.
+	return (await client.listSharedProjects()).shared;
+}
+
+/**
  * Cloud projects and sessions people in other organizations shared with this
  * person, as workspaces beside their own. A project shared both whole and
  * one session at a time shows once. Each shared session carries its artifact
@@ -1145,7 +1180,8 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		retry: 1,
 		refetchInterval: 15_000,
 		queryFn: async (): Promise<WorkspaceSummary[]> => {
-			const { shared } = await client.listSharedProjects();
+			// An unchanged list still reads each project's sessions: they change on their own.
+			const shared = await readSharedProjects(queryClient, client, `${baseUrl}\n${userId}`);
 			const byProject = new Map<string, CloudCpSharedProject[]>();
 			for (const item of shared) {
 				const key = `${item.project.orgId}/${item.project.id}`;

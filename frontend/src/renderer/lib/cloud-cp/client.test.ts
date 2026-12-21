@@ -1146,3 +1146,48 @@ describe("the org's default cloud sandbox", () => {
 		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
 	});
 });
+
+describe("Cloud control-plane conditional shared projects list", () => {
+	const shared = [{
+		grant: { id: "g-1", role: "viewer", status: "active", deniedCommands: [], redeemedAt: "2026-12-01T00:00:00Z" },
+		project: { id: "p-1", orgId: "o-owner", displayName: "shared" },
+		sharedByName: "Owner",
+	}];
+	function sharedClient(respond: () => Response) {
+		const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => respond());
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchImpl as typeof fetch });
+		return { client, calls: () => fetchImpl.mock.calls as unknown as Array<[string, RequestInit]> };
+	}
+	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+		new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+	it("asks unconditionally without an ETag and returns the list with the ETag to send next time", async () => {
+		const { client, calls } = sharedClient(() => json({ shared }, 200, { ETag: 'W/"s7"' }));
+		await expect(client.listSharedProjectsIfChanged()).resolves.toEqual({ notModified: false, etag: 'W/"s7"', shared });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/shared/projects");
+		expect(calls()[0][1].method).toBe("GET");
+		expect(new Headers(calls()[0][1].headers).has("If-None-Match")).toBe(false);
+	});
+
+	it("sends If-None-Match and reports 304 as not modified", async () => {
+		const { client, calls } = sharedClient(() => new Response(null, { status: 304, headers: { ETag: 'W/"s7"' } }));
+		await expect(client.listSharedProjectsIfChanged({ etag: 'W/"s7"' })).resolves.toEqual({ notModified: true, etag: 'W/"s7"' });
+		expect(new Headers(calls()[0][1].headers).get("If-None-Match")).toBe('W/"s7"');
+	});
+
+	it("keeps the caller's ETag when a 304 carries none", async () => {
+		const { client } = sharedClient(() => new Response(null, { status: 304 }));
+		await expect(client.listSharedProjectsIfChanged({ etag: 'W/"s1"' })).resolves.toEqual({ notModified: true, etag: 'W/"s1"' });
+	});
+
+	it("treats a control plane without conditional reads as a changed list with a null ETag", async () => {
+		const { client, calls } = sharedClient(() => json({ shared }));
+		await expect(client.listSharedProjectsIfChanged({ etag: 'W/"s7"' })).resolves.toEqual({ notModified: false, etag: null, shared });
+		expect(new Headers(calls()[0][1].headers).get("If-None-Match")).toBe('W/"s7"');
+	});
+
+	it("still throws an error status rather than reporting the list unchanged", async () => {
+		const { client } = sharedClient(() => json({ error: "Unavailable", code: "unavailable", message: "down", requestId: "r" }, 503));
+		await expect(client.listSharedProjectsIfChanged({ etag: 'W/"s7"' })).rejects.toMatchObject({ status: 503 });
+	});
+});
