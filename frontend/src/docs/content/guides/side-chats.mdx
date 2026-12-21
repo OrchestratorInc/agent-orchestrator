@@ -1,0 +1,37 @@
+---
+title: Side chats
+description: Ask a quick question in a separate thread while the main chat keeps working.
+---
+
+A side chat is a separate thread beside a session's main chat. Use it to ask about the work, check an idea, or explore a follow-up without interrupting the agent or adding to the main conversation.
+
+## Start a side chat
+
+- In a Chat composer, type `/btw` followed by your question. The question opens in a new side chat, and the main chat keeps its place.
+- Select text in the chat. In the toolbar that appears, click the **Add to side chat** icon. The passage goes into the open side chat's message, or into a new side chat if none is open. Type a note in the toolbar first to send it with the passage.
+- In the inspector's **Side chat** tab, choose **New side chat**.
+
+Side chats open in the inspector's **Side chat** tab. The tab shows while the session has a side chat. Each side chat has its own tab there: double-click a name or use **Rename** to rename it.
+
+Side chats work in Chat sessions on this computer, and in Cloud sessions where the Cloud deployment offers them. They are not offered for sessions on a remote host, for terminal-mode sessions, or for agents that cannot resume a conversation. An orchestrator's chat accepts `/btw` too.
+
+## What a side chat can see
+
+A side chat uses the session's agent and starts from a copy of the main chat's history. That history is frozen when the side chat starts: messages sent in the main chat after that point are not visible to it unless you add them with **Add to side chat**.
+
+The side chat shares the session's worktree. It sees the same files and Git state as the main chat. The agent is told not to change files, Git state, or settings unless you ask it to in the side chat, but nothing on disk enforces that. Side chats do not use subagents.
+
+## Quote a message
+
+Select text in any chat and choose **Add to chat**, or press **Cmd+L** (Ctrl+L on Windows and Linux), to quote it in that chat's next message. In a side chat, the quote goes into the side chat's own message, not the main chat. To use a side chat's answer in the main chat, copy it into the main chat's composer.
+
+## Close a side chat
+
+Click the side chat tab's close button, then choose **Delete** in the **Delete side chat?** dialog. Deleting stops the side chat's running work and removes its messages and draft, so copy anything you want to keep first.
+
+Side chats last for the current run of Orchestrator. Restarting the app removes them.
+
+<Cards>
+	<Card title="Dashboard" href="/dashboard" description="Where the Side chat tab sits in the inspector." />
+	<Card title="Forking sessions" href="/guides/session-forks" description="Copy a whole session when the side work needs its own branch." />
+</Cards>

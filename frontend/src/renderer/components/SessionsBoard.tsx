@@ -22,7 +22,6 @@ import {
 	workerSessions,
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
-import { withoutBotSessions } from "../lib/bots";
 import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
@@ -36,7 +35,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useSessionParticipants } from "../hooks/useSessionParticipants";
 import { useCloudProjectsQuery, useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { FREESTYLE_PROVIDER, projectSandboxProvider, SHARE_FEATURE } from "../lib/cloud-offering";
+import { projectSandboxProvider, SHARE_FEATURE, startsInPlace as providerStartsInPlace } from "../lib/cloud-offering";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { ShareSessionDialog } from "./ShareSessionDialog";
 import { BoardWelcome, ProjectBoardEmpty } from "./BoardEmptyStates";
@@ -53,7 +52,8 @@ import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
-import { HostOfflineStatus, hostOfflineReasonKey } from "./HostOfflineStatus";
+import { HostOfflineStatus } from "./HostOfflineStatus";
+import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
@@ -100,7 +100,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
 		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
-	// A Freestyle cloud project's orchestrator starts in place (see
+	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
 	// project's provider decides, as the control plane's does.
 	// Only this machine's cloud projects start in place: a remote host's board
@@ -110,10 +110,10 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const offering = useCloudOffering(localCloudBoard);
 	const cloudProject = cloudProjects.data?.find((candidate) => candidate.id === projectId);
 	const startsInPlace = localCloudBoard && cloudProject !== undefined &&
-		projectSandboxProvider(cloudProject.config, offering) === FREESTYLE_PROVIDER;
+		providerStartsInPlace(projectSandboxProvider(cloudProject.config, offering));
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
@@ -127,7 +127,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		hostId,
 	});
 	const { isProjectRestarting, isProvisioning } = projectActions;
-	// A Freestyle cloud project just created starts its orchestrator on its own
+	// A boat or Freestyle cloud project just created starts its orchestrator on its own
 	// (only those are flagged, see CreateProjectFlow), so it opens on the
 	// orchestrator starting in place rather than on an empty board.
 	const autoStartFlagged = useUiStore((state) => !hostId && projectId !== undefined && state.autoStartOrchestratorProjectIds.has(projectId));
@@ -208,7 +208,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const [shareOpen, setShareOpen] = useState(false);
 	const shareTargetWorkspace = shareTarget ? workspaces.find((candidate) => candidate.id === shareTarget.workspaceId) : undefined;
 	const boardSessions = activeSessions.map((session) =>
-		session.status === "no_signal" || session.displayStatus === "No signal"
+		(!session.cloud && (session.status === "no_signal" || session.displayStatus === "No signal")) ||
+		(!session.kanbanColumn && session.status === "no_signal")
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);
@@ -422,7 +423,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
-							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{offlineReason(savedHost, t)}</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (

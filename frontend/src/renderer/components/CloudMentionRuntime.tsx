@@ -14,6 +14,8 @@ import {
 	subscribeLiveCloudNotificationEvents,
 } from "../lib/cloud-notifications";
 import { mentionOpenTarget, prefetchMentionedSession, requestMentionFocus, type MentionOpenTarget } from "../lib/cloud-mention-open";
+import { isNotificationAllowed } from "../lib/notification-preferences";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { invalidateCommentThreads, openAside, openThreadInView } from "../lib/cloud-asides";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -26,6 +28,11 @@ function remember<T>(map: Map<string, T>, key: string, value: T): void {
 	map.delete(key);
 	map.set(key, value);
 	if (map.size > MAX_REMEMBERED) map.delete(map.keys().next().value!);
+}
+
+/** An orchestrator's page shows its chat, so its own messages raise no alert there; a mention in another of its sessions does. */
+function watchedRoute(route: { hostId?: string; sessionId?: string; orchestratorId?: string }, target: MentionOpenTarget) {
+	return target.kind === "orchestrator_message" && route.orchestratorId && route.orchestratorId === target.projectId ? { ...route, sessionId: target.sessionId } : route;
 }
 
 /**
@@ -49,6 +56,11 @@ export function useOpenMention(): (target: MentionOpenTarget, projectId?: string
 			return true;
 		}
 		if (!project) return false;
+		if (target.kind === "orchestrator_message") {
+			void captureRendererEvent("ao.notifications.opened", { target: "session" });
+			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: project } });
+			return true;
+		}
 		// Opened before the session is drawn, so the pane is there in its first frame.
 		if (target.asideId) openAside(target.sessionId, target.asideId);
 		requestMentionFocus(target);
@@ -99,8 +111,8 @@ export function useOpenThreadInSession(): (target: ThreadSessionTarget) => void 
  * Mentions and aside replies as they arrive on the live /me stream: the
  * session each points at, and its aside, are read into the cache at once (so
  * opening it is instant), and a desktop alert shows when the person's
- * preference allows it, unless that session is on screen in the focused
- * window. It alerts even while AO is focused on another session. A newer one
+ * preference and this device's notification settings allow it, unless that
+ * session is on screen in the focused window. It alerts even while AO is focused on another session. A newer one
  * in the same session replaces its alert. Nothing alerts while the offering
  * does not list mentions (MENTIONS_FEATURE). Lives in the shell, beside
  * NotificationRuntime.
@@ -114,7 +126,7 @@ export function CloudMentionRuntime() {
 	offeredRef.current = offered;
 	const { preferences } = useNotificationPreferences(ready);
 	const openMention = useOpenMention();
-	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
+	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string; orchestratorId?: string };
 	const routeRef = useRef(params);
 	routeRef.current = params;
 	const preferencesRef = useRef(preferences);
@@ -123,19 +135,22 @@ export function CloudMentionRuntime() {
 	const shown = useRef(new Map<string, MentionOpenTarget>());
 
 	useEffect(() => subscribeLiveCloudNotificationEvents((event) => {
-		if (!offeredRef.current) return;
 		const target = mentionOpenTarget(event.notification);
-		if (!target) return;
+		if (!target || (!offeredRef.current && target.kind !== "orchestrator_message")) return;
 		// A mention or reply in a thread: the threads view and its badge change.
 		if (target.asideId) invalidateCommentThreads(queryClient, baseUrl, userId);
 		if (event.kind === "notification_created") void prefetchMentionedSession(queryClient, client, baseUrl, target);
 		if (!shouldAlertCloudNotification(event, preferencesRef.current ?? DEFAULT_NOTIFICATION_PREFERENCES)) return;
 		const row = event.notification;
+		// This device's Notifications switch and Cloud machine (Settings > Notifications)
+		// apply as they do to every other Cloud row; nothing alerts before they load.
+		const device = useNotificationPreferencesStore.getState();
+		if (!device.loaded || !isNotificationAllowed(device, row.type, "cloud")) return;
 		const key = cloudAlertKey(row);
 		if (alerted.current.has(key)) return;
 		remember(alerted.current, key, true);
 		// Already looking at it: no alert (and the session reads it at once, so no badge).
-		if (cloudSessionWatched(routeRef.current, row.sessionId, { visible: document.visibilityState === "visible", focused: document.hasFocus() })) return;
+		if (cloudSessionWatched(watchedRoute(routeRef.current, target), row.sessionId, { visible: document.visibilityState === "visible", focused: document.hasFocus() })) return;
 		const id = `${CLOUD_MENTION_ALERT_PREFIX}${row.id}`;
 		remember(shown.current, id, target);
 		void aoBridge.notifications.show({

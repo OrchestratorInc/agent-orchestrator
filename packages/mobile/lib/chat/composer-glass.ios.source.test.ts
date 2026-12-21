@@ -6,6 +6,6 @@ const source = readFileSync(fileURLToPath(new URL("./composer-glass.ios.tsx", im
 
 describe("iOS composer glass", () => {
 	it("fills its pill even when a transform-lifted dock lays out under the keyboard", () => {
-		expect(source).toContain('<Host ignoreSafeArea="all" style={StyleSheet.absoluteFill}');
+		expect(source).toContain('<InlineHost style={StyleSheet.absoluteFill}');
 	});
 });

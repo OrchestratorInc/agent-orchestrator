@@ -115,6 +115,9 @@ func exactAllowedOrigins(origins []string) map[string]struct{} {
 // rendererOnlyArea names the area a path belongs to when only the configured
 // renderer origins may reach it from a browser, or "" for ordinary routes.
 func rendererOnlyArea(path string) string {
+	if path == "/api/v1/dictation" || strings.HasPrefix(path, "/api/v1/dictation/") {
+		return "dictation"
+	}
 	// Generic harness login operations can write native credentials.
 	if rest, ok := strings.CutPrefix(path, "/api/v1/agents/"); ok {
 		parts := strings.Split(rest, "/")
@@ -150,6 +153,8 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/settings/computer-use",
 			"/api/v1/remote-computer-use",
 		}},
+		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
+		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
 	} {
 		for _, prefix := range area.prefixes {
 			if path == prefix || strings.HasPrefix(path, prefix+"/") {

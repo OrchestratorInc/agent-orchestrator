@@ -20,6 +20,7 @@ import type { CloudCpCreateSessionRequest, CloudCpMeResponse, CloudCpSession } f
 import { billingSummaryPlan, isPaidBillingSummary, isTrialBillingSummary, type CloudPlan } from "../../shared/cloud-plan";
 import { selectActiveOrganization } from "./cloud-offering";
 import { captureRendererEvent, hashedTelemetryID, setCloudTelemetryContext } from "./telemetry";
+import type { CloudSignInLinkResult, CloudSignInState } from "../../shared/cloud-sign-in";
 
 /** Pending session creations, keyed by session id, for time-to-ready. */
 const pendingSessions = new Map<string, { requestedAt: number; provider: string; kind: string }>();
@@ -620,4 +621,18 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 		return summary;
 	};
 	return instrumented;
+}
+
+// Fixed codes only: never a link, a code or a message.
+export function noteCloudSignInState(state: CloudSignInState): void {
+	if (state.phase === "waiting") void captureRendererEvent("ao.renderer.cloud_sign_in_started", {});
+	else if (state.phase === "failed") void captureRendererEvent("ao.renderer.cloud_sign_in_failed", { reason: state.reason, source: state.source });
+}
+
+export function noteCloudSignInLinkPromptShown(): void {
+	void captureRendererEvent("ao.renderer.cloud_sign_in_link_prompt_shown", {});
+}
+
+export function noteCloudSignInLinkSubmitted(result: CloudSignInLinkResult): void {
+	void captureRendererEvent("ao.renderer.cloud_sign_in_link_submitted", { result: result.ok ? "completed" : result.reason });
 }

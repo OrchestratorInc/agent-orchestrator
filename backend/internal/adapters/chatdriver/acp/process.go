@@ -23,10 +23,12 @@ type process struct {
 	terminate func() error
 	// quickStop: the provider answered session/close or never exits on stdin
 	// closing, so a persistent host signals it without the stdin grace.
-	quickStop   atomic.Bool
-	reconnected bool
-	gate        *gatedReader
-	acpState    *persistenthost.ACPState
+	quickStop         atomic.Bool
+	shared            bool
+	reconnected       bool
+	browserCapability string
+	gate              *gatedReader
+	acpState          *persistenthost.ACPState
 }
 
 type gatedReader struct {

@@ -3,10 +3,14 @@ import type { ConversationActivity, ConversationItem } from "../../types/convers
 import {
 	isSubagentLaunch,
 	latestSubagentLine,
+	launchedSession,
+	nestedSubagents,
 	partitionSubagentSteps,
 	readSubagent,
 	sessionChildTranscript,
 	stepSections,
+	type SubagentSession,
+	unloadedSubagents,
 	withLaunchHarness,
 	withSpawnedSessions,
 } from "./subagent-team";
@@ -664,7 +668,7 @@ describe("stepSections", () => {
 	const said = (id: string, text: string) =>
 		step(id, "tool-a", { activityKind: "mcp_tool", summary: "Subagent response", detail: { nestedAgent: true, progress: text } });
 	const shape = (sections: ReturnType<typeof stepSections>) =>
-		sections.map((section) => (section.kind === "run" ? section.steps.map((item) => item.id) : section.text));
+		sections.map((section) => ("steps" in section ? section.steps.map((item) => item.id) : section.text));
 
 	it("breaks the child's tool calls into runs at what it wrote", () => {
 		const sections = stepSections([step("c1", "tool-a"), step("c2", "tool-a"), said("m1", "Found the FAQ."), step("c3", "tool-a")]);
@@ -984,10 +988,13 @@ describe("withSpawnedSessions", () => {
 			activityKind: "ao_action",
 			status: "completed",
 			summary: "Spawned an agent",
-			detail: { action: "session.spawned", targetSessionId: child, displayName: `${child}-helper`, harness },
+			detail: { action: "session.spawned", subagent: true, targetSessionId: child, displayName: `${child}-helper`, harness },
 			createdAt: at(0),
 		};
 	}
+	const session = (fields: object) =>
+		new Map([["c2", { id: "c2", status: "idle", displayStatus: "Idle", isTerminated: false, activity: { state: "idle", lastActivityAt: at(20) }, ...fields } as SubagentSession]]);
+	const active = session({ activity: { state: "active" } });
 	const read = (items: ConversationItem[]) => {
 		const launchItem = items.find(isSubagentLaunch)!;
 		const { steps } = partitionSubagentSteps(items);
@@ -995,36 +1002,36 @@ describe("withSpawnedSessions", () => {
 	};
 
 	it("reads a session this chat started as a subagent that works until it reports", () => {
-		const items = withSpawnedSessions([message("m1", 1), spawned("c2")], new Set(["c2"]), new Map());
+		const items = withSpawnedSessions([message("m1", 1), spawned("c2")], new Map(), active);
 		expect(read(items)).toMatchObject({ title: "c2-helper", agentType: "Codex", harness: "codex", state: "working" });
 		expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["m1", "act-c2"]);
 	});
 
 	it("takes the child's latest report to this chat as its hand-back", () => {
 		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
-		expect(read(withSpawnedSessions([spawned("c2")], new Set(), reports))).toMatchObject({ state: "done", report: "ANSWER=396" });
+		expect(read(withSpawnedSessions([spawned("c2")], reports))).toMatchObject({ state: "done", report: "ANSWER=396" });
 		const stuck = new Map([["c2", { state: "stuck", body: "No python3.", createdAt: at(30) }]]);
-		expect(read(withSpawnedSessions([spawned("c2")], new Set(), stuck))).toMatchObject({ state: "failed", error: "No python3." });
+		expect(read(withSpawnedSessions([spawned("c2")], stuck))).toMatchObject({ state: "failed", error: "No python3." });
 	});
 
 	it("keeps a working child working when the parent's controller stops", () => {
-		const items = withSpawnedSessions([spawned("c2")], new Set(["c2"]), new Map());
+		const items = withSpawnedSessions([spawned("c2")], new Map(), active);
 		const launchItem = items.find(isSubagentLaunch)!;
 		expect(readSubagent(launchItem, partitionSubagentSteps(items).steps.get(launchItem.id) ?? [], false, true).state).toBe("working");
 	});
 
 	it("reads a child working again after its report as working", () => {
 		const reports = new Map([["c2", { state: "done", body: "ANSWER=396", createdAt: at(30) }]]);
-		expect(read(withSpawnedSessions([spawned("c2")], new Set(["c2"]), reports)).state).toBe("working");
+		expect(read(withSpawnedSessions([spawned("c2")], reports, active)).state).toBe("working");
 	});
 
 	it("reads a child that stopped without a report as unknown, and ignores a plain message from it", () => {
 		const messages = new Map([["c2", { body: "hello", createdAt: at(30) }]]);
-		expect(read(withSpawnedSessions([spawned("c2")], new Set(), messages)).state).toBe("unknown");
+		expect(read(withSpawnedSessions([spawned("c2")], messages)).state).toBe("unknown");
 	});
 
 	it("reads the child session's own chat as the prompt and steps the Subagents tab shows", () => {
-		const items = withSpawnedSessions([spawned("c2")], new Set(), new Map());
+		const items = withSpawnedSessions([spawned("c2")], new Map());
 		const child: ConversationItem[] = [
 			{ kind: "message", id: "u1", sequence: 1, revision: 0, role: "user", origin: "human", text: "Compute 17 * 23 + 5.", streaming: false, createdAt: at(0) },
 			step("s1", "", { sequence: 2, summary: "python3 -c 'print(17*23+5)'" }),
@@ -1037,9 +1044,51 @@ describe("withSpawnedSessions", () => {
 		expect(stepSections(shown.steps).map((section) => section.kind)).toEqual(["run", "said"]);
 	});
 
+	describe("a subagent Orchestrator runs", () => {
+		const state = (fields: object, reports = new Map()) => read(withSpawnedSessions([spawned("c2")], reports, session(fields))).state;
+
+		it("reads its state from its session until it has reported", () => {
+			expect(state({ activity: { state: "active" } })).toBe("working");
+			expect(state({ provisionState: "provisioning" })).toBe("working");
+			expect(state({ status: "needs_input" })).toBe("waiting");
+			expect(state({})).toBe("done");
+			expect(state({ displayStatus: "Interrupted" })).toBe("stopped");
+			expect(state({ isTerminated: true })).toBe("stopped");
+			const report = new Map([["c2", { state: "done", body: "Two bugs.", createdAt: at(30) }]]);
+			expect(state({ isTerminated: true }, report)).toBe("done");
+			expect(state({ status: "needs_input" }, report)).toBe("waiting");
+		});
+
+		it("stands for the tool call that started it, and a worker the chat spawned stays a worker", () => {
+			const call = step("call", "", { activityKind: "mcp_tool", summary: "mcp__ao__subagent_start", detail: { providerToolName: "mcp__ao__subagent_start" } });
+			const worker = { ...spawned("w1"), detail: { ...spawned("w1").detail, subagent: undefined } };
+			const items = withSpawnedSessions([call, spawned("c2"), worker], new Map(), session({}));
+			expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["act-c2", "act-w1"]);
+			expect(items.filter(isSubagentLaunch).map((item) => item.id)).toEqual(["act-c2"]);
+		});
+
+		it("is listed from its session while its start is on a page not loaded yet", () => {
+			const waiting = session({ displayName: "Review", harness: "codex", status: "needs_input", createdAt: at(0) });
+			const [ref] = unloadedSubagents([message("m1", 1)], new Map(), waiting);
+			expect(readSubagent(ref!.launch, ref!.steps, ref!.live)).toMatchObject({ title: "Review", agentType: "Codex", state: "waiting" });
+			expect(launchedSession(ref!.launch)).toBe("c2");
+			expect(unloadedSubagents([spawned("c2")], new Map(), waiting)).toEqual([]);
+		});
+	});
+
+	it("groups the built-in subagents a child session started, and draws each where it started it", () => {
+		const native = launch("n1", { status: "completed" });
+		const child = [native, step("s1", "tool-n1"), handback("h1", "tool-n1", "Two files.")];
+		const nested = nestedSubagents(child, new Map(), new Map(), false);
+		expect(nested.launches.map((item) => item.id)).toEqual([native.id]);
+		expect(readSubagent(native, nested.steps.get(native.id) ?? [], false)).toMatchObject({ state: "done", report: "Two files." });
+		const shown = sessionChildTranscript(read(withSpawnedSessions([spawned("c2")], new Map())), child, true);
+		expect(stepSections(shown.steps, nested.launches).map((section) => [section.kind, section.key])).toEqual([["team", `team-${native.id}`]]);
+	});
+
 	it("leaves a failed spawn alone", () => {
 		const failed = { ...spawned("c2"), status: "failed" as const };
-		expect(withSpawnedSessions([failed], new Set(), new Map())).toEqual([failed]);
+		expect(withSpawnedSessions([failed], new Map())).toEqual([failed]);
 	});
 });
 

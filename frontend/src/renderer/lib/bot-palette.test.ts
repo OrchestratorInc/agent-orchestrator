@@ -1,8 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { botColorVar, botLookToken, nextBotColor, parseBotLook } from "./bot-palette";
+import { botBubbleColorVar, botColorVar, botLookToken, nextBotColor, parseBotLook } from "./bot-palette";
 
 describe("bot looks", () => {
+	it("gives the person's bubble a palette colour only, keeping the default bubble for an unknown one", () => {
+		expect(botBubbleColorVar("teal")).toBe("var(--account-color-teal)");
+		expect(botBubbleColorVar("chartreuse")).toBeUndefined();
+	});
+
 	it("keeps the character after the colour, and the Conductor as the colour alone", () => {
 		expect(botLookToken("blue", "tuner")).toBe("blue.tuner");
 		expect(botLookToken("blue", "conductor")).toBe("blue");

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,12 +17,15 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -62,13 +67,58 @@ func (c *conversation) RequestPermission(
 	if len(params.Options) == 0 {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
+	c.mu.Lock()
+	policy, mode, noFileEdits, writableDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir
+	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
+	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
-	c.mu.Lock()
-	policy, mode := c.permissionFor, c.permissionMode
-	c.mu.Unlock()
-	if policy != nil {
+	skipAutoAllow := false
+	if noFileEdits {
+		switch {
+		case changesFiles(params.ToolCall.Kind):
+			if !editsOnlyInside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
+			}
+			// An edit of the orchestrator's own artifacts follows the user's mode:
+			// any mode that accepts edits accepts it; otherwise the user is asked.
+			if acceptsEdits(mode) {
+				if allow, ok := allowOnceOption(params); ok {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+				}
+			}
+		case pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindExecute:
+			// A shell could write anywhere, so only commands that run ao, read, or
+			// write into the artifacts or a temp folder run; the rest are refused
+			// rather than put to the user.
+			command, ok := executeCommand(params.ToolCall.RawInput)
+			if !ok {
+				return refuseFileEdit(params), nil
+			}
+			if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+				return refuseFileEdit(params), nil
+			}
+			// The provider runs ask-first here, so an allowed command in auto
+			// mode (an agent without bypass) runs without asking the user.
+			if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
+				if allow, ok := allowOnceOption(params); ok {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+				}
+			}
+		case pointerValue(params.ToolCall.Kind) == "":
+			if editsOutside(params.ToolCall, writableDir) {
+				return refuseFileEdit(params), nil
+			}
+			if command, ok := executeCommand(params.ToolCall.RawInput); ok {
+				if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+					return refuseFileEdit(params), nil
+				}
+			}
+			skipAutoAllow = true
+		}
+	}
+	if !skipAutoAllow && policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
@@ -82,6 +132,13 @@ func (c *conversation) RequestPermission(
 			}
 			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
 				"provider permission policy selected unoffered option %q", selected)
+		}
+	}
+	if !skipAutoAllow && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+		// The provider runs ask-first for a session that may not edit files (see
+		// askingPermission); AO keeps the user's bypass for everything but edits.
+		if allow, ok := allowOnceOption(params); ok {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 		}
 	}
 	decisions := make([]ports.ChatDecisionOption, 0, len(params.Options))
@@ -107,6 +164,152 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+// executeCommand reads the shell command of an execute tool call: a string, or
+// an argv whose words are quoted back into one command.
+func executeCommand(raw any) (string, bool) {
+	input, ok := raw.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	switch command := input["command"].(type) {
+	case string:
+		return command, strings.TrimSpace(command) != ""
+	case []any:
+		words := make([]string, 0, len(command))
+		for _, word := range command {
+			text, ok := word.(string)
+			if !ok {
+				return "", false
+			}
+			quoted, err := syntax.Quote(text, syntax.LangBash)
+			if err != nil {
+				return "", false
+			}
+			words = append(words, quoted)
+		}
+		return strings.Join(words, " "), len(words) > 0
+	}
+	return "", false
+}
+
+func mergePermissionToolCall(stored *toolState, call acpsdk.ToolCallUpdate) acpsdk.ToolCallUpdate {
+	if stored == nil {
+		return call
+	}
+	if (call.Kind == nil || *call.Kind == "") && stored.kind != "" {
+		kind := stored.kind
+		call.Kind = &kind
+	}
+	if (call.Title == nil || strings.TrimSpace(*call.Title) == "") && stored.title != "" {
+		title := stored.title
+		call.Title = &title
+	}
+	if (call.Status == nil || *call.Status == "") && stored.status != "" {
+		status := stored.status
+		call.Status = &status
+	}
+	if len(call.Locations) == 0 && len(stored.locations) > 0 {
+		call.Locations = append([]acpsdk.ToolCallLocation(nil), stored.locations...)
+	}
+	if len(call.Content) == 0 && len(stored.content) > 0 {
+		call.Content = append([]acpsdk.ToolCallContent(nil), stored.content...)
+	}
+	if call.RawInput == nil && stored.rawInput != nil {
+		call.RawInput = stored.rawInput
+	}
+	if call.RawOutput == nil && stored.rawOutput != nil {
+		call.RawOutput = stored.rawOutput
+	}
+	if len(stored.meta) > 0 {
+		call.Meta = mergeMeta(stored.meta, call.Meta)
+	}
+	return call
+}
+
+// refuseFileEdit rejects an edit for a session that may not edit files: once
+// when the agent offers that, otherwise by cancelling the request.
+func refuseFileEdit(params acpsdk.RequestPermissionRequest) acpsdk.RequestPermissionResponse {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindRejectOnce {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(option.OptionId)}
+		}
+	}
+	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}
+}
+
+func acceptsEdits(mode ports.PermissionMode) bool {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		return true
+	}
+	return false
+}
+
+func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
+	var paths []string
+	for _, location := range call.Locations {
+		paths = append(paths, location.Path)
+	}
+	if input, ok := call.RawInput.(map[string]any); ok {
+		keys := []string{
+			"file_path", "filePath", "path", "notebook_path", "notebookPath",
+			"old_path", "oldPath", "new_path", "newPath",
+			"source_path", "sourcePath", "destination_path", "destinationPath",
+			"target_path", "targetPath", "source", "destination",
+		}
+		switch pointerValue(call.Kind) {
+		case acpsdk.ToolKindMove:
+			keys = append(keys, "from", "to", "target")
+		case "":
+			for _, key := range []string{"from", "to", "target"} {
+				if path, ok := input[key].(string); ok && filepath.IsAbs(path) {
+					paths = append(paths, path)
+				}
+			}
+		}
+		for _, key := range keys {
+			if path, ok := input[key].(string); ok {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
+}
+
+// editsOnlyInside reports an edit whose every target is inside dir. The targets
+// are the call's locations and the paths in its input; an edit naming none is
+// not inside.
+func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
+	paths := editTargetPaths(call)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
+			return false
+		}
+	}
+	return true
+}
+
+func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
+	for _, path := range editTargetPaths(call) {
+		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
+			return true
+		}
+	}
+	return false
+}
+
+func allowOnceOption(params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
+			return option.OptionId, true
+		}
+	}
+	return "", false
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.
@@ -209,6 +412,8 @@ func (c *conversation) UnstableCreateElicitation(
 	ctx context.Context,
 	params acpsdk.UnstableCreateElicitationRequest,
 ) (acpsdk.UnstableCreateElicitationResponse, error) {
+	c.beginNativeElicitation()
+	defer c.endNativeElicitation()
 	request := ports.ChatInputRequest{}
 	switch {
 	case params.Form != nil:
@@ -254,16 +459,26 @@ func (c *conversation) requestInput(
 	requestID string,
 	request ports.ChatInputRequest,
 ) (ports.ChatInputResponse, error) {
+	return c.requestInputWithMode(ctx, requestID, request, false)
+}
+
+func (c *conversation) requestInputWithMode(
+	ctx context.Context,
+	requestID string,
+	request ports.ChatInputRequest,
+	localOnly bool,
+) (ports.ChatInputResponse, error) {
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}
 	parked := &parkedInput{
 		request: request, result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
+		localOnly: localOnly,
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || (localOnly && (c.elicitationActive || ctx.Err() != nil)) {
 		c.mu.Unlock()
-		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
+		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, ctx.Err()
 	}
 	accepted, hasAccepted := c.accepted[requestID]
 	turnID := c.activeTurn
@@ -354,6 +569,11 @@ func (c *conversation) ResolveInput(
 	c.mu.Unlock()
 	command := persistentInteractionCommand{
 		RequestID: requestID, Kind: persistentInteractionInput, Input: &response,
+	}
+	if request.localOnly {
+		c.emit(persistentInteractionEvent(command))
+		request.result <- response
+		return nil
 	}
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
@@ -664,6 +884,12 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	var err error
 	switch method {
 	case acpsdk.ClientMethodSessionUpdate:
+		if bytes.Contains(params, []byte("compaction_")) {
+			if handled, compactErr := c.handleCompactionUpdate(context.Background(), params); handled {
+				err = compactErr
+				break
+			}
+		}
 		// Decode for an async task only when its discriminator can be present,
 		// so ordinary frames are not decoded twice on the frame reader.
 		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
@@ -691,6 +917,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case "_ao/session/background_tasks_changed":
+		err = c.handleBackgroundTasksChanged(params)
 	case claudeMCPServersMethod:
 		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:
@@ -707,6 +935,75 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	return true
 }
 
+func (c *conversation) handleCompactionUpdate(ctx context.Context, params json.RawMessage) (bool, error) {
+	var notification struct {
+		SessionID acpsdk.SessionId `json:"sessionId"`
+		Meta      map[string]any   `json:"_meta"`
+		Update    struct {
+			SessionUpdate string         `json:"sessionUpdate"`
+			CompactionID  string         `json:"compactionId"`
+			Status        string         `json:"status"`
+			Error         string         `json:"error"`
+			Meta          map[string]any `json:"_meta"`
+			Content       struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			Summary []struct {
+				Text string `json:"text"`
+			} `json:"summary"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(params, &notification); err != nil {
+		return false, err
+	}
+	update := notification.Update
+	if update.SessionUpdate != "compaction_update" && update.SessionUpdate != "compaction_summary_chunk" {
+		return false, nil
+	}
+	c.mu.Lock()
+	if string(notification.SessionID) != c.sessionID {
+		c.mu.Unlock()
+		return true, nil
+	}
+	if c.compactingTurnID != "" {
+		if update.SessionUpdate == "compaction_summary_chunk" {
+			c.compactionSummary += update.Content.Text
+		} else if c.compactionSummary == "" {
+			for _, block := range update.Summary {
+				c.compactionSummary += block.Text
+			}
+		}
+	}
+	c.mu.Unlock()
+	if update.SessionUpdate == "compaction_summary_chunk" {
+		return true, nil
+	}
+	status := update.Status
+	switch status {
+	case "in_progress":
+		status = "started"
+	case "cancelled":
+		status = "failed"
+		update.Error = "Compaction cancelled."
+	case "completed", "failed":
+	default:
+		return true, nil
+	}
+	facts := nestedMap(nestedMap(nestedMap(update.Meta, "jetbrains"), "air"), "contextCompaction")
+	return true, c.SessionUpdate(ctx, acpsdk.SessionNotification{
+		SessionId: notification.SessionID,
+		Meta:      notification.Meta,
+		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update",
+			Meta: map[string]any{"ao/compaction": map[string]any{
+				"status": status, "providerID": update.CompactionID,
+				"tokensBefore": facts["preTokens"], "tokensAfter": facts["postTokens"],
+				"trigger": facts["trigger"], "error": map[string]any{"message": update.Error},
+			}},
+		}},
+	})
+}
+
 const claudeAdapterToolServer = "claude_agent_acp"
 
 type claudeToolServer struct {
@@ -714,6 +1011,42 @@ type claudeToolServer struct {
 	Status        string `json:"status"`
 	Error         string `json:"error"`
 	FailureReason string `json:"failureReason"`
+	URL           string `json:"url"`
+}
+
+// serverOrigin keeps only a server URL's scheme and host: its path and query can
+// hold keys, and the site is all a client needs to show its icon.
+func serverOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// askServerOrigins asks Claude for its servers' addresses, which the
+// session's opening report leaves out.
+func (c *conversation) askServerOrigins(sessionID string) {
+	c.mu.Lock()
+	asked := c.askedServerOrigins
+	c.askedServerOrigins = true
+	c.mu.Unlock()
+	if asked || c.conn == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// Only icons depend on it, so a failure is left for the next opening report.
+		if _, err := c.conn.CallExtension(ctx, "_ao/session/mcp_status", map[string]any{"sessionId": sessionID}); err != nil {
+			if c.log != nil {
+				c.log.Debug("failed to query Claude MCP server origins", "err", err)
+			}
+			c.mu.Lock()
+			c.askedServerOrigins = false
+			c.mu.Unlock()
+		}
+	}()
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
@@ -733,10 +1066,18 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 		if _, twice := now[server.Name]; !twice {
 			order = append(order, server.Name)
 		}
-		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report := claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+		report.Origin = serverOrigin(server.URL)
+		now[server.Name] = report
 	}
 	c.mu.Lock()
 	before := c.reportedServers
+	for name, report := range now {
+		if report.Origin == "" {
+			report.Origin = before[name].Origin
+			now[name] = report
+		}
+	}
 	c.reportedServers = now
 	c.mu.Unlock()
 	var changed []ports.ChatMCPServer
@@ -747,7 +1088,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
 		if _, still := now[name]; !still && before[name].Status != "disabled" {
-			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled", Origin: before[name].Origin})
 		}
 	}
 	if len(changed) > 0 {
@@ -837,6 +1178,9 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	}
 	if payload.Message.Subtype == "init" {
 		c.reportClaudeToolServers(payload.Message.MCPServers)
+		if len(payload.Message.MCPServers) > 0 {
+			c.askServerOrigins(sessionID)
+		}
 		return nil
 	}
 	var status domain.ThreadStatus
@@ -942,6 +1286,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.agentNotice != nil && c.agentNotice(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta) {
+			break
+		}
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
 			// The agent's note that it took a steer prompt; the "↳ Steered" mark
 			// already says so.
@@ -1067,6 +1414,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCall.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -1096,6 +1444,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeStoredLaunch(tool, turnID, update.ToolCallUpdate.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
+		c.observePendingQuestion(turnID, tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
@@ -1123,10 +1472,21 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// task wakes it: tracked by its cycle, its row turn-less like the rest.
 			c.trackCompactionStatus(cycle.id, update.SessionInfoUpdate.Meta, emit)
 		}
+	case update.CurrentModeUpdate != nil:
+		modeID := string(update.CurrentModeUpdate.CurrentModeId)
+		c.mu.Lock()
+		c.appliedMode = modeID
+		c.mu.Unlock()
+		if modeID != "" && c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: modeID}) && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
-		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		changed := c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		if changed && !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one

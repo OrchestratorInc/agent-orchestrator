@@ -15,6 +15,7 @@ type RevealListener = () => void;
 const composers = new Map<string, Set<ReferenceListener>>();
 const textComposers = new Map<string, Set<TextListener>>();
 const revealers = new Map<string, Set<RevealListener>>();
+const chatSurfaces = new Map<string, Set<symbol>>();
 const availabilityListeners = new Set<() => void>();
 
 function add<T>(registry: Map<string, Set<T>>, sessionId: string, listener: T): () => void {
@@ -91,10 +92,17 @@ export function useAddTextToChat(sessionId: string, hostId?: string): ((text: st
 export type ComposerHandoff = { text: string; send: boolean };
 
 const handoffs = new Map<string, ComposerHandoff>();
+const handoffWatchers = new Map<string, Set<() => void>>();
 
-/** Leaves a draft for the session's Chat composer, which takes it when it mounts. */
+/** Leaves a draft for the session's Chat composer, which takes it when it mounts or, already mounted, at once. */
 export function handOffComposerDraft(sessionId: string, handoff: ComposerHandoff): void {
 	handoffs.set(sessionId, handoff);
+	for (const watch of handoffWatchers.get(sessionId) ?? []) watch();
+}
+
+/** Tells a mounted composer when a draft is left for its session, without bringing Chat forward. */
+export function watchComposerHandoff(sessionId: string, listener: () => void): () => void {
+	return add(handoffWatchers, sessionId, listener);
 }
 
 /** The draft left for this session's composer, once: taking it removes it. */
@@ -126,6 +134,21 @@ function subscribeAvailability(listener: () => void): () => void {
 /** True while the session has a Chat composer that can take a reference. */
 export function useHasChatComposer(sessionId: string): boolean {
 	const getSnapshot = useCallback(() => hasChatComposer(sessionId), [sessionId]);
+	return useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);
+}
+
+/** Registers a session's own chat while mounted, even while its box takes no draft (a queued edit). */
+export function registerChatSurface(sessionId: string): () => void {
+	return addComposer(chatSurfaces, sessionId, Symbol(sessionId));
+}
+
+/** True while the session's own chat is mounted, which a session run in a terminal has none of. */
+export function hasChatSurface(sessionId: string): boolean {
+	return (chatSurfaces.get(sessionId)?.size ?? 0) > 0;
+}
+
+export function useHasChatSurface(sessionId: string): boolean {
+	const getSnapshot = useCallback(() => hasChatSurface(sessionId), [sessionId]);
 	return useSyncExternalStore(subscribeAvailability, getSnapshot, () => false);
 }
 
