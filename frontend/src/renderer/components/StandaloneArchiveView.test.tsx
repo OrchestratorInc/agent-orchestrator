@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toKanbanColumn } from "@aoagents/product-ui";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -365,8 +366,15 @@ describe("archived session delete", () => {
 		],
 	});
 
+	const threadKey = artifactCommentsKey("standalone-dead", "notes.md");
+	const addThread = () => {
+		useArtifactCommentsStore.setState({ pending: {} });
+		useArtifactCommentsStore.getState().addThread(threadKey, { sessionId: "standalone-dead", path: "notes.md", name: "notes.md" }, { place: { kind: "file" }, body: "Tighten this." });
+	};
+
 	it("keeps a deleted session's artifacts unless the person also deletes them", async () => {
 		workspaceQueryMock.mockReturnValue({ data: [withArtifacts()], isError: false, isSuccess: true });
+		addThread();
 		renderArchive();
 
 		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
@@ -379,10 +387,13 @@ describe("archived session delete", () => {
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
 			params: { path: { sessionId: "standalone-dead" }, query: { cleanup: true, keepArtifacts: true } },
 		}));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(useArtifactCommentsStore.getState().pending[threadKey]?.threads).toHaveLength(1);
 	});
 
 	it("deletes the artifacts with the session when the box is checked", async () => {
 		workspaceQueryMock.mockReturnValue({ data: [withArtifacts()], isError: false, isSuccess: true });
+		addThread();
 		renderArchive();
 
 		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
@@ -394,6 +405,7 @@ describe("archived session delete", () => {
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
 			params: { path: { sessionId: "standalone-dead" }, query: { cleanup: true } },
 		}));
+		await waitFor(() => expect(useArtifactCommentsStore.getState().pending[threadKey]).toBeUndefined());
 	});
 
 	it("warns that a worktree still on disk is cleaned up first, and keeps the dialog open when the delete is refused", async () => {

@@ -64,7 +64,7 @@ Orchestrator stores local data in SQLite under `~/.ao/data` by default. Database
 
 The event stream supports replay with `Last-Event-ID`. Clients use it to invalidate targeted queries rather than transferring every full session or Chat payload on each update.
 
-All application state stays under `~/.ao`, including the run file, managed worktrees, Electron data, and mobile configuration. `AO_DATA_DIR` and `AO_RUN_FILE` override the daemon's data and discovery paths.
+All application state stays under `~/.ao`, including the run file, managed worktrees, Electron data, and mobile configuration. `AO_DATA_DIR` and `AO_RUN_FILE` override the daemon's data and discovery paths. A new `AO_DATA_DIR` starts a separate instance: it also holds the worktrees and the daemon's other state, while `~/.ao/electron` and `~/.ao/host` stay in place.
 
 ## Services and adapters
 
