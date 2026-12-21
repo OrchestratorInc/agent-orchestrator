@@ -33,7 +33,8 @@ import { useFocusedRequest } from "../useFocusedRequest";
 import { useStillHere } from "../useStillHere";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { useBackendChangeSummary } from "../files/useChangeSummary";
-import { Frost, FROST_TAIL, frostStops } from "../frost";
+import { HeaderEdge } from "../headerEdge";
+import { HeaderPillButton } from "../headerPill";
 import { haptics } from "../haptics";
 import { InlineBanner } from "../InlineBanner";
 import { openGitHub } from "../openGitHub";
@@ -113,9 +114,12 @@ const COMPOSER_SETTLE_MS = 120;
 
 /**
  * The conversation runs on under a clear bar: iOS 26's glass, and on Android
- * the bar the frost lies behind. Older iOS keeps the stack's solid bar.
+ * the bar `HeaderEdge` blurs it under. Older iOS keeps the stack's solid bar.
  */
 const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
+
+/** Android's bar sets Back and "⋯" on round buttons, as the local chat's does (see `headerPill`). */
+const PILL_HEADER = Platform.OS === "android";
 
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
 const PLAN_OPTION_ID = "plan";
@@ -797,7 +801,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		Keyboard.dismiss();
 		router.push(chatSheetRoute({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: (action) => menuActionsRef.current[action]?.() }));
 	}, [router, subscribeMenuGroups, title]);
-	const headerItems = useMemo(() => hasSession ? (
+	// Android's "⋯" sits on a round button, as the local chat's does.
+	useLayoutEffect(() => {
+		if (!PILL_HEADER || !hasSession) return;
+		navigation.setOptions({ headerRight: () => <HeaderPillButton icon="more" label="Session actions" onPress={openActions} testID="header-more" /> });
+		return () => navigation.setOptions({ headerRight: undefined });
+	}, [hasSession, navigation, openActions]);
+	const headerItems = useMemo(() => hasSession && !PILL_HEADER ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Session actions" onPress={openActions} />
 		</Stack.Toolbar>
@@ -1101,6 +1111,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 				{headerItems}
 				{CLEAR_HEADER ? null : banners}
 				<View style={styles.conversation}>
+					<HeaderEdge barHeight={headerOverlap}>
 					<FilesNavigationContext.Provider value={filesNavigation}>
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
@@ -1139,9 +1150,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>
 					</FilesNavigationContext.Provider>
-					{CLEAR_HEADER && !SYSTEM_GLASS_HEADER ? (
-						<Frost from="top" stops={frostStops(headerOverlap)} style={[styles.headerFrost, { height: headerOverlap + FROST_TAIL }]} />
-					) : null}
+					</HeaderEdge>
 					{CLEAR_HEADER ? (
 						<View pointerEvents="box-none" style={[styles.floatingBanners, { top: headerOverlap }]} onLayout={(event) => setBannersHeight(event.nativeEvent.layout.height)}>
 							{banners}
@@ -1249,7 +1258,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	center: { flex: 1, justifyContent: "center", backgroundColor: t.bgBase },
 	conversation: { flex: 1 },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
-	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.
 	startupLoading: { flex: 1, paddingHorizontal: space.xl, paddingTop: space.md },
 });

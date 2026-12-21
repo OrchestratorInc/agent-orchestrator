@@ -1,45 +1,45 @@
 import { useNavigation, useRouter, type NativeStackNavigationOptions } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useLayoutEffect, type ReactElement, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import type { AppSymbolProps } from "./AppSymbol.types";
 import { backOr } from "./backNavigation";
 import { CupertinoChevron } from "./cupertinoChevron";
-import { BAR_SEAM, Frost, pillFrostStops } from "./frost";
+import { BAR_SEAM } from "./frost";
+import { HeaderEdge } from "./headerEdge";
 import { PillHeaderInsetContext } from "./pillHeaderInset";
 import { rowDividerWidth } from "./divider";
 import { usePressFeedback } from "./pressFeedback";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { font, iconSize, radius, space } from "./tokens";
+import { font, fontScaleCap, iconSize, radius, space } from "./tokens";
 import { FLOATING_SHADOW_TIGHT } from "./floatingShadow";
 
 /**
- * Header controls that float over a page scrolling under a clear bar, each on
- * an opaque pill of the composer's own surface (see `ComposerGlass` on
- * Android): the bar has no strip of its own, so the page runs on up to the
- * screen's edge, under the frost, and only the pills hold it back. The frost
- * behind them can then stay light, since nothing in the bar sits on it bare.
+ * iOS's glass bar, on Android: the page scrolls up under a clear bar and blurs
+ * there (see `HeaderEdge`), the title is centred on it bare, and the way back
+ * and the page's action each sit on a round button of the composer's own
+ * surface (see `ComposerGlass` on Android), where iOS puts them on glass.
  */
 
 /**
- * The bar's own back button taken out on Android, for a page whose title pill
- * leads with one (`HeaderPill`'s `onBack`). The leading slot holds an empty
- * view rather than nothing: native-stack keeps the system's "Navigate up"
- * arrow beside a custom title whenever that slot is empty, whatever
- * `headerBackVisible` says. iOS keeps the system's own back button.
+ * The way back on a round button of its own at the leading edge, and the title
+ * centred on the screen rather than set beside it. The toolbar centres a title
+ * over the whole bar, whatever sits at its ends, so an action that arrives late
+ * moves nothing. iOS keeps the system's own.
  */
 export function pillBackOptions(): NativeStackNavigationOptions {
-	return Platform.OS === "android" ? { headerBackVisible: false, headerLeft: () => <View /> } : {};
+	return Platform.OS === "android"
+		? { headerTitleAlign: "center", headerTitleStyle: { fontFamily: font.semibold, fontSize: TITLE_SIZE }, headerBackVisible: false, headerLeft: () => <HeaderBackPill /> }
+		: {};
 }
 
 /**
- * A pushed page's bar as the chat's on Android: clear, with the way back and
- * the page's title on one pill (`HeaderPill`), so the page scrolls up under it.
- * Pair it with `pillScreenLayout` on the same stack, which lays the frost over
- * each page and tells it how far to hold its content down. iOS keeps the
- * system's bar.
+ * A pushed page's bar as the chat's on Android: clear, so the page scrolls up
+ * under it, with the title centred on it. Pair it with `pillScreenLayout` on
+ * the same stack, which blurs each page under it and tells it how far to hold
+ * its content down. iOS keeps the system's bar.
  */
 export function pillHeaderOptions(): NativeStackNavigationOptions {
 	if (Platform.OS !== "android") return {};
@@ -47,16 +47,16 @@ export function pillHeaderOptions(): NativeStackNavigationOptions {
 		...pillBackOptions(),
 		headerTransparent: true,
 		headerStyle: { backgroundColor: "transparent" },
-		headerTitle: ({ children }) => <PillTitle>{children}</PillTitle>,
+		headerTitle: ({ children }) => <BarTitle>{children}</BarTitle>,
 	};
 }
 
 /**
  * The stack's `screenLayout` for `pillHeaderOptions`, on Android: each page,
- * then the chat's frost over it behind the bar's pills, dense at the status bar
- * and thinning through the bar. Its fade into the page is the short seam, no
- * deeper than the room a page leaves above its first row, so nothing reads
- * dimmed at rest. The page learns the bar's height from `useGlassBarInset`.
+ * blurred where it passes under the bar. The blur fades into the page over the
+ * short seam, no deeper than the room a page leaves above its first row, so
+ * nothing reads dimmed at rest. The page learns the bar's height from
+ * `useGlassBarInset`.
  */
 export const pillScreenLayout: ((props: { children: ReactNode }) => ReactElement) | undefined = Platform.OS === "android"
 	? ({ children }) => <PillHeaderScreen>{children}</PillHeaderScreen>
@@ -75,34 +75,35 @@ function PillHeaderScreen({ children }: { children: ReactNode }) {
 	const headerHeight = useHeaderHeight();
 	return (
 		<PillHeaderInsetContext.Provider value={headerHeight}>
-			<View style={layoutStyles.fill}>
-				{children}
-				<Frost from="top" stops={pillFrostStops(headerHeight, BAR_SEAM)} style={[layoutStyles.frost, { height: headerHeight + BAR_SEAM }]} />
-			</View>
+			<HeaderEdge barHeight={headerHeight} tail={BAR_SEAM}>{children}</HeaderEdge>
 		</PillHeaderInsetContext.Provider>
 	);
 }
 
-const layoutStyles = StyleSheet.create({
-	fill: { flex: 1 },
-	frost: { position: "absolute", top: 0, left: 0, right: 0 },
-});
+/** A round button's diameter. */
+export const HEADER_PILL_SIZE = 44;
 
-function PillTitle({ children }: { children: string }) {
-	const router = useRouter();
+/** iOS's own size for a bar's title. */
+const TITLE_SIZE = 17;
+
+/**
+ * What the bar keeps clear at each end of the title: a round button, the bar's
+ * margin outside it and the gap inside. Held back on both sides, whether or not
+ * the page has an action, since a title wider than that is pushed off centre by
+ * the back button alone.
+ */
+const TITLE_SIDE = HEADER_PILL_SIZE + space.lg + space.sm;
+
+function BarTitle({ children }: { children: string }) {
 	const styles = useThemedStyles(makeStyles);
-	return (
-		<HeaderPill onBack={() => backOr(router)}>
-			<Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{children}</Text>
-		</HeaderPill>
-	);
+	const { width } = useWindowDimensions();
+	return <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, { maxWidth: width - TITLE_SIDE * 2 }]}>{children}</Text>;
 }
 
 /**
  * A page's trailing action under `pillHeaderOptions`, set as the bar's
- * `headerRight`: a native toolbar button would float bare over the frost,
- * which thins to nearly clear by the bar's end, with rows showing through
- * behind it. Pass a memoised `HeaderPillButton`, or nothing for no action.
+ * `headerRight`: a native toolbar button would sit on the bar bare, where Back
+ * across from it has a surface of its own. Pass a memoised `HeaderPillButton`, or nothing for no action.
  */
 export function PillHeaderRight({ children }: { children: ReactElement | null }) {
 	const navigation = useNavigation();
@@ -113,39 +114,18 @@ export function PillHeaderRight({ children }: { children: ReactElement | null })
 	return null;
 }
 
-/** A pill's height: a round button's diameter, and a capsule's. */
-export const HEADER_PILL_SIZE = 44;
-
-/**
- * A capsule holding whatever the bar sets on it, such as the title. With
- * `onBack` it leads with the back chevron, so the way back and the page it
- * leaves read as one control, as the pill's own touch target.
- */
-export function HeaderPill({ children, onBack }: { children: ReactNode; onBack?(): void }) {
+/** The way back, on a round button at the bar's leading end. */
+function HeaderBackPill() {
 	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
-	const feedback = usePressFeedback("icon");
+	const router = useRouter();
 	return (
-		<View style={[styles.surface, styles.capsule, onBack ? styles.capsuleWithBack : null]}>
-			{onBack ? (
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Back"
-					android_ripple={feedback.android_ripple}
-					hitSlop={space.xxs}
-					onPress={onBack}
-					testID="header-back"
-					style={({ pressed }) => [styles.back, pressed && feedback.pressed]}
-				>
-					<CupertinoChevron color={t.textPrimary} size={iconSize.lg} />
-				</Pressable>
-			) : null}
-			{children}
-		</View>
+		<HeaderPillButton label="Back" onPress={() => backOr(router)} testID="header-back">
+			<CupertinoChevron color={t.textPrimary} size={iconSize.lg} />
+		</HeaderPillButton>
 	);
 }
 
-/** A round button on its own pill: the bar's back button, or one action. */
+/** A round button on a surface of its own: the bar's back button, or one action. */
 export function HeaderPillButton({
 	label,
 	onPress,
@@ -199,12 +179,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		justifyContent: "center",
 	},
 	round: { width: HEADER_PILL_SIZE },
-	// Hugs what it holds, from the bar's leading edge, rather than stretching
-	// over the slot the bar gives it and centring its content in the middle; the
-	// margin keeps it off the action pill when a long title fills the slot.
-	capsule: { flexDirection: "row", alignSelf: "flex-start", justifyContent: "flex-start", maxWidth: "100%", marginEnd: space.sm, paddingHorizontal: space.md },
-	// The chevron's own round target sits in the capsule's leading end.
-	capsuleWithBack: { paddingStart: space.xxs, gap: space.xxs },
-	title: { fontFamily: font.semibold, flexShrink: 1, color: t.textPrimary, fontSize: 17, lineHeight: 22 },
-	back: { width: HEADER_PILL_SIZE - space.xs, height: HEADER_PILL_SIZE - space.xs, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+	title: { fontFamily: font.semibold, flexShrink: 1, color: t.textPrimary, fontSize: TITLE_SIZE, lineHeight: 22 },
 });

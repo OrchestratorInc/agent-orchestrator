@@ -26,9 +26,8 @@ import {
 import { InterfaceSwitchCard } from "../session/InterfaceSwitchCard";
 import { useInterfaceHandoff } from "../session/useInterfaceHandoff";
 import type { Theme } from "../theme";
-import { Frost, FROST_TAIL, pillFrostStops } from "../frost";
-import { headerBackOptions } from "../headerBack";
-import { HeaderPill, HeaderPillButton, pillBackOptions } from "../headerPill";
+import { HeaderEdge } from "../headerEdge";
+import { HeaderPillButton } from "../headerPill";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
@@ -746,27 +745,22 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		composerIsCard.current = cardShowing || connectorShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
 	}, [cardShowing, connectorShowing, navigation]);
-	// Android's title pill leads with the way back (see `HeaderPill`).
-	const goBack = useCallback(() => backOr(router), [router]);
 	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion;
 	useLayoutEffect(() => {
 		navigation.setOptions({
-			headerTitle: () => {
-				const heading = (
-					<ConversationTitle
-						title={title}
-						subtitle={headerSubtitle}
-						harness={headerHarness}
-						state={headerState}
-						face={orchestratorFace?.look}
-						working={faceWorking}
-						owner={headerOwner}
-					/>
-				);
-				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
-			},
+			headerTitle: () => (
+				<ConversationTitle
+					title={title}
+					subtitle={headerSubtitle}
+					harness={headerHarness}
+					state={headerState}
+					face={orchestratorFace?.look}
+					working={faceWorking}
+					owner={headerOwner}
+				/>
+			),
 		});
-	}, [faceWorking, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
+	}, [faceWorking, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -775,15 +769,14 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The conversation scrolls up under a clear bar. iOS 27's is the system's
 	// glass, which blurs it beneath the title, as Settings and the board do; the
 	// edge effect is the system's own: setting `scrollEdgeEffects` from here
-	// turned it off. Android's bar floats its back button, title and actions on
-	// pills of their own (see `headerPill`) over a light frost of the page's
-	// colour (see `pillFrostStops`). Every other iOS keeps the stack's own
-	// bar (see `CLEAR_HEADER`). The route also holds terminal sessions, so the
+	// turned it off. Android's blurs it too (see `HeaderEdge`), with the title on
+	// the bar bare between two round buttons (see `headerPill`). Every other iOS
+	// keeps the stack's own bar (see `CLEAR_HEADER`). The route also holds terminal sessions, so the
 	// stack's own bar comes back when this screen goes.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
-		navigation.setOptions({ headerTransparent: true, headerStyle: SYSTEM_GLASS_HEADER ? undefined : { backgroundColor: "transparent" }, ...(PILL_HEADER ? pillBackOptions() : null) });
-		return () => navigation.setOptions({ headerTransparent: false, headerStyle: stackScreenOptions(t).headerStyle, ...(PILL_HEADER ? { headerBackVisible: undefined, headerLeft: undefined, ...headerBackOptions() } : null) });
+		navigation.setOptions({ headerTransparent: true, headerStyle: SYSTEM_GLASS_HEADER ? undefined : { backgroundColor: "transparent" } });
+		return () => navigation.setOptions({ headerTransparent: false, headerStyle: stackScreenOptions(t).headerStyle });
 	}, [navigation, t]);
 
 	// Remounts the composer only for a different conversation, never because the
@@ -1229,8 +1222,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		const groups = latestMenuGroups.current;
 		if (groups) void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
 	}, [presentSheet, runMenuAction, subscribeMenuGroups, title]);
-	// Android's "⋯" floats on a pill of its own, as the back button and title
-	// do, where the toolbar's would sit on the bar bare.
+	// Android's "⋯" sits on a round button of its own, as the back button
+	// does, where the toolbar's would sit on the bar bare.
 	useLayoutEffect(() => {
 		if (!PILL_HEADER) return;
 		navigation.setOptions({
@@ -1460,6 +1453,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			{headerItems}
 			{CLEAR_HEADER ? null : banners}
 			<View style={styles.conversation}>
+			<HeaderEdge barHeight={headerOverlap}>
 			<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession} onSessionNameNeeded={wantSessionName} onAddToChat={conversation.snapshot?.supportsExcerpts ? addResponseToChat : undefined}>
 				<FilesNavigationContext.Provider value={filesNavigation}>
 				<TurnArtifactsContext.Provider value={turnArtifacts}>
@@ -1528,13 +1522,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					/>
 				)
 			) : null}
-			{/* Android's frost behind the clear bar's pills: dense at the status
-			    bar, then thinning through the bar and dissolving into the page,
-			    so the conversation shows around the pills and fades out as it
-			    passes under them rather than meeting a hard edge. */}
-			{CLEAR_HEADER && !SYSTEM_GLASS_HEADER ? (
-				<Frost from="top" stops={pillFrostStops(headerOverlap)} style={[styles.headerFrost, { height: headerOverlap + FROST_TAIL }]} />
-			) : null}
+			</HeaderEdge>
 			{/* iOS 27's glass blurs what is under the bar only once the page has
 			    finished sliding in. A conversation drawn before then (one held in
 			    memory, a launch back into a chat) showed sharp under the title
@@ -1675,16 +1663,13 @@ function Failure({ children }: { children: ReactNode }) {
 
 /**
  * The conversation runs on under a clear bar: iOS 27's glass, and on Android
- * the bar the frost lies behind. Every other iOS keeps the stack's own bar, as
+ * the bar `HeaderEdge` blurs it under. Every other iOS keeps the stack's own bar, as
  * a terminal session does. iOS 26's glass blurred only the status bar over
  * this list, leaving the title over sharp text, and older versions have none.
  */
 const CLEAR_HEADER = (SYSTEM_GLASS_HEADER && parseInt(String(Platform.Version), 10) >= 27) || Platform.OS === "android";
 
-/**
- * Android's bar floats its controls on pills over the conversation (see
- * `headerPill`), as its board bar and composer float.
- */
+/** Android's bar sets Back and "⋯" on round buttons of our own (see `headerPill`), as iOS sets its on glass. */
 const PILL_HEADER = Platform.OS === "android";
 
 /** How much of the screen the clear header covers; nothing under a solid one. */
@@ -1735,7 +1720,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// banners rather than showing between them.
 	switchingLine: { paddingHorizontal: space.xl },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
-	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
 	headerCover: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: t.bgBase },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.
 	startupLoading: { flex: 1, backgroundColor: t.bgBase, paddingHorizontal: space.xl, paddingTop: space.md },

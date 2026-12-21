@@ -16,6 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ao/edge-blur": "file:./native/edge-blur",
     "@ao/image-paste": "file:./native/image-paste",
     "@ao/oauth-loopback": "file:./native/oauth-loopback",
     "@ao/response-selection": "file:./native/response-selection",

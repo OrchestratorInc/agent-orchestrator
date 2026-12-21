@@ -13,7 +13,7 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradien
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ bgBase: "#bgBase" }) }));
 
 import { BOARD_BAR_BOTTOM, BOARD_BAR_HEIGHT } from "./board-bar-layout";
-import { Frost, FROST_BAR, FROST_EDGE, FROST_TAIL, frostStops, TAB_BAR_TAIL, tabBarFrostStops, useTabBarFrost } from "./frost";
+import { BLUR_TAIL, blurFrostStops, Frost, FROST_BAR, FROST_EDGE, FROST_TAIL, frostStops, TAB_BAR_TAIL, tabBarFrostStops, useTabBarFrost } from "./frost";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -37,6 +37,19 @@ describe("frostStops", () => {
 		for (let index = 1; index < stops.length; index++) {
 			expect(stops[index][0]).toBeGreaterThan(stops[index - 1][0]);
 			expect(stops[index][1]).toBeLessThanOrEqual(stops[index - 1][1]);
+		}
+	});
+});
+
+describe("blurFrostStops", () => {
+	it("washes lighter than a frost with no blur behind it, and fades out without a step", () => {
+		const stops = blurFrostStops(88);
+		const bar = 88 / (88 + BLUR_TAIL);
+		expect(stops.find(([offset]) => offset === bar)?.[1]).toBeLessThan(FROST_BAR);
+		expect(stops.at(-1)).toEqual([1, 0]);
+		for (let index = 1; index < stops.length; index++) {
+			expect(stops[index][0]).toBeGreaterThan(stops[index - 1][0]);
+			expect(stops[index][1]).toBeLessThan(stops[index - 1][1]);
 		}
 	});
 });

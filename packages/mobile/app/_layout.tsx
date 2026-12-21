@@ -25,7 +25,7 @@ import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
-import { pillHeaderOptions } from "../lib/headerPill";
+import { pillBackOptions, pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, navigatorHostOptions, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider, startLaunchConnect } from "../lib/store";
 import { warmMainQueueModules } from "../lib/warmMainQueueModules";
@@ -253,7 +253,10 @@ function Shell() {
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
 				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
-				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
+				{/* A session's bar has iOS's shape on Android, on the route rather than by
+				    each screen: a chat, its terminal and the states before either is
+				    ready swap in place here, and Back must not change shape between them. */}
+				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...pillBackOptions(), ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}
 				<Stack.Screen name="review/[sessionId]" options={{ title: "Pull request", ...GLASS_HEADER_OPTIONS }} />
