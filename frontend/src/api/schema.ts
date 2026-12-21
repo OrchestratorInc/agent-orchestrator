@@ -10654,6 +10654,7 @@ export interface components {
         DelegateTaskResponse: {
             ok: boolean;
             orchestratorId?: string;
+            session?: components["schemas"]["ControllersSessionView"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {

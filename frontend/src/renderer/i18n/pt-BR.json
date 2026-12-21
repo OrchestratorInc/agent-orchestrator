@@ -3938,8 +3938,6 @@
 	"settings.pointerCursorHint": "Mostra uma mão sobre botões, abas e linhas em vez da seta da área de trabalho.",
 	"settings.prView": "Visualização de PR",
 	"settings.prViewHint": "Abra um pull request em uma aba própria, com descrição, comentários, verificações e pilha.",
-	"settings.modularSidebar": "Barra lateral modular",
-	"settings.modularSidebarHint": "Use o painel compacto Detalhes rápidos, o controle de rolagem do chat à esquerda e abas modulares fecháveis na barra lateral direita.",
 	"settings.leftSidebarV2": "Barra lateral esquerda v2",
 	"settings.leftSidebarV2Hint": "Experimente a barra lateral esquerda redesenhada: uma seção de orquestradores, uma lista de sessões que pode ser agrupada por projeto ou pasta e linhas de sessão em duas linhas.",
 	"settings.notificationsRevamp": "Notificações renovadas",

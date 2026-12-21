@@ -2016,7 +2016,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Declares the artifact files of a session moving here from another machine, before createSession starts it, and answers with the ones still to upload (putSessionArtifactImportFile). The list replaces an earlier one under the same id and keeps what it already uploaded, so repeating it is how to retry and to check that everything arrived. A file AO Cloud cannot hold is left out and named in skipped; it never fails the others. Another user's id is 409 conflict. A person keeps 5 unused imports at once (429 artifact_import_limit), and an import no create uses is dropped after a day. Available when /me offering.features lists session.artifactImport. */
+        /** @description Declares the artifact files of a session moving here from another machine, before createSession starts it, and answers with the ones still to upload (putSessionArtifactImportFile). The list replaces an earlier one under the same id. A file keeps its upload only while its path, size and sha256 stay the same; one declared again with another size or sha256 is missing until those bytes arrive. So repeating the list is how to retry and to check that everything arrived. A file AO Cloud cannot hold is left out and named in skipped; it never fails the others. Another user's id is 409 conflict. An import is one move's: use a new id for each move, and declare, upload and create from the one place, because createSession takes the list as last declared under the id. A person keeps 5 unused imports at once (429 artifact_import_limit), and an import no create uses is dropped after a day. Available when /me offering.features lists session.artifactImport. */
         put: operations["putSessionArtifactImport"];
         post?: never;
         delete?: never;
@@ -5253,7 +5253,7 @@ export interface components {
                 pullRequests?: string[];
             };
             handoffNote: string;
-            /** @description The session's artifact files, which are not on the branch. The caller downloads them (createSessionArtifactAccess) before it deletes the session. Absent from an older control plane or one that keeps no artifacts. */
+            /** @description The session's artifact files, which are not on the branch, when the request asked with copyArtifacts=true. The caller downloads them (createSessionArtifactAccess) before it deletes the session, and checks each against its size and sha256 (a file's ETag is its SHA-256). One that differs changed after the export, for example by an edit saved in the app: it did not arrive, and the caller keeps the session. Absent without copyArtifacts, from an older control plane, or from one that keeps no artifacts. */
             artifacts?: {
                 /** @description The files are the ones the session had on disk. False when the last changes could not be confirmed as synced, or the worker is too old to say: some may be missing or out of date. */
                 complete: boolean;
@@ -15527,6 +15527,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
             };
             header?: never;
             path: {
@@ -15591,7 +15593,10 @@ export interface operations {
     };
     getSessionMoveExport: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
