@@ -201,7 +201,7 @@ import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { isProjectBotWorkspace, ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { isProjectBotWorkspace, ProjectOrchestratorsRail, showsInV2, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -2873,7 +2873,7 @@ function OrchestratorsSection({
 						{addable.length > 0 ? <DropdownMenuSeparator /> : null}
 						{addable.map((project) => {
 							const key = sessionUiKey(project.id, project.hostId);
-							const bot = v2 && isProjectBotWorkspace(project) ? project.identity : undefined;
+							const bot = showsInV2(project, v2 ? "v2" : "v1") && isProjectBotWorkspace(project) ? project.identity : undefined;
 							const hostLabel = project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined;
 							return (
 								<DropdownMenuItem
@@ -3259,7 +3259,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 }) {
 	const { t } = useTranslation();
 	const orchestrator = newestActiveOrchestrator(project.sessions);
-	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId).data;
+	const lastMessage = useBotLastMessage(orchestrator?.id, project.hostId, orchestrator?.cloud?.orgId, orchestrator?.cloud?.orchestratorV2).data;
 	const action = useProjectOrchestratorAction({
 		projectId: project.id,
 		project,

@@ -2214,12 +2214,16 @@ func TestSpawn_OrchestratorPermissionCeilingUsesParentSessionWithoutChat(t *test
 		ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator,
 		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeDefault},
 	}
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+	traceCtx, trace := WithSpawnTrace(ctx)
+	_, _, _, err := m.Spawn(traceCtx, ports.SpawnConfig{
 		ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
 		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeBypassPermissions},
 	})
 	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
 		t.Fatalf("spawn error = %v, want parent permission ceiling refusal", err)
+	}
+	if got, want := trace.Facts().Harness, effectiveHarness("", domain.KindWorker, st.projects["mer"].Config); got == "" || got != want {
+		t.Fatalf("refused spawn traced harness %q, want the resolved %q", got, want)
 	}
 	if rt.created != 0 {
 		t.Fatal("runtime was created for an over-permissive worker")

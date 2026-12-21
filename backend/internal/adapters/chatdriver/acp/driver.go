@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
@@ -843,6 +844,9 @@ func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started
 	outcome := "ok"
 	if err != nil {
 		outcome = "error"
+		if !toleratedStartStageError(stage, err) {
+			recordACPFailure(d.cfg.Harness, stage, err)
+		}
 	}
 	d.log.Info("chat: ACP start stage",
 		"sessionID", sessionID,
@@ -2012,6 +2016,29 @@ func isACPRequestCancelled(err error) bool {
 		return strings.Contains(reason, "context canceled")
 	}
 	return false
+}
+
+// toleratedStartStageError reports a start stage error the caller accepts:
+// an agent without the runtime setters still opens a session (openNewSession).
+func toleratedStartStageError(stage string, err error) bool {
+	return stage == "initial_settings" && errors.Is(err, ErrACPSetterUnsupported)
+}
+
+// recordACPFailure counts an ACP failure for alerting. Signed-out agents,
+// usage limits and cancelled requests are expected and stay out.
+func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
+	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
+		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
+		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
+		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
+		return
+	}
+	rpcCode := 0
+	var requestErr *acpsdk.RequestError
+	if errors.As(err, &requestErr) {
+		rpcCode = requestErr.Code
+	}
+	failuretelemetry.ACP(harness, stage, rpcCode, err)
 }
 
 func normalizeACPError(operation string, err error) error {

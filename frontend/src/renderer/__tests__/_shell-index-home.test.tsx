@@ -60,6 +60,7 @@ vi.mock("../hooks/useSystemRequirementsGate", () => ({
 
 // No agent is signed in here, so Home shows no chat-import card.
 vi.mock("../hooks/useAgentReadinessQuery", () => ({
+	useEnsureAgentReadiness: () => true,
 	useAgentReadinessQuery: () => ({ data: undefined }),
 }));
 
