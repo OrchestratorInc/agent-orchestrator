@@ -180,3 +180,23 @@
 .plan-deps label { flex-direction: row; align-items: center; gap: 8px; overflow-wrap: anywhere; font-weight: 400; }
 .pilot-plan .plan-deps button { padding: 3px 8px; font-size: 12px; }
 .pilot-plan footer { justify-content: end; padding-top: 12px; border-top: 1px solid var(--border); }
+/* Panes and tabs. One hairline separates panes and the tab row from the content. */
+.pilot-panes { height: 100%; min-width: 0; }
+.pilot-pane { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--background); }
+.pilot-pane-header { display: flex; align-items: center; gap: 2px; height: 36px; flex-shrink: 0; padding-right: 6px; border-bottom: 1px solid var(--border); }
+.pilot-pane-tabs { display: flex; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
+.pilot-pane-tab { position: relative; display: flex; align-items: center; min-width: 0; max-width: 260px; height: 100%; padding-right: 2px; color: var(--muted-foreground); }
+.pilot-pane-tab + .pilot-pane-tab::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--border); }
+.pilot-pane-tab[data-active] { color: var(--foreground); background: var(--muted); }
+.pilot-pane[data-focused] .pilot-pane-tab[data-active]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--color-accent); }
+.pilot-pane-tab > [role=tab] { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 4px 0 10px; font-size: var(--font-size-sm); font-weight: 500; }
+.pilot-pane-tab > [role=tab]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pilot-pane-tab > [role=tab] svg { flex-shrink: 0; }
+.pilot-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pilot-tab-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-caption); font-weight: 400; color: var(--muted-foreground); }
+.pilot-pane-tab > button:not([role=tab]) { flex-shrink: 0; opacity: 0; }
+.pilot-pane-tab:is(:hover, :focus-within, [data-active]) > button:not([role=tab]) { opacity: 1; }
+.pilot-pane-machine { flex-shrink: 0; padding: 0 6px; font-size: var(--font-size-caption); color: var(--muted-foreground); }
+.pilot-pane-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pilot-pane-body > .pilot-tree { flex: 1; min-height: 0; }
+.pilot-pane-empty { margin: auto; padding: 16px; font-size: var(--font-size-sm); color: var(--muted-foreground); text-align: center; }

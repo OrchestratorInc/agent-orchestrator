@@ -1678,6 +1678,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					/>}
 					<PilotWorkspace remoteId={sharedPilot} routeProject={isNewChatRoute ? newChatProject : routeParams.projectId} local={workspaces} remote={remoteWorkspaces}
 						connected={remoteHosts.some(h => h.hostId === sharedPilot && h.status === "connected") && !remoteFailedHostIds.includes(sharedPilot ?? "")}
+						remoteReady={!!sharedPilot && remoteLoadedProjectHostIds.includes(sharedPilot) && remoteLoadedSessionHostIds.includes(sharedPilot)}
 						activeId={routeParams.sessionId} activeHost={newChatHost ?? routeParams.hostId}
 						composing={isNewChatRoute} sidebarOpen={isSidebarOpen} onRetry={retryRemoteHosts}>
 					<main className={cn("flex h-full min-w-0 flex-1 flex-col overflow-x-hidden", !sidebarHasLayout && "sidebar-hidden")}>
