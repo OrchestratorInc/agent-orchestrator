@@ -1079,8 +1079,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
 	// An untouched Settings default is left for the daemon to apply, so one the
 	// agent refuses at launch falls back to its own default instead of failing.
-	const modelFromSettings = !modelTouched &&
+	const settingsModelShown = !modelTouched &&
 		((settingsModelIsValid && selectedModel === settingsDefault.model) || (settingsModeIsValid && selectedMode === settingsDefault.model));
+	// The daemon gives every agent the project's base model, mode and effort, and
+	// the worker role's when the role names no agent or this one (its
+	// effectiveAgentConfig). Where it would, the shown Settings choice is sent.
+	const workerRoleApplies = !projectWorkerAgent || projectWorkerAgent === selectedAgent;
+	const daemonProjectValue = (key: "model" | "mode" | "effort") =>
+		isStandalone || isCloudProject ? "" : (workerRoleApplies ? projectConfig?.worker?.agentConfig?.[key] : "") || projectConfig?.agentConfig?.[key] || "";
+	const daemonSeesProjectModel = daemonProjectValue("model") !== "" || daemonProjectValue("mode") !== "";
+	const daemonSeesProjectEffort = daemonProjectValue("effort") !== "";
+	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
 	const requestedModel = modelFromSettings ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
@@ -1129,7 +1138,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The Settings default's effort goes with its model, or with the model shown
 	// when Settings names an effort alone. A project's own effort or model wins.
 	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
-		(settingsDefault.model ? modelFromSettings : !modelTouched);
+		(settingsDefault.model ? settingsModelShown : !modelTouched);
 	const defaultEffortForSelectedAgent = settingsEffortApplies
 		? settingsDefault.effort
 		: rememberedEffortIsExplicit
@@ -1210,7 +1219,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
 		// only with the model: the daemon applies a saved effort only to a request
 		// that names no model, so beside a sent model it is sent too.
-		: !effortTouched && settingsEffortApplies && modelFromSettings
+		: !effortTouched && settingsEffortApplies && modelFromSettings && !daemonSeesProjectEffort
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
@@ -1222,7 +1231,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: effortTouched || effortFromPreference
 			// With the model left to the daemon, a picked effort is sent even at the
 			// catalog default, or the daemon would put the Settings effort in its place.
-			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings)) ? undefined : effectiveEffort
+			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"

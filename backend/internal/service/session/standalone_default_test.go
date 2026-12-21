@@ -37,3 +37,19 @@ func TestStandaloneSpawnUsesTheSettingsDefaultAgent(t *testing.T) {
 		t.Fatalf("without a default: %v, want HARNESS_REQUIRED", err)
 	}
 }
+
+// The Settings default agent passes the same readiness check as a named one,
+// so a default that is not installed is refused before anything launches.
+func TestStandaloneDefaultAgentMustBeReady(t *testing.T) {
+	fc := &fakeCommander{}
+	readiness := &perAgentReadiness{snapshots: map[string]domain.AgentReadinessSnapshot{
+		"codex": {ID: "codex", Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationNotInstalled}},
+	}}
+	svc := NewWithDeps(Deps{Manager: fc, Store: newFakeStore(), AgentReadiness: readiness})
+	svc.SetStandaloneDefaultAgent(func(context.Context) domain.AgentHarness { return domain.HarnessCodex })
+	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker})
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_BINARY_NOT_FOUND" || fc.spawnedCfg.Harness != "" {
+		t.Fatalf("err = %v, spawned %q; want AGENT_BINARY_NOT_FOUND before launch", err, fc.spawnedCfg.Harness)
+	}
+}

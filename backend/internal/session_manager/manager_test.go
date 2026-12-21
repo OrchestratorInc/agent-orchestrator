@@ -3858,7 +3858,7 @@ func TestRestoreMemcodeModelFollowsNativeEndpointConfiguration(t *testing.T) {
 
 func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 	for _, source := range []string{"project environment", "daemon environment", "global settings", "workspace settings", "no endpoint", "malformed settings"} {
-		for _, modelSource := range []string{"project default", "role default", "explicit override"} {
+		for _, modelSource := range []string{"project default", "role default", "explicit override", "settings default"} {
 			t.Run(source+"/"+modelSource, func(t *testing.T) {
 				configHome := t.TempDir()
 				t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -3867,7 +3867,12 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				config := testRoleAgents()
 				config.Worker.Harness = domain.HarnessMemcode
 				spawn := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}
+				var defaults SessionModeDefaults
 				switch modelSource {
+				case "settings default":
+					defaults = savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+						domain.HarnessMemcode: {DefaultModel: "opus"},
+					}}
 				case "project default":
 					config.AgentConfig.Model = "opus"
 				case "role default":
@@ -3906,7 +3911,7 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				agent := &modelCheckingMemcodeAgent{}
 				rt := &fakeRuntime{}
 				m := New(Deps{DataDir: t.TempDir(), Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
-					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }, Defaults: defaults})
 				rec, _, _, err := m.Spawn(ctx, spawn)
 				if source == "malformed settings" || (source != "no endpoint" && modelSource == "explicit override") {
 					if err == nil || rt.created != 0 || agent.launchCalls != 0 {

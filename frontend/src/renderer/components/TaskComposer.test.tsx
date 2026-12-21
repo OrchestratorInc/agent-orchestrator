@@ -5035,6 +5035,21 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(ref.task?.turnSettings.model).toBe("gpt-a");
 	});
 
+	it("sends the shown Settings model and effort when the daemon would give this agent the project's base model", async () => {
+		// The daemon applies a project's base model and effort to every agent, so
+		// a Settings default left to it would lose to them on another agent.
+		mockSettingsDefaults(
+			{ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } },
+			{ worker: { agent: "claude-code" }, agentConfig: { model: "opus", effort: "low" } },
+		);
+		const ref = launcher("proj-1");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
+		act(() => ref.task?.agent.onChange("codex"));
+		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
+		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.launchSnapshot()).toMatchObject({ agent: "codex", model: "gpt-b", effort: "high" });
+	});
+
 	it("keeps the project's effort over the Settings effort", async () => {
 		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } }, { worker: { agent: "codex", agentConfig: { effort: "low" } } });
 		const ref = launcher("proj-1");
