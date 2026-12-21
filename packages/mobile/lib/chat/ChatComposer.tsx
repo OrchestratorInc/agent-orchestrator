@@ -1499,8 +1499,11 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact,
 		{children}
 	</Pressable>;
 	// Android floats the chip on a shadow. The capsule clips (it rounds the ripple), so
-	// the shadow sits on a wrapper outside it, where the clip can't cut it away.
-	return Platform.OS === "android" ? <View style={styles.chipShadow}>{chip}</View> : chip;
+	// the shadow is drawn behind it, where the clip can't cut it away. Android sends a
+	// touch only inside the parent's bounds, so the wrapper reaches over the row's
+	// padding, a full touch target tall, to keep the slop's taps; the shadow stays
+	// capsule-sized.
+	return Platform.OS === "android" ? <View style={styles.chipTouch}><View style={styles.chipShadow} />{chip}</View> : chip;
 }
 
 const NO_OPTIONS: ChatConfigOption[] = [];
@@ -1530,7 +1533,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// A capsule; the glass fills it on iOS 26, so the fill drops out there.
 	chip: { height: CHIP_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated, borderWidth: composerGlassSupported ? 0 : rowDividerWidth, borderColor: t.borderDefault },
 	compactChip: { paddingHorizontal: CHIP_PEOPLE_INSET },
-	chipShadow: { borderRadius: radius.pill, borderCurve: "continuous", boxShadow: FLOATING_SHADOW_TIGHT },
+	chipTouch: { marginVertical: -CHIP_SLOP, paddingVertical: CHIP_SLOP },
+	chipShadow: { position: "absolute", top: CHIP_SLOP, left: 0, right: 0, height: CHIP_HEIGHT, borderRadius: radius.pill, borderCurve: "continuous", boxShadow: FLOATING_SHADOW_TIGHT },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
