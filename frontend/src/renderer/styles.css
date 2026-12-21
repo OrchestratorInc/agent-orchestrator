@@ -10719,9 +10719,11 @@ html[data-window-inactive="true"] :is(
 	.canvas-frame-skeleton,
 	.ultra-text,
 	.animate-pulse,
+	.animate-status-pulse,
 	.animate-spin,
 	.animate-bounce,
 	.animate-ping,
+	.bot-typing-dot,
 	.session-title[data-overflow],
 	.session-title[data-overflow] .session-title-track
 ),
