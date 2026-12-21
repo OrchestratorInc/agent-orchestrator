@@ -61,6 +61,12 @@ func State(root string) string {
 // Repo returns the boxed session's own repository.
 func Repo(root string) string { return filepath.Join(State(root), "repo") }
 
+// Repos returns the repository of every boxed session under a managed worktree root.
+func Repos(managedRoot string) []string {
+	repos, _ := filepath.Glob(filepath.Join(managedRoot, stateDir, "*", "repo"))
+	return repos
+}
+
 // Borrowed returns the file naming the project's objects folder, which Repo
 // reads from. The box cannot write it.
 func Borrowed(root string) string { return filepath.Join(State(root), "borrowed") }

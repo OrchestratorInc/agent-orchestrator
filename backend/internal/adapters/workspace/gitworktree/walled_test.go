@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -62,6 +63,22 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	runGit(t, git, info.Path, "push", "origin", "HEAD")
 	if after := refs(); after != before {
 		t.Fatalf("project refs changed:\n%s\nwant:\n%s", after, before)
+	}
+	for _, next := range []struct {
+		session, want string
+		walled        bool
+	}{{"proj-2", "ao/fix-login-3/root", true}, {"proj-3", "ao/fix-login-4/root", false}} {
+		other, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: domain.SessionID(next.session), Branch: "ao/" + next.session + "/root", BaseBranch: "main", Walled: next.walled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		named, err := ws.RenameTaskBranch(ctx, ports.WorkspaceProjectInfo{Root: other}, "ao/fix-login/root")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named.Root.Branch != next.want {
+			t.Fatalf("%s renamed to %q, want %q", next.session, named.Root.Branch, next.want)
+		}
 	}
 
 	runGit(t, git, project, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "--amend", "-m", "rewritten")

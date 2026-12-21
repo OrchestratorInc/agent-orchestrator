@@ -25,8 +25,15 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 	if err := w.validateBranch(ctx, repos[0].RepoPath, branch); err != nil {
 		return info, err
 	}
+	var walled []string
+	for _, repo := range box.Repos(w.managedRoot) {
+		if out, err := w.run(ctx, w.binary, "-C", repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"); err == nil {
+			walled = append(walled, strings.Fields(string(out))...)
+		}
+	}
 	refsByRepo := make([][]string, len(repos))
 	for i, repo := range repos {
+		refsByRepo[i] = append(refsByRepo[i], walled...)
 		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
 		if err != nil {
 			return info, err
