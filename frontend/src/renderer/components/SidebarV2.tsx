@@ -1560,7 +1560,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			</>
 			)}
 
-			{footerBell && <SidebarToastSlot />}
+			{(footerBell || railBell) && <SidebarToastSlot rail={Boolean(railBell)} />}
 			{/* Footer: update rows on top, then the sidebar's one row of buttons:
 			    the app menu (account, Settings, Usage), then Automations,
 			    Artifacts, Threads, Mobile and Settings. No divider. Bottom spacing

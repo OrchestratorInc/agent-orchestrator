@@ -135,9 +135,12 @@ type SidebarViewState = {
 	setNotificationsHeight: (height: number | null) => void;
 };
 
+function normalizeHeight(height: unknown): number | null {
+	return typeof height === "number" && Number.isFinite(height) && height >= 1 ? Math.round(height) : null;
+}
+
 function readHeight(key: string): number | null {
-	const saved = read(key);
-	return typeof saved === "number" && Number.isFinite(saved) && saved > 0 ? saved : null;
+	return normalizeHeight(read(key));
 }
 
 /**
@@ -231,12 +234,13 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	},
 	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
 	setNotificationsHeight: (height) => {
-		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, height);
-		set({ notificationsHeight: height });
+		const next = normalizeHeight(height);
+		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, next);
+		set({ notificationsHeight: next });
 	},
 	orchestratorsHeight: readHeight(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY),
 	setOrchestratorsHeight: (height) => {
-		const next = height !== null && Number.isFinite(height) && height > 0 ? Math.round(height) : null;
+		const next = normalizeHeight(height);
 		write(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY, next);
 		set({ orchestratorsHeight: next });
 	},

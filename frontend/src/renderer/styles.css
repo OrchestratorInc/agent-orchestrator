@@ -10760,6 +10760,11 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
 }
 
+.toast-stack[data-sidebar-rail] {
+	margin-left: var(--sidebar-width-rail);
+	max-width: calc(100vw - var(--sidebar-width-rail) - 2 * var(--space-3));
+}
+
 .toast-slot {
 	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }

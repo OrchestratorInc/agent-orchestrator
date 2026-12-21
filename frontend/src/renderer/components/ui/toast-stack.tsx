@@ -51,12 +51,13 @@ type ToastStackProps = {
 };
 
 export function ToastStack(props: ToastStackProps) {
-	const sidebar = useSidebarToastTarget();
-	const stack = <ToastDeck {...props} sidebar={Boolean(sidebar)} />;
+	const target = useSidebarToastTarget();
+	const sidebar = target === "rail" ? null : target;
+	const stack = <ToastDeck {...props} sidebar={Boolean(sidebar)} rail={target === "rail"} />;
 	return sidebar ? createPortal(stack, sidebar) : stack;
 }
 
-function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, sidebar }: ToastStackProps & { sidebar: boolean }) {
+function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, sidebar, rail }: ToastStackProps & { sidebar: boolean; rail: boolean }) {
 	const [hovered, setHovered] = useState(false);
 	// Keyboard focus inside the deck holds the timers as hover does, so a focused
 	// action never disappears while it is being read.
@@ -91,7 +92,7 @@ function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, si
 	if (ordered.length === 0) return null;
 
 	return (
-		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
+		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-sidebar-rail={rail || undefined} data-global-toast="" data-expanded={open || undefined}
 			data-browser-native-overlay={sidebar ? undefined : "true"}
 			className={cn("toast-stack touch-pan-y select-none", sidebar
 				? "relative w-full"

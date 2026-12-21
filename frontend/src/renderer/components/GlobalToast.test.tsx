@@ -132,22 +132,26 @@ describe("GlobalToast", () => {
 
 	it("moves one deck between the sidebar and bottom left without restarting its timer", () => {
 		vi.useFakeTimers();
-		const shell = (expanded: boolean) => (
+		const shell = (state: "expanded" | "rail" | "hidden") => (
 			<SidebarToastProvider>
 				<GlobalToast />
-				<aside>{expanded && <SidebarToastSlot />}</aside>
+				<aside>{state !== "hidden" && <SidebarToastSlot rail={state === "rail"} />}</aside>
 			</SidebarToastProvider>
 		);
-		const { rerender } = render(shell(true));
+		const { rerender } = render(shell("expanded"));
 		act(() => useUiStore.getState().showGlobalToast("Copied", undefined, { durationMs: 3000 }));
 		const sidebar = screen.getByRole("complementary");
 		expect(sidebar).toContainElement(deck());
 		expect(deck()).not.toHaveClass("fixed");
 		act(() => vi.advanceTimersByTime(1000));
-		rerender(shell(false));
+		rerender(shell("rail"));
+		expect(deck()).toHaveAttribute("data-sidebar-rail", "true");
+		expect(deck()).toHaveClass("fixed");
+		rerender(shell("hidden"));
+		expect(deck()).not.toHaveAttribute("data-sidebar-rail");
 		expect(sidebar).not.toContainElement(deck());
 		expect(deck()).toHaveClass("fixed", "left-3", "bottom-3");
-		rerender(shell(true));
+		rerender(shell("expanded"));
 		expect(sidebar).toContainElement(deck());
 		expect(screen.getAllByText("Copied")).toHaveLength(1);
 		act(() => vi.advanceTimersByTime(2000));

@@ -1519,7 +1519,7 @@ export const Sidebar = memo(function Sidebar({
 			</>
 			)}
 
-			{footerBell && <SidebarToastSlot />}
+			{(footerBell || railBell) && <SidebarToastSlot rail={Boolean(railBell)} />}
 			{/* Footer: update rows on top, then one row with the account on the
 			    left and the Mobile menu (Connect mobile, Stay Awake) and Settings
 			    as icons. No divider. Bottom spacing stays inside the footer so

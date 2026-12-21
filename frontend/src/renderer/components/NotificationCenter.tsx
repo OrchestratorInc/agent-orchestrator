@@ -620,7 +620,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const { t } = useTranslation();
 	const revamp = useNotificationsRevampEnabled();
 	const sidebar = useSidebarToastTarget();
-	const dock = revamp && placement === "footer" ? sidebar : null;
+	const dock = revamp && placement === "footer" && sidebar !== "rail" ? sidebar : null;
 	const Row = revamp ? NotificationItem : LegacyNotificationItem;
 	const CloudRow = revamp ? CloudNotificationItem : LegacyCloudNotificationItem;
 	const queryClient = useQueryClient();
