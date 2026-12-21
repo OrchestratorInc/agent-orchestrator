@@ -26,3 +26,13 @@ export function PopoverContent({
 		</PopoverPrimitive.Portal>
 	);
 }
+
+/** A popover's pointer at its anchor, the tooltip arrow's recipe with the panel's edge on its two outer sides. */
+export function PopoverArrow({ className, ...props }: React.ComponentProps<typeof PopoverPrimitive.Arrow>) {
+	return (
+		<PopoverPrimitive.Arrow
+			className={cn("size-2.5 translate-y-[calc(-50%_-_1px)] rotate-45 rounded-(--radius-swatch) border-r border-b border-(--color-border-overlay) bg-overlay fill-transparent", className)}
+			{...props}
+		/>
+	);
+}

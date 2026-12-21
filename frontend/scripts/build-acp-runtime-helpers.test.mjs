@@ -20,6 +20,7 @@ import {
 	patchClaudeDeferredAuthProbe,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
@@ -773,6 +774,87 @@ async function replay(current, detached) {
 			writeFileSync(path, changed);
 			expect(() => patchClaudeHistoryReplay(path)).toThrow("history replay patch");
 			expect(readFileSync(path, "utf8")).toBe(changed);
+		}
+	});
+});
+
+describe("patchClaudePlaceholderTurn", () => {
+	const source = `async function handle(message, session, asyncTasks, params) {
+                this.startAutonomousCycle(params.sessionId, session, message);
+                if (message.type === "result") {
+                        const isAutonomousResult = true;
+                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
+                            await asyncTasks.autonomousTurnEnded("completed");
+                        }
+                        session.owedTrailingIdles++;
+                }
+                if (message.type === "system") {
+                                if (message.state === "idle") {
+                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
+                                }
+                }
+}`;
+	const placeholder = { type: "result", num_turns: 0, is_error: false };
+	const reply = { type: "result", num_turns: 1, is_error: false };
+	const idle = { type: "system", state: "idle" };
+	const output = { type: "assistant", parent_tool_use_id: null };
+	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
+
+	function chat(text) {
+		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
+		const ended = [];
+		const asyncTasks = {
+			autonomousTurn: undefined,
+			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
+			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+		};
+		const session = { owedTrailingIdles: 0 };
+		const agent = { startAutonomousCycle() {} };
+		return { asyncTasks, ended, send: async (...messages) => {
+			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
+		} };
+	}
+
+	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
+
+	function adapter(text, tasks = runtime) {
+		const directory = temporaryDirectory();
+		mkdirSync(join(directory, "v1"));
+		writeFileSync(join(directory, "async-tasks.js"), tasks);
+		const path = join(directory, "v1", "acp-agent.js");
+		writeFileSync(path, text);
+		return path;
+	}
+
+	function patched() {
+		const path = adapter(source);
+		patchClaudePlaceholderTurn(path);
+		return readFileSync(path, "utf8");
+	}
+
+	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, subagentOutput, idle);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, output, idle);
+		expect(ended).toEqual([]);
+		await send(reply);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
+
+	it("fails packaging when the upstream turn handling changes", () => {
+		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
+			const path = adapter(text, tasks);
+			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
+			expect(readFileSync(path, "utf8")).toBe(text);
 		}
 	});
 });

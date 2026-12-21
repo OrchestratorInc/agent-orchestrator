@@ -8,7 +8,7 @@ import { AppBrowserLinkContext } from "../components/AppLink";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
-import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
@@ -1982,24 +1982,13 @@ function ShellSidebarFrame({
 }) {
 	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
-	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-	useEffect(() => {
-		if (!isMac || !sidebarHasLayout || isStartupLoading) return;
-		let observer: ResizeObserver | undefined;
-		const frame = requestAnimationFrame(() => {
-			const el = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-			if (!el) return;
-			observer = new ResizeObserver(([entry]) => {
-				const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
-				setSidebarWidthPx((prev) => (prev === width ? prev : width));
-			});
-			observer.observe(el);
-		});
-		return () => {
-			cancelAnimationFrame(frame);
-			observer?.disconnect();
-		};
-	}, [sidebarHasLayout, isStartupLoading]);
+	useLayoutEffect(() => {
+		const strip = sidebarDragStripRef.current;
+		if (!strip || !sidebarHasLayout || isStartupLoading) return;
+		const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+		const width = sidebar?.style.getPropertyValue("--ao-sidebar-w");
+		if (width) strip.style.setProperty("--ao-sidebar-w", width);
+	}, [sidebarDragStripRef, sidebarHasLayout, isStartupLoading, trafficLightBand]);
 
 	return (
 		<SidebarProvider
@@ -2029,15 +2018,11 @@ function ShellSidebarFrame({
 						isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
 					)}
 					ref={sidebarDragStripRef}
-					style={{
-						...(sidebarHasLayout && sidebarWidthPx ? { width: sidebarWidthPx } : null),
-						...(trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : null),
-					}}
+					style={trafficLightDragActive ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined}
 				>
 					<div
-						className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar"
+						className="pointer-events-none absolute inset-y-0 left-0 w-full bg-sidebar"
 						style={{
-							...(sidebarWidthPx ? { width: sidebarWidthPx } : null),
 							transform: sidebarHasLayout ? "translate3d(0%, 0, 0)" : "translate3d(-100%, 0, 0)",
 						}}
 					/>

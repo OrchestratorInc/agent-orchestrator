@@ -9,7 +9,7 @@ import { CLOUD_CLASSIFY_WAIT_MS, NewTaskNavigator } from "./NewTaskNavigator";
 
 const { navigateMock, route, dialog, cloudLists } = vi.hoisted(() => ({
 	navigateMock: vi.fn(),
-	route: { onNewChat: false },
+	route: { onNewChat: false, entry: "entry-1" },
 	dialog: { props: undefined as { open: boolean; projectId?: string } | undefined },
 	// The Cloud lists: answered, on their first read, or not started yet (as
 	// right after start-up); and whether the person is signed in to Cloud.
@@ -24,6 +24,8 @@ function cloudList<T>(data: T) {
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
 	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => to === "/new" && route.onNewChat }),
+	useRouterState: ({ select }: { select: (state: { location: { state: { __TSR_key?: string } } }) => unknown }) =>
+		select({ location: { state: { __TSR_key: route.entry } } }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [
@@ -67,6 +69,7 @@ function renderNavigator(client = new QueryClient()) {
 beforeEach(() => {
 	navigateMock.mockReset();
 	route.onNewChat = false;
+	route.entry = "entry-1";
 	dialog.props = undefined;
 	cloudLists.state = "answered";
 	cloudLists.session = "authenticated";
@@ -201,6 +204,17 @@ describe("NewTaskNavigator", () => {
 		renderNavigator();
 		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(navigateMock).not.toHaveBeenCalled();
+		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
+	});
+
+	it("puts the Coder dialog away when a navigation leaves its page, and opens it again on the next request", () => {
+		const view = renderNavigator();
+		act(() => useUiStore.getState().requestNewTask("coder-1"));
+		expect(dialog.props).toMatchObject({ open: true });
+		route.entry = "entry-2";
+		view.rerender();
+		expect(dialog.props).toMatchObject({ open: false });
+		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
 	});
 
