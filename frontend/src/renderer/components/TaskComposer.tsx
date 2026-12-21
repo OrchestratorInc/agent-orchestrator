@@ -303,6 +303,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		composerGeneration.current += 1;
 		setWatchedUpdate(undefined);
 	};
+	// A composer the user left neither reports a pending update nor opens Settings for it.
+	useEffect(() => () => {
+		composerGeneration.current += 1;
+	}, []);
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
