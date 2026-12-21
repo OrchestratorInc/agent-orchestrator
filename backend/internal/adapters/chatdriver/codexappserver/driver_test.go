@@ -2265,6 +2265,69 @@ func TestCodexResumeRefreshesStaleAOMCPURLAfterPortChange(t *testing.T) {
 		}
 	})
 
+	t.Run("detached_replay_keeps_stale_host_live", func(t *testing.T) {
+		replay := strings.Join([]string{
+			`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"inProgress","items":[]}}}`,
+			`{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-detached","itemId":"m1","delta":"done while detached"}}`,
+			`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-detached","status":"completed","items":[]}}}`,
+		}, "\n") + "\n"
+		staleDriver, staleSrv := newTestDriver(t)
+		staleSrv.replyError("initialize", -32600, "Already initialized")
+		staleProc, err := staleDriver.spawn(context.Background(), "codex", "/tmp/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := newTestDriver(t)
+		d.persistent = true
+		d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+			return &persistenthost.Transport{
+				Stdin:             staleProc.stdin,
+				Stdout:            io.MultiReader(strings.NewReader(replay), staleProc.stdout),
+				Reconnected:       true,
+				NextRequestID:     41,
+				AOMCPURL:          oldURL,
+				ActiveTurn:        false,
+				HasDetachedReplay: true,
+			}, nil
+		}
+		conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "ao-1", ProviderConversationID: "thread-1",
+			DataDir: t.TempDir(), WorkspacePath: "/tmp/ws", MCPServers: newMCP,
+		})
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer func() { _ = conv.Close() }()
+		if reconnector, ok := conv.(ports.ChatLiveReconnector); !ok || !reconnector.ReconnectedLive() {
+			t.Fatalf("conv did not stay live for detached replay: %T", conv)
+		}
+		if refresher, ok := conv.(ports.ChatEndpointRefresher); !ok || !refresher.NeedsEndpointRefresh() {
+			t.Fatalf("conv did not remain marked for deferred endpoint refresh: %T", conv)
+		}
+		if staleSrv.sentMethod("thread/backgroundTerminals/list") {
+			t.Fatal("stale Codex host with detached replay should not attempt retirement before projecting replay")
+		}
+		sawDelta := false
+		sawComplete := false
+		deadline := time.After(2 * time.Second)
+		for !sawDelta || !sawComplete {
+			select {
+			case ev, ok := <-conv.Events():
+				if !ok {
+					t.Fatalf("events closed before replay completed (delta=%v complete=%v)", sawDelta, sawComplete)
+				}
+				if ev.Kind == ports.ChatEventMessageDelta && ev.Delta == "done while detached" {
+					sawDelta = true
+				}
+				if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID == "turn-detached" {
+					sawComplete = true
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for detached replay (delta=%v complete=%v)", sawDelta, sawComplete)
+			}
+		}
+	})
+
 	t.Run("idle_resume_rebuilds_with_new_url", func(t *testing.T) {
 		staleDriver, staleSrv := newTestDriver(t)
 		staleSrv.replyError("initialize", -32600, "Already initialized")

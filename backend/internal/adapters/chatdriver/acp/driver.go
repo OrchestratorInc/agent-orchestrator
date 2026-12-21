@@ -938,7 +938,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 			}
 		}
 		desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
-		staleAOMCP := live.AOMCPURL != "" && desiredAOMCPURL != "" && live.AOMCPURL != desiredAOMCPURL
+		staleAOMCP := live.AOMCPURL != "" && live.AOMCPURL != desiredAOMCPURL
 		canRestore := supportsSessionRestore(init) && !d.cfg.LoadLosesContext
 		conv.liveState = live
 		conv.hasDurableTurns = cfg.HasPriorTurns

@@ -783,7 +783,7 @@ func TestSideChatMintsOwnHTTPMCPTokenAndIsolatesRelay(t *testing.T) {
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
 		{Name: "linear", Type: "http", URL: "http://127.0.0.1:1/mcp/s/" + string(testSession) + "/connectors/linear", Headers: map[string]string{"Authorization": "Bearer conn"}, Relay: connectorRelay},
 	}, domain.HarnessClaudeCode)
-	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+	h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
@@ -860,7 +860,7 @@ func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
 	}, domain.HarnessClaudeCode)
-	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+	h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
@@ -928,7 +928,7 @@ func TestSideChatRecoveryRefreshesAOMCPURLOnPortChange(t *testing.T) {
 		NewID: func() string { return fmt.Sprintf("repl-%d", replIDs.Add(1)) },
 	})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
-	replacement.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+	replacement.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
@@ -987,7 +987,7 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
 				{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
 			}, domain.HarnessCodex)
-			h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+			h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 				return ports.ChatMCPServerConfig{
 					Name:    "ao",
 					Type:    "http",
@@ -1066,7 +1066,7 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 				NewID: func() string { return fmt.Sprintf("repl-def-%d", replIDs.Add(1)) },
 			})
 			t.Cleanup(func() { replacement.StopAll(context.Background()) })
-			replacement.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+			replacement.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 				return ports.ChatMCPServerConfig{
 					Name:    "ao",
 					Type:    "http",
@@ -1169,6 +1169,12 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 				if staleConv.calls.Load() != 1 {
 					t.Fatalf("stale side Hibernate calls after sweep = %d, want 1", staleConv.calls.Load())
 				}
+				resumedMu.Lock()
+				resumedAfterSweep := len(resumedCfgs)
+				resumedMu.Unlock()
+				if resumedAfterSweep != 2 {
+					t.Fatalf("side Resume calls after sweep = %d, want 2", resumedAfterSweep)
+				}
 			}
 
 			if _, err := replacement.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{
@@ -1242,7 +1248,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	h := newSideWorkflowWithMCPServers(t, "", []ports.ChatMCPServerConfig{
 		{Name: "ao", Type: "http", URL: "http://127.0.0.1:41001/mcp/s/" + string(testSession) + "/ao", Headers: map[string]string{"Authorization": "Bearer hmac-main"}, Relay: aoRelay},
 	}, domain.HarnessCodex)
-	h.svc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+	h.svc.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
@@ -1293,6 +1299,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	freshConv.turnSeq = 1
 
 	resumeStarted := make(chan struct{})
+	questionEnqueued := make(chan struct{})
 	var resumeAttempts atomic.Int32
 	replacementMain := newFakeConversation()
 	baseDriver := &connectedSideForkDriver{}
@@ -1311,6 +1318,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 			case 2:
 				close(resumeStarted)
 				<-resumeCtx.Done()
+				<-questionEnqueued
 				return nil, resumeCtx.Err()
 			default:
 				return freshConv, nil
@@ -1325,7 +1333,7 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 		NewID: func() string { return fmt.Sprintf("repl-to-%d", replIDs.Add(1)) },
 	})
 	t.Cleanup(func() { replacement.StopAll(context.Background()) })
-	replacement.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
+	replacement.SetAOMCP(func(hostID, _ string) (ports.ChatMCPServerConfig, bool) {
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",
 			Type:    "http",
@@ -1378,8 +1386,10 @@ func TestSideChatDeferredStaleEndpointRefreshTimeoutMarksFailedAndRecoversOnRetr
 	if _, err := replacement.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{
 		Text: "Queued while refresh times out", ClientMessageID: "timeout-q-2",
 	}); err != nil {
+		close(questionEnqueued)
 		t.Fatalf("SendSideQuestion during refresh: %v", err)
 	}
+	close(questionEnqueued)
 
 	// Avoid SideSnapshot here because it triggers ensureRestore on ready sides.
 	var failedSide domain.SideConversation

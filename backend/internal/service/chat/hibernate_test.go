@@ -2358,4 +2358,30 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 			t.Fatalf("freshConv sentTexts after ReleaseQueued = %v, want [queued follow-up]", got)
 		}
 	})
+
+	t.Run("timed_out_refresh_drains_queued_send_with_live_context", func(t *testing.T) {
+		t.Cleanup(chatsvc.SetEndpointRefreshTimeout(60 * time.Millisecond))
+		h, staleConv, _, _ := setup(t, false, nil)
+		staleConv.onBackgroundCheck = func(checkCtx context.Context) {
+			<-checkCtx.Done()
+		}
+		staleConv.backgroundErr = context.DeadlineExceeded
+
+		staleConv.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateCompleted,
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)["first turn"] == domain.TurnStateCompleted
+		})
+
+		deadline := time.Now().Add(3 * time.Second)
+		for len(staleConv.sentTexts()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := staleConv.sentTexts(); len(got) != 1 || got[0] != "queued follow-up" {
+			t.Fatalf("staleConv sentTexts after timed-out refresh = %v, want [queued follow-up]", got)
+		}
+	})
 }

@@ -421,20 +421,20 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 }
 
 // SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.
-func (m *Manager) SetAOMCP(server func(sessionID string) (ports.ChatMCPServerConfig, bool)) {
+func (m *Manager) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
 	m.aoMCPMu.Lock()
 	defer m.aoMCPMu.Unlock()
 	m.aoMCP = server
 }
 
-func (m *Manager) aoMCPServer(sessionID string) (ports.ChatMCPServerConfig, bool) {
+func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 	m.aoMCPMu.Lock()
 	server := m.aoMCP
 	m.aoMCPMu.Unlock()
 	if server == nil || sessionID == "" {
 		return ports.ChatMCPServerConfig{}, false
 	}
-	return server(sessionID)
+	return server(sessionID, computerUseTarget)
 }
 
 func supportsHTTPMCP(harness domain.AgentHarness) bool {
@@ -489,7 +489,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
 	}
 	if supportsHTTPMCP(harness) {
-		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID]); ok {
+		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {
 			httpCfg.Relay = &stdio
 			return []ports.ChatMCPServerConfig{httpCfg}
 		}

@@ -18,6 +18,7 @@ import (
 // View leases survive a missed renderer heartbeat but expire after a crash.
 const chatViewLease = 30 * time.Second
 const chatHibernateGrace = 30 * time.Second
+const endpointRefreshRetryDelay = 10 * time.Millisecond
 
 // IdleBeforeHibernate is how long a quiet provider stays parked, prompt
 // cache and all, before idle hibernation may stop it.
@@ -348,12 +349,17 @@ func (s *Service) refreshStaleEndpoint(ctx context.Context, id domain.SessionID,
 		s.log.Warn("could not stop chat to refresh stale AO MCP endpoint", "session", id, "err", err)
 	}
 	if !stopped && err != nil {
-		if rec, readErr := s.requireChatSession(ctx, id); readErr == nil && rec.HibernatedAt != nil {
+		checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		rec, readErr := s.requireChatSession(checkCtx, id)
+		checkCancel()
+		if readErr == nil && rec.HibernatedAt != nil {
 			stopped = true
 		}
 	}
 	if !stopped {
-		source.finishEndpointRefresh(ctx)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cleanupCancel()
+		source.finishEndpointRefresh(cleanupCtx)
 		return
 	}
 	drain := source.clearEndpointRefreshInFlight()
@@ -465,7 +471,15 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 				gate.unlock()
 				return false, nil
 			}
-			controller.sendMu.Lock()
+			if !controller.sendMu.TryLock() {
+				gate.unlock()
+				select {
+				case <-ctx.Done():
+					return false, nil
+				case <-time.After(endpointRefreshRetryDelay):
+				}
+				continue
+			}
 			controller.mu.Lock()
 			ops := controller.operations
 			busy := controller.state != ports.ChatControllerReady ||

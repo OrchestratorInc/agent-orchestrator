@@ -35,6 +35,7 @@ type SessionConfig struct {
 	Token              string
 	DataDir            string
 	RunFile            string
+	WorkspacePath      string
 }
 
 // SessionConfigFromEnv captures the current process environment as a SessionConfig.

@@ -1781,7 +1781,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 	mgr.runFilePath = "/ao-test/running.json"
 	mgr.SetCanvasEnabled(func(context.Context) bool { return true })
 	var minted []string
-	mgr.SetAOMCP(func(sessionID string) (ports.ChatMCPServerConfig, bool) {
+	mgr.SetAOMCP(func(sessionID, _ string) (ports.ChatMCPServerConfig, bool) {
 		minted = append(minted, sessionID)
 		return ports.ChatMCPServerConfig{
 			Name:    "ao",

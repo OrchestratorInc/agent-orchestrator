@@ -89,6 +89,7 @@ type process struct {
 	aoMCPURL          string
 	activeTurn        bool
 	activeTurnThreads []string
+	hasDetachedReplay bool
 	// stop releases the process. It must be safe to call more than once.
 	stop func() error
 	// terminate destroys a persistent host for explicit session shutdown.
@@ -531,9 +532,13 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return nil, err
 	}
 	desiredAOMCPURL := aoHTTPMCPURL(cfg.MCPServers)
-	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && desiredAOMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
-	hasActiveTurn := conv.proc.activeTurn || len(conv.proc.activeTurnThreads) > 0
+	staleAOMCP := reconnected && conv.proc.aoMCPURL != "" && conv.proc.aoMCPURL != desiredAOMCPURL
+	hasActiveTurn := conv.proc.activeTurn || len(conv.proc.activeTurnThreads) > 0 || conv.proc.hasDetachedReplay
 	if staleAOMCP && !hasActiveTurn {
+		conv.readOnly = cfg.ReadOnly
+		conv.noFileEdits = cfg.NoFileEdits
+		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
+		conv.launchMode = cfg.Permissions
 		conv.threadID = cfg.ProviderConversationID
 		canHibernate, checkErr := conv.CanHibernate(ctx)
 		if checkErr != nil {
@@ -901,6 +906,7 @@ func (d *Driver) connectSession(
 		aoMCPURL:          transport.AOMCPURL,
 		activeTurn:        transport.ActiveTurn,
 		activeTurnThreads: slices.Clone(transport.ActiveTurnThreads),
+		hasDetachedReplay: transport.HasDetachedReplay,
 		stop:              transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()

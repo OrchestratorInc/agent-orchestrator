@@ -822,3 +822,82 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPServiceBindsLaunchComputerUseTargetInHMAC(t *testing.T) {
+	var seenTargets []string
+	var mu sync.Mutex
+	backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/computer-use/agent-tools" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tools":[{"name":"click","description":"Click"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer backendSrv.Close()
+
+	httpSvc := NewHTTPService(HTTPServiceOptions{
+		BaseURL: backendSrv.URL,
+		DataDir: t.TempDir(),
+		Version: "test",
+		SessionLookup: func(_ context.Context, sessionID string) (SessionConfig, bool) {
+			return SessionConfig{SessionID: sessionID}, true
+		},
+		NewDaemon: func(baseURL string, cfg SessionConfig) Daemon {
+			mu.Lock()
+			seenTargets = append(seenTargets, cfg.ComputerUseTarget)
+			mu.Unlock()
+			return NewLoopbackDaemonClient(baseURL, backendSrv.Client(), backendSrv.Client(), cfg)
+		},
+		OnToolCalled: func(string, bool) {},
+	})
+	defer httpSvc.Wait()
+
+	const listBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
+	noCUAURL, noCUAHeaders, ok := httpSvc.ForSessionWithComputerUse("sess-plain", "")
+	if !ok || noCUAHeaders[HeaderComputerUseTarget] != "" {
+		t.Fatalf("plain headers = %v ok=%v", noCUAHeaders, ok)
+	}
+	forgedReq := httptest.NewRequest(http.MethodPost, noCUAURL, strings.NewReader(listBody))
+	forgedReq.Header.Set("Content-Type", "application/json")
+	forgedReq.Header.Set("Accept", "application/json, text/event-stream")
+	forgedReq.Header.Set("Authorization", noCUAHeaders["Authorization"])
+	forgedReq.Header.Set(HeaderComputerUseTarget, "local")
+	forgedW := httptest.NewRecorder()
+	httpSvc.ServeSession(forgedW, forgedReq, "sess-plain")
+	if forgedW.Code != http.StatusUnauthorized {
+		t.Fatalf("forged computer-use header status = %d, want 401", forgedW.Code)
+	}
+
+	cuaURL, cuaHeaders, ok := httpSvc.ForSessionWithComputerUse("sess-cua", "host-mac-1")
+	if !ok || cuaHeaders[HeaderComputerUseTarget] != "host-mac-1" {
+		t.Fatalf("cua headers = %v ok=%v", cuaHeaders, ok)
+	}
+	tamperedReq := httptest.NewRequest(http.MethodPost, cuaURL, strings.NewReader(listBody))
+	tamperedReq.Header.Set("Content-Type", "application/json")
+	tamperedReq.Header.Set("Accept", "application/json, text/event-stream")
+	tamperedReq.Header.Set("Authorization", cuaHeaders["Authorization"])
+	tamperedReq.Header.Set(HeaderComputerUseTarget, "local")
+	tamperedW := httptest.NewRecorder()
+	httpSvc.ServeSession(tamperedW, tamperedReq, "sess-cua")
+	if tamperedW.Code != http.StatusUnauthorized {
+		t.Fatalf("tampered computer-use target status = %d, want 401", tamperedW.Code)
+	}
+
+	validReq := httptest.NewRequest(http.MethodPost, cuaURL, strings.NewReader(listBody))
+	validReq.Header.Set("Content-Type", "application/json")
+	validReq.Header.Set("Accept", "application/json, text/event-stream")
+	validReq.Header.Set("Authorization", cuaHeaders["Authorization"])
+	validReq.Header.Set(HeaderComputerUseTarget, cuaHeaders[HeaderComputerUseTarget])
+	validW := httptest.NewRecorder()
+	httpSvc.ServeSession(validW, validReq, "sess-cua")
+	if validW.Code != http.StatusOK || !strings.Contains(validW.Body.String(), `"name":"click"`) {
+		t.Fatalf("valid cua request = %d %s", validW.Code, validW.Body.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenTargets) != 1 || seenTargets[0] != "host-mac-1" {
+		t.Fatalf("seenTargets = %v, want [host-mac-1]", seenTargets)
+	}
+}

@@ -184,7 +184,7 @@ type Service struct {
 	mcpOriginsGen      uint64
 	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
 	aoMCPMu            sync.Mutex
-	aoMCP              func(sessionID string) (ports.ChatMCPServerConfig, bool)
+	aoMCP              func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
 }
 
 // MCPServerOrigins resolves configured remote MCP server origins by server name.

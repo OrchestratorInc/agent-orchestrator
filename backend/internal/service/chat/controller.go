@@ -499,7 +499,7 @@ func (c *Controller) requestEndpointRefreshLocked(allowDrain bool) bool {
 		return true
 	}
 	c.endpointRefreshInFlight = true
-	c.endpointRefreshDrain = allowDrain
+	c.endpointRefreshDrain = c.endpointRefreshDrain || allowDrain
 	fn := c.endpointRefresh
 	c.mu.Unlock()
 	fn(c.sessionID, c)
@@ -535,7 +535,11 @@ func (c *Controller) finishEndpointRefresh(ctx context.Context) {
 	if !drain || !ready {
 		return
 	}
-	_ = c.drainLockedWithOptions(ctx, true, 0, false)
+	if err := c.drainLockedWithOptions(ctx, true, 0, false); err != nil {
+		c.mu.Lock()
+		c.endpointRefreshDrain = true
+		c.mu.Unlock()
+	}
 }
 
 // ErrNoActiveTurn reports an interrupt with nothing to cancel.

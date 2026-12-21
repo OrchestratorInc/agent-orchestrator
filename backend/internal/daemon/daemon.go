@@ -1222,18 +1222,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
-		getSession:         store.GetSession,
-		sideByHostID:       chatSvc.SideByHostID,
-		canvasEnabled:      settingsSvc.CanvasEnabled,
-		computerUseEnabled: settingsSvc.ComputerUseEnabled,
-		sessionBinding:     computerUse.SessionBinding,
-		currentTarget:      computerUse.CurrentTarget,
+		getSession:    store.GetSession,
+		sideByHostID:  chatSvc.SideByHostID,
+		canvasEnabled: settingsSvc.CanvasEnabled,
 	})
-	sessMgr.SetAOMCP(func(sessionID string) (ports.ChatMCPServerConfig, bool) {
-		return aoMCPServerConfig(aoMCP.ForSession(sessionID))
+	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
 	})
-	chatSvc.SetAOMCP(func(hostID string) (ports.ChatMCPServerConfig, bool) {
-		return aoMCPServerConfig(aoMCP.ForSide(hostID))
+	chatSvc.SetAOMCP(func(hostID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+		return aoMCPServerConfig(aoMCP.ForSideWithComputerUse(hostID, computerUseTarget))
 	})
 	chatSvc.SetMCPServerOrigins(func(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, workspace, repoPath string) map[string]string {
 		var env map[string]string
@@ -2651,12 +2648,9 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 }
 
 type aoMCPDeps struct {
-	getSession         func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
-	sideByHostID       func(hostID string) (domain.SideConversation, bool)
-	canvasEnabled      func(ctx context.Context) bool
-	computerUseEnabled func(ctx context.Context) bool
-	sessionBinding     func(ctx context.Context, sessionID string) (hostID, label string, ok bool)
-	currentTarget      func(ctx context.Context) (hostID, label string)
+	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID  func(hostID string) (domain.SideConversation, bool)
+	canvasEnabled func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2664,41 +2658,19 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 		if deps.getSession == nil {
 			return mcpserver.SessionConfig{}, false
 		}
-		_, ok, err := deps.getSession(lookupCtx, lookupID)
+		rec, ok, err := deps.getSession(lookupCtx, lookupID)
 		if err != nil || !ok {
 			return mcpserver.SessionConfig{}, false
 		}
-		sc := mcpserver.SessionConfig{
+		return mcpserver.SessionConfig{
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
 			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
+			WorkspacePath:      rec.Metadata.WorkspacePath,
 			AgentBrowserURL:    cfg.AgentBrowserURL,
-		}
-		if deps.sessionBinding != nil {
-			if target, _, bound := deps.sessionBinding(lookupCtx, string(lookupID)); bound {
-				sc.ComputerUse = true
-				if target == "" {
-					target = "local"
-				}
-				sc.ComputerUseTarget = target
-				return sc, true
-			}
-		}
-		hostID := ""
-		if deps.currentTarget != nil {
-			hostID, _ = deps.currentTarget(lookupCtx)
-		}
-		if (deps.computerUseEnabled != nil && deps.computerUseEnabled(lookupCtx)) || hostID != "" {
-			sc.ComputerUse = true
-			if hostID != "" {
-				sc.ComputerUseTarget = hostID
-			} else {
-				sc.ComputerUseTarget = "local"
-			}
-		}
-		return sc, true
+		}, true
 	}
 	return mcpserver.NewHTTPService(mcpserver.HTTPServiceOptions{
 		BaseURL:         fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port),

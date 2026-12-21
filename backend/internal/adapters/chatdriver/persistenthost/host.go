@@ -200,6 +200,7 @@ type Transport struct {
 	AOMCPURL          string
 	ActiveTurn        bool
 	ActiveTurnThreads []string
+	HasDetachedReplay bool
 	ACPState          *ACPState
 }
 
@@ -221,6 +222,7 @@ type helloResponse struct {
 	AOMCPURL          string    `json:"aoMcpUrl,omitempty"`
 	ActiveTurn        bool      `json:"activeTurn,omitempty"`
 	ActiveTurnThreads []string  `json:"activeTurnThreads,omitempty"`
+	HasDetachedReplay bool      `json:"hasDetachedReplay,omitempty"`
 	ACPState          *ACPState `json:"acpState,omitempty"`
 }
 
@@ -591,7 +593,8 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
 		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL,
 		ActiveTurn: response.ActiveTurn, ActiveTurnThreads: response.ActiveTurnThreads,
-		ACPState: response.ACPState,
+		HasDetachedReplay: response.HasDetachedReplay,
+		ACPState:          response.ACPState,
 	}, nil
 }
 
@@ -1025,6 +1028,7 @@ func (h *host) handle(conn net.Conn) {
 		OK: true, NextRequestID: h.maxRequestID,
 		AOMCPURL: h.aoMCPURL, ActiveTurn: len(activeTurnThreads) > 0,
 		ActiveTurnThreads: activeTurnThreads,
+		HasDetachedReplay: len(h.detached) > 0,
 		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
 	}
 	if h.acp != nil {

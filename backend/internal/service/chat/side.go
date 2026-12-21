@@ -570,7 +570,7 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 			}
 		}
 		if strings.EqualFold(strings.TrimSpace(server.Type), "http") && server.Name == "ao" {
-			if sideAO, ok := s.aoMCPServer(sideSessionID); ok {
+			if sideAO, ok := s.aoMCPServer(sideSessionID, aoMCPComputerUseTarget(server)); ok {
 				sideAO.Relay = server.Relay
 				servers = append(servers, sideAO)
 				continue
@@ -2430,13 +2430,16 @@ func (s *Service) CompactSideChat(ctx context.Context, session domain.SessionID,
 	if !ok || !runtime.conv.Capabilities().Has(ports.ChatCapabilityCompaction) {
 		return ports.ChatCompactionResult{}, ErrCompactionUnsupported
 	}
+	s.sides.mu.Lock()
 	runtime.mu.Lock()
-	if runtime.activeTurnID != "" || runtime.compacting || runtime.endpointRefreshing {
+	if s.sides.runtimes[sideID] != runtime || runtime.activeTurnID != "" || runtime.compacting || runtime.endpointRefreshing {
 		runtime.mu.Unlock()
+		s.sides.mu.Unlock()
 		return ports.ChatCompactionResult{}, ErrCompactionWhileBusy
 	}
 	runtime.compacting = true
 	runtime.mu.Unlock()
+	s.sides.mu.Unlock()
 	result, err := compactor.Compact(ctx)
 	if err != nil {
 		runtime.mu.Lock()
@@ -2733,7 +2736,7 @@ func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCP
 	for _, server := range servers {
 		cloned := cloneMCPServerConfig(server)
 		if strings.EqualFold(strings.TrimSpace(cloned.Type), "http") && cloned.Name == "ao" {
-			if sideAO, ok := s.aoMCPServer(hostID); ok {
+			if sideAO, ok := s.aoMCPServer(hostID, aoMCPComputerUseTarget(cloned)); ok {
 				sideAO.Relay = cloned.Relay
 				refreshed = append(refreshed, sideAO)
 				continue
@@ -2748,21 +2751,31 @@ func (s *Service) refreshSideAOMCPServers(hostID string, servers []ports.ChatMCP
 	return refreshed
 }
 
+func aoMCPComputerUseTarget(server ports.ChatMCPServerConfig) string {
+	if target := strings.TrimSpace(server.Headers["X-AO-Computer-Use-Target"]); target != "" {
+		return target
+	}
+	if server.Relay != nil {
+		return strings.TrimSpace(server.Relay.Env["AO_COMPUTER_USE_TARGET"])
+	}
+	return ""
+}
+
 // SetAOMCP configures the loopback Streamable HTTP MCP server minting hook for side chats.
-func (s *Service) SetAOMCP(server func(sessionID string) (ports.ChatMCPServerConfig, bool)) {
+func (s *Service) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
 	s.aoMCPMu.Lock()
 	defer s.aoMCPMu.Unlock()
 	s.aoMCP = server
 }
 
-func (s *Service) aoMCPServer(sessionID string) (ports.ChatMCPServerConfig, bool) {
+func (s *Service) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 	s.aoMCPMu.Lock()
 	server := s.aoMCP
 	s.aoMCPMu.Unlock()
 	if server == nil || sessionID == "" {
 		return ports.ChatMCPServerConfig{}, false
 	}
-	return server(sessionID)
+	return server(sessionID, computerUseTarget)
 }
 
 // SideByHostID returns the open side conversation for a btw-* provider host ID.
