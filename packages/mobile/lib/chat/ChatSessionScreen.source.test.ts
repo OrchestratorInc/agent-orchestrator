@@ -5,6 +5,7 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const archivedScreenSource = readFileSync(new URL("./ArchivedChatScreen.tsx", import.meta.url), "utf8");
 const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
@@ -130,6 +131,19 @@ describe("ao://sessions links in the conversation", () => {
 		const openLink = source.slice(source.indexOf("const openLink = useCallback"), source.indexOf("const nameOfSession"));
 		expect(openLink).toMatch(/const target = sessionLink\(url\);\s*if \(target\) \{\s*router\.push\(\{ pathname: "\/session\/\[id\]", params: \{ id: target\.sessionId, projectId: target\.projectId, hostId: currentHostId \} \}\);\s*return;/);
 		expect(source).toContain("<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}");
+	});
+
+	// Handed to Linking.openURL instead, an ao:// link opens nothing on the phone.
+	it.each([
+		["ChatSessionScreen", screenSource, "currentHostId"],
+		["ArchivedChatScreen", archivedScreenSource, "currentHostId"],
+		["CloudSessionScreen", cloudScreenSource, "CLOUD_HOST_ID"],
+	])("%s opens an artifact link in the artifact viewer on this conversation's machine", (_name, source, host) => {
+		const openLink = source.slice(source.indexOf("const openLink = useCallback"));
+		const body = openLink.slice(0, openLink.indexOf("}, ["));
+		expect(body).toContain("const artifact = artifactLink(url);");
+		expect(body).toContain(`router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: ${host} } });`);
+		expect(body.indexOf("artifactLink(url)")).toBeLessThan(body.indexOf("openGitHub("));
 	});
 });
 

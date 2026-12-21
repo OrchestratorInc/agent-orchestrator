@@ -6,7 +6,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
-import { sessionLink } from "../chat/automationMessages";
+import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
@@ -735,6 +735,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		if (target) {
 			// A session a shared one names is its organization's too.
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: CLOUD_HOST_ID, ...(isShared && orgId ? { orgId } : {}) } });
+			return;
+		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
 			return;
 		}
 		void openGitHub(url);
