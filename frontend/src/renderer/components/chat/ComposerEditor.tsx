@@ -280,19 +280,19 @@ const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable
  * until recording ends, when the run becomes plain text.
  */
 class DictationLetterNode extends TextNode {
-	static getType(): string {
+	static override getType(): string {
 		return "dictation-letter";
 	}
 
-	static clone(node: DictationLetterNode): DictationLetterNode {
+	static override clone(node: DictationLetterNode): DictationLetterNode {
 		return new DictationLetterNode(node.__text, node.__key);
 	}
 
-	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
+	static override importJSON(serialized: SerializedTextNode): DictationLetterNode {
 		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
 	}
 
-	createDOM(config: EditorConfig): HTMLElement {
+	override createDOM(config: EditorConfig): HTMLElement {
 		const dom = super.createDOM(config);
 		// Still being recognized: the final transcript replaces these with plain text.
 		dom.setAttribute("data-dictation-pending", "true");
@@ -307,11 +307,11 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	__display: string;
 	__wire: string;
 
-	static getType(): string {
+	static override getType(): string {
 		return "composer-token";
 	}
 
-	static clone(node: ComposerTokenNode): ComposerTokenNode {
+	static override clone(node: ComposerTokenNode): ComposerTokenNode {
 		return new ComposerTokenNode(
 			node.__kind,
 			node.__value,
@@ -321,7 +321,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		);
 	}
 
-	static importJSON(serialized: SerializedComposerTokenNode): ComposerTokenNode {
+	static override importJSON(serialized: SerializedComposerTokenNode): ComposerTokenNode {
 		return new ComposerTokenNode(
 			serialized.kind,
 			serialized.value,
@@ -338,7 +338,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		this.__wire = wire;
 	}
 
-	exportJSON(): SerializedComposerTokenNode {
+	override exportJSON(): SerializedComposerTokenNode {
 		return {
 			...super.exportJSON(),
 			type: "composer-token",
@@ -350,27 +350,27 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		};
 	}
 
-	createDOM(_config: EditorConfig): HTMLElement {
+	override createDOM(_config: EditorConfig): HTMLElement {
 		return document.createElement("span");
 	}
 
-	updateDOM(): false {
+	override updateDOM(): false {
 		return false;
 	}
 
-	isInline(): true {
+	override isInline(): true {
 		return true;
 	}
 
-	isKeyboardSelectable(): false {
+	override isKeyboardSelectable(): false {
 		return false;
 	}
 
-	getTextContent(): string {
+	override getTextContent(): string {
 		return this.__wire;
 	}
 
-	decorate(): JSX.Element {
+	override decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
 		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
 		if (this.__kind === "person" || this.__kind === "team") {
