@@ -9,8 +9,11 @@ export const BOT_COLORS = ACCOUNT_COLORS;
 export type BotColor = (typeof BOT_COLORS)[number];
 
 /**
- * The band: one body, each character holding a different instrument that says
- * what it is good at. Conductor (Ruto with the baton) comes first and is the default.
+ * The team: each character a body of its own shape holding the tool of a coding
+ * job (Orchestrator, Builder, Shipper, Deep Focus, Planner, Reviewer, Coder,
+ * Debugger, Fixer, Closer). The ids are stored in bots' look tokens, so they
+ * keep the names of the band the characters began as. The Orchestrator
+ * ("conductor", with the baton) comes first and is the default.
  */
 export const BOT_CHARACTERS = [
 	"conductor",
@@ -62,6 +65,19 @@ export function botLookToken(color: string, character: BotCharacter): string {
 export function botColorVar(token: string): string {
 	const { color } = parseBotLook(token);
 	return isBotColor(color) ? `var(--account-color-${color})` : "var(--foreground)";
+}
+
+/**
+ * How much lighter a mascot's body is than its palette colour, in OKLCH
+ * lightness. At the palette's own lightness yellows and greens turn muddy once
+ * shaded, so each hue gets the lift that keeps it clean.
+ */
+const BODY_LIFT: Record<BotColor, number> = { red: 0.05, orange: 0.09, amber: 0.18, green: 0.1, teal: 0.11, blue: 0.05, violet: 0.05, pink: 0.07 };
+
+/** The CSS colour of a bot's mascot body: its palette colour, lifted. A colour this app does not know falls back to the foreground. */
+export function botBodyColor(token: string): string {
+	const { color } = parseBotLook(token);
+	return isBotColor(color) ? `oklch(from var(--account-color-${color}) calc(l + ${BODY_LIFT[color]}) c h)` : "var(--foreground)";
 }
 
 /** The person's bubble colour in a bot's chat; undefined for a colour the app doesn't know, which keeps the default bubble. */

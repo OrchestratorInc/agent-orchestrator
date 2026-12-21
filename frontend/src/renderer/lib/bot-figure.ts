@@ -1,16 +1,17 @@
 import type { BotCharacter } from "./bot-palette";
 
 /**
- * The band, drawn as simple shapes on springs: one squircle body pushed back
- * into a shallow solid and seen a little from above, two black eyes, floating
- * mitten hands, two feet, and each character's instrument. `useMascotPose`
- * says where a face should be (a turn, a glance, a blink, a beat of its
- * instrument); springs carry it there, so every move overshoots a little and
- * settles instead of snapping.
+ * A coding team, drawn as simple shapes on springs: each character a body of
+ * its own shape pushed back into a soft solid with rounded front and back faces
+ * and seen a little from above, two black eyes, floating mitten hands, two feet,
+ * and the tool of its job. `useMascotPose` says where a face should be (a turn,
+ * a glance, a blink, a beat of its work); springs carry it there, so every move
+ * overshoots a little and settles instead of snapping.
  *
- * Coordinates: x runs 0–100 across the figure with the body's centre at 50;
- * the front face spans (19,30)–(81,80); z points toward the viewer, and the
- * front face sits at z = 16.
+ * Coordinates: x runs 0–100 across the figure with the body's centre at 50 and
+ * its middle at y 55; tools and hands are laid out on a 62 × 50 body, the front
+ * face spanning (19,30)–(81,80), and moved to each body's own size. z points
+ * toward the viewer, and the front face sits at z = 16.
  */
 
 /** Where a face is asked to be. */
@@ -30,8 +31,8 @@ export const rest: Pose = {};
 /** One full turn, as steps of `Pose.turn`, holding a beat on the side and back views. */
 export const turnFrames = [0, 1, 2, 3, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 0];
 
-/** Fixed colours; B, C, D and T come from the bot's own colour. */
-export type Paint = "E" | "M" | "m" | "V" | "W" | "K" | "A" | "R" | "G" | "g" | "S" | "P" | "L" | "C" | "D";
+/** Fixed colours; C and D come from the bot's own colour. */
+export type Paint = "E" | "M" | "m" | "V" | "W" | "K" | "A" | "R" | "G" | "g" | "S" | "P" | "L" | "Q" | "Y" | "C" | "D";
 export const FIGURE_PAINTS: Record<Exclude<Paint, "C" | "D">, string> = {
 	E: "#0a0a0a",
 	M: "#c9ced6",
@@ -46,23 +47,42 @@ export const FIGURE_PAINTS: Record<Exclude<Paint, "C" | "D">, string> = {
 	S: "#b07b52",
 	P: "#f3efe4",
 	L: "#8d939c",
+	Q: "#7cc7e8",
+	Y: "#6cc07a",
 };
 
+/** A flat shape of a tool. `opacity` thins its fill only; a `ring` path shows as the tool fires or sparks. */
+type Paints = { fill?: Paint; stroke?: Paint; width?: number; opacity?: number };
 export type Shape =
-	| { rect: [x: number, y: number, width: number, height: number, radius?: number]; fill: Paint; rotate?: [degrees: number, cx: number, cy: number] }
-	| { ellipse: [cx: number, cy: number, rx: number, ry: number]; fill: Paint }
-	| { circle: [cx: number, cy: number, r: number]; fill: Paint }
-	| { path: string; fill?: Paint; stroke?: Paint; width?: number; cap?: "butt"; ring?: true };
+	| ({ rect: [x: number, y: number, width: number, height: number, radius?: number] } & Paints)
+	| ({ ellipse: [cx: number, cy: number, rx: number, ry: number] } & Paints)
+	| ({ circle: [cx: number, cy: number, r: number] } & Paints)
+	| ({ path: string; cap?: "butt"; ring?: true } & Paints);
+
+/**
+ * A character's body outline, `w` wide and `h` tall and centred on y 55, so its
+ * middle never moves between characters. A squircle; an ellipse; a soft
+ * polygon of `sides` sides turned by `rot` degrees, every side bowed out and
+ * every corner rounded (`crisp`: 2 is nearly round, higher is closer to the
+ * polygon); or an arch, a round top (`top`) over a squarer bottom (`bottom`).
+ * Eyes sit where the shape has room for them unless `eyeX`/`eyeY` move them.
+ */
+export type BodyShape = { w: number; h: number; eyeX?: number; eyeY?: number } & (
+	| { kind: "squircle" }
+	| { kind: "ellipse" }
+	| { kind: "soft"; sides: number; crisp: number; rot?: number }
+	| { kind: "arch"; top: number; bottom: number }
+);
 
 type Point = [x: number, y: number, z: number];
 type Hand = [x: number, y: number, z: number, angle: number];
 
-/** A part of the instrument fixed to the body (a drum, a keyboard) or to its sides (headphone cups). */
+/** A part of the tool fixed to the body (a parcel, a keyboard) or to its sides (headphone cups). */
 export type Piece = {
 	at: Point;
 	/** Drawn flat on the front, so it narrows as the body turns. */
 	flat?: true;
-	/** Turns with the figure's `tool` spring (a trumpet tilting, a mic stand swaying). */
+	/** Turns with the figure's `tool` spring (a bug wobbling). */
 	tool?: true;
 	/** Sits on the body's side; headphone cups hold up the band between them. */
 	side?: true;
@@ -80,7 +100,6 @@ export type Targets = {
 	open: number;
 	happy: number;
 	squint: number;
-	mouth: number;
 	tool: number;
 	/** Afloat, 0–1: the feet hang and swing below a body that stays put. */
 	float: number;
@@ -93,6 +112,7 @@ export type Targets = {
 export type Kick = (beat: number, push: (springs: Springs) => void) => void;
 
 export type Figure = {
+	shape: BodyShape;
 	pieces: Piece[];
 	/** What each hand holds, drawn under the mitten, around the hand's own origin. */
 	l?: Shape[];
@@ -101,29 +121,33 @@ export type Figure = {
 	band?: true;
 	/** Rests with its eyes half shut. */
 	half?: true;
-	/** Opens its mouth as it sings. */
-	mouth?: true;
 	rest: (targets: Targets) => void;
 	play: (phase: number, targets: Targets, kick: Kick, buzz: { value: number }) => void;
 };
 
-const STICK: Shape[] = [{ path: "M0 0 L0 -19", stroke: "S", width: 3 }];
-const CYMBAL: Shape[] = [
-	{ ellipse: [0, -6, 12, 3.4], fill: "G" },
-	{ ellipse: [0, -4.6, 10, 2], fill: "g" },
-	{ ellipse: [0, -8.2, 2.6, 1.8], fill: "g" },
-];
 const hands = (targets: Targets, l: Hand = [15, 62, 0, 0], r: Hand = [85, 62, 0, 0]) => {
 	targets.l = l;
 	targets.r = r;
 };
 const beatOf = (phase: number, beats: number) => Math.floor(phase * beats) % beats;
+const KEYCAPS: Shape[] = [66, 71].flatMap((y) => Array.from({ length: 10 }, (_, i): Shape => ({ rect: [12 + 7.6 * i, y, 6, 3.6, 1], fill: "m" })));
+const BRACE = (side: 1 | -1): Shape[] => [
+	{
+		path: `M${3 * side} -26 Q${-1.5 * side} -26 ${-1.5 * side} -21 V-17 Q${-1.5 * side} -13.5 ${-5 * side} -13.5 Q${-1.5 * side} -13.5 ${-1.5 * side} -10 V-6 Q${-1.5 * side} -1 ${3 * side} -1`,
+		stroke: "G",
+		width: 3.4,
+	},
+];
 
-export const PLAIN_FIGURE: Figure = { pieces: [], rest: (t) => hands(t), play: () => {} };
-
+/**
+ * A coding team. Each character has a body shape of its own, so bots tell apart
+ * by outline as well as colour even at icon size, and holds the tool of its job.
+ * The ids are the stored look tokens, so they keep the band's names.
+ */
 export const FIGURES: Record<BotCharacter, Figure> = {
-	// The bandleader is known by its baton alone.
+	// Orchestrator: a soft triangle with a baton.
 	conductor: {
+		shape: { w: 70, h: 64, kind: "soft", sides: 3, crisp: 2.2, rot: 90, eyeX: 9, eyeY: 62 },
 		pieces: [],
 		r: [{ path: "M0 0 L0 -24", stroke: "W", width: 2.6 }],
 		rest: (t) => hands(t, [15, 62, 0, 0], [85, 60, 0, 0.5]),
@@ -137,62 +161,73 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 			});
 		},
 	},
+	// Builder: a square that hammers a parcel together.
 	drummer: {
+		shape: { w: 58, h: 54, kind: "soft", sides: 4, crisp: 5 },
 		pieces: [
 			{
 				at: [50, 70, 34],
 				flat: true,
 				shapes: [
-					{ rect: [29, 64, 42, 15, 3], fill: "A" },
-					{ rect: [29, 75, 42, 4, 2], fill: "R" },
-					{ ellipse: [50, 64.5, 21, 4.5], fill: "P" },
+					{ rect: [31, 60, 38, 20, 2.5], fill: "P" },
+					{ rect: [46, 60, 8, 20], fill: "G" },
+					{ path: "M31 64 H69", stroke: "M", width: 1.2 },
+					{ rect: [35, 69, 8, 5, 1], fill: "M" },
 				],
 			},
 		],
-		l: STICK,
-		r: STICK,
-		rest: (t) => hands(t, [16, 62, 0, -0.45], [84, 62, 0, 0.45]),
+		r: [
+			{ path: "M0 0 L0 -17", stroke: "V", width: 3 },
+			{ rect: [-7, -23, 14, 6.5, 1.8], fill: "m" },
+		],
+		rest: (t) => hands(t, [34, 64, 36, 0], [84, 60, 0, 0.5]),
 		play: (phase, t, kick) => {
-			const i = beatOf(phase, 8);
-			const left = i % 2 === 0;
-			t.l = left ? [37, 57, 30, 2.25] : [30, 47, 24, 1.35];
-			t.r = left ? [70, 47, 24, -1.35] : [63, 57, 30, -2.25];
-			t.lean = left ? -1.5 : 1.5;
+			const i = beatOf(phase, 6);
+			const down = i % 2 === 1;
+			t.r = down ? [62, 58, 38, -1.5] : [74, 40, 26, -0.4];
+			t.l = [34, 64, 36, 0];
+			t.gx = 0.4;
+			t.gy = 0.6;
+			t.lean = down ? 2 : -1;
+			if (down) t.squint = 1;
 			kick(i, (s) => {
+				if (!down) return;
+				s.sy.v -= 1.4;
+				s.sx.v += 0.8;
+			});
+		},
+	},
+	// Shipper: a bullet holding up a rocket that shakes and fires as it ships.
+	trumpeter: {
+		shape: { w: 50, h: 64, kind: "arch", top: 2.1, bottom: 5 },
+		pieces: [],
+		r: [
+			{ path: "M0 -36 C6 -29 6 -17 4.5 -10 H-4.5 C-6 -17 -6 -29 0 -36Z", fill: "W" },
+			{ circle: [0, -24, 2.6], fill: "Q" },
+			{ path: "M-4.5 -15 L-9 -7 L-4.5 -9.5Z M4.5 -15 L9 -7 L4.5 -9.5Z", fill: "A" },
+			{ path: "M-3 -9 Q0 4 3 -9Z", fill: "G", ring: true },
+		],
+		rest: (t) => hands(t, [15, 62, 0, 0], [85, 60, 0, 0.15]),
+		play: (phase, t, kick, buzz) => {
+			const up = phase > 0.1 && phase < 0.88;
+			const fire = phase > 0.25 && phase < 0.85 ? Math.exp(-(phase - 0.25) * 1.8) : 0;
+			if (up) {
+				t.r = [84, 40 - 12 * fire, 4, 0.05];
+				t.l = [12, 50, 0, 0];
+				t.gx = 0.9;
+				t.gy = -0.7;
+				t.lean = 3;
+			}
+			buzz.value = fire;
+			if (fire > 0.4) t.happy = 1;
+			kick(up ? 1 : 0, (s) => {
 				s.sy.v -= 0.8;
 			});
 		},
 	},
-	trumpeter: {
-		pieces: [
-			{
-				at: [50, 62, 33],
-				flat: true,
-				tool: true,
-				shapes: [
-					{ rect: [48, 59, 32, 5, 2.5], fill: "G" },
-					{ path: "M78 61.5 L92 51 Q94 61.5 92 72 Z", fill: "G", stroke: "G", width: 2 },
-					{ rect: [57, 53, 3.4, 7, 1.2], fill: "g" },
-					{ rect: [63, 53, 3.4, 7, 1.2], fill: "g" },
-					{ rect: [69, 53, 3.4, 7, 1.2], fill: "g" },
-					{ circle: [48, 61.5, 3], fill: "g" },
-				],
-			},
-		],
-		rest: (t) => hands(t, [15, 62, 0, 0], [64, 66, 35, 0]),
-		play: (phase, t, kick) => {
-			const i = beatOf(phase, 8);
-			t.tool = -0.16 - (i % 2 ? 0 : 0.08);
-			t.r = [64, i % 2 ? 63.5 : 60.5, 35, 0];
-			t.l = [15, i < 4 ? 59 : 64, 0, 0];
-			t.sx = 1.03;
-			t.lean = -2;
-			kick(i, (s) => {
-				s.sx.v += 0.6;
-			});
-		},
-	},
+	// Deep Focus: a circle in headphones, nodding along.
 	listener: {
+		shape: { w: 62, h: 60, kind: "ellipse" },
 		band: true,
 		half: true,
 		pieces: [
@@ -211,14 +246,20 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 			});
 		},
 	},
+	// Planner: a tall block ticking off a checklist on a clipboard.
 	arranger: {
+		shape: { w: 44, h: 64, kind: "soft", sides: 4, crisp: 5.5 },
 		pieces: [
 			{
 				at: [50, 69, 34],
 				flat: true,
 				shapes: [
-					{ rect: [34, 57, 32, 24, 2.5], fill: "P" },
-					{ path: "M39 63 H61 M39 68 H61 M39 73 H53", stroke: "L", width: 1.8 },
+					{ rect: [33, 56, 34, 27, 3], fill: "S" },
+					{ rect: [36, 59, 28, 21, 1.5], fill: "P" },
+					{ rect: [44, 53.5, 12, 5, 1.5], fill: "m" },
+					{ path: "M39.5 63.5 l1.4 1.5 l2.6-3.2 M39.5 69 l1.4 1.5 l2.6-3.2", stroke: "Y", width: 1.6 },
+					{ rect: [39.5, 72.5, 3.6, 3.6, 0.8], stroke: "L", width: 1 },
+					{ path: "M46 63.8 H60 M46 69.3 H58 M46 74.3 H59", stroke: "L", width: 1.6 },
 				],
 			},
 		],
@@ -227,7 +268,7 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 		play: (phase, t, kick) => {
 			const row = Math.min(2, Math.floor(phase * 3));
 			const across = (phase * 3) % 1;
-			t.r = [66 - 20 * across, 54 + row * 5 + Math.sin(phase * 120) * 0.8, 36, 0];
+			t.r = [across < 0.35 ? 44 : 66 - 20 * across, 54 + row * 5 + Math.sin(phase * 120) * 0.8, 36, 0];
 			t.gy = 0.9;
 			t.pitch = 0.6;
 			kick(row, (s) => {
@@ -235,133 +276,146 @@ export const FIGURES: Record<BotCharacter, Figure> = {
 			});
 		},
 	},
+	// Reviewer: a diamond sweeping a magnifying glass across the work, eyes following.
 	singer: {
-		mouth: true,
-		pieces: [
-			{
-				at: [50, 88, 32],
-				flat: true,
-				tool: true,
-				shapes: [
-					{ path: "M50 88 V79", stroke: "K", width: 2.6 },
-					{ path: "M43 88.5 H57", stroke: "K", width: 3 },
-					{ rect: [45, 67, 10, 12, 4], fill: "M" },
-					{ rect: [45, 73, 10, 2.4], fill: "m" },
-				],
-			},
+		shape: { w: 66, h: 66, kind: "soft", sides: 4, crisp: 3.6, rot: 45 },
+		pieces: [],
+		r: [
+			{ path: "M0 0 L0 -9", stroke: "V", width: 3.2 },
+			{ circle: [0, -16.5, 7.5], fill: "Q", opacity: 0.35, stroke: "K", width: 2.6 },
+			{ path: "M-3.5 -19.5 Q-2 -22 1 -22.5", stroke: "W", width: 1.4 },
 		],
-		rest: (t) => hands(t),
+		rest: (t) => hands(t, [15, 62, 0, 0], [85, 62, 0, 0.2]),
 		play: (phase, t, kick) => {
-			const i = beatOf(phase, 8);
-			const sway = Math.sin(phase * Math.PI * 4);
-			t.mouth = [1, 0.35, 0.85, 0.2, 1, 0.5, 0.9, 0.3][i];
-			t.tool = sway * 0.14;
-			t.lean = sway * 3;
-			t.r = [57, 71, 36, 0];
-			t.l = phase < 0.5 ? [9, 46, 0, 0] : [15, 62, 0, 0];
-			if (phase > 0.2 && phase < 0.7) t.happy = 1;
-			kick(i >> 1, (s) => {
-				s.sy.v -= 0.7;
-			});
-		},
-	},
-	pianist: {
-		pieces: [
-			{
-				at: [50, 69, 36],
-				flat: true,
-				shapes: [
-					{ rect: [7, 64, 86, 10, 2.5], fill: "P" },
-					{ path: "M15 64 v5.5 M22 64 v5.5 M36 64 v5.5 M43 64 v5.5 M50 64 v5.5 M64 64 v5.5 M71 64 v5.5 M85 64 v5.5", stroke: "K", width: 3.2, cap: "butt" },
-					{ rect: [7, 73, 86, 4, 2], fill: "K" },
-				],
-			},
-		],
-		rest: (t) => hands(t, [33, 61, 38, 0], [67, 61, 38, 0]),
-		play: (phase, t, kick) => {
-			const i = beatOf(phase, 8);
-			const l = [[22, 61], [30, 56], [38, 61], [28, 56], [18, 61], [32, 56], [40, 61], [26, 56]][i];
-			const r = [[70, 56], [62, 61], [78, 56], [68, 61], [82, 56], [66, 61], [74, 56], [64, 61]][i];
-			t.l = [l[0], l[1], 38, 0];
-			t.r = [r[0], r[1], 38, 0];
-			t.lean = ((i % 4) - 1.5) * 1.2;
-			kick(i, (s) => {
+			const x = Math.sin(phase * Math.PI * 2);
+			t.r = [50 + 22 * x, 58, 30, -0.15 * x];
+			t.gx = x * 0.9;
+			t.gy = 0.5;
+			t.lean = x * 2;
+			if (phase > 0.62 && phase < 0.82) t.squint = 1;
+			else if (phase > 0.86) t.happy = 1;
+			kick(phase > 0.62 ? 1 : 0, (s) => {
 				s.sy.v -= 0.6;
 			});
 		},
 	},
+	// Coder: a wide bar typing on a keyboard.
+	pianist: {
+		shape: { w: 80, h: 46, kind: "soft", sides: 4, crisp: 5.5 },
+		pieces: [{ at: [50, 70, 36], flat: true, shapes: [{ rect: [9, 63, 82, 14, 3], fill: "K" }, ...KEYCAPS] }],
+		rest: (t) => hands(t, [33, 61, 38, 0], [67, 61, 38, 0]),
+		play: (phase, t, kick) => {
+			const i = beatOf(phase, 12);
+			const [lx, ly] = [[26, 62], [32, 58], [22, 62], [36, 58], [28, 62], [20, 58]][i % 6];
+			const [rx, ry] = [[70, 58], [64, 62], [76, 58], [60, 62], [72, 58], [80, 62]][(i * 5) % 6];
+			t.l = [lx, ly, 38, 0];
+			t.r = [rx, ry, 38, 0];
+			t.gy = 0.7;
+			t.lean = ((i % 4) - 1.5) * 0.8;
+			kick(i, (s) => {
+				s.sy.v -= 0.35;
+			});
+		},
+	},
+	// Debugger: a dome swinging a net at a bug that hovers by its head.
 	guitarist: {
+		shape: { w: 72, h: 50, kind: "arch", top: 2, bottom: 6 },
 		pieces: [
 			{
-				at: [58, 70, 34],
-				flat: true,
+				at: [22, 34, 6],
 				tool: true,
 				shapes: [
-					{ path: "M50 68 L13 58", stroke: "S", width: 5 },
-					{ rect: [5, 52.5, 10, 7, 2], fill: "K", rotate: [15, 10, 56] },
-					{ circle: [53, 68.5, 8.5], fill: "V" },
-					{ circle: [64, 72, 11], fill: "V" },
-					{ circle: [57, 70, 3.2], fill: "K" },
+					{ path: "M19 31.5 l-2.5 -2.5 M19 36.5 l-2.5 2.5 M18.5 34 h-3 M25 31.5 l2.5 -2.5 M25 36.5 l2.5 2.5 M25.5 34 h3", stroke: "K", width: 1.1 },
+					{ ellipse: [22, 34.5, 4, 4.6], fill: "A" },
+					{ circle: [22, 30, 2.2], fill: "K" },
+					{ path: "M22 31 V39", stroke: "R", width: 1 },
 				],
 			},
 		],
-		rest: (t) => hands(t, [24, 60.5, 36, 0], [66, 68, 38, 0]),
+		r: [
+			{ path: "M0 0 L0 -18", stroke: "V", width: 2.8 },
+			{ path: "M-8 -25 Q0 -9 8 -25", fill: "W", opacity: 0.55 },
+			{ ellipse: [0, -25, 8, 5.5], stroke: "m", width: 2 },
+		],
+		rest: (t) => hands(t, [15, 62, 0, 0], [85, 60, 0, 0.25]),
 		play: (phase, t, kick) => {
-			const i = beatOf(phase, 8);
-			t.r = [66, i % 2 ? 76 : 63, 38, 0];
-			t.l = [i < 4 ? 24 : 32, i < 4 ? 60.5 : 62.5, 36, 0];
-			t.tool = i % 2 ? 0.03 : -0.03;
-			t.lean = i < 4 ? -2 : 2;
-			kick(i >> 1, (s) => {
-				s.sy.v -= 0.9;
-			});
+			t.gx = -0.9;
+			t.gy = -0.6;
+			if (phase < 0.4) {
+				t.r = [92, 46, 0, 0.9];
+				t.lean = 4;
+			} else if (phase < 0.62) {
+				t.r = [34, 38, 12, -1.3];
+				t.lean = -4;
+				t.squint = 1;
+				kick(1, (s) => {
+					s.sy.v -= 1.2;
+				});
+			} else {
+				t.r = [40, 42, 10, -0.9];
+				t.happy = 1;
+			}
+			t.tool = Math.sin(phase * 60) * 0.25;
 		},
 	},
+	// Fixer: a hexagon turning a wrench that sparks when the fix lands.
 	tuner: {
+		shape: { w: 68, h: 60, kind: "soft", sides: 6, crisp: 8, rot: 90 },
 		pieces: [],
 		r: [
-			{ path: "M0 -1 V-10 M-4 -23 V-13 Q-4 -9.5 0 -9.5 Q4 -9.5 4 -13 V-23", stroke: "W", width: 2.6 },
-			{ path: "M9 -25 q4 4 0 8 M13 -28 q7 7 0 14", stroke: "W", width: 1.8, ring: true },
+			{ path: "M0 0 L0 -14", stroke: "m", width: 3.6 },
+			{ path: "M-6.5 -16 A7 7 0 0 1 -3 -24.5 V-19.5 H3 V-24.5 A7 7 0 0 1 6.5 -16 A7 7 0 0 1 -6.5 -16Z", fill: "m" },
+			{ path: "M10 -26 l3.5 -3.5 M12 -19 h5 M7 -30 l1 -4.5", stroke: "G", width: 1.8, ring: true },
 		],
 		rest: (t) => hands(t, [15, 62, 0, 0], [85, 60, 0, 0.15]),
 		play: (phase, t, kick, buzz) => {
-			const up = phase > 0.1 && phase < 0.88;
-			const ringing = phase > 0.25 && phase < 0.85 ? Math.exp(-(phase - 0.25) * 2.5) : 0;
-			if (up) {
-				t.r = [84, 36, 4, 0.2];
-				t.gx = 0.9;
-				t.gy = -0.6;
-				t.lean = 3;
-			}
-			buzz.value = ringing;
-			if (ringing > 0.45) t.happy = 1;
-			kick(up ? 1 : 0, (s) => {
-				s.sy.v -= 0.8;
+			const turning = phase > 0.1 && phase < 0.7;
+			const spark = phase > 0.6 && phase < 0.95 ? Math.exp(-(phase - 0.6) * 4) : 0;
+			if (turning) {
+				t.r = [76, 48, 10, 0.2 + 0.7 * Math.sin(phase * Math.PI * 7)];
+				t.gx = 0.7;
+				t.gy = -0.2;
+				if (phase > 0.4) t.squint = 1;
+			} else if (phase >= 0.7) t.r = [80, 46, 8, 0.3];
+			buzz.value = spark;
+			if (spark > 0.3) t.happy = 1;
+			kick(turning ? Math.floor(phase * 7) : -2, (s) => {
+				s.sy.v -= 0.4;
 			});
 		},
 	},
+	// Closer: an octagon that brings a { and a } together and shuts them, done.
 	crash: {
+		shape: { w: 62, h: 62, kind: "soft", sides: 8, crisp: 11 },
 		half: true,
 		pieces: [],
-		l: CYMBAL,
-		r: CYMBAL,
-		rest: (t) => hands(t, [8, 58, 0, 1.45], [92, 58, 0, -1.45]),
+		l: BRACE(1),
+		r: BRACE(-1),
+		rest: (t) => hands(t, [9, 60, 0, 0], [91, 60, 0, 0]),
 		play: (phase, t, kick) => {
 			if (phase < 0.36) {
-				hands(t, [5, 42, 0, 1.1], [95, 42, 0, -1.1]);
+				hands(t, [5, 44, 0, -0.15], [95, 44, 0, 0.15]);
 				t.sy = 1.04;
 				t.open = 1;
 			} else if (phase < 0.62) {
-				hands(t, [41, 57, 30, 1.57], [59, 57, 30, -1.57]);
+				hands(t, [44, 52, 30, 0], [56, 52, 30, 0]);
 				t.squint = 1;
 				kick(1, (s) => {
 					s.sy.v -= 3.5;
 					s.sx.v += 2.6;
 				});
-			} else t.happy = 1;
+			} else {
+				hands(t, [45, 52, 30, 0], [55, 52, 30, 0]);
+				t.happy = 1;
+			}
 		},
 	},
 };
+
+/** Each character's body with nothing in its hands, for places that show only who a bot is. */
+export const PLAIN_FIGURES = Object.fromEntries(
+	Object.entries(FIGURES).map(([character, figure]) => [character, { shape: figure.shape, pieces: [], rest: (t: Targets) => hands(t), play: () => {} }]),
+) as Record<BotCharacter, Figure>;
 
 /**
  * Thinking, for as long as a turn runs: it sways, breathes, looks about and up,
@@ -421,7 +475,7 @@ function float(seed: number, p: number, s: number, t: Targets) {
 export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { value: number }, now: number): Targets {
 	const t: Targets = {
 		sx: 1, sy: 1, lean: 0, yaw: 0, pitch: 0, gx: 0, gy: 0,
-		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, mouth: 0, tool: 0, float: 0, roll: 0,
+		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, tool: 0, float: 0, roll: 0,
 		l: [15, 62, 0, 0], r: [85, 62, 0, 0],
 	};
 	figure.rest(t);
@@ -455,7 +509,7 @@ export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { va
 export type Spring = { x: number; v: number; t: number; k: number; c: number };
 type SpringKey = Exclude<keyof Targets, "l" | "r"> | `${"l" | "r"}${"x" | "y" | "z" | "a"}`;
 export type Springs = Record<SpringKey, Spring>;
-const SCALARS = ["sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "mouth", "tool", "float", "roll"] as const;
+const SCALARS = ["sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "tool", "float", "roll"] as const;
 
 /** Stiffness and damping: the body and hands overshoot a little; eyes and blinks barely do. */
 export function createSprings(): Springs {
@@ -463,7 +517,7 @@ export function createSprings(): Springs {
 	return {
 		sx: spring(1, 380, 12), sy: spring(1, 380, 12), lean: spring(0, 200, 12),
 		yaw: spring(0, 150, 13), pitch: spring(0, 260, 22), gx: spring(0, 420, 30), gy: spring(0, 420, 30),
-		open: spring(1, 1800, 75), happy: spring(0, 700, 40), squint: spring(0, 700, 40), mouth: spring(0, 900, 30),
+		open: spring(1, 1800, 75), happy: spring(0, 700, 40), squint: spring(0, 700, 40),
 		tool: spring(0, 300, 14), float: spring(0, 200, 22), roll: spring(0, 200, 20),
 		lx: spring(15, 420, 19), ly: spring(62, 420, 19), lz: spring(0, 420, 19), la: spring(0, 300, 16),
 		rx: spring(85, 420, 19), ry: spring(62, 420, 19), rz: spring(0, 420, 19), ra: spring(0, 300, 16),
@@ -517,20 +571,28 @@ export function stepSprings(springs: Springs, dt: number): boolean {
 
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
 const f = (n: number) => Math.round(n * 100) / 100;
-const SQUIRCLE: [number, number][] = Array.from({ length: 64 }, (_, i) => {
-	const a = (i / 64) * 2 * Math.PI;
-	const root = (v: number) => Math.sign(v) * Math.abs(v) ** 0.5;
-	return [31 * root(Math.cos(a)), 55 + 25 * root(Math.sin(a))];
-});
-const TOP_EDGE = 55 - 25 * 0.6;
 /** Where the body's middle is drawn (y 55, less the rise of looking from a little above); nothing ever moves it. */
 const MIDDLE = 51.8;
+/** The front and back faces sit at z ±DEPTH and roll into the sides over a quarter circle of radius BEVEL. */
+const DEPTH = 16;
+const BEVEL = 12;
+/** Points around every outline, evenly spaced, so the sides and lighting work alike for every shape. */
+const RING = 128;
+/** A soft light from above, a little left and in front. */
+const LIGHT_LENGTH = Math.hypot(-0.25, -0.8, 0.55);
+const LIGHT = [-0.25 / LIGHT_LENGTH, -0.8 / LIGHT_LENGTH, 0.55 / LIGHT_LENGTH] as const;
+/** Strips around the body (every `stride` outline points) and bands across each rounded face; small faces need fewer. */
+const DETAIL = { fine: { stride: 2, steps: 9 }, coarse: { stride: 4, steps: 5 } } as const;
+/** The most shading tones a frame draws; the face's paths are a pool of this many. */
+export const FACET_TONES = 24;
 
-function hull(points: [number, number][]): [number, number][] {
+type Flat = [x: number, y: number];
+
+function hull(points: Flat[]): Flat[] {
 	const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-	const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-	const lower: [number, number][] = [];
-	const upper: [number, number][] = [];
+	const cross = (o: Flat, a: Flat, b: Flat) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+	const lower: Flat[] = [];
+	const upper: Flat[] = [];
 	for (const p of sorted) {
 		while (lower.length > 1 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
 		lower.push(p);
@@ -542,24 +604,189 @@ function hull(points: [number, number][]): [number, number][] {
 	return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
+/** The outline of a body, densely sampled, centred on x 0 and y 55. */
+function outline(shape: BodyShape): Flat[] {
+	const { w, h } = shape;
+	const around = (count: number, at: (angle: number) => Flat) => Array.from({ length: count }, (_, i) => at((i / count) * 2 * Math.PI));
+	const fit = (points: Flat[]): Flat[] => {
+		const xs = points.map((p) => p[0]);
+		const ys = points.map((p) => p[1]);
+		const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+		return points.map(([x, y]) => [((x - x0) / (x1 - x0) - 0.5) * w, 55 + ((y - y0) / (y1 - y0) - 0.5) * h]);
+	};
+	const power = (v: number, p: number) => Math.sign(v) * Math.abs(v) ** p;
+	switch (shape.kind) {
+		case "squircle":
+			return around(400, (a) => [(w / 2) * power(Math.cos(a), 0.5), 55 + (h / 2) * power(Math.sin(a), 0.5)]);
+		case "ellipse":
+			return around(400, (a) => [(w / 2) * Math.cos(a), 55 + (h / 2) * Math.sin(a)]);
+		case "soft": {
+			// A point's size is the `crisp`-norm of how far it reaches toward each side,
+			// so every side bows out, every corner rounds, and the shape stays convex.
+			const { sides: count, crisp, rot = 0 } = shape;
+			const sides = Array.from({ length: count }, (_, k): Flat => {
+				const a = ((rot + (k * 360) / count) * Math.PI) / 180;
+				return [Math.cos(a), Math.sin(a)];
+			});
+			return fit(
+				around(720, (a) => {
+					const [c, s] = [Math.cos(a), Math.sin(a)];
+					const size = sides.reduce((sum, [ux, uy]) => sum + Math.max(0, c * ux + s * uy) ** crisp, 0) ** (1 / crisp);
+					return [c / size, s / size];
+				}),
+			);
+		}
+		case "arch": {
+			const { top, bottom } = shape;
+			return fit(
+				around(600, (a) => {
+					const n = Math.sin(a) < 0 ? top : bottom;
+					return [power(Math.cos(a), 2 / n), power(Math.sin(a), 2 / n)];
+				}),
+			);
+		}
+	}
+}
+
+/** `points` respaced evenly along their length into RING points. */
+function resample(points: Flat[]): Flat[] {
+	const length = [0];
+	for (let i = 1; i <= points.length; i++) {
+		const a = points[i - 1];
+		const b = points[i % points.length];
+		length.push(length[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+	}
+	const total = length[points.length];
+	const out: Flat[] = [];
+	let j = 0;
+	for (let k = 0; k < RING; k++) {
+		const d = (k / RING) * total;
+		while (length[j + 1] < d) j++;
+		const a = points[j];
+		const b = points[(j + 1) % points.length];
+		const u = (d - length[j]) / (length[j + 1] - length[j] || 1);
+		out.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+	}
+	return out;
+}
+
+/** The outward direction of the edge from `a` to `c`. */
+function outward(a: Flat, c: Flat): Flat {
+	let nx = c[1] - a[1];
+	let ny = a[0] - c[0];
+	if (nx * (a[0] + c[0]) + ny * (a[1] + c[1] - 110) < 0) {
+		nx = -nx;
+		ny = -ny;
+	}
+	const length = Math.hypot(nx, ny) || 1;
+	return [nx / length, ny / length];
+}
+
+type Level = {
+	stride: number;
+	/** The outward direction of each strip around the body. */
+	strips: Flat[];
+	/** The rings from the back face round to the front: how far each is pulled in, its depth, and its angle on the bevel. */
+	profile: [inset: number, z: number, angle: number][];
+};
+
+type Geometry = {
+	ring: Flat[];
+	/** Each ring point's outward direction, to pull the bevel's rings in along. */
+	normals: Flat[];
+	/** Half the body's width at a height, so hands at the sides hug each shape's own edge. */
+	halfAt: (y: number) => number;
+	bottom: number;
+	feet: Flat[];
+	eyeX: number;
+	eyeY: number;
+	/** From the squircle's layout, where tools and hands are placed, to this body's size. */
+	mx: (x: number) => number;
+	my: (y: number) => number;
+	levels: Record<keyof typeof DETAIL, Level>;
+};
+
+const geometries = new WeakMap<BodyShape, Geometry>();
+function geometryOf(shape: BodyShape): Geometry {
+	const known = geometries.get(shape);
+	if (known) return known;
+	const { w, h } = shape;
+	const ring = resample(outline(shape));
+	const edges = ring.map((a, i) => outward(a, ring[(i + 1) % RING]));
+	const normals = ring.map((_, i): Flat => {
+		const [a, c] = [edges[(i + RING - 1) % RING], edges[i]];
+		const length = Math.hypot(a[0] + c[0], a[1] + c[1]) || 1;
+		return [(a[0] + c[0]) / length, (a[1] + c[1]) / length];
+	});
+	const level = ({ stride, steps }: { stride: number; steps: number }): Level => {
+		const strips: Flat[] = [];
+		for (let i = 0; i < RING; i += stride) strips.push(outward(ring[i], ring[(i + stride) % RING]));
+		const profile: Level["profile"] = [];
+		for (let j = steps; j >= 0; j--) {
+			const a = ((j / steps) * Math.PI) / 2;
+			profile.push([BEVEL * (1 - Math.cos(a)), -(DEPTH - BEVEL) - BEVEL * Math.sin(a), a]);
+		}
+		for (let j = 0; j <= steps; j++) {
+			const a = ((j / steps) * Math.PI) / 2;
+			profile.push([BEVEL * (1 - Math.cos(a)), DEPTH - BEVEL + BEVEL * Math.sin(a), a]);
+		}
+		return { stride, strips, profile };
+	};
+	// The feet stand on the outline's own bottom edge under them.
+	const footY = (x: number) => Math.max(...ring.filter(([px, py]) => py > 55 && Math.abs(px - x) < 4).map(([, py]) => py)) - 2;
+	const footX = Math.min(12, w * 0.19);
+	const geometry: Geometry = {
+		ring,
+		normals,
+		halfAt: (y) => {
+			let half = 0;
+			for (const [px, py] of ring) if (Math.abs(py - y) < 3) half = Math.max(half, Math.abs(px));
+			return half || w / 2;
+		},
+		bottom: 55 + h / 2,
+		feet: [[-footX, footY(-footX)], [footX, footY(footX)]],
+		eyeX: shape.eyeX ?? Math.max(7.5, (10 * w) / 62),
+		eyeY: shape.eyeY ?? 55 - 0.12 * h,
+		mx: (x) => 50 + ((x - 50) * w) / 62,
+		my: (y) => 55 + ((y - 55) * h) / 50,
+		levels: { fine: level(DETAIL.fine), coarse: level(DETAIL.coarse) },
+	};
+	geometries.set(shape, geometry);
+	return geometry;
+}
+
+/**
+ * How a surface facing (nx, ny, nz) is lit, as the percent of white (above 0)
+ * or black (below) mixed into the bot's colour: more or less than the front face
+ * catches, so the front is the colour itself, the top lifts a little and the
+ * edges roll off softly. In steps of 2, which the face's blur hides.
+ */
+function tone(nx: number, ny: number, nz: number): number {
+	const d = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2] - LIGHT[2];
+	return 2 * Math.round((d > 0 ? d * 34 : d * 15) / 2);
+}
+
 export type EyeFrame =
 	| { kind: "open"; x: number; y: number; width: number; height: number; radius: number }
 	| { kind: "line"; d: string; transform: string }
 	| { kind: "hidden" };
 
-/** Every attribute that moves, for one frame. */
+/** Every attribute that moves, for one frame. Tones are percents of white (above 0) or black (below) mixed into the bot's colour. */
 export type FigureFrame = {
 	/** Turns the whole figure, feet and all, about the body's middle as it floats. */
 	float: string;
 	body: string;
+	/** The silhouette, under the lit strips so no seam shows between them. */
 	side: string;
-	top: string;
+	sideTone: number;
+	/** The visible strips of the sides and rounded faces, one path per tone, darkest first; at most FACET_TONES. */
+	facets: { tone: number; d: string }[];
+	/** The flat middle of whichever face is toward the viewer. */
 	cap: string;
+	capTone: number;
 	feet: { x: number; y: number; width: number }[];
 	eyes: EyeFrame[];
-	mouth: { cx: number; cy: number; rx: number; ry: number } | null;
-	/** One per piece, then the left and right hands. */
-	/** `hold` stretches what a hand holds along its length as the figure turns. */
+	/** One per piece, then the left and right hands. `hold` stretches what a hand holds along its length as the figure turns. */
 	pieces: { transform: string; hold: string | null; back: boolean }[];
 	band: string | null;
 	ring: number;
@@ -570,44 +797,78 @@ export function figureParts(figure: Figure): ({ piece: Piece } | { hand: "l" | "
 	return [...figure.pieces.map((piece) => ({ piece })), { hand: "l" as const, shapes: figure.l ?? [] }, { hand: "r" as const, shapes: figure.r ?? [] }];
 }
 
-export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: number): FigureFrame {
+/** One frame of `figure` on `springs`; `fine` draws the rounded faces in more strips, for faces big enough to show them. */
+export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: number, fine = true): FigureFrame {
+	const g = geometryOf(figure.shape);
+	const level = g.levels[fine ? "fine" : "coarse"];
 	const co = Math.cos(s.yaw.x);
 	const si = Math.sin(s.yaw.x);
 	const pitch = s.pitch.x;
-	const depth = 16;
 	const lift = 0.2 - pitch * 0.06;
 	// Nearer points sit lower, as seen from a little above. The body's middle
 	// (x 50, y MIDDLE) never moves: every turn, tilt, lean, squash and roll pivots
 	// on it, so whatever sits beside a face (a working row's words) stays centred on it.
 	const at = (x: number, y: number, z: number): [number, number, number] => {
 		const zz = -x * si + z * co;
-		return [50 + x * co + z * si, y + zz * lift - depth * 0.2, zz];
+		return [50 + x * co + z * si, y + zz * lift - DEPTH * 0.2, zz];
 	};
-	const pt = (p: [number, number, number] | [number, number]) => `${f(p[0])} ${f(p[1])}`;
-	const front = SQUIRCLE.map(([x, y]) => at(x, y, depth));
-	const back = SQUIRCLE.map(([x, y]) => at(x, y, -depth));
-	const cap = co >= 0 ? front : back;
-	let top = "";
-	for (let i = 0; i < SQUIRCLE.length; i++) {
-		const k = (i + 1) % SQUIRCLE.length;
-		if (SQUIRCLE[i][1] + SQUIRCLE[k][1] < 2 * TOP_EDGE) top += `M${pt(front[i])} L${pt(front[k])} L${pt(back[k])} L${pt(back[i])}Z`;
+	const pt = (p: [number, number, number] | Flat) => `${f(p[0])} ${f(p[1])}`;
+	// Rings around the body along the bevel, each pulled in by its inset and set at its depth.
+	const ringAt = (inset: number, z: number, step: number) => {
+		const out: [number, number, number][] = [];
+		for (let i = 0; i < RING; i += step) out.push(at(g.ring[i][0] - g.normals[i][0] * inset, g.ring[i][1] - g.normals[i][1] * inset, z));
+		return out;
+	};
+	const rings = level.profile.map(([inset, z]) => ringAt(inset, z, level.stride));
+	const front = ringAt(BEVEL, DEPTH, 1);
+	const back = ringAt(BEVEL, -DEPTH, 1);
+	const middle = level.profile.length / 2;
+	const outline = hull([...rings[middle - 1], ...rings[middle], ...front, ...back].map(([x, y]): Flat => [x, y]));
+	// Every band between two rings, strip by strip. Only strips facing the viewer
+	// (from in front and a little above) are drawn; on a convex body they never
+	// overlap, so strips of one tone share a path.
+	const tones = new Map<number, string>();
+	const count = level.strips.length;
+	for (let b = 0; b + 1 < rings.length; b++) {
+		const [, za, aa] = level.profile[b];
+		const [, zb, ab] = level.profile[b + 1];
+		const angle = (aa + ab) / 2;
+		const across = Math.cos(angle);
+		const nz = (za + zb > 0 ? 1 : -1) * Math.sin(angle);
+		for (let i = 0; i < count; i++) {
+			const nx = level.strips[i][0] * across;
+			const ny = level.strips[i][1] * across;
+			const tx = nx * co + nz * si;
+			const tz = -nx * si + nz * co;
+			if (-ny * lift + tz <= 0) continue;
+			const k = (i + 1) % count;
+			const [near, far] = [rings[b], rings[b + 1]];
+			const key = tone(tx, ny, tz);
+			tones.set(key, (tones.get(key) ?? "") + `M${pt(near[i])} L${pt(near[k])} L${pt(far[k])} L${pt(far[i])}Z`);
+		}
 	}
-	const outline = hull([...front, ...back].map(([x, y]) => [x, y] as [number, number]));
+	// Darkest first, so where two strips meet the lighter one sits on top.
+	const facets = [...tones].sort((a, b) => a[0] - b[0]).map(([key, d]) => ({ tone: key, d }));
+	while (facets.length > FACET_TONES) {
+		const extra = facets.pop()!;
+		facets[facets.length - 1].d += extra.d;
+	}
+	const cap = co >= 0 ? front : back;
 	// The feet stay under the body's bottom edge as it squashes and stretches about its middle.
-	const bottom = (s.sy.x - 1) * (80 - MIDDLE);
+	const bottom = (s.sy.x - 1) * (g.bottom - MIDDLE);
 	const footWidth = 13 * (0.6 + 0.4 * Math.abs(co));
 	// Afloat, the feet hang a little lower and apart, and swing in turn.
 	const dangle = s.float.x;
-	const feet = [-12, 12].map((x, i) => {
-		const [fx, fy] = at(x, 78, 4);
+	const feet = g.feet.map(([x, y], i) => {
+		const [fx, fy] = at(x, y, 4);
 		const swing = dangle * 2.2 * Math.sin((clock / 1000) * 4.2 + i * Math.PI);
 		return { x: f(fx - footWidth / 2 + Math.sign(x) * 2.5 * dangle), y: f(fy + bottom + 3 * dangle + swing), width: f(footWidth) };
 	});
 	const open = clamp(s.open.x, 0.04, 1.2);
 	const happy = s.happy.x;
 	const squint = s.squint.x;
-	const eyes: EyeFrame[] = [-10, 10].map((ex, k) => {
-		const [x0, y0] = at(ex, 49, depth);
+	const eyes: EyeFrame[] = [-g.eyeX, g.eyeX].map((ex, k) => {
+		const [x0, y0] = at(ex, g.eyeY, DEPTH);
 		const seen = co;
 		if (seen < 0.15) return { kind: "hidden" };
 		const x = x0 + s.gx.x * 3.2 * seen;
@@ -623,11 +884,9 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 		}
 		const width = 8 * Math.min(1, seen * 1.1);
 		const height = 14 * open;
-		const bottom = y + 7 - (1 - Math.min(1, open)) * 3;
-		return { kind: "open", x: f(x - width / 2), y: f(bottom - height), width: f(width), height: f(height), radius: f(Math.min(width, height) * 0.4) };
+		const base = y + 7 - (1 - Math.min(1, open)) * 3;
+		return { kind: "open", x: f(x - width / 2), y: f(base - height), width: f(width), height: f(height), radius: f(Math.min(width, height) * 0.4) };
 	});
-	const [mx, my] = at(0, 62, depth);
-	const mouth = figure.mouth && s.mouth.x > 0.04 && co > 0.2 ? { cx: f(mx), cy: f(my + pitch * 3), rx: f(3.4 * co), ry: f(0.6 + 3.4 * s.mouth.x) } : null;
 	const cups: number[] = [];
 	const pieces = figureParts(figure).map((part) => {
 		let x: number;
@@ -662,7 +921,14 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 			if (part.piece.flat) scale = (co < 0 ? -1 : 1) * Math.max(0.12, Math.abs(co));
 			y += pitch * 1.5;
 		}
-		const [px, py, pz] = at(x - 50, y, z > 0 ? z * 0.68 : z);
+		let hx = g.mx(x);
+		if ("hand" in part) {
+			// A hand out at the side hugs this body's edge at its height instead of the squircle's.
+			const off = Math.abs(x - 50);
+			const hug = clamp((off - 18) / 12, 0, 1);
+			hx = hx * (1 - hug) + (50 + Math.sign(x - 50) * (g.halfAt(g.my(y)) + off - 31)) * hug;
+		}
+		const [px, py, pz] = at(hx - 50, g.my(y), z > 0 ? z * 0.68 : z);
 		if (!("hand" in part) && part.piece.side) cups.push(px);
 		return {
 			transform: `translate(${f(px)} ${f(py)}) scale(${f(scale)} 1) rotate(${f((angle * 180) / Math.PI)}) translate(${f(-ox)} ${f(-oy)})`,
@@ -671,17 +937,19 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 		};
 	});
 	const [left, right] = cups.sort((a, b) => a - b);
+	const [bandFoot, bandTop] = [f(g.my(36)), f(g.my(6))];
 	return {
 		float: `rotate(${f(s.roll.x)} 50 ${MIDDLE})`,
 		body: `translate(50 ${MIDDLE}) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 ${-MIDDLE})`,
 		side: `M${outline.map(pt).join(" L")}Z`,
-		top,
+		sideTone: tone(1, 0.3, 0),
+		facets,
 		cap: `M${cap.map(pt).join(" L")}Z`,
+		capTone: co >= 0 ? tone(si, 0, co) : tone(-si, 0, -co),
 		feet,
 		eyes,
-		mouth,
 		pieces,
-		band: figure.band && left !== undefined && right !== undefined ? `M${f(left)} 36 C${f(left)} 6 ${f(right)} 6 ${f(right)} 36` : null,
+		band: figure.band && left !== undefined && right !== undefined ? `M${f(left)} ${bandFoot} C${f(left)} ${bandTop} ${f(right)} ${bandTop} ${f(right)} ${bandFoot}` : null,
 		ring: f(buzz),
 	};
 }

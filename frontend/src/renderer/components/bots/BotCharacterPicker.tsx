@@ -13,7 +13,7 @@ const SIZES = {
 } as const;
 
 /**
- * The band as a carousel: the chosen character large, its neighbours dimmed at
+ * The team as a carousel: the chosen character large, its neighbours dimmed at
  * the sides, arrows (and the arrow keys) to move, and the character's name and
  * what it is good at underneath.
  */

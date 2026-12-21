@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import {
 	aimSprings,
 	createSprings,
+	FACET_TONES,
 	FIGURE_PAINTS,
 	FIGURES,
 	figureFrame,
@@ -11,13 +12,13 @@ import {
 	type FigureFrame,
 	type Kick,
 	type Paint,
-	PLAIN_FIGURE,
+	PLAIN_FIGURES,
 	type Pose,
 	type Shape,
 	type Springs,
 	stepSprings,
 } from "../../lib/bot-figure";
-import { type BotCharacter, botColorVar, parseBotLook } from "../../lib/bot-palette";
+import { type BotCharacter, botBodyColor, parseBotLook } from "../../lib/bot-palette";
 import { useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
@@ -36,7 +37,7 @@ export interface BotMascotProps {
 	color: string;
 	/** Overrides the character in the token, for pickers that preview other characters. */
 	character?: BotCharacter;
-	/** Draw the character's instrument. On by default; off draws the plain body. */
+	/** Draw the character's tool. On by default; off draws its body alone. */
 	baton?: boolean;
 	size?: BotMascotSize;
 	sidebar?: boolean;
@@ -78,12 +79,11 @@ type Nodes = {
 	float: SVGGElement;
 	body: SVGGElement;
 	side: SVGPathElement;
-	top: SVGPathElement;
+	facets: SVGPathElement[];
 	cap: SVGPathElement;
 	feet: SVGRectElement[];
 	eyes: SVGRectElement[];
 	lids: SVGPathElement[];
-	mouth: SVGEllipseElement | null;
 	band: SVGPathElement | null;
 	back: SVGGElement[];
 	front: SVGGElement[];
@@ -103,12 +103,11 @@ function nodesOf(svg: SVGSVGElement): Nodes {
 		float: one<SVGGElement>("float")!,
 		body: one<SVGGElement>("body")!,
 		side: one<SVGPathElement>("side")!,
-		top: one<SVGPathElement>("top")!,
+		facets: all<SVGPathElement>("facet"),
 		cap: one<SVGPathElement>("cap")!,
 		feet: all<SVGRectElement>("foot"),
 		eyes: all<SVGRectElement>("eye"),
 		lids: all<SVGPathElement>("lid"),
-		mouth: one<SVGEllipseElement>("mouth"),
 		band: one<SVGPathElement>("band"),
 		back,
 		front,
@@ -124,12 +123,29 @@ const show = (el: SVGElement, on: boolean) => {
 	else if (!on && !hidden) el.setAttribute("display", "none");
 };
 
-function paint(nodes: Nodes, at: FigureFrame) {
+/** The bot's colour with `tone` percent of white (above 0) or black (below) mixed in. */
+const tint = (base: string, tone: number) => (tone === 0 ? base : `color-mix(in oklch, ${base}, ${tone > 0 ? "white" : "black"} ${Math.abs(tone)}%)`);
+
+const colour = (el: SVGElement, value: string) => {
+	if (el.getAttribute("fill") === value) return;
+	el.setAttribute("fill", value);
+	el.setAttribute("stroke", value);
+};
+
+function paint(nodes: Nodes, at: FigureFrame, base: string) {
 	nodes.float.setAttribute("transform", at.float);
 	nodes.body.setAttribute("transform", at.body);
 	nodes.side.setAttribute("d", at.side);
-	nodes.top.setAttribute("d", at.top);
+	colour(nodes.side, tint(base, at.sideTone));
+	nodes.facets.forEach((el, i) => {
+		const facet = at.facets[i];
+		if (facet) {
+			colour(el, tint(base, facet.tone));
+			el.setAttribute("d", facet.d);
+		} else if (el.getAttribute("d")) el.setAttribute("d", "");
+	});
 	nodes.cap.setAttribute("d", at.cap);
+	colour(nodes.cap, tint(base, at.capTone));
 	at.feet.forEach((foot, i) => {
 		nodes.feet[i].setAttribute("x", String(foot.x));
 		nodes.feet[i].setAttribute("y", String(foot.y));
@@ -151,15 +167,6 @@ function paint(nodes: Nodes, at: FigureFrame) {
 			lid.setAttribute("transform", eye.transform);
 		}
 	});
-	if (nodes.mouth) {
-		show(nodes.mouth, Boolean(at.mouth));
-		if (at.mouth) {
-			nodes.mouth.setAttribute("cx", String(at.mouth.cx));
-			nodes.mouth.setAttribute("cy", String(at.mouth.cy));
-			nodes.mouth.setAttribute("rx", String(at.mouth.rx));
-			nodes.mouth.setAttribute("ry", String(at.mouth.ry));
-		}
-	}
 	// Each piece is drawn twice, behind the body and in front of it, and shown on
 	// whichever side it is on: React owns these nodes, so they are never moved.
 	at.pieces.forEach((piece, i) => {
@@ -173,35 +180,37 @@ function paint(nodes: Nodes, at: FigureFrame) {
 }
 
 function ShapeView({ shape, fills }: { shape: Shape; fills: Record<Paint, string> }) {
-	const fill = shape.fill ? fills[shape.fill] : "none";
+	const paints = {
+		fill: shape.fill ? fills[shape.fill] : "none",
+		fillOpacity: shape.opacity,
+		stroke: shape.stroke ? fills[shape.stroke] : undefined,
+		strokeWidth: shape.width,
+	};
 	if ("rect" in shape) {
 		const [x, y, width, height, radius] = shape.rect;
-		const rotate = shape.rotate ? `rotate(${shape.rotate.join(" ")})` : undefined;
-		return <rect x={x} y={y} width={width} height={height} rx={radius} transform={rotate} fill={fill} />;
+		return <rect x={x} y={y} width={width} height={height} rx={radius} {...paints} />;
 	}
 	if ("ellipse" in shape) {
 		const [cx, cy, rx, ry] = shape.ellipse;
-		return <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fill} />;
+		return <ellipse cx={cx} cy={cy} rx={rx} ry={ry} {...paints} />;
 	}
 	if ("circle" in shape) {
 		const [cx, cy, r] = shape.circle;
-		return <circle cx={cx} cy={cy} r={r} fill={fill} />;
+		return <circle cx={cx} cy={cy} r={r} {...paints} />;
 	}
 	return (
 		<path
 			d={shape.path}
-			strokeWidth={shape.width}
 			strokeLinecap={shape.cap ?? "round"}
 			strokeLinejoin="round"
 			opacity={shape.ring ? 0 : undefined}
 			data-figure={shape.ring ? "ring" : undefined}
-			fill={fill}
-			stroke={shape.stroke ? fills[shape.stroke] : undefined}
+			{...paints}
 		/>
 	);
 }
 
-/** One piece of the figure: an instrument part, or a hand and what it holds. */
+/** One piece of the figure: a part of its tool, or a hand and what it holds. */
 function PartView({ figure, index, fills, hold }: { figure: Figure; index: number; fills: Record<Paint, string>; hold: string | null }) {
 	const part = figureParts(figure)[index];
 	const shapes = "piece" in part ? part.piece.shapes : part.shapes;
@@ -221,6 +230,9 @@ function PartView({ figure, index, fills, hold }: { figure: Figure; index: numbe
 
 type Motion = {
 	figure: Figure;
+	/** The body's colour, and whether the face is big enough to draw its rounded faces in fine strips. */
+	base: string;
+	fine: boolean;
 	springs: Springs;
 	pose: Pose;
 	beat: number;
@@ -232,7 +244,7 @@ type Motion = {
 	step: (seconds: number) => boolean;
 };
 
-/** Aims a face's springs at its pose; each new beat of its instrument kicks the body. */
+/** Aims a face's springs at its pose; each new beat of its work kicks the body. */
 function aim(m: Motion, snap: boolean) {
 	m.played = false;
 	const kick: Kick = (beat, push) => {
@@ -246,9 +258,11 @@ function aim(m: Motion, snap: boolean) {
 	aimSprings(m.springs, targets, snap);
 }
 
-function createMotion(figure: Figure, pose: Pose): Motion {
+function createMotion(figure: Figure, pose: Pose, base: string, fine: boolean): Motion {
 	const m: Motion = {
 		figure,
+		base,
+		fine,
 		springs: createSprings(),
 		pose,
 		beat: -1,
@@ -259,7 +273,7 @@ function createMotion(figure: Figure, pose: Pose): Motion {
 		step: (seconds) => {
 			if (m.pose.think) aim(m, false);
 			const still = stepSprings(m.springs, seconds);
-			if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
+			if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now(), m.fine), m.base);
 			return still && !m.pose.think;
 		},
 	};
@@ -268,10 +282,11 @@ function createMotion(figure: Figure, pose: Pose): Motion {
 }
 
 /**
- * A bot's face: one of the band, a squircle body in the bot's colour seen a
- * little from above, its sides and top mixed from that colour so every palette
- * entry shades alike. It moves on springs, so each move overshoots a little and
- * settles. Shared by every bot surface (chat header, panel, onboarding, sidebar,
+ * A bot's face: one of the coding team, a body of its character's own shape in
+ * the bot's colour seen a little from above, with rounded front and back faces
+ * lit softly (every shade mixed from that colour, so each palette entry shades
+ * alike) and blurred inside its outline so no band or rim shows. It moves on
+ * springs, so each move overshoots a little and settles. Shared by every bot surface (chat header, panel, onboarding, sidebar,
  * board), so a bot looks the same everywhere.
  */
 export function BotMascot({
@@ -287,19 +302,21 @@ export function BotMascot({
 }: BotMascotProps) {
 	const look = parseBotLook(color);
 	const who = character ?? look.character;
-	const figure = baton ? FIGURES[who] : PLAIN_FIGURE;
-	const base = botColorVar(color);
+	const figure = baton ? FIGURES[who] : PLAIN_FIGURES[who];
+	const base = botBodyColor(color);
 	const fills = useMemo<Record<Paint, string>>(
 		() => ({ ...FIGURE_PAINTS, C: `color-mix(in oklch, ${base} 78%, black)`, D: `color-mix(in oklch, ${base} 62%, black)` }),
 		[base],
 	);
-	const top = `color-mix(in oklch, ${base} 84%, white)`;
-	const { ref, pose } = useMascotPose(sidebar, size !== "xs" && size !== "sm", working, blinking);
+	const small = size === "xs" || size === "sm";
+	const { ref, pose } = useMascotPose(sidebar, !small, working, blinking);
 	const motion = useRef<Motion | null>(null);
-	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose);
+	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose, base, !small);
+	// Each face's own smoothing, so no face depends on another's staying in the page.
+	const smooth = `bot-smooth-${useId().replace(/[^\w-]/g, "")}`;
 	// Drawn once where the face starts. From then on frames are painted straight
 	// onto these nodes, and React, rendering the same values again, leaves them be.
-	const first = useMemo(() => figureFrame(figure, motion.current!.springs, 0, 0), [figure]);
+	const first = useMemo(() => figureFrame(figure, motion.current!.springs, 0, 0, !small), [figure, small]);
 	useLayoutEffect(() => {
 		const m = motion.current!;
 		m.nodes = ref.current ? nodesOf(ref.current) : null;
@@ -317,10 +334,16 @@ export function BotMascot({
 		m.pose = pose;
 		const snap = m.fresh || reducedMotion();
 		aim(m, snap);
-		if (snap && m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now()));
+		if (snap && m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now(), m.fine), m.base);
 		if (!snap || (pose.think && !reducedMotion())) wake(m.step);
 	}, [pose, figure]);
-	const small = size === "xs" || size === "sm";
+	// A new colour or size repaints where the face is now: React's attributes are its first frame's.
+	useLayoutEffect(() => {
+		const m = motion.current!;
+		m.base = base;
+		m.fine = !small;
+		if (m.nodes) paint(m.nodes, figureFrame(m.figure, m.springs, m.buzz.value, Date.now(), m.fine), m.base);
+	}, [base, small]);
 	const parts = figureParts(figure);
 	return (
 		<svg
@@ -334,6 +357,15 @@ export function BotMascot({
 			data-bot-character={who}
 			focusable="false"
 		>
+			<defs>
+				<filter id={smooth} x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+					<feGaussianBlur stdDeviation={2} />
+					<feComponentTransfer>
+						<feFuncA type="linear" slope={40} />
+					</feComponentTransfer>
+					<feComposite in2="SourceAlpha" operator="in" />
+				</filter>
+			</defs>
 			<g data-figure="float" transform={first.float}>
 				<g>
 					{first.feet.map((foot, i) => (
@@ -346,9 +378,16 @@ export function BotMascot({
 							<PartView figure={figure} index={i} fills={fills} hold={first.pieces[i].hold} />
 						</g>
 					))}
-					<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={fills.C} stroke={fills.C} />
-					<path data-figure="top" d={first.top} strokeWidth={1} strokeLinejoin="round" fill={top} stroke={top} />
-					<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={base} stroke={base} />
+					{/* The body's shading, blurred inside its own outline so the strips melt into one gradient. */}
+					<g filter={`url(#${smooth})`}>
+						<path data-figure="side" d={first.side} strokeWidth={1} strokeLinejoin="round" fill={tint(base, first.sideTone)} stroke={tint(base, first.sideTone)} />
+						{Array.from({ length: FACET_TONES }, (_, i) => {
+							const facet = first.facets[i];
+							const shade = facet ? tint(base, facet.tone) : undefined;
+							return <path key={i} data-figure="facet" d={facet?.d ?? ""} strokeWidth={0.9} vectorEffect="non-scaling-stroke" fill={shade} stroke={shade} />;
+						})}
+						<path data-figure="cap" data-part="body" d={first.cap} strokeWidth={1} strokeLinejoin="round" fill={tint(base, first.capTone)} stroke={tint(base, first.capTone)} />
+					</g>
 					{first.eyes.map((eye, i) => (
 						<g key={i}>
 							<rect
@@ -369,7 +408,6 @@ export function BotMascot({
 							/>
 						</g>
 					))}
-					{figure.mouth ? <ellipse data-figure="mouth" fill={FIGURE_PAINTS.E} display="none" /> : null}
 					{figure.band ? (
 						<path data-figure="band" d={first.band ?? undefined} strokeWidth={4.5} strokeLinecap="round" fill="none" stroke={FIGURE_PAINTS.K} />
 					) : null}
