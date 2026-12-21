@@ -318,8 +318,9 @@ func (s *Service) routineOrchestrator(ctx context.Context, worker domain.Session
 // keeps every state and has blocked read as needs_input. The scope matches the worker prompt and the worker guard:
 // a worker reporting to no other worker, in a project with a live orchestrator.
 func (s *Service) stateForMode(ctx context.Context, input CreateInput, worker domain.SessionRecord, target domain.SessionID) (CreateInput, error) {
+	// A task the user started keeps V2 states even with no orchestrator running, as its prompt teaches.
 	v2 := target == "" && s.mode != nil && s.mode(ctx).WithDefault() == domain.OrchestratorModeV2 &&
-		worker.ProjectID != "" && s.orchestrated != nil && s.orchestrated(ctx, worker.ProjectID)
+		worker.ProjectID != "" && (worker.StartedByUser || s.orchestrated != nil && s.orchestrated(ctx, worker.ProjectID))
 	if input.WaitingFor != 0 {
 		if !v2 || input.State != domain.ReportWaiting {
 			return input, apierr.Invalid("REPORT_WAITING_FOR_INVALID", "--for goes only with --waiting, in Orchestrator V2", nil)

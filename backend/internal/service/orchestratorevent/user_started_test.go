@@ -52,9 +52,29 @@ func TestUserStartedTaskReportsRideAlongOnTheNextWake(t *testing.T) {
 	}
 	f.report(own, domain.ReportDone, "orchestrator's task")
 	f.afterGather()
-	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "orchestrator's task") || !strings.Contains(f.delivery.sent[0].message, "my task: done") {
+	if len(f.delivery.sent) != 1 || !strings.Contains(f.delivery.sent[0].message, "orchestrator's task") ||
+		!strings.Contains(f.delivery.sent[0].message, "my task: done") ||
+		!strings.Contains(f.delivery.sent[0].message, "my task: blocked") ||
+		!strings.Contains(f.delivery.sent[0].message, "my task: waiting") {
 		t.Fatalf("submissions = %+v, want the orchestrator's own worker with the user's task riding along", f.delivery.sent)
 	}
+}
+
+func TestUserStartedTaskReportsNeverFallDueOnTheirOwn(t *testing.T) {
+	f := newFlow(t)
+	mine := f.userWorker()
+	done, blocked := f.report(mine, domain.ReportDone, "finished"), f.report(mine, domain.ReportBlocked, "which color?")
+	h := f.healthLoop(domain.OrchestratorModeV2)
+	for range 3 {
+		f.now = f.now.Add(RideAlongLimit + 2*time.Hour)
+		f.runDue()
+		f.settle(h)
+	}
+	if len(f.delivery.sent) != 0 {
+		t.Fatalf("a task the user started woke the orchestrator once its report aged: %+v", f.delivery.sent)
+	}
+	f.wantRidesAlong(done)
+	f.wantRidesAlong(blocked)
 }
 
 func TestUserStartedTaskReportsRideAlongOnTheUsersNextMessage(t *testing.T) {

@@ -324,7 +324,8 @@ func (f *Filter) saveUserStarted(ctx context.Context, self domain.ReportRecord, 
 	if awaited, err := f.matchesWatch(ctx, self); err != nil || awaited {
 		return false, err
 	}
-	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserStarted, self.CreatedAt.Add(RideAlongLimit+time.Hour)); err != nil {
+	// Never due on its own: only a turn that happens anyway (a wake or the user's message) takes it along.
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserStarted, domain.ReportHeldUntil); err != nil {
 		return false, err
 	}
 	return true, f.retireSuperseded(ctx, self, earlier, now)
