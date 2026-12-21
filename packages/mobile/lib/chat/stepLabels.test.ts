@@ -52,6 +52,13 @@ describe("urlHost", () => {
 		expect(urlHost("http://a@b@evil.com/")).toBe("evil.com");
 		expect(urlHost("http://user:p@ss@host:8080/")).toBe("host:8080");
 		expect(urlHost("https://example.com/x@y?q=a@b#c@d")).toBe("example.com");
+		// Nothing after the last `@` is no host, as `URL` rejects it; nor is a stray bracket.
+		expect(urlHost("http://user@/x")).toBeUndefined();
+		expect(urlHost("http://[example.com/")).toBeUndefined();
+		// A long run of `@`s is cut once, not backtracked over.
+		const started = performance.now();
+		expect(urlHost(`http://${"@".repeat(100_000)}:bad`)).toBeUndefined();
+		expect(performance.now() - started).toBeLessThan(50);
 		expect(urlHost("http://localhost:3000/x")).toBe("localhost:3000");
 		expect(urlHost("http://example.com:80")).toBe("example.com");
 		expect(urlHost("https://[::1]:8443/")).toBe("[::1]:8443");
