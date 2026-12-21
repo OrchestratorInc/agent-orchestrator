@@ -2,9 +2,11 @@ package scratch
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -132,7 +134,7 @@ func (w *Workspace) destroy(_ context.Context, info ports.WorkspaceInfo) (ports.
 	if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
 		reclaim = ports.WorkspaceReclaimAlreadyAbsent
 	}
-	contents, err := scanScratchContents(path, info.ReleaseAgentState)
+	contents, err := scanScratchContents(path, info.ReleaseAgentState, w.isRetiredPath(path))
 	if err != nil {
 		return reclaim, err
 	}
@@ -163,6 +165,47 @@ type managedFile struct {
 	info fs.FileInfo
 }
 
+const botRecord = ".ao-owned.json"
+
+type botOwnership struct {
+	Repos         []string `json:"repos"`
+	Files         []string `json:"files"`
+	ReposFile     bool     `json:"reposFile,omitempty"`
+	ObjectiveFile bool     `json:"objectiveFile,omitempty"`
+}
+
+func readBotOwnership(root string) *botOwnership {
+	raw, ok := hookutil.ReadMarkerFile(filepath.Join(root, botRecord))
+	var owned botOwnership
+	if !ok || json.Unmarshal([]byte(raw), &owned) != nil || owned.Repos == nil || owned.Files == nil {
+		return nil
+	}
+	// Match the retired writer's exact encoding, rejecting extra or duplicate keys.
+	encoded, err := json.Marshal(owned)
+	if err != nil || string(encoded) != raw {
+		return nil
+	}
+	return &owned
+}
+
+func (o *botOwnership) ownsHomeFile(path string) bool {
+	if o == nil {
+		return false
+	}
+	switch filepath.Base(path) {
+	case botRecord:
+		return true
+	case "REPOS.md":
+		content, ok := hookutil.ReadMarkerFile(path)
+		return o.ReposFile && ok && strings.HasPrefix(content, "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n")
+	case "OBJECTIVE.md":
+		content, ok := hookutil.ReadMarkerFile(path)
+		return o.ObjectiveFile && ok && strings.HasPrefix(content, "# Objective\n\n") &&
+			strings.Contains(content, "\nOrchestrator keeps this file current. Do not edit it.\n")
+	}
+	return false
+}
+
 // scanScratchContents classifies everything under root. Agent adapters write
 // their hook config beside a self-ignoring .gitignore carrying AO's sentinel,
 // so a project worktree's git status never sees it. Scratch has no git index,
@@ -173,10 +216,14 @@ type managedFile struct {
 // unless releaseAgentState says the session is being deleted.
 // Everything else, a symlink or a folder the user ran git init in included,
 // is user work.
-func scanScratchContents(root string, releaseAgentState bool) (scratchContents, error) {
+func scanScratchContents(root string, releaseAgentState, retired bool) (scratchContents, error) {
 	var contents scratchContents
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return contents, nil
+	}
+	var bot *botOwnership
+	if retired {
+		bot = readBotOwnership(root)
 	}
 	managedByDir := map[string]hookutil.ManagedNames{}
 	// managedDirs maps each directory inside an AO-listed one to whether it
@@ -190,6 +237,21 @@ func scanScratchContents(root string, releaseAgentState bool) (scratchContents, 
 			return nil
 		}
 		dir := filepath.Dir(fullPath)
+		name := entry.Name()
+		if retired && name == ".git" || bot != nil && dir == root && slices.Contains(bot.Repos, name) {
+			contents.userWork = true
+			return filepath.SkipAll
+		}
+		if retired && dir == root {
+			switch name {
+			case botRecord, "REPOS.md", "OBJECTIVE.md":
+				if entry.Type().IsRegular() && bot.ownsHomeFile(fullPath) {
+					return contents.addFile(fullPath)
+				}
+				contents.userWork = true
+				return filepath.SkipAll
+			}
+		}
 		state, insideManaged := managedDirs[dir]
 		if !insideManaged {
 			managed, ok := managedByDir[dir]
@@ -197,7 +259,7 @@ func scanScratchContents(root string, releaseAgentState bool) (scratchContents, 
 				managed = hookutil.ManagedNamesIn(dir)
 				managedByDir[dir] = managed
 			}
-			if managed.Match(entry.Name()) {
+			if managed.Match(name) {
 				insideManaged = true
 				if entry.IsDir() {
 					rel, err := filepath.Rel(root, fullPath)
@@ -255,7 +317,8 @@ func (c scratchContents) remove(root string) error {
 	ordered := make([]managedFile, 0, len(c.files))
 	var markers []managedFile
 	for _, file := range c.files {
-		if filepath.Base(file.path) == ".gitignore" {
+		switch filepath.Base(file.path) {
+		case ".gitignore", botRecord:
 			markers = append(markers, file)
 			continue
 		}
