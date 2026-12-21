@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"syscall"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -137,6 +139,94 @@ func TestExpiredSendDoesNotFailTheNextMessage(t *testing.T) {
 	})
 	if state := turnStateByText(t, snapshot)["first"]; state != domain.TurnStateFailed {
 		t.Fatalf("expired turn = %s, want failed", state)
+	}
+}
+
+type requestEndsAfterSend struct {
+	ports.ChatConversation
+	cancel context.CancelFunc
+}
+
+func (c *requestEndsAfterSend) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	defer c.cancel()
+	return c.ChatConversation.SendTurn(ctx, msg)
+}
+
+type requestEndsAfterDeferredSend struct {
+	*deferredConversation
+	cancel context.CancelFunc
+}
+
+func (c *requestEndsAfterDeferredSend) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	defer c.cancel()
+	return c.deferredConversation.SendTurn(ctx, msg)
+}
+
+type contextBoundConversation struct{ ports.ChatConversation }
+
+func (c *contextBoundConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
+	return c.ChatConversation.SendTurn(ctx, msg)
+}
+
+func TestAcceptedTurnIsBoundAfterItsRequestEnds(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%v", deferred), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := newFakeConversation()
+			start := func(id string) error {
+				provider.emit(
+					ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: id},
+					ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateCompleted},
+				)
+				return nil
+			}
+			var conv ports.ChatConversation = &requestEndsAfterSend{ChatConversation: provider, cancel: cancel}
+			if deferred {
+				conv = &requestEndsAfterDeferredSend{
+					deferredConversation: &deferredConversation{fakeConversation: provider, start: start}, cancel: cancel,
+				}
+			}
+			h := newHarnessWithConversation(t, conv)
+			_, sendErr := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman})
+			if !deferred {
+				_ = start("provider-turn-1")
+			}
+			snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["hello"] == domain.TurnStateCompleted
+			})
+			if sendErr != nil || len(snapshot.Turns) != 1 {
+				t.Fatalf("send = %v with %d turns, want one accepted turn", sendErr, len(snapshot.Turns))
+			}
+		})
+	}
+}
+
+type requestEndsBeforeDispatchStore struct {
+	*sqlite.Store
+	cancel context.CancelFunc
+}
+
+func (s *requestEndsBeforeDispatchStore) RecordProviderInput(ctx context.Context, turnID, text string) error {
+	defer s.cancel()
+	return s.Store.RecordProviderInput(ctx, turnID, text)
+}
+
+func TestTurnIsNotLeftQueuedWhenItsRequestEndsBeforeDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := newFakeConversation()
+	h := newHarnessWithConversationAndStore(t, &contextBoundConversation{provider}, func(st *sqlite.Store) chatsvc.Store {
+		return &requestEndsBeforeDispatchStore{Store: st, cancel: cancel}
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("send = %v, want the request's end", err)
+	}
+	if state := turnStateByText(t, h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true }))["hello"]; state != domain.TurnStateFailed {
+		t.Fatalf("turn = %s, want failed so the user can retry it", state)
 	}
 }
 
