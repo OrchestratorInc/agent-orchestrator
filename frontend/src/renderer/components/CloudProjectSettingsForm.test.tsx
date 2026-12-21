@@ -446,7 +446,7 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.identity).toHaveBeenLastCalledWith("org", "project", { name: "Vega" }));
 		expect(mocks.patch).not.toHaveBeenCalled();
 		expect(await screen.findByText("Vega")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("switch", { name: "Show a summary when you're back" }));
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { digest: { enabled: true } } }));
 	});
 
@@ -459,7 +459,7 @@ describe("Cloud project settings", () => {
 		const name = screen.getByRole("textbox", { name: "Name" });
 		await userEvent.clear(name);
 		await userEvent.type(name, "Vega");
-		await userEvent.click(screen.getByRole("switch", { name: "Show a summary when you're back" }));
+		await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
 		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
 		expect(mocks.identity).toHaveBeenCalledTimes(1);
