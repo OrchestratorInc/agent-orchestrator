@@ -1,6 +1,6 @@
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { XtermJsWebView, type XtermWebViewHandle } from "@fressh/react-native-xtermjs-webview";
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, LayoutAnimation, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { isConfigured } from "../config";
 import { terminalTheme, type Theme } from "../theme";
 import { haptics } from "../haptics";
 import { resetHeaderRightForSwap } from "../headerRightSwap";
+import { useSessionDevice } from "../useSessionDevice";
 import type { MuxStatus } from "../mux";
 import { filesRoute } from "../files/navigation";
 import { glassHeaderControl } from "../native-header-items";
@@ -23,6 +24,7 @@ import {
 	type SendTarget,
 } from "./sendRoute";
 import { useApp } from "../store";
+import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { closeShellTerminal } from "../chat/api";
@@ -59,6 +61,7 @@ import { useTerminalMux } from "./useTerminalMux";
 import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
 const FONT_SIZE = 12;
 
@@ -127,6 +130,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const authRef = useRef<{ cols: number; rows: number } | null>(null);
 
 	const [status, setStatus] = useState<MuxStatus>("connecting");
+	// Read by a send: one the composer runs after its field settles outlives the render it came from.
+	const liveStatus = useRef(status);
 	// One notice at a time, the newest winning: an inline row on iOS, a snackbar
 	// on Android (see TerminalNotice).
 	const [notice, setNotice] = useState<TerminalNoticeMessage | null>(null);
@@ -169,7 +174,10 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		setPaintEpoch((epoch) => epoch + 1);
 	}, []);
 
-	const { sessions, orchestrators, restore, refresh, config: activeConfig } = useApp();
+	const { sessions, orchestrators, restore, refresh, setWorkerRead, config: activeConfig } = useApp();
+	const focused = useIsFocused();
+	const markRead = useCallback((readId: string, replyAt: string) => setWorkerRead(readId, true, replyAt), [setWorkerRead]);
+	useMarkChatRead(focused && !shellOnly && status === "open", shellOnly ? undefined : sessions.find((s) => s.id === sessionId), markRead);
 	const known =
 		sessions.find((s) => s.id === sessionId) ??
 		orchestrators.find((o) => o.id === sessionId) ??
@@ -188,12 +196,14 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		projectId,
 		xtermRef,
 		events: {
-			onStatus: setStatus,
+			onStatus: (next) => { liveStatus.current = next; setStatus(next); },
 			onExited: (code) => {
 				if (!switchingRef.current) showNotice(terminalExitedCopy(code), code === 0 ? "info" : "error");
 				setNotFound(true);
 			},
-			onOutput: (bytes) => {
+			// Only output that reached a ready xterm: a chunk held while the
+			// WebView is replaced is not on screen yet.
+			onDrawn: (bytes) => {
 				if (paintedRef.current || !detectPaintRef.current(bytes)) return;
 				paintedRef.current = true;
 				setPainted(true);
@@ -272,6 +282,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const dead = notFound || (!shellOnly && known ? isRuntimeGone(known) : false);
 	// Polled so the globe can advertise the optional App preview tab.
 	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
+	// Only an agent session can hold a simulator or emulator for the menu to open.
+	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id)?.device.name;
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
@@ -382,6 +394,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		restartPaintWait();
 	}, [restartPaintWait, terminalHandleId]);
 	const startLoaderShown = !painted && !paintWaitOver && !dead && !viewGone && !switchCardShown && status !== "error";
+	// Opening the session is timed until its first output is drawn and nothing
+	// covers it: not the terminated or dead-view overlays, nor the switch card.
+	useSessionContentShown(painted && !dead && !viewGone && !switchCardShown);
 
 	useLayoutEffect(() => {
 		xtermReadyRef.current = false;
@@ -468,11 +483,11 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// The reroute is announced in a notice rather than done silently, and the
 	// text stays in the field on any failure we did NOT handle, so nothing typed
 	// is ever lost.
-	const sendPrompt = useCallback(async () => {
-		const text = msg.trim();
+	const sendPrompt = useCallback(async (draft: string) => {
+		const text = draft.trim();
 		if (!text) return;
 		if (routeForSend(sendTarget) === "terminal") {
-			if (muxRef.current && status === "open") {
+			if (muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				// No notice: the composer's toggle already shows the route.
@@ -493,7 +508,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			const failure = e instanceof ApiError ? e : null;
 			// Only reroute onto a mux we actually hold open — otherwise the write is
 			// a no-op and we would clear the field having sent nothing.
-			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && status === "open") {
+			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
 				haptics.success();
 				setMsg("");
@@ -507,7 +522,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		} finally {
 			setSending(false);
 		}
-	}, [msg, sendTarget, activeConfig, id, terminalHandleId, projectId, status, showNotice]);
+	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, showNotice]);
 
 	// Push-to-talk dictation, captured on the PHONE rather than by the harness.
 	//
@@ -669,6 +684,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		interfaceFailureRecovery.confirm((policy) => void startInterfaceSwitch(policy));
 	}, [interfaceFailureRecovery, startInterfaceSwitch]);
 
+	const openDevice = useCallback(() => {
+		router.push({ pathname: "/device/[id]", params: { id: sessionId, hostId: params.hostId } });
+	}, [params.hostId, router, sessionId]);
 	const openFiles = useCallback(() => {
 		router.push(filesRoute(sessionId, params.hostId, params.title));
 	}, [params.hostId, params.title, router, sessionId]);
@@ -767,6 +785,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const menuActions: Record<TerminalMenuAction, () => void> = {
 		switch_chat: () => void requestInterfaceSwitch(),
 		preview: toggleBrowser,
+		device: openDevice,
 		files: openFiles,
 		artifacts: openArtifacts,
 		zoom_out: () => zoom(-1),
@@ -787,6 +806,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		checkingChat: rechecking,
 		switchingToChat: interfaceSwitch.starting || switchCardShown,
 		previewReady: hasPreview,
+		deviceName,
 		artifactCount,
 		// Zoom only the mobile viewport; the shared PTY grid stays unchanged.
 		// Pinch and double-tap zoom too.
@@ -794,7 +814,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		// A dead session's way back is Restore, in the overlay; a dead shell can
 		// still be closed.
 		close: reviewerPane ? "reviewer" : shellOnly ? "shell" : dead ? undefined : "archive",
-	}), [artifactCount, dead, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
+	}), [artifactCount, dead, deviceName, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
 	// The bar holds only "⋯", as Chat's does: switch, preview and files buttons
 	// beside it cut the iOS title to about nine characters. Chat opens its
 	// actions as a sheet; the terminal keeps the platform's menu.

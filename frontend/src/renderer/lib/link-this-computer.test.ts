@@ -1,10 +1,11 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 
 // AO Cloud's directory and the daemon's token are faked; the order between
 // them is what is tested: nothing may move the machine's account token to an
 // account that would then refuse to list it.
 const fake = vi.hoisted(() => ({
-	directory: { hosts: [] as Array<{ hostId: string }>, fixedAddresses: true, hostKeys: true },
+	directory: { hosts: [] as Array<{ hostId: string; label?: string }>, fixedAddresses: true, hostKeys: true },
 	calls: [] as string[],
 }));
 vi.mock("./account-remote-hosts", async (original) => ({
@@ -19,9 +20,10 @@ vi.mock("./api-client", () => ({
 vi.mock("./bridge", () => ({ aoBridge: { remotes: { computerName: async () => "Mac" } } }));
 
 import { saveAccountRemoteHost } from "./account-remote-hosts";
+import { apiClient } from "./api-client";
 import { linkThisComputer } from "./link-this-computer";
 
-const link = (options?: { url?: string; ifListed?: boolean }) => linkThisComputer("https://cp.example.test", "user_01", "h_this", "pw", options);
+const link = (options?: { url?: string; ifListed?: boolean; signal?: AbortSignal }) => linkThisComputer("https://cp.example.test", "user_01", "h_this", "pw", options);
 
 beforeEach(() => {
 	fake.directory = { hosts: [], fixedAddresses: true, hostKeys: true };
@@ -55,4 +57,49 @@ it("links only a listed computer when asked to", async () => {
 	expect(fake.calls).toEqual(["directory"]);
 	fake.directory.hosts = [{ hostId: "h_this" }];
 	expect((await link({ ifListed: true })).hostId).toBe("h_this");
+});
+
+it("preserves HTTP status when account-token issuance fails", async () => {
+	(apiClient.POST as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+		error: { error: "forbidden", code: "REMOTE_HOST_ACCOUNT_TOKEN", message: "connection password required" },
+		response: { status: 403 } as Response,
+	});
+	let caught: unknown;
+	try {
+		await link();
+	} catch (err) {
+		caught = err;
+	}
+	expect(caught).toBeInstanceOf(Error);
+	expect((caught as { status?: number }).status).toBe(403);
+	expect((caught as { cause?: { error?: string; code?: string } }).cause).toEqual({
+		error: "forbidden",
+		code: "REMOTE_HOST_ACCOUNT_TOKEN",
+		message: "connection password required",
+	});
+});
+
+it("keeps the name the account gave a listed computer, and names a new one after the computer", async () => {
+	await link();
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Mac" }));
+	fake.directory.hosts = [{ hostId: "h_this", label: "Studio Mac" }];
+	await link({ ifListed: true });
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Studio Mac" }));
+});
+
+it("an aborted link moves no token and saves no listing", async () => {
+	const controller = new AbortController();
+	controller.abort();
+	await expect(link({ signal: controller.signal })).rejects.toThrow();
+	expect(fake.calls).toEqual(["directory"]);
+	// Aborted after the token issue, it still saves nothing.
+	fake.calls.length = 0;
+	const late = new AbortController();
+	vi.mocked(apiClient.POST).mockImplementationOnce(async () => {
+		fake.calls.push("token");
+		late.abort();
+		return { data: { hostId: "h_this", token: "0f".repeat(32), hostKey: "k".repeat(43) } } as never;
+	});
+	await expect(link({ signal: late.signal })).rejects.toThrow();
+	expect(fake.calls).toEqual(["directory", "token"]);
 });

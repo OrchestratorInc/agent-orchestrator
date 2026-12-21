@@ -13,10 +13,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { IpcMain, Protocol } from "electron";
 import {
+	ARTIFACT_SNAPSHOT_RETRY_MS,
 	ARTIFACT_SNAPSHOT_SCHEME,
 	ARTIFACT_SNAPSHOT_VERSION,
 	type ArtifactSnapshotIdentity,
 	type ArtifactSnapshotJob,
+	DEFAULT_ARTIFACT_SNAPSHOT_SIZE,
 	isAccountBoundSnapshot,
 	parseArtifactSnapshotJob,
 	parseArtifactSnapshotUrl,
@@ -26,7 +28,7 @@ import {
 export const SNAPSHOT_CACHE_MAX_BYTES = 150 * 1024 * 1024;
 export const SNAPSHOT_CACHE_MAX_FILES = 4_000;
 /** A snapshot that failed is not tried again for this long. */
-export const SNAPSHOT_RETRY_MS = 60_000;
+export const SNAPSHOT_RETRY_MS = ARTIFACT_SNAPSHOT_RETRY_MS;
 /** More than this waiting in the queue and the oldest request is dropped, so a long scroll cannot pile up work. */
 export const SNAPSHOT_MAX_QUEUED = 64;
 const PRUNE_EVERY_WRITES = 25;
@@ -40,10 +42,14 @@ export const SNAPSHOT_GAP_MS = 150;
 export type SnapshotRenderer = (job: ArtifactSnapshotJob) => Promise<Buffer>;
 
 /** A file with nothing to draw: asked again it would only fail again, so it is not retried until the app restarts. */
-export class SnapshotUnavailableError extends Error {}
+export class SnapshotUnavailableError extends Error {
+	readonly code: string = "SNAPSHOT_UNAVAILABLE_ERROR";
+}
 
 /** A render that did not happen because nothing is left to show it (the app window closed): not held against its file. */
-export class SnapshotCancelledError extends Error {}
+export class SnapshotCancelledError extends Error {
+	readonly code: string = "SNAPSHOT_CANCELLED_ERROR";
+}
 
 /** What `request` answers when the request was pushed out of a full queue: not a failure, ask again later. */
 export const SNAPSHOT_DROPPED = "dropped" as const;
@@ -51,9 +57,13 @@ export type SnapshotResult = Buffer | null | typeof SNAPSHOT_DROPPED;
 
 export type ArtifactSnapshotStore = ReturnType<typeof createArtifactSnapshotStore>;
 
-/** The cache file name for a job: the same file, version and theme share one. URLs are left out, as they carry ports and tokens that change between launches. */
+/**
+ * The cache file name for a job: the same file, version, theme and shape share one. URLs are left out, as they carry ports and tokens that change between launches.
+ * A 16:9 snapshot names no shape, so the files cached before there were others still match.
+ */
 export function artifactSnapshotKey(snapshot: ArtifactSnapshotIdentity): string {
-	const identity = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
+	const identity: Array<number | string> = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
+	if (snapshot.size && snapshot.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) identity.push(snapshot.size);
 	return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 40);
 }
 

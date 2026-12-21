@@ -14,6 +14,7 @@ import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
 import { findHost, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
 export type { PushRegisterResult, PushStatus } from "./pushStatus";
@@ -39,6 +40,8 @@ const registrationKey = (hostId: string) => `${REGISTRATION_KEY}.${hostId}`;
 const PENDING_UNREG_KEY = "ao.pushPendingUnregister";
 // Bound the pending list so a permanently-dead daemon can't grow it forever.
 const MAX_PENDING_UNREG = 10;
+/** How long FCM/APNs and Expo get to hand over this phone's push token. */
+const PUSH_TOKEN_TIMEOUT_MS = 10_000;
 
 // Finish each storage mutation before the next one reads or writes it.
 let mutationTail: Promise<void> = Promise.resolve();
@@ -216,7 +219,9 @@ export async function expoPushToken({ ask }: { ask: boolean }): Promise<string |
 	const projectId = easProjectId();
 	if (!projectId) return null;
 	try {
-		return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+		// Not a request of ours, so bounded here: FCM/APNs or Expo's push service
+		// that never answers must not hold up whoever waits on a registration.
+		return (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data;
 	} catch {
 		return null;
 	}
@@ -231,8 +236,9 @@ export async function expoPushToken({ ask }: { ask: boolean }): Promise<string |
 // `ask` decides whether this call may spend the user's one-shot OS permission
 // prompt. Automatic callers (post-connect, foreground refresh) pass false and
 // register only if permission was already granted. Only a call the user
-// deliberately initiated passes true: the Settings switch, and a successful QR
-// scan in the pair screen. Scanning a code is the user choosing to link this
+// deliberately initiated passes true: the Settings switch, a successful QR
+// scan in the pair screen, and a new pairing typed into Connect manually.
+// Pairing is the user choosing to link this
 // phone to a machine, and without asking there, a new device stays unregistered
 // until the user finds the Settings switch. Never pass true from the automatic
 // reconnect paths: there the prompt would fire on every fresh connect, unrelated

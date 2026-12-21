@@ -2,13 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -16,7 +15,7 @@ import (
 func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("stop agents for quit: %w", err)
+		return errors.Errorf("stop agents for quit: %w", err)
 	}
 	errs := make(chan error, len(records))
 	var workers sync.WaitGroup
@@ -40,7 +39,7 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 					}
 				}
 			} else {
-				_, stopErr = m.exitAgent(ctx, rec.ID, func(exited domain.SessionRecord) error {
+				_, stopErr = m.exitAgent(ctx, rec.ID, true, func(exited domain.SessionRecord) error {
 					if canSleepStoppedChat(exited) && m.settleAbandonedChatWork(ctx, exited.ID) {
 						return m.sleepStoppedChat(ctx, exited)
 					}
@@ -51,7 +50,7 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 				}
 			}
 			if err := errors.Join(shellErr, reviewErr, stopErr); err != nil {
-				errs <- fmt.Errorf("stop agent %s for quit: %w", rec.ID, err)
+				errs <- errors.Errorf("stop agent %s for quit: %w", rec.ID, err)
 			}
 		})
 	}
@@ -76,7 +75,7 @@ func (m *Manager) sleepStoppedChat(ctx context.Context, rec domain.SessionRecord
 		SetSessionHibernated(context.Context, domain.SessionID, int64, *time.Time) (bool, error)
 	})
 	if !ok {
-		return fmt.Errorf("sleep chat %s: hibernation store unavailable", rec.ID)
+		return errors.Errorf("sleep chat %s: hibernation store unavailable", rec.ID)
 	}
 	if err := m.lcm.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
 		Valid:                true,
@@ -85,7 +84,7 @@ func (m *Manager) sleepStoppedChat(ctx context.Context, rec domain.SessionRecord
 		ControllerGeneration: strings.TrimSpace(rec.Metadata.ControllerGeneration),
 		Timestamp:            m.clock(),
 	}); err != nil {
-		return fmt.Errorf("sleep chat %s: %w", rec.ID, err)
+		return errors.Errorf("sleep chat %s: %w", rec.ID, err)
 	}
 	defer func() {
 		if err != nil {
@@ -102,7 +101,7 @@ func (m *Manager) sleepStoppedChat(ctx context.Context, rec domain.SessionRecord
 			return err
 		}
 	}
-	return fmt.Errorf("sleep chat %s: session changed concurrently", rec.ID)
+	return errors.Errorf("sleep chat %s: session changed concurrently", rec.ID)
 }
 
 func (m *Manager) settleAbandonedChatWork(ctx context.Context, id domain.SessionID) bool {

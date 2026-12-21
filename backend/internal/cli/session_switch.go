@@ -47,6 +47,17 @@ type sessionSwitchResponse struct {
 	Warnings                []string `json:"warnings"`
 }
 
+type sessionSwitchResult struct {
+	SessionID   string `json:"sessionId"`
+	Agent       string `json:"agent"`
+	Outcome     string `json:"outcome"`
+	MessageSent bool   `json:"messageSent"`
+	Error       string `json:"error,omitempty"`
+	Code        string `json:"code,omitempty"`
+	RequestID   string `json:"requestId,omitempty"`
+	sessionSwitchResponse
+}
+
 func (r sessionSwitchResponse) stopped() string {
 	var parts []string
 	if r.StoppedTurn {
@@ -92,7 +103,8 @@ Name an agent to move the session to it. The new agent starts from a handoff
 note of the work so far, on --model and --effort if given and on its defaults
 otherwise. Leave the agent out, or name the one already running, to change only
 --model, --effort or --permission: a Chat agent takes them from its next turn,
-and a Terminal UI agent restarts on its own conversation.
+and a Terminal UI agent restarts on its own conversation. A terminated session
+is restored on the new --model or --effort, keeping its conversation.
 
 A switch that has to stop the agent is refused while it is working or waiting
 on an approval. --force stops the current turn, cancels queued messages and
@@ -142,14 +154,29 @@ Run ao agent ls for the agents you can switch to.`,
 				if err != nil {
 					return err
 				}
+				var res sessionResponse
+				if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id), &res); err != nil {
+					return err
+				}
 				if agent == "" {
-					var res sessionResponse
-					if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id), &res); err != nil {
-						return err
-					}
 					agent = res.Session.Harness
 				}
-				return ctx.switchSession(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), id, agent, opts)
+				// A terminated session has no agent to switch in place: a new model
+				// or effort for its own agent restores it on them instead.
+				out := cmd.OutOrStdout()
+				if ctx.json {
+					out = io.Discard
+				}
+				var result sessionSwitchResult
+				if res.Session.IsTerminated && agent == res.Session.Harness && opts.permission == "" && (opts.model != "" || opts.effort != "") {
+					result, err = ctx.restoreOnPicks(cmd.Context(), out, id, agent, opts)
+				} else {
+					result, err = ctx.switchSession(cmd.Context(), out, cmd.ErrOrStderr(), id, agent, opts)
+				}
+				if err != nil || !ctx.json {
+					return err
+				}
+				return writeJSON(cmd.OutOrStdout(), result)
 			}
 			from, err := knownAgentFlag(opts.from)
 			if err != nil {
@@ -171,10 +198,10 @@ Run ao agent ls for the agents you can switch to.`,
 	f.StringVar(&opts.permission, "permission", "", "Permission mode: default (the agent's own config), accept-edits, auto or bypass-permissions; empty keeps the session's")
 	f.StringVarP(&opts.message, "message", "m", "", "Message to send to the agent after the switch")
 	f.BoolVar(&opts.force, "force", false, "Stop the current turn, queued messages and pending approvals, then switch")
-	return cmd
+	return markJSON(cmd)
 }
 
-func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Command, from, agent string, opts sessionSwitchOptions) error {
+func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Command, from, agent string, opts sessionSwitchOptions) (err error) {
 	var res sessionListResponse
 	if err := c.getJSON(ctx, apiPath("sessions", url.Values{"active": {"true"}}), &res); err != nil {
 		return err
@@ -183,6 +210,17 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 	var ids []string
 	none := "no sessions on %s\n"
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	if c.json {
+		out = io.Discard
+	}
+	results := []sessionSwitchResult{}
+	defer func() {
+		if c.json && c.dry == nil {
+			if writeErr := writeJSON(cmd.OutOrStdout(), map[string]any{"from": from, "agent": agent, "sessions": results}); err == nil {
+				err = writeErr
+			}
+		}
+	}()
 	for _, sess := range filterAndSortSessions(res.Sessions, true) {
 		switch {
 		case sess.Harness != from:
@@ -199,6 +237,10 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 		_, err := fmt.Fprintf(out, none, from)
 		return err
 	}
+	if c.dryRun {
+		_, err := c.switchSession(ctx, out, errOut, ids[0], agent, opts)
+		return err
+	}
 	var mu sync.Mutex
 	failed, unsent := 0, 0
 	var group errgroup.Group
@@ -206,7 +248,7 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 	for _, id := range ids {
 		group.Go(func() error {
 			var lines, warnings bytes.Buffer
-			err := c.switchSession(ctx, &lines, &warnings, id, agent, opts)
+			result, err := c.switchSession(ctx, &lines, &warnings, id, agent, opts)
 			mu.Lock()
 			defer mu.Unlock()
 			_, _ = out.Write(lines.Bytes())
@@ -217,8 +259,21 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 				failed++
 			}
 			if err != nil {
-				_, _ = fmt.Fprintf(errOut, "%s: %v\n", id, err)
+				if switchOutcomeUnknown(err) {
+					result.Outcome = "unknown"
+				} else if !errors.Is(err, errMessageNotSent) {
+					result.Outcome = "failed"
+				}
+				result.Error = err.Error()
+				var apiErr apiResponseError
+				if errors.As(err, &apiErr) {
+					result.Code, result.RequestID = apiErr.ErrorBody.Code, apiErr.ErrorBody.RequestID
+				}
+				if !c.json {
+					_, _ = fmt.Fprintf(errOut, "%s: %v\n", id, err)
+				}
 			}
+			results = append(results, result)
 			return nil
 		})
 	}
@@ -233,11 +288,12 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 	if unsent > 0 {
 		return fmt.Errorf("%s, but %d did not get the message", done, unsent)
 	}
-	_, err := fmt.Fprintln(out, done)
+	_, err = fmt.Fprintln(out, done)
 	return err
 }
 
-func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Writer, id, agent string, opts sessionSwitchOptions) error {
+func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
+	switched := sessionSwitchResult{SessionID: id, Agent: agent, Outcome: "switched"}
 	var result sessionSwitchResponse
 	err := c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/provider-switch", sessionSwitchRequest{
 		TargetHarness: agent, IdempotencyKey: uuid.NewString(),
@@ -247,11 +303,15 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	var responseErr apiResponseError
 	hasResponseErr := errors.As(err, &responseErr)
 	picks := opts.picks()
+	switched.sessionSwitchResponse = result
 	switch {
 	case err == nil:
+		if result.SettingsUpdated {
+			switched.Outcome = "updated"
+		}
 		for _, warning := range result.Warnings {
 			if _, err := fmt.Fprintf(errOut, "warning: %s\n", warning); err != nil {
-				return err
+				return switched, err
 			}
 		}
 		line := fmt.Sprintf("switched %s to %s", id, agent)
@@ -261,34 +321,55 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 			line += " with " + picks
 		}
 		if _, err := fmt.Fprintln(out, line+result.stopped()); err != nil {
-			return err
+			return switched, err
 		}
 	case hasResponseErr && responseErr.ErrorBody.Code == "PROVIDER_SWITCH_already_active":
+		switched.Outcome = "already_active"
 		line := fmt.Sprintf("%s is already on %s", id, agent)
 		if picks != "" {
 			line += " with " + picks
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
-			return err
+			return switched, err
 		}
 	case hasResponseErr && !opts.force && (responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" || responseErr.ErrorBody.Code == "PROVIDER_SWITCH_pending_interaction"):
-		return fmt.Errorf("%w; rerun with --force to stop it and switch", err)
+		return switched, fmt.Errorf("%w; rerun with --force to stop it and switch", err)
 	case switchOutcomeUnknown(err):
-		return fmt.Errorf("%w; the switch may still have completed: check ao session get %s", err, id)
+		return switched, fmt.Errorf("%w; the switch may still have completed: check ao session get %s", err, id)
 	default:
-		return err
+		return switched, err
 	}
 	if strings.TrimSpace(opts.message) == "" {
-		return nil
+		return switched, nil
 	}
 	if err := c.sendAfterSwitch(ctx, id, opts.message); err != nil {
-		return fmt.Errorf("%w: %w", errMessageNotSent, err)
+		return switched, fmt.Errorf("%w: %w", errMessageNotSent, err)
 	}
+	switched.MessageSent = true
 	_, err = fmt.Fprintf(out, "sent message to %s\n", id)
-	return err
+	return switched, err
 }
 
 var errMessageNotSent = errors.New("switched, but the message was not sent")
+
+func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
+	restored := sessionSwitchResult{SessionID: id, Agent: agent, Outcome: "restored"}
+	if _, err := c.postRestore(ctx, id, restorePicks{Model: opts.model, Effort: opts.effort}); err != nil {
+		return restored, err
+	}
+	if _, err := fmt.Fprintf(out, "restored %s on %s: %s\n", id, agent, opts.picks()); err != nil {
+		return restored, err
+	}
+	if strings.TrimSpace(opts.message) == "" {
+		return restored, nil
+	}
+	if err := c.sendAfterSwitch(ctx, id, opts.message); err != nil {
+		return restored, fmt.Errorf("%w: %w", errMessageNotSent, err)
+	}
+	restored.MessageSent = true
+	_, err := fmt.Fprintf(out, "sent message to %s\n", id)
+	return restored, err
+}
 
 func knownAgentFlag(raw string) (string, error) {
 	agent := strings.ToLower(strings.TrimSpace(raw))

@@ -124,6 +124,12 @@ export type EditorHandoff = {
 	openArtifacts(input: OpenSessionArtifactsInput): Promise<OpenSessionTargetResult>;
 	openArtifactInBrowser(input: OpenArtifactInBrowserInput): Promise<void>;
 	copyWorkspacePath(sessionId: string): Promise<void>;
+	/**
+	 * Discovers terminal apps once in the background at startup, so the first
+	 * "Open in" already lists them instead of growing a row when its own
+	 * refresh lands. Reads never wait on it.
+	 */
+	warmTerminals(): Promise<void>;
 };
 
 function defaultIsExecutable(candidatePath: string, platform: Platform): boolean {
@@ -352,11 +358,15 @@ function resolveTerminal(
 		};
 	}
 	if (deps.platform === "win32") {
+		// The launcher detaches with null stdio, so a bare cmd.exe exits at once.
+		// start gives the prompt its own console; it inherits the launch cwd, so
+		// the workspace path never passes through cmd.exe parsing (e.g. %TEMP%).
+		const spec = terminalCommand([deps.env.ComSpec || deps.env.COMSPEC || "cmd.exe"], deps.platform, deps.env, isExecutable)!;
 		return {
 			target: { id: "terminal", name: "Command Prompt", kind: "terminal" },
 			command: {
-				command: deps.env.ComSpec || deps.env.COMSPEC || "cmd.exe",
-				argsForWorkspace: () => [],
+				command: spec.command,
+				argsForWorkspace: () => spec.args,
 			},
 		};
 	}
@@ -475,9 +485,10 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		return icon;
 	};
 
-	// Only an explicit menu refresh queries Launch Services and renders bundle
-	// icons. Readiness polling, CDC invalidations, and launches use this shared
-	// main-process snapshot; file existence is still checked at resolution time.
+	// Only an explicit menu refresh, and one background warm-up at startup,
+	// query Launch Services and render bundle icons. Readiness polling, CDC
+	// invalidations, and launches use this shared main-process snapshot; file
+	// existence is still checked at resolution time.
 	let macApps: MacTerminalApp[] = [];
 	let terminalRefresh: Promise<void> | undefined;
 	const refreshTerminals = () => {
@@ -586,6 +597,7 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 			const cwd = isDirectory(realTarget) ? realTarget : api.dirname(realTarget);
 			await deps.launch(editor.command.command, (editor.command.argsForFile ?? editor.command.argsForWorkspace)(realTarget), cwd);
 		},
+		warmTerminals: refreshTerminals,
 		async getState(sessionId, options) {
 			if (options?.refreshTerminals === true) await refreshTerminals();
 			const editors = resolveEditors();

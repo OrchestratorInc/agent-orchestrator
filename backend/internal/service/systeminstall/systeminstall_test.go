@@ -246,7 +246,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "cloudflared windows uses winget", target: TargetCloudflared, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "Cloudflare.cloudflared"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "Cloudflare.cloudflared", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "cloudflared windows without winget is unsupported", target: TargetCloudflared, goos: "windows",
@@ -261,7 +261,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "gh windows uses winget", target: TargetGH, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "GitHub.cli"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "GitHub.cli", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "gh windows without winget is unsupported", target: TargetGH, goos: "windows",
@@ -293,7 +293,7 @@ func TestPlanFor(t *testing.T) {
 		},
 		{
 			name: "opencode windows uses winget", target: TargetOpencode, goos: "windows", found: []string{"winget"},
-			wantCommand: []string{"winget", "install", "-e", "--id", "SST.opencode", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
+			wantCommand: []string{"winget", "install", "-e", "--id", "SST.opencode", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"},
 		},
 		{
 			name: "opencode darwin remote script is manual", target: TargetOpencode, goos: "darwin", found: []string{"curl", "bash"},
@@ -437,6 +437,9 @@ func TestStart_ExitZeroWithoutTargetOnPATHFails(t *testing.T) {
 	if !strings.Contains(final.Error, "tmux is still not in PATH") {
 		t.Fatalf("Error = %q, want failed PATH verification", final.Error)
 	}
+	if final.FailureCause != FailureNotFoundAfterInstall {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureNotFoundAfterInstall)
+	}
 }
 
 func TestStartAndStatus_Failed(t *testing.T) {
@@ -452,6 +455,9 @@ func TestStartAndStatus_Failed(t *testing.T) {
 	final, _ := s.Status(context.Background(), TargetTmux)
 	if final.Error == "" {
 		t.Fatalf("Error is empty, want the exec failure")
+	}
+	if final.FailureCause != FailureExitNonzero {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureExitNonzero)
 	}
 }
 
@@ -581,6 +587,9 @@ func TestRun_Timeout(t *testing.T) {
 	final, _ := s.Status(context.Background(), TargetTmux)
 	if !strings.Contains(final.Error, "timed out") {
 		t.Fatalf("Error = %q, want it to mention the timeout", final.Error)
+	}
+	if final.FailureCause != FailureTimeout {
+		t.Fatalf("FailureCause = %q, want %q", final.FailureCause, FailureTimeout)
 	}
 	if final.FinishedAt == nil {
 		t.Fatalf("FinishedAt is nil, want set")
@@ -801,27 +810,98 @@ func TestCursorRejectedLoginUpdateExplainsRecovery(t *testing.T) {
 	}
 }
 
-func TestAgentVendorScriptInstallPreservesPlanEnvironment(t *testing.T) {
-	s := newTestService("windows", "pwsh.exe")
-	captured := make(chan ports.InstallScriptCommand, 1)
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
-		captured <- command
-		return ports.InstallScriptResult{}, nil
-	})
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: `C:\Users\test\.local\bin\goose.exe`}, nil
-	})
+// exitCodeError is an *exec.ExitError stand-in: the install runner returns
+// the command's exit code through ExitCode().
+type exitCodeError struct {
+	code    int
+	message string
+}
 
-	if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
-		t.Fatalf("StartAgent: %v", err)
+func (e exitCodeError) Error() string { return e.message }
+func (e exitCodeError) ExitCode() int { return e.code }
+
+func TestWingetPackageNotFoundExplainsRecovery(t *testing.T) {
+	// winget exits APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND (0x8A150014)
+	// for an ID the catalog no longer has, e.g. SST.opencode since November 2026,
+	// and also when its local source data is stale, so the message suggests
+	// refreshing the sources before installing another way.
+	// Go reports the code unsigned; PowerShell's $LASTEXITCODE shows it signed.
+	const notFound = "No package found matching input criteria.\n"
+	for _, tc := range []struct {
+		name     string
+		method   string
+		err      error
+		wantHint bool
+	}{
+		{name: "missing package", method: "winget", err: exitCodeError{code: 0x8A150014, message: "exit status 0x8a150014"}, wantHint: true},
+		{name: "missing package, signed code", method: "winget", err: exitCodeError{code: -1978335212, message: "exit status 0x8a150014"}, wantHint: true},
+		{name: "other winget failure", method: "winget", err: exitCodeError{code: 1, message: "exit status 1"}},
+		{name: "same code from another method", method: "npm", err: exitCodeError{code: 0x8A150014, message: "exit status 0x8a150014"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestService("windows", "winget")
+			t.Cleanup(s.stop)
+			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+				_, _ = io.WriteString(stdout, notFound)
+				return tc.err
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				t.Fatal("a failed install must not be verified")
+				return VerifyResult{}, nil
+			})
+			plan := Plan{Target: TargetOpencode, Method: tc.method, Package: "SST.opencode", Command: []string{"winget", "install", "-e", "--id", "SST.opencode"}}
+			job := &Job{Target: TargetOpencode, Status: StatusInstalling}
+			s.jobs[TargetOpencode] = job
+			s.runAgentOperation(t.Context(), plan, AgentOperationInstall, job, nil)
+			if job.Status != StatusFailed || job.Output != notFound {
+				t.Fatalf("job = %+v, want failure with original diagnostics", job)
+			}
+			if tc.wantHint {
+				for _, want := range []string{"SST.opencode", "winget source update", "retry", "no longer in the winget catalog", "install it another way", "Verify again", "exit status 0x8a150014"} {
+					if !strings.Contains(job.Error, want) {
+						t.Fatalf("error = %q, want %q", job.Error, want)
+					}
+				}
+			} else if job.Error != tc.err.Error() {
+				t.Fatalf("unrelated error was rewritten: %q", job.Error)
+			}
+		})
 	}
-	waitForStatus(t, s, TargetGoose, StatusSucceeded)
-	command := <-captured
-	if !slices.Contains(command.Env, "CONFIGURE=false") {
-		t.Fatalf("installer env = %v, want CONFIGURE=false", command.Env)
-	}
-	if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
-		t.Fatalf("installer env = %v, want AO noninteractive environment", command.Env)
+}
+
+func TestAgentVendorScriptInstallPreservesPlanEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		goos         string
+		shell        string
+		resolvedPath string
+	}{
+		{"darwin", "bash", "/Users/test/.local/bin/goose"},
+		{"linux", "bash", "/home/test/.local/bin/goose"},
+		{"windows", "pwsh.exe", `C:\Users\test\.local\bin\goose.exe`},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			s := newTestService(tc.goos, tc.shell)
+			captured := make(chan ports.InstallScriptCommand, 1)
+			s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
+				captured <- command
+				return ports.InstallScriptResult{}, nil
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: tc.resolvedPath}, nil
+			})
+
+			if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
+				t.Fatalf("StartAgent: %v", err)
+			}
+			waitForStatus(t, s, TargetGoose, StatusSucceeded)
+			command := <-captured
+			if !slices.Contains(command.Env, "CONFIGURE=false") {
+				t.Fatalf("%s installer env = %v, want CONFIGURE=false", tc.goos, command.Env)
+			}
+			if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
+				t.Fatalf("%s installer env = %v, want AO noninteractive environment", tc.goos, command.Env)
+			}
+		})
 	}
 }
 
@@ -1185,7 +1265,10 @@ func TestRecoverInterruptsAndHydratesDurableJobs(t *testing.T) {
 func TestListAgentJobsReturnsDurableJobs(t *testing.T) {
 	store := newInstallJobStoreFake()
 	now := time.Now().UTC()
-	store.records[string(TargetCodex)] = ports.AgentInstallJobRecord{Target: string(TargetCodex), Status: string(StatusFailed), StartedAt: now, UpdatedAt: now}
+	store.records[string(TargetCodex)] = ports.AgentInstallJobRecord{
+		Target: string(TargetCodex), Status: string(StatusFailed), StartedAt: now, UpdatedAt: now,
+		Error: "exit status 243", Output: "npm error code EACCES\nnpm error syscall mkdir\n",
+	}
 	s := newTestService("darwin", "npm")
 	s.jobStore = store
 	jobs, err := s.AgentJobs(context.Background())
@@ -1194,6 +1277,32 @@ func TestListAgentJobsReturnsDurableJobs(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].Target != TargetCodex || jobs[0].Status != StatusFailed {
 		t.Fatalf("jobs = %+v", jobs)
+	}
+	// The cause is not stored; a durable job reads it again from its error and output.
+	if jobs[0].FailureCause != FailurePermissionDenied {
+		t.Fatalf("FailureCause = %q, want %q", jobs[0].FailureCause, FailurePermissionDenied)
+	}
+}
+
+func TestAgentInstallFailureCarriesItsCause(t *testing.T) {
+	s := newTestService("darwin", "npm")
+	s.installCapabilities = installCapabilitiesStub{prefix: "/Users/test/.npm", writable: true}
+	s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
+		_, _ = io.WriteString(stdout, "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/@openai%2fcodex failed\n")
+		return errors.New("exit status 1")
+	})
+
+	if _, err := s.StartAgent(context.Background(), TargetCodex, "npm"); err != nil {
+		t.Fatalf("StartAgent: %v", err)
+	}
+	waitForStatus(t, s, TargetCodex, StatusFailed)
+
+	job, err := s.Status(context.Background(), TargetCodex)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if job.FailureCause != FailureNetwork {
+		t.Fatalf("FailureCause = %q, want %q (job %+v)", job.FailureCause, FailureNetwork, job)
 	}
 }
 
@@ -1704,6 +1813,56 @@ func TestAutohandWindowsInstallerVerifiesCLIAfterComputerControlFailure(t *testi
 	}
 }
 
+func TestHomebrewUpdateVerifiesCLIAfterRelinkFailure(t *testing.T) {
+	relink := "Error: Failed changing dylib ID of libopentui.dylib\nThe formula built, but you may encounter issues using it or linking other\nformulae against it.\n==> Upgraded 1 requested outdated package\nqwen-code 0.26.4 -> 0.30.6\n"
+	for _, test := range []struct {
+		name       string
+		version    string
+		output     string
+		cleanup    bool
+		latest     string
+		operation  AgentOperation
+		wantStatus Status
+	}{
+		{name: "install", version: "0.30.6", output: relink, operation: AgentOperationInstall, wantStatus: StatusFailed},
+		{name: "CLI updated", version: "0.30.6", output: relink, latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "marker evicted from diagnostics", version: "0.30.6", output: relink + strings.Repeat("Removing: /opt/homebrew/Cellar/qwen-code/0.26.4/libexec/x.js\n", 200), latest: "0.30.6", wantStatus: StatusSucceeded},
+		{name: "CLI updated without known latest", version: "0.30.6", output: relink, wantStatus: StatusSucceeded},
+		{name: "CLI unchanged without known latest", version: "0.26.4", output: relink, wantStatus: StatusFailed},
+		{name: "CLI unchanged", version: "0.26.4", output: relink, latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "other failure", version: "0.30.6", output: "Error: qwen-code: no bottle available\n", latest: "0.30.6", wantStatus: StatusFailed},
+		{name: "cleanup failed", version: "0.30.6", output: relink, cleanup: true, latest: "0.30.6", wantStatus: StatusFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestService("darwin", "bash")
+			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+				if argv[1] == "link" {
+					return errors.New("exit status 1")
+				}
+				_, _ = io.WriteString(stdout, test.output)
+				return errors.New("exit status 1")
+			})
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: "/opt/homebrew/bin/qwen", Output: test.version}, nil
+			})
+			job := &Job{Target: TargetQwen, Method: "homebrew", Status: StatusInstalling}
+			plan := Plan{Target: TargetQwen, Method: "homebrew", Package: "qwen-code", Command: []string{"brew", "upgrade", "qwen-code"}}
+			if test.cleanup {
+				plan.Cleanup = [][]string{{"brew", "link", "qwen-code"}}
+			}
+			baseline := &installedBaseline{version: "0.26.4", latest: test.latest, scheme: versionSchemeFor(TargetQwen)}
+			operation := AgentOperationUpdate
+			if test.operation != "" {
+				operation, baseline = test.operation, nil
+			}
+			s.runAgentOperation(context.Background(), plan, operation, job, baseline)
+			if job.Status != test.wantStatus {
+				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
+			}
+		})
+	}
+}
+
 func TestKimiUpdateReinstallsAdvisoryReleaseIntoConfirmedDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -2109,5 +2268,63 @@ func TestStatus_CuaDriverWithoutShellOffersTheOneLiner(t *testing.T) {
 	job, err := newTestService("darwin", "bash").Status(context.Background(), TargetCuaDriver)
 	if err != nil || job.Status == StatusUnsupported {
 		t.Fatalf("with bash: job = %+v, err = %v", job, err)
+	}
+}
+
+func TestAgentInstallReportsLiveOutputWithoutDuplicatingDiagnostics(t *testing.T) {
+	s := newTestService("linux", "bash")
+	t.Cleanup(s.stop)
+	s.jobStore = newInstallJobStoreFake()
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
+		reporter, ok := stdout.(ports.InstallScriptDownloadReporter)
+		if !ok {
+			t.Error("script runner stdout does not take download progress as data")
+		} else {
+			reporter.ReportInstallScriptDownload(ports.InstallScriptDownload{Attempt: 2, MaxAttempts: 3, RetryIn: time.Minute})
+		}
+		_, _ = io.WriteString(stdout, "[installer] Retrying download in 1s (attempt 2/3).\n")
+		close(started)
+		<-release
+		return ports.InstallScriptResult{}, errors.New("download failed")
+	})
+	if _, err := s.StartAgent(context.Background(), TargetCursor, "official-installer"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	deadline := time.Now().Add(5 * time.Second)
+	job, err := s.Status(context.Background(), TargetCursor)
+	published := func(job Job) bool {
+		return strings.Contains(job.Output, "attempt 2/3") && job.Progress != nil && job.Progress.DownloadAttempt == 2
+	}
+	for err == nil && !published(job) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		job, err = s.Status(context.Background(), TargetCursor)
+	}
+	if err != nil || job.Status != StatusInstalling || !published(job) {
+		t.Fatalf("live job = %+v, error = %v", job, err)
+	}
+	// The retry reaches clients as data; the English log line is not the detail.
+	// The delay counts down from a minute while the poll above waits.
+	if got := *job.Progress; got.DownloadAttempts != 3 || got.RetryInSeconds < 1 || got.RetryInSeconds > 60 || got.Detail != "" {
+		t.Fatalf("live progress = %+v, want attempt 2 of 3 retrying within a minute with no detail", got)
+	}
+	jobs, err := s.AgentJobs(context.Background())
+	if err != nil || len(jobs) != 1 || jobs[0].Output != job.Output {
+		t.Fatalf("live jobs = %+v, error = %v", jobs, err)
+	}
+	// Let the worker finish before checking the persisted output.
+	release <- struct{}{}
+	waitForStatus(t, s, TargetCursor, StatusFailed)
+	// The in-memory job reaches failed before the record is persisted.
+	s.workers.Wait()
+	job, _ = s.Status(context.Background(), TargetCursor)
+	if strings.Count(job.Output, "attempt 2/3") != 1 {
+		t.Fatalf("duplicated diagnostics: %q", job.Output)
+	}
+	record, _, err := s.jobStore.GetAgentInstallJob(context.Background(), string(TargetCursor))
+	if err != nil || record.Output != job.Output {
+		t.Fatalf("persisted output = %q, error = %v", record.Output, err)
 	}
 }

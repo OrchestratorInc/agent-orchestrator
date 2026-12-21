@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mimocode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
@@ -51,6 +52,7 @@ var Derivers = map[string]DeriveFunc{
 	// deriver; the rest share the name-only StandardDeriveActivityState.
 	"claude-code":      claudecode.DeriveActivityState,
 	"command-code":     commandcode.DeriveActivityState,
+	"mastra-code":      mastracode.DeriveActivityState,
 	"open-interpreter": openinterpreter.DeriveActivityState,
 	"grok":             claudecode.DeriveActivityState,
 	"muse":             muse.DeriveActivityState,
@@ -151,6 +153,12 @@ func Derive(agent, event string, payload []byte) (domain.ActivityState, bool) {
 		return "", false
 	}
 	return derive(event, payload)
+}
+
+// ReportsPrompts reports whether h's hooks report a prompt typed in its terminal.
+func ReportsPrompts(h domain.AgentHarness) bool {
+	_, ok := Derive(string(h), "user-prompt-submit", nil)
+	return ok
 }
 
 // SupportsHarness reports whether a harness has any activity callback pipeline,

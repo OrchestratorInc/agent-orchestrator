@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { niceScale, totalsOf, usageByHarness, usageByModel, usageByPeriod, usageByProject, usageSeries, type UsageReportRow, type UsageReportSession } from "./usage-report";
 

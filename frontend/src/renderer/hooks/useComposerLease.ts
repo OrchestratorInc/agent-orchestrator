@@ -153,11 +153,13 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		const edited = text !== draftRef.current;
 		draftRef.current = text;
 		caretRef.current = caret;
-		if (!shared) return;
+		// Let go even once everyone else has left: the lease keeps its draft
+		// until released, and whoever opens the session next would see it.
 		if (text.trim() === "") {
 			if (holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
 			return;
 		}
+		if (!shared) return;
 		if (edited) typedRef.current = true;
 		if (holding) scheduleDraft();
 		else if (!locked && edited) acquire();

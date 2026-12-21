@@ -7,13 +7,15 @@ import { requestUpdateDownload } from "../hooks/useUpdateStatus";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { ProgressRing } from "./ui/progress-ring";
 
 /** Collapsed footer icon-rail control: same growing highlight in the square. */
 export const FOOTER_RAIL_BUTTON_CLASS = cn(
 	NAV_ROW_HIGHLIGHT_HOST_CLASS,
-	"grid size-control-board place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-base",
+	"grid size-control-board place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-md",
 );
 
 type FailedPhase = "download" | "install";
@@ -125,28 +127,6 @@ function shortVersion(version: string | undefined): string | null {
 	return bare ? `v${bare}` : null;
 }
 
-function ProgressRing({ percent, className }: { percent?: number; className?: string }) {
-	// A hairline ring, about as heavy as the 1.25px icon strokes beside it.
-	const radius = 6.75;
-	const circumference = 2 * Math.PI * radius;
-	return (
-		<svg aria-hidden="true" className={cn("-rotate-90", className)} viewBox="0 0 16 16">
-			<circle cx="8" cy="8" r={radius} fill="none" stroke="currentColor" strokeOpacity={0.25} strokeWidth={1.25} />
-			<circle
-				cx="8"
-				cy="8"
-				r={radius}
-				fill="none"
-				stroke="currentColor"
-				className="transition-[stroke-dasharray] duration-normal ease-out motion-reduce:transition-none"
-				strokeLinecap="round"
-				strokeWidth={1.25}
-				style={{ strokeDasharray: `${(circumference * (percent ?? 0)) / 100} ${circumference}` }}
-			/>
-		</svg>
-	);
-}
-
 function recover(recovery: UpdateRecovery, onRequestInstall: () => void): void {
 	if (recovery === "install") onRequestInstall();
 	else if (recovery === "check") void aoBridge.updates.check();
@@ -154,41 +134,41 @@ function recover(recovery: UpdateRecovery, onRequestInstall: () => void): void {
 }
 
 /**
- * The update icon. Available and downloading draw an arrow in a ring, and while
- * a download runs the ring is its progress, filling as the bytes arrive. Once
- * there is nothing left to fill (ready, or failed) the circle is solid with the
- * icon cut out of it, so a circular icon such as restart never sits inside a
- * second circle.
+ * The update icon while there is something to fetch: an arrow in a ring, and
+ * while a download runs the ring is its progress, filling as the bytes arrive.
+ * Neutral foreground, not brand blue: the sidebar's colour is reserved for
+ * meaning, and "a download exists" is not an alarm.
  */
-function UpdateGlyph({
+function UpdateGlyph({ icon, percent }: { icon: React.ReactNode; percent?: number }) {
+	return (
+		<span className="relative grid size-5 place-items-center text-foreground">
+			<ProgressRing className="absolute inset-0 size-5" percent={percent} />
+			<span className="grid place-items-center [&_svg]:size-icon-xs [&_svg]:stroke-[2.5]">{icon}</span>
+		</span>
+	);
+}
+
+/**
+ * The action the row will take, drawn as a small text button at its end. The
+ * whole row is the real button, so this is presentational: it styles the click
+ * target's label with the app's own primary or secondary button surface.
+ */
+function UpdateActionLabel({
 	icon,
-	percent,
-	solid,
+	label,
+	variant,
 }: {
 	icon: React.ReactNode;
-	percent?: number;
-	/** Solid disc: brand blue when ready, the destructive red when failed. */
-	solid?: "ready" | "failed";
+	label: string;
+	variant: "primary" | "secondary";
 }) {
-	const iconClass = "[&_svg]:size-3 [&_svg]:stroke-[2.5]";
-	if (solid) {
-		return (
-			<span
-				className={cn(
-					"grid size-5 place-items-center rounded-full",
-					solid === "ready" ? "bg-logo-accent text-logo-accent-foreground" : "bg-[var(--color-danger-strong)] text-white",
-					iconClass,
-				)}
-			>
-				{icon}
-			</span>
-		);
-	}
 	return (
-		<span className="relative grid size-5 place-items-center text-logo-accent">
-			<ProgressRing className="absolute inset-0 size-5" percent={percent} />
-			<span className={cn("grid place-items-center", iconClass)}>{icon}</span>
-		</span>
+		<Button asChild className="pointer-events-none" size="xs" variant={variant}>
+			<span aria-hidden="true">
+				{icon}
+				{label}
+			</span>
+		</Button>
 	);
 }
 
@@ -202,15 +182,42 @@ export function SidebarUpdateRow({
 	onRequestInstall,
 	status,
 	tabIndex,
+	trailing,
 }: {
 	/** Opens the restart confirmation; installing outright would quit the app. */
 	onRequestInstall: () => void;
 	status: UpdateStatus;
 	tabIndex: number;
+	/**
+	 * Another update control on the strip's line, at its end. `shared` is false
+	 * while AO is up to date: the control then has the line to itself and fills it.
+	 */
+	trailing?: (shared: boolean) => React.ReactNode;
+}) {
+	const action = useSidebarUpdateAction(status);
+	if (action === null) return trailing?.(false) ?? null;
+	if (!trailing) return <SidebarUpdateStrip action={action} onRequestInstall={onRequestInstall} tabIndex={tabIndex} />;
+	return (
+		<div className="flex w-full items-stretch rounded-lg bg-[var(--color-bg-secondary)]">
+			<SidebarUpdateStrip action={action} embedded onRequestInstall={onRequestInstall} tabIndex={tabIndex} />
+			{trailing(true)}
+		</div>
+	);
+}
+
+function SidebarUpdateStrip({
+	action,
+	embedded = false,
+	onRequestInstall,
+	tabIndex,
+}: {
+	action: NonNullable<SidebarUpdateAction>;
+	/** Inside a shared strip with another control, which then owns the fill. */
+	embedded?: boolean;
+	onRequestInstall: () => void;
+	tabIndex: number;
 }) {
 	const { t } = useTranslation();
-	const action = useSidebarUpdateAction(status);
-	if (action === null) return null;
 
 	let title: string;
 	// Dimmed after the title: which version "Update available" means.
@@ -245,8 +252,9 @@ export function SidebarUpdateRow({
 		);
 	} else if (action.kind === "install") {
 		const version = displayVersion(action.version);
-		title = t("shell.updateReadyToInstall");
-		glyph = <UpdateGlyph icon={<RotateCw aria-hidden="true" />} solid="ready" />;
+		title = t("shell.updateReady");
+		// The one thing to do next, said in words: it restarts the app.
+		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" className="size-icon-sm" />} label={t("shell.updateRestart")} variant="primary" />;
 		press = {
 			label: version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate"),
 			onClick: onRequestInstall,
@@ -254,9 +262,16 @@ export function SidebarUpdateRow({
 	} else {
 		title = t("shell.updateFailed");
 		detail = action.phase === "install" ? t("shell.updateInstallFailed") : t("shell.updateDownloadFailed");
-		glyph = <UpdateGlyph icon={<RotateCcw aria-hidden="true" />} solid="failed" />;
+		const retryLabel = t("shell.updateRetry");
+		glyph = (
+			<UpdateActionLabel
+				icon={<RotateCcw aria-hidden="true" className="size-icon-sm text-destructive" />}
+				label={retryLabel}
+				variant="secondary"
+			/>
+		);
 		const { recovery } = action;
-		press = { label: t("shell.retryUpdate"), onClick: () => recover(recovery, onRequestInstall) };
+		press = { label: retryLabel, onClick: () => recover(recovery, onRequestInstall) };
 	}
 
 	const testId = {
@@ -268,19 +283,19 @@ export function SidebarUpdateRow({
 
 	const content = (
 		<>
-			<span className="relative z-[1] min-w-0 flex-1 truncate text-[length:var(--font-size-base)] font-medium tracking-tight text-foreground">
+			<span className="relative z-[1] min-w-0 flex-[1_1_min-content] wrap-break-word text-control font-medium tracking-tight text-foreground">
 				{title}
 				{versionNote ? (
-					<span className="ml-1.5 text-xs font-normal tabular-nums text-passive">{versionNote}</span>
+					<span className={cn("ml-1.5 text-xs font-normal tabular-nums text-passive", embedded && "hidden @[13rem]:inline")}>{versionNote}</span>
 				) : null}
 				{detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
 			</span>
-			<span className="relative z-[1] grid size-control-md shrink-0 place-items-center">{glyph}</span>
+			<span className="relative z-[1] ml-auto grid min-w-control-md shrink-0 place-items-center">{glyph}</span>
 		</>
 	);
 	// A filled strip with no outline or shadow (DESIGN.md: grouped content), as
 	// tall as the footer rows below it.
-	const rowClass = "flex min-h-9 w-full items-center gap-2 rounded-lg bg-[var(--color-bg-secondary)] py-1 pr-1 pl-3 text-left";
+	const rowClass = cn("flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg py-1 pr-1 pl-3 text-left", embedded ? "@container" : "bg-[var(--color-bg-secondary)]");
 
 	if (!press) {
 		return (
@@ -332,7 +347,7 @@ export function SidebarUpdateRail({
 					<span
 						aria-label={label}
 						aria-live="polite"
-						className="grid size-control-board place-items-center rounded-lg text-logo-accent"
+						className="grid size-control-board place-items-center rounded-lg text-foreground"
 						role="status"
 					>
 						<ProgressRing className="size-4" percent={action.percent} />
@@ -354,7 +369,7 @@ export function SidebarUpdateRail({
 	} else if (action.kind === "install") {
 		const version = displayVersion(action.version);
 		label = version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate");
-		tooltip = t("shell.updateReadyToInstall");
+		tooltip = t("shell.updateReady");
 		onClick = onRequestInstall;
 	} else {
 		failed = true;
@@ -381,7 +396,7 @@ export function SidebarUpdateRail({
 							aria-hidden="true"
 							className={cn(
 								"absolute -top-0.5 -right-1 size-1.5 rounded-full ring-2 ring-sidebar",
-								failed ? "bg-destructive" : "bg-logo-accent",
+								failed ? "bg-destructive" : "bg-foreground",
 							)}
 						/>
 					</span>

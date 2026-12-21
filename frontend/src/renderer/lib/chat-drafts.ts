@@ -1,6 +1,7 @@
 import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ConversationContentSummary } from "../types/conversation";
+import type { ComposerMention } from "./cloud-mentions";
 import { isCloudAttachmentReference } from "./cloud-attachment-reference";
 
 /**
@@ -92,6 +93,7 @@ export interface ChatDraftRetainedAttachment {
 export type ChatDraftDeliveryState = "dispatching" | "accepted";
 
 export interface ChatComposerDelivery {
+	resetContext?: boolean;
 	/** Absent on legacy frozen receipts, which must keep their original prompt. */
 	fileReferenceFormat?: "quoted-v1";
 	/** Original request mode, kept across capability changes during recovery. */
@@ -109,6 +111,17 @@ export interface ChatComposerDelivery {
 	/** Exact verified transcript excerpts attached to this delivery. */
 	excerpts?: ChatDraftExcerptReference[];
 	fileReferences?: ChatFileReference[];
+	/**
+	 * The message's mention chips in order (a person named twice is there twice),
+	 * so a refused send puts each chip back; sent beside its text, each person or
+	 * team once, on every attempt.
+	 */
+	mentions?: ComposerMention[];
+	/**
+	 * Design canvas comments whose text is in requestText: marked sent once the
+	 * message is accepted, even when a remounted composer recovers the delivery.
+	 */
+	canvasCommentIds?: string[];
 }
 
 export interface ChatDraftExcerptReference {
@@ -152,6 +165,7 @@ export interface ChatSessionDraft {
 	sessionId: string;
 	incarnation: string;
 	composer: {
+		resetContext?: boolean;
 		/** Changes whenever text or attachments change. Used for accepted-send CAS. */
 		revision: number;
 		text: string;
@@ -187,6 +201,7 @@ export type DraftDeliveryResult<Mutation> =
 	| { ok: false; recovered: boolean; draft: ChatSessionDraft; mutation?: Mutation };
 
 export interface PrepareChatComposerDeliveryInput {
+	resetContext?: boolean;
 	nativeImages?: boolean;
 	optimistic?: boolean;
 	kind: ChatComposerDelivery["kind"];
@@ -194,6 +209,8 @@ export interface PrepareChatComposerDeliveryInput {
 	attachments: ChatDraftAttachment[];
 	excerpts?: ChatDraftExcerptReference[];
 	fileReferences?: ChatFileReference[];
+	mentions?: ComposerMention[];
+	canvasCommentIds?: string[];
 	requestText: string;
 	clientMessageId: string;
 }
@@ -786,6 +803,7 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 	if (!value || typeof value !== "object") return false;
 	const delivery = value as Partial<ChatComposerDelivery>;
 	return (
+		(delivery.resetContext === undefined || typeof delivery.resetContext === "boolean") &&
 		(delivery.kind === "send" || delivery.kind === "steer") &&
 		isDeliveryState(delivery.state) &&
 		typeof delivery.revision === "number" &&
@@ -798,6 +816,8 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 		(delivery.fileReferences === undefined || (Array.isArray(delivery.fileReferences) && delivery.fileReferences.every(isFileReference))) &&
 		(delivery.excerpts === undefined ||
 			(Array.isArray(delivery.excerpts) && delivery.excerpts.every(isExcerptReference))) &&
+		(delivery.mentions === undefined || (Array.isArray(delivery.mentions) && delivery.mentions.every(isMention))) &&
+		(delivery.canvasCommentIds === undefined || (Array.isArray(delivery.canvasCommentIds) && delivery.canvasCommentIds.every((id) => typeof id === "string"))) &&
 		(!("nativeImages" in delivery) || typeof delivery.nativeImages === "boolean") &&
 		(delivery.draft === undefined || (delivery.draft !== null &&
 			typeof delivery.draft === "object" &&
@@ -828,6 +848,12 @@ function draftEditRevision(): string {
 	return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function isMention(value: unknown): value is ComposerMention {
+	if (!value || typeof value !== "object") return false;
+	const mention = value as Partial<ComposerMention>;
+	return (mention.kind === "person" || mention.kind === "team") && typeof mention.id === "string" && typeof mention.name === "string";
+}
+
 function isFileReference(value: unknown): value is ChatFileReference {
  if (!value || typeof value !== "object") return false;
  const ref = value as ChatFileReference;
@@ -850,6 +876,7 @@ function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is Cha
 		typeof composer?.revision === "number" &&
 		Number.isInteger(composer.revision) &&
 		composer.revision >= 0 &&
+		(composer.resetContext === undefined || typeof composer.resetContext === "boolean") &&
 		typeof composer.text === "string" &&
 		Array.isArray(composer.attachments) &&
 		composer.attachments.every(isAttachment) &&
@@ -926,6 +953,24 @@ export function loadChatSessionDraft(
 	};
 }
 
+/**
+ * Every staged attachment path a saved draft still names: a send in flight, an
+ * unsent message, a queued edit, and, when asked, the composer's own chips.
+ * A file named here must not be released while the draft holds it.
+ */
+export function draftStagedPaths(draft: ChatSessionDraft, { composer }: { composer: boolean }): Set<string> {
+	const paths = new Set<string>();
+	const add = (attachments: readonly { path?: string }[] | undefined) => {
+		for (const attachment of attachments ?? []) if (attachment.path) paths.add(attachment.path);
+	};
+	if (composer) add(draft.composer.attachments);
+	add(draft.composer.delivery?.draft?.attachments);
+	add(draft.unsent?.draft?.attachments);
+	add(draft.queuedEdit?.stagedAttachments);
+	add(draft.queuedEdit?.attachments);
+	return paths;
+}
+
 export function readChatSessionDraft(
 	scope: ChatDraftScopeInput,
 	storage: DraftStorage | undefined = rendererStorage(),
@@ -935,6 +980,7 @@ export function readChatSessionDraft(
 
 function hasContent(draft: ChatSessionDraft): boolean {
 	return (
+		Boolean(draft.composer.resetContext) ||
 		draft.composer.text !== "" ||
 		draft.composer.attachments.length > 0 ||
 		(draft.composer.excerpts?.length ?? 0) > 0 ||
@@ -1067,6 +1113,7 @@ export function prepareChatComposerDelivery(
 	// shortcut: excerpt sends stay locked, enable optimism when refused references can be edited separately.
 	const optimistic = input.optimistic && input.kind === "send" && excerpts.length === 0 && fileReferences.length === 0;
 	const mutation: ChatComposerDelivery = {
+		...(input.resetContext ? { resetContext: true } : {}),
 		fileReferenceFormat: "quoted-v1",
 		...(input.nativeImages === undefined ? {} : { nativeImages: input.nativeImages }),
 		kind: input.kind,
@@ -1077,10 +1124,13 @@ export function prepareChatComposerDelivery(
 		...(optimistic ? { draft: { text: input.composerText, attachments: input.attachments } } : {}),
 		excerpts,
 		fileReferences,
+		...(input.mentions?.length ? { mentions: input.mentions } : {}),
+		...(input.canvasCommentIds?.length ? { canvasCommentIds: input.canvasCommentIds } : {}),
 	};
 	const next: ChatSessionDraft = {
 		...loaded.draft,
 		composer: {
+			...(!optimistic && input.resetContext ? { resetContext: true } : {}),
 			revision: optimistic ? revision + 1 : revision,
 			text: optimistic ? "" : input.composerText,
 			attachments: optimistic ? [] : input.attachments,
@@ -1147,12 +1197,13 @@ export function clearRejectedChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0)) {
+	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0 || loaded.draft.composer.resetContext)) {
 		return { ok: true, draft: loaded.draft };
 	}
 	const next: ChatSessionDraft = {
 		...loaded.draft,
 		composer: {
+			...(delivery.resetContext ? { resetContext: true } : {}),
 			revision: loaded.draft.composer.revision + (delivery.draft ? 1 : 0),
 			text: delivery.draft?.text ?? loaded.draft.composer.text,
 			attachments: delivery.draft?.attachments ?? loaded.draft.composer.attachments,
@@ -1203,10 +1254,15 @@ export function clearUncertainChatComposerDelivery(
 }
 
 /**
- * Move a send that nothing is sending (no live mutation) out of the composer into
- * `unsent`, so the composer is free again. A send prepared without its own copy of
- * the text takes the composer's text, attachments and references with it.
+ * Canvas comments a saved message carries, in the composer's delivery slot or
+ * parked in the unsent strip: the composer never offers them for another
+ * message, even after a reload forgets which ones it was holding.
  */
+export function chatDraftCanvasCommentIds(scope: ChatDraftScopeInput, storage: DraftStorage | undefined = rendererStorage()): string[] {
+	const draft = readChatSessionDraft(scope, storage);
+	return [...(draft.composer.delivery?.canvasCommentIds ?? []), ...(draft.unsent?.canvasCommentIds ?? [])];
+}
+
 /**
  * Whether an unanswered delivery can wait in the unsent slot.
  * ponytail: excerpt and file-reference sends keep the locked retry, as they do for optimistic sends; park them once the strip can show those chips.
@@ -1216,6 +1272,11 @@ export function isParkableChatComposerDelivery(delivery: ChatComposerDelivery | 
 		!delivery.excerpts?.length && !delivery.fileReferences?.length;
 }
 
+/**
+ * Move a send that nothing is sending (no live mutation) out of the composer into
+ * `unsent`, so the composer is free again. A send prepared without its own copy of
+ * the text takes the composer's text, attachments and references with it.
+ */
 export function parkChatComposerDelivery(
 	scope: ChatDraftScopeInput,
 	clientMessageId: string,
@@ -1239,6 +1300,7 @@ export function parkChatComposerDelivery(
 		unsent: { ...delivery, draft: delivery.draft ?? { text: composer.text, attachments: composer.attachments } },
 		composer: delivery.draft
 			? {
+				...(composer.resetContext ? { resetContext: true } : {}),
 				revision: composer.revision,
 				text: composer.text,
 				attachments: composer.attachments,
@@ -1439,6 +1501,18 @@ function mutateDraft(
 	const next = mutate(loaded.draft);
 	if (!loaded.ok) return { ok: false, draft: next };
 	return persistDraft(next, storage);
+}
+
+export function writeChatComposerResetContext(scope: ChatDraftScopeInput, resetContext: boolean, storage: DraftStorage | undefined = rendererStorage()): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	if (!loaded.ok) return { ok: false, draft: loaded.draft };
+	const draft = loaded.draft;
+	const result = persistDraftProven({
+		...draft,
+		composer: { ...draft.composer, resetContext, revision: draft.composer.revision + 1 },
+	}, storage);
+	if (result.ok) invalidateAcceptedDraftMutation(scope, "composer");
+	return result;
 }
 
 export function writeChatComposerText(
@@ -1660,6 +1734,7 @@ export function clearAcceptedChatComposer(
 		const next: ChatSessionDraft = {
 			...current,
 			composer: {
+				...(current.composer.resetContext ? { resetContext: true } : {}),
 				revision: current.composer.revision,
 				text: current.composer.text,
 				attachments: current.composer.delivery.draft

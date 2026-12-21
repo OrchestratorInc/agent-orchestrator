@@ -17,6 +17,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -1056,4 +1057,16 @@ func countGooseHookCommand(entries []hooksjson.MatcherGroup, command string) int
 		}
 	}
 	return count
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{resolvedBinary: "goose"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPromptFile: filepath.Join(t.TempDir(), "missing.md")})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file cause lost: %v", err)
+	}
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("path error lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/goose")
 }

@@ -4,8 +4,6 @@
 package registry
 
 import (
-	"fmt"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
@@ -34,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mimocode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
@@ -51,6 +50,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -94,6 +94,7 @@ func Constructors() []adapters.Adapter {
 		autohand.New(),
 		fx.New(),
 		commandcode.New(),
+		mastracode.New(),
 		hermes.New(),
 		openinterpreter.New(),
 		unrealagent.New(),
@@ -113,7 +114,7 @@ func Build() (*adapters.Registry, error) {
 	reg := adapters.NewRegistry()
 	for _, a := range Constructors() {
 		if err := reg.Register(a); err != nil {
-			return nil, fmt.Errorf("register agent adapter %q: %w", a.Manifest().ID, err)
+			return nil, errors.Errorf("register agent adapter %q: %w", a.Manifest().ID, err)
 		}
 	}
 	return reg, nil

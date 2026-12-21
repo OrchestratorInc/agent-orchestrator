@@ -364,7 +364,7 @@ func TestBrokerWriteObservesContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	err := broker.write(ctx, client, wireMessage{Type: "command", RequestID: "blocked"})
+	err := broker.write(ctx, client, wireMessage{Type: "cancel", RequestID: "blocked"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("write error = %v", err)
 	}
@@ -536,5 +536,124 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 	}
 	if got := broker.Status().ClientVersion; got != "first" {
 		t.Fatalf("connected runtime = %q, want first", got)
+	}
+}
+
+func TestBrokerForceDestroySessionReplaysOnReconnect(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+
+	if err := broker.ForceDestroySession(context.Background(), "deleted-1"); err != nil {
+		t.Fatalf("ForceDestroySession while disconnected = %v, want nil", err)
+	}
+
+	first, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc1 := json.NewEncoder(first)
+	dec1 := json.NewDecoder(first)
+	handshake(t, enc1, dec1, "")
+	_ = first.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var cmd1 wireMessage
+	if err := dec1.Decode(&cmd1); err != nil {
+		t.Fatalf("first reconnect decode: %v", err)
+	}
+	if cmd1.Type != "command" || cmd1.SessionID != "deleted-1" || cmd1.Action != "__destroy-session" || cmd1.Args["force"] != true {
+		t.Fatalf("first reconnect command = %#v", cmd1)
+	}
+	_ = first.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for broker.Status().Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("broker did not observe first disconnect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	second, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc2 := json.NewEncoder(second)
+	dec2 := json.NewDecoder(second)
+	handshake(t, enc2, dec2, "")
+	_ = second.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var cmd2 wireMessage
+	if err := dec2.Decode(&cmd2); err != nil {
+		t.Fatalf("second reconnect decode: %v", err)
+	}
+	if cmd2.Type != "command" || cmd2.SessionID != "deleted-1" || cmd2.Action != "__destroy-session" || cmd2.Args["force"] != true {
+		t.Fatalf("second reconnect command = %#v", cmd2)
+	}
+	if err := enc2.Encode(wireMessage{
+		Type:      "result",
+		RequestID: cmd2.RequestID,
+		OK:        true,
+		Result:    json.RawMessage(`{"destroyed":true}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		broker.mu.Lock()
+		remaining := len(broker.pendingForceDestroys)
+		broker.mu.Unlock()
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pendingForceDestroys did not clear after ack: %d", remaining)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_ = second.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for broker.Status().Connected {
+		if time.Now().After(deadline) {
+			t.Fatal("broker did not observe second disconnect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	third, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = third.Close() }()
+	enc3 := json.NewEncoder(third)
+	dec3 := json.NewDecoder(third)
+	handshake(t, enc3, dec3, "")
+	waitConnected(t, broker)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := broker.Execute(context.Background(), "live-1", "snapshot", nil)
+		errCh <- err
+	}()
+	_ = third.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var cmd3 wireMessage
+	if err := dec3.Decode(&cmd3); err != nil {
+		t.Fatalf("third reconnect decode: %v", err)
+	}
+	if cmd3.Action != "snapshot" || cmd3.SessionID != "live-1" {
+		t.Fatalf("expected snapshot after acked force destroy, got %#v", cmd3)
+	}
+	if err := enc3.Encode(wireMessage{
+		Type:      "result",
+		RequestID: cmd3.RequestID,
+		OK:        true,
+		Result:    json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("Execute snapshot = %v", err)
 	}
 }

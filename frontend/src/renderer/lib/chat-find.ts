@@ -3,6 +3,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import foldExceptions from "./chat-find-fold.json";
+import { isBareBreakTag, isFlowParent } from "./remark-html-breaks";
 
 export type FindOccurrence = { messageId: string; revision: number; sequence: number; block: number; start: number; end: number };
 
@@ -18,7 +19,8 @@ export function findBlocks(source: string, isMarkdown: boolean): string[] {
 	const blocks: string[] = [];
 	const inline = (node: RootContent): string => {
 		if (node.type === "image" || node.type === "imageReference") return "";
-		if (node.type === "break") return "\n";
+		// An inline bare <br> renders as a line break (remark-html-breaks).
+		if (node.type === "break" || node.type === "html" && isBareBreakTag(node.value)) return "\n";
 		if ("value" in node) return node.value;
 		return "children" in node ? node.children.map((child) => inline(child as RootContent)).join("") : "";
 	};
@@ -27,7 +29,9 @@ export function findBlocks(source: string, isMarkdown: boolean): string[] {
 			if (!["mermaid", "math"].includes((node.lang ?? "").toLowerCase())) blocks.push(`${node.value}\n`);
 		} else if ("children" in node) {
 			if (node.children.every((child) => inlineKinds.has(child.type) || child.type === "image" || child.type === "imageReference")) {
-				const value = node.children.map((child) => inline(child as RootContent)).join("");
+				// An HTML block (an html child of a flow container) stays literal.
+				const flow = isFlowParent(node.type);
+				const value = node.children.map((child) => flow && child.type === "html" ? child.value : inline(child as RootContent)).join("");
 				if (value) blocks.push(value);
 			} else node.children.forEach((child) => visit(child as RootContent));
 		} else if (node.type === "html") blocks.push(node.value);
@@ -89,14 +93,16 @@ export function occurrenceKey(hit: FindOccurrence): string {
 export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nodes: Text[] }> {
 	const blocks = new Map<Element, { text: string; nodes: Text[] }>();
 	// Inline file references are message text rendered as buttons, not toolbar controls.
-	const excluded = "button:not([data-chat-find-include]), svg, img, iframe, script, style, [aria-hidden='true'], .katex, [data-chat-find-exclude]";
+	const excluded = "button:not([data-chat-find-include]), svg, img, iframe, script, style, [aria-hidden='true'], .katex, [data-chat-find-exclude], [data-words-island-fallback][hidden], [data-markdown='code-header'], [data-markdown='code-block']:is([data-language='mermaid' i], [data-language='math' i])";
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
 	while (walker.nextNode()) {
 		const current = walker.currentNode;
 		if (current.nodeType === Node.ELEMENT_NODE && (current as Element).tagName !== "BR") continue;
 		// React Markdown emits <br> followed by a newline text node for a hard
 		// break. Use that real node once, preserving offsets and Range endpoints.
-		if (current.nodeType === Node.ELEMENT_NODE && current.nextSibling?.nodeType === Node.TEXT_NODE && current.nextSibling.textContent?.startsWith("\n")) continue;
+		let next = current.nextSibling;
+		while (next instanceof Element && next.getAttribute("data-animated") === "true") next = next.firstChild;
+		if (current.nodeType === Node.ELEMENT_NODE && next?.nodeType === Node.TEXT_NODE && next.textContent?.startsWith("\n")) continue;
 		const node = current.nodeType === Node.TEXT_NODE ? current as Text : document.createTextNode("\n");
 		const parent = current.parentElement;
 		if (!node.data || parent?.closest(excluded)) continue;

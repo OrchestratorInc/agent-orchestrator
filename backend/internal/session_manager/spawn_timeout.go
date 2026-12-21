@@ -2,7 +2,8 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // SpawnTimeoutError is a spawn stage failure caused by the spawn's budget

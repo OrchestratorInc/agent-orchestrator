@@ -63,3 +63,59 @@ func TestBytePipeDeliversBufferedOutputBeforeTheCloseError(t *testing.T) {
 		t.Fatal("Write after close succeeded")
 	}
 }
+
+func TestBytePipeReplayBoundarySplitsTheRead(t *testing.T) {
+	p := newBytePipe()
+	_, _ = p.Write([]byte("history"))
+	p.MarkReplayEnd()
+	_, _ = p.Write([]byte("live"))
+	buf := make([]byte, 32)
+	n, end, err := p.ReadReplayBoundary(buf)
+	if err != nil || !end || string(buf[:n]) != "history" {
+		t.Fatalf("first read = %q, end=%v, %v; want the history and the boundary", buf[:n], end, err)
+	}
+	n, end, err = p.ReadReplayBoundary(buf)
+	if err != nil || end || string(buf[:n]) != "live" {
+		t.Fatalf("second read = %q, end=%v, %v; want the live output alone", buf[:n], end, err)
+	}
+}
+
+func TestBytePipeReplayBoundaryWithNothingBuffered(t *testing.T) {
+	p := newBytePipe()
+	p.MarkReplayEnd()
+	type result struct {
+		n   int
+		end bool
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		n, end, err := p.ReadReplayBoundary(make([]byte, 8))
+		got <- result{n, end, err}
+	}()
+	select {
+	case r := <-got:
+		if r.n != 0 || !r.end || r.err != nil {
+			t.Fatalf("read = %+v, want the boundary with no bytes", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("boundary with nothing buffered waited for output")
+	}
+}
+
+func TestBytePipeReplayBoundaryIsOneShot(t *testing.T) {
+	p := newBytePipe()
+	_, _ = p.Write([]byte("ab"))
+	p.MarkReplayEnd()
+	p.MarkReplayEnd()
+	_, _ = p.Write([]byte("cd"))
+	p.MarkReplayEnd()
+	buf := make([]byte, 8)
+	if n, _ := p.Read(buf); string(buf[:n]) != "ab" {
+		t.Fatalf("Read = %q, want the bytes up to the boundary", buf[:n])
+	}
+	n, end, err := p.ReadReplayBoundary(buf)
+	if err != nil || end || string(buf[:n]) != "cd" {
+		t.Fatalf("read after the boundary = %q, end=%v, %v; want live bytes, no second boundary", buf[:n], end, err)
+	}
+}
