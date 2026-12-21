@@ -24,8 +24,11 @@ type asyncChatSpawn struct {
 	promptBytes       int
 	systemPromptBytes int
 	preparation       *taskPreparation
-	releaseHarness    func()
-	retry             bool
+	// earlyAgent means the preparation's agent is already running with this
+	// spawn's settings.
+	earlyAgent     bool
+	releaseHarness func()
+	retry          bool
 	// attribution is the trailer decision made before the first prompt,
 	// applied by the workspace setup in the background.
 	attribution spawnAttribution
@@ -66,6 +69,15 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 			}
 		}
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
+	}
+	if in.earlyAgent {
+		// The running agent takes the queued prompt at once, so record the prompt
+		// and copy the attachments into the worktree before queueing it.
+		rec.Metadata.Prompt = in.prompt
+		if err := errors.Join(m.store.UpdateSession(ctx, rec), m.restoreAttachments(ctx, id, in.preparation.workspace)); err != nil {
+			rollback()
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
+		}
 	}
 	if in.prompt != "" {
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, ""); err != nil {
@@ -283,7 +295,9 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	}
 	stageStarted = time.Now()
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
-	if _, err := m.launchChatController(ctx, chatSpawn{
+	if in.earlyAgent && m.chat.HasLiveChatController(id) {
+		m.logger.Debug("spawn: using the prepared task's agent", "sessionID", id)
+	} else if _, err := m.launchChatController(ctx, chatSpawn{
 		cfg:              in.cfg,
 		project:          in.project,
 		projectKind:      in.projectKind,
@@ -581,6 +595,9 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 func (m *Manager) cleanupAsyncChatWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo) {
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
+	if m.chat != nil && m.chat.HasLiveChatController(id) {
+		m.stopChatBestEffort(cleanupCtx, id) // a prepared task's agent is already running here
+	}
 	destroyed := m.destroySpawnWorkspace(cleanupCtx, ws, workspaceProject)
 	// The untimed cleanup script may have outlived the original write budget.
 	cancel()

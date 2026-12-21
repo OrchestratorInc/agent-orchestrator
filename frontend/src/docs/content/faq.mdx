@@ -9,7 +9,7 @@ description: Common questions about the current Orchestrator desktop product.
 	</Accordion>
 
 	<Accordion title="Do I have to use Claude Code?">
-		No. Orchestrator includes adapters for more than twenty harnesses, including Claude Code, Codex, Cursor, Aider, OpenCode, Droid, Kimi Code, and others. Every harness has a Chat driver; readiness depends on the installed version. See the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui). Unreal Agent is Chat-only; most remaining harnesses also have terminal interfaces.
+		No. Orchestrator includes adapters for more than forty harnesses, including Claude Code, Codex, Cursor, Aider, OpenCode, Gemini CLI, Copilot, Droid, Kimi Code, and others; `ao agent ls` lists them with their install and sign-in state. Every harness has a Chat driver; readiness depends on the installed version. See the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui). Unreal Agent and Docker Agent are Chat-only; the other harnesses also have terminal interfaces.
 	</Accordion>
 
 	<Accordion title="Does Orchestrator merge pull requests?">
@@ -25,42 +25,46 @@ description: Common questions about the current Orchestrator desktop product.
 	</Accordion>
 
 	<Accordion title="Does it work on Windows?">
-		Yes. Windows supports the desktop app, Chat, and native Terminal UI through Orchestrator's conpty host. tmux and iTerm2-specific behavior applies only to other platforms.
+		Yes. Windows supports the desktop app, Chat, and native Terminal UI through Orchestrator's ConPTY host. tmux and iTerm2-specific behavior applies only to other platforms. The CLI-only installer and `ao service` support macOS and Linux only; on Windows, use the `ao.exe` bundled with the desktop app. See [Platforms](/platforms#windows).
 	</Accordion>
 
 	<Accordion title="Where does Orchestrator store data?">
-		Under `~/.ao` by default. Durable daemon state is SQLite under `~/.ao/data`; the same Orchestrator home also contains the run file, managed worktrees and metadata, Electron data, and mobile configuration. Advanced daemon paths can be overridden with `AO_DATA_DIR` and `AO_RUN_FILE`.
+		Under `~/.ao` by default. Durable daemon state is SQLite under `~/.ao/data`; the same Orchestrator home also contains the run file, managed worktrees (`~/.ao/data/worktrees`) and metadata, Electron data, mobile configuration, and a CLI-only install under `~/.ao/host`. `AO_DATA_DIR` and `AO_RUN_FILE` point the daemon at a different data directory and run file. A new `AO_DATA_DIR` starts a separate, empty instance; it does not move existing data, and copying `~/.ao/data` elsewhere does not relocate existing worktrees. See [where Orchestrator stores data](/installation#where-ao-stores-data).
 	</Accordion>
 
 	<Accordion title="Can I expose Orchestrator on a remote server?">
-		Do not expose the primary daemon listener. It is unauthenticated and fixed to `127.0.0.1`. Connect Mobile creates a separate authenticated path. Its direct LAN listener is plaintext for trusted networks; an advertised managed HTTPS endpoint supports remote pairing. The current Tailscale pairing flow has additional limits, especially on iPhone. See [Connect Mobile](/configuration/remote-access).
+		Do not expose the primary daemon listener. It is unauthenticated and fixed to `127.0.0.1`. To run Orchestrator on a server or VM, install the [CLI only](/installation#install-the-cli-only), keep the daemon running with `ao serve` or `ao service install` (on Linux, with `loginctl enable-linger $USER`), and reach it from your desktops and phones through remote access: see [Connect a VM or other headless machine](/configuration/remote-access#connect-a-vm-or-other-headless-machine). Remote access and Connect Mobile use a separate authenticated listener. Its direct LAN endpoint is plaintext for trusted networks; a managed HTTPS endpoint or Tailscale serves remote connections.
 	</Accordion>
 
 	<Accordion title="What does Orchestrator cost?">
-		Orchestrator is Apache-2.0 licensed. Agent usage is billed according to the provider account or subscription used by each installed harness. Chat records usage data when the provider reports it. Cloud is a separately gated service; check the account offering shown in your app rather than assuming the local license includes remote execution or provider credits.
+		Orchestrator is Apache-2.0 licensed. Agent usage is billed according to the provider account or subscription used by each installed harness. The **Usage** page shows cost, tokens, and subscription limits when the provider reports them. Orchestrator Cloud is a separate, paid service; check the plan shown in your app rather than assuming the local license includes remote execution or provider credits.
 	</Accordion>
 
 	<Accordion title="Does Orchestrator upload my source code?">
 		Local sessions use worktrees on your computer. Your coding agents and source-control tools follow their own data policies. Cloud sessions run remotely and require sharing the project content needed for that work.
 
-		Production builds also send product telemetry to PostHog. It can include an installation ID, coarse usage and reliability data, GitHub repository-owner names when you add a project, and your GitHub username. If you sign in to AO Cloud, it also includes your AO Cloud user ID and the email address of that account, which is set once as a PostHog person property and is never read from git config. PostHog links events from your desktop, daemon, and paired phone to that profile. It does not include source code or conversation content, and session recording is disabled.
+		Production builds also send product telemetry to PostHog. It can include an installation ID, coarse usage and reliability data, GitHub repository-owner names when you add a project, and your GitHub username. If you sign in to Orchestrator Cloud, it also includes your Cloud user ID and the email address of that account, which is set as a PostHog person property and is never read from git config. PostHog links events from your desktop, daemon, and paired phone to that profile. It does not include source code or conversation content. Masked session replay is off unless a release rollout flag turns it on for a sampled share of sessions; local, fork, and development builds never record. A headless `ao serve` daemon follows the same setting.
 
-		To opt out, turn off Settings > General > Privacy > Share usage analytics. It stops PostHog analytics in the desktop app, the daemon, and a paired phone, and resets the PostHog identity. The separate Event reporting consent and the environment variables have different scopes. See the [telemetry reference](https://github.com/Untrivial-ai/agent-orchestrator/blob/main/docs/telemetry.md#turn-desktop-and-daemon-telemetry-off).
+		To opt out, turn off **Settings → General → Privacy → Share usage analytics**, or set `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off` for a daemon you run yourself. The setting stops PostHog analytics in the desktop app, the daemon, and a paired phone, and resets the PostHog identity. The separate **Share error events** setting covers error diagnostics sent to Sentry. See the [telemetry reference](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/telemetry.md#turn-desktop-and-daemon-telemetry-off).
 	</Accordion>
 
 	<Accordion title="Can I still install Orchestrator from npm?">
-		The legacy `@aoagents/ao` package remains available, but `0.10.3` is its final release and it will not receive updates. Prefer the [desktop download](/installation). Existing npm users can run `ao start` to fetch and open the desktop build.
+		The legacy `@aoagents/ao` package remains available, but `0.10.3` is its final release and it will not receive updates. Prefer the [desktop download](/installation), or the [CLI installer](/installation#install-the-cli-only) for `ao` without the app. Existing npm users can run `ao start` to fetch and open the desktop build.
 	</Accordion>
 
 	<Accordion title="Can Chat and Terminal UI run at the same time for one session?">
-		No. A session commits to one controller at a time. Compatible Claude Code and Codex sessions can hand off between interfaces, but Orchestrator drains or interrupts the old controller before activating the new one.
+		No. A session commits to one controller at a time. Where the agent supports it, a session can hand off between interfaces, but Orchestrator drains or interrupts the old controller before activating the new one. See [Dashboard: switch interfaces](/dashboard#switch-interfaces).
 	</Accordion>
 
 	<Accordion title="How do I uninstall Orchestrator?">
-		On macOS, first open **Settings → Stay Awake → Battery and heat protection** and choose **Revoke authorization…** if you authorized Low Power Mode. Disable Low Power Mode policies in other AO instances first. AO disables its automation, restores AO-owned changes, and asks for administrator approval to remove only `/etc/sudoers.d/ao-low-power-<your numeric uid>`. Canceling removal leaves automation disabled and the permission installed; retry before uninstalling. Existing user-owned power preferences are preserved.
+		If you set up Chrome mode, remove it while Orchestrator is still running, with **Settings → Browser → Chrome mode → Remove** or `ao browser chrome remove` (then remove the extension in `chrome://extensions`). If you ran `ao service install`, run `ao service uninstall`. Then quit Orchestrator completely (on macOS and Windows, **Quit Orchestrator Completely** in the tray) and run `ao stop` if `ao status` still reports a daemon.
 
-		If AO is already removed, cannot open, or the revoke action is unavailable, first confirm all AO-owned power changes are restored, then remove only the account's grant with `sudo rm -f /etc/sudoers.d/ao-low-power-$(id -u)` and verify with `sudo visudo -c`. Keep `~/.ao` recovery journals until restoration is confirmed. Disabling automation or deleting the app alone does not remove this permission.
+		Remove the desktop application using your operating system's normal process (`brew uninstall --cask agent-orchestrator`, or `winget uninstall --id OrchestratorInc.AgentOrchestrator -e`). For a CLI-only install, delete `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`) and `~/.ao/host`. If you linked `ao` from **Settings → General**, choose **Remove** beside **ao command** before deleting the app. On Linux, an AppImage leaves `~/.local/share/applications/agent-orchestrator-ao-app.desktop`. Another Orchestrator build removes it on start once the AppImage is gone, so when uninstalling completely, delete it yourself. The `ao-app` and `ao` link default it set in `~/.config/mimeapps.list` stays until you set another handler or remove those two lines.
 
-		Remove the desktop application using your operating system's normal process. If you also remove `~/.ao`, you permanently delete Orchestrator's database, session history, managed state, Electron data, and mobile pairing configuration. Inspect and preserve any work you need first. Legacy CLI users can separately run `npm uninstall -g @aoagents/ao`.
+		Also remove what you added yourself: the `export PATH=…` or `fish_add_path` line that **Add to PATH** wrote to `~/.zshrc`, `~/.bashrc` or fish's `config.fish`; the `using-ao` skill in `~/.agents/skills/using-ao` and `~/.claude/skills/using-ao` from `ao skills install`; and any `ao mcp` server you added to an agent, for example with `claude mcp remove orchestrator` or `codex mcp remove orchestrator`. If you installed the service with a custom `AO_DATA_DIR` or `AO_RUN_FILE`, run `ao service uninstall` with the same variables set. A self-hosted host service is removed with `systemctl --user disable --now ao-self-hosted.service` (on macOS, `launchctl bootout gui/$(id -u)/dev.aoagents.self-hosted`); then delete its file.
+
+		On macOS, if you ever authorized Low Power Mode for Stay Awake, Orchestrator added an administrator rule at `/etc/sudoers.d/ao-low-power-<your numeric uid>`. Deleting the app does not remove it. Turn off Stay Awake and confirm your power settings are back to what you want, then remove only that rule with `sudo rm -f /etc/sudoers.d/ao-low-power-$(id -u)` and check the result with `sudo visudo -c`.
+
+		If you also remove `~/.ao`, you permanently delete Orchestrator's database, session history, managed state, Electron data, CLI install, and mobile pairing configuration. Inspect and preserve any work you need first. Legacy CLI users can separately run `npm uninstall -g @aoagents/ao`.
 	</Accordion>
 </Accordions>

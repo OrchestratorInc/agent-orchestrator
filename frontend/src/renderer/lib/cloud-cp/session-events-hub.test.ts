@@ -119,6 +119,18 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(states.at(-1)).toBe(true);
 	});
 
+	it("connects again when a connect hangs before the control plane answers", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		bridge.openStream.mockImplementationOnce(() => new Promise(() => {}));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 7 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.openStream).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(STREAM_STALL_MS + 10_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(2);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=7`);
+	});
+
 	it("carries live state on the same stream", async () => {
 		const bridge = fakeBridge();
 		const onStateChange = vi.fn();

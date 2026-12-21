@@ -7,7 +7,7 @@ import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-s
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -50,17 +50,16 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
-		if (!bot.orchestrator) return;
 		const updated = Date.parse(home.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
-	}, [bot.orchestrator, home, markRead]);
+	}, [home, markRead]);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
-		welcomeHeading: bot.objective || (bot.orchestrator ? t("orchestratorView.pageTitle") : t("bots.page.title")),
-		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />,
+		welcomeHeading: bot.objective || t("orchestratorView.pageTitle"),
+		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating || ops.readOnly} onChange={(color) => ops.update({ color })} />,
 		welcomePrompts: false,
-		composerTray: <BotRepoTray bot={bot} />,
+		composerTray: ops.readOnly ? undefined : <BotRepoTray bot={bot} />,
 		timelineStart,
 		// An open setup question shows even while older messages are still unread.
 		timelineStartWithOlder: setupActive,
@@ -77,6 +76,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
+				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
 					{/* Every message goes straight to the bot: none waits in a queue. */}
 					<SendsDirectly.Provider value>
@@ -103,6 +103,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 						</div>
 					</SendsDirectly.Provider>
 					</HideLiveStartup.Provider>
+				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>

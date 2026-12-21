@@ -290,6 +290,7 @@ type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
+	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
@@ -758,6 +759,58 @@ func trustedClaudeProviderHint(harness domain.AgentHarness, raw string) string {
 		return ""
 	}
 	return pricing.TrustedClaudeRoute(boundedUsageMetadata(raw))
+}
+
+// RecordChatRoute persists a Claude chat session's billing route hint without SessionStart hooks.
+func (c *Collector) RecordChatRoute(
+	ctx context.Context,
+	sessionID domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	controllerGeneration string,
+	providerHint string,
+) error {
+	if harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	providerHint = trustedClaudeProviderHint(harness, providerHint)
+	nativeSessionID = boundedUsageMetadata(nativeSessionID)
+	if providerHint == "" || nativeSessionID == "" {
+		return nil
+	}
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+
+	previous, exists, applied, err := c.store.UpsertUsageBindingForChatGeneration(
+		ctx,
+		domain.UsageBindingRecord{
+			SessionID:     sessionID,
+			Harness:       harness,
+			NativeRootID:  nativeSessionID,
+			ProviderHint:  providerHint,
+			State:         domain.UsageBindingDiscovering,
+			LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+			UpdatedAt:     c.now().UTC(),
+		},
+		controllerGeneration,
+	)
+	if err != nil || !applied {
+		return err
+	}
+	routeResolved := exists &&
+		(previous.ProviderHint == "" || previous.ProviderHint == pricing.UnidentifiedBillingRoute) &&
+		previous.ProviderHint != providerHint
+	if routeResolved {
+		if notify := c.routeResolvedHandler(); notify != nil {
+			notify()
+		}
+	}
+	if !exists {
+		c.notifySourceInventory(true)
+	}
+	return nil
 }
 
 // BackgroundTaskEvent records a provider call AO made for a session, such as a title or a prompt suggestion.

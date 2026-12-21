@@ -115,19 +115,19 @@ export function TitlebarNav({
   // shrink when a small window caps the sidebar narrower than the label. Cap it
   // to the sidebar's right edge so it truncates instead of overlapping the tabs.
   const brandRef = useRef<HTMLSpanElement>(null);
-  const [brandMaxWidth, setBrandMaxWidth] = useState<number | undefined>(undefined);
   useEffect(() => {
     if (!showBrand || leftSidebarV2) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    if (!sidebar) return;
+    const brand = brandRef.current;
+    if (!sidebar || !brand) return;
+    const brandLeft = brand.getBoundingClientRect().left;
     let lastSidebarWidth = -1;
     const fit = (sidebarWidth: number) => {
-      const brand = brandRef.current;
-      if (!brand || sidebarWidth <= 0) return;
+      if (sidebarWidth <= 0) return;
       if (sidebarWidth === lastSidebarWidth) return;
       lastSidebarWidth = sidebarWidth;
-      const available = sidebarWidth - brand.getBoundingClientRect().left - 12;
-      setBrandMaxWidth(Math.max(24, Math.floor(available)));
+      const available = sidebarWidth - brandLeft - 12;
+      brand.style.maxWidth = `${Math.max(24, Math.floor(available))}px`;
     };
     fit(sidebar.offsetWidth);
     const observer = new ResizeObserver((entries) => {
@@ -216,7 +216,6 @@ export function TitlebarNav({
             className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
             data-sidebar-brand=""
             ref={brandRef}
-            style={{ maxWidth: brandMaxWidth }}
           >
             <BuildInfoTooltip>
               <span className="inline-flex min-w-0 items-center gap-1.5">

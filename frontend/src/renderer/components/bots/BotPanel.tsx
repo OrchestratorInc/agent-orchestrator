@@ -58,7 +58,7 @@ function NameField({ bot }: { bot: BotView }) {
 				aria-label={t("bots.name")}
 				value={name}
 				maxLength={64}
-				disabled={ops.updating}
+				disabled={ops.updating || ops.readOnly}
 				// Plain text, with no fill even while it is being edited.
 				data-field="none"
 				onChange={(event) => setName(event.target.value)}
@@ -127,7 +127,6 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 						<CloudRepoAddRow bot={bot} saveRepos={ops.saveRepos} cloudOrgId={ops.cloudOrgId} disabled={ops.savingRepos} trigger={addTrigger} cardClassName="px-3 pb-3" />
 					) : (
 						<BotRepoAdder
-							orchestrator={bot.orchestrator}
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
@@ -229,7 +228,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					disabled={ops.updating}
+					disabled={ops.updating || ops.readOnly}
 					onChange={(color) => ops.update({ color })}
 				/>
 				<NameField bot={bot} />
@@ -241,7 +240,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					<BotSessionList />
 				</Section>
 			) : null}
-			<BotReposSection bot={bot} capped />
+			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);
 }

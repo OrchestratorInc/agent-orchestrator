@@ -30,9 +30,6 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
-	// KindBot is a bot's long-lived home session. It is separate from
-	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
-	KindBot SessionKind = "bot"
 	// KindSubagent is a helper another session started. It is a chat, is left
 	// out of session lists, and ends with its parent.
 	KindSubagent SessionKind = "subagent"
@@ -471,16 +468,13 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
-	// BotID is set on every session a bot starts, including its home session.
-	// Bot sessions have no project.
-	BotID BotID `json:"botId,omitempty"`
-	// BotRepoID is which of the bot's repos the session works in. Empty for
-	// the home session, a scratch session, or after the repo was removed.
-	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool   `json:"-"`
+	OwnerID       string `json:"-"`
+	OwnerName     string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
@@ -700,8 +694,8 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		// Orchestrators and bot home sessions stay awake: workers report to them.
-		s.Kind != KindOrchestrator && s.Kind != KindBot &&
+		// Orchestrators stay awake: workers report to them.
+		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&

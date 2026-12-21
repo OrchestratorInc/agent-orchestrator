@@ -142,7 +142,8 @@ function connect(hub: Hub, from?: number): void {
 		return;
 	}
 	hub.waitingSince = undefined;
-	const connection: Connection = { controller: new AbortController(), live, events, after: resume.after, received: false };
+	// Counted from the connect, so one that hangs before the control plane answers reconnects too.
+	const connection: Connection = { controller: new AbortController(), live, events, after: resume.after, received: false, activeAt: Date.now() };
 	hub.connection = connection;
 	const { baseUrl, orgId, sessionId } = hub.target;
 	void subscribeSessionEventsBridged({
@@ -193,7 +194,7 @@ function connect(hub: Hub, from?: number): void {
 			clearInterval(connection.watchdog);
 			return;
 		}
-		if (connection.activeAt === undefined || Date.now() - connection.activeAt < STREAM_STALL_MS) return;
+		if (Date.now() - (connection.activeAt ?? 0) < STREAM_STALL_MS) return;
 		clearInterval(connection.watchdog);
 		hub.connection = undefined;
 		connection.controller.abort();

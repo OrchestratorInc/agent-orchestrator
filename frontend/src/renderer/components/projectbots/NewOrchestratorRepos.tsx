@@ -590,7 +590,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 									setBrowsing("clone");
 									return;
 								}
-								void aoBridge.app.chooseDirectory({ title: t("bots.repos.chooseFolder") }).then((chosen) => {
+								void aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") }).then((chosen) => {
 									if (chosen) setCloneParent(chosen);
 								});
 							}}

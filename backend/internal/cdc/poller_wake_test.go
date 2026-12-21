@@ -140,3 +140,147 @@ func TestPollerWithWakeCoalescesAWriteStorm(t *testing.T) {
 		t.Fatalf("%d polls for %d writes in %v, want at most %d", reads, writes, stormed, limit)
 	}
 }
+
+func TestPollerUrgentWakeCutsExhaustedBurstSleep(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	got := make(chan int64, 32)
+	bc.Subscribe(func(e Event) { got <- e.Seq })
+	wake := make(chan struct{}, 1)
+	urgent := make(chan struct{}, 1)
+	p := NewPoller(src, bc, PollerConfig{Interval: 10 * time.Second, Wake: wake, UrgentWake: urgent})
+	p.fallback = time.Hour
+	p.gap = time.Millisecond
+	p.burst = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	src.add(1)
+	wake <- struct{}{}
+	select {
+	case seq := <-got:
+		if seq != 1 {
+			t.Fatalf("seq = %d, want 1", seq)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event 1 not delivered")
+	}
+
+	src.add(2)
+	urgent <- struct{}{}
+	select {
+	case seq := <-got:
+		if seq != 2 {
+			t.Fatalf("seq = %d, want 2", seq)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event 2 stalled behind exhausted burst sleep despite urgent wake")
+	}
+}
+
+func TestPollerUrgentWakeDoesNotAccumulateBurstDebt(t *testing.T) {
+	t.Run("idle then rapid urgent wakes then ordinary wake", func(t *testing.T) {
+		src := &memorySource{}
+		bc := NewBroadcaster()
+		got := make(chan int64, 64)
+		bc.Subscribe(func(e Event) { got <- e.Seq })
+		wake := make(chan struct{}, 1)
+		urgent := make(chan struct{}, 1)
+		p := NewPoller(src, bc, PollerConfig{Interval: 10 * time.Second, Wake: wake, UrgentWake: urgent})
+		p.fallback = time.Hour
+		p.gap = time.Millisecond
+		p.burst = 1
+		ctx, cancel := context.WithCancel(context.Background())
+		done := p.Start(ctx)
+		defer func() { cancel(); <-done }()
+
+		for seq := int64(1); seq <= 20; seq++ {
+			src.add(seq)
+			select {
+			case urgent <- struct{}{}:
+			default:
+			}
+			select {
+			case gotSeq := <-got:
+				if gotSeq != seq {
+					t.Fatalf("urgent seq = %d, want %d", gotSeq, seq)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("urgent event %d not delivered", seq)
+			}
+		}
+
+		src.add(21)
+		wake <- struct{}{}
+		select {
+		case gotSeq := <-got:
+			if gotSeq != 21 {
+				t.Fatalf("ordinary seq = %d, want 21", gotSeq)
+			}
+		case <-time.After(1 * time.Second):
+			t.Fatal("ordinary event delayed after rapid urgent wakes")
+		}
+	})
+
+	t.Run("exhausted burst with dual wake and urgent signals caps debt", func(t *testing.T) {
+		src := &memorySource{}
+		bc := NewBroadcaster()
+		got := make(chan int64, 64)
+		bc.Subscribe(func(e Event) { got <- e.Seq })
+		wake := make(chan struct{}, 1)
+		urgent := make(chan struct{}, 1)
+		p := NewPoller(src, bc, PollerConfig{Interval: 150 * time.Millisecond, Wake: wake, UrgentWake: urgent})
+		p.fallback = time.Hour
+		p.gap = time.Millisecond
+		p.burst = 1
+		ctx, cancel := context.WithCancel(context.Background())
+		done := p.Start(ctx)
+		defer func() { cancel(); <-done }()
+
+		src.add(1)
+		wake <- struct{}{}
+		select {
+		case seq := <-got:
+			if seq != 1 {
+				t.Fatalf("seq = %d, want 1", seq)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("initial ordinary event not delivered")
+		}
+
+		for seq := int64(2); seq <= 31; seq++ {
+			src.add(seq)
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+			select {
+			case urgent <- struct{}{}:
+			default:
+			}
+			select {
+			case gotSeq := <-got:
+				if gotSeq != seq {
+					t.Fatalf("urgent seq = %d, want %d", gotSeq, seq)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("urgent event %d not delivered", seq)
+			}
+		}
+
+		src.add(32)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		select {
+		case gotSeq := <-got:
+			if gotSeq != 32 {
+				t.Fatalf("ordinary seq = %d, want 32", gotSeq)
+			}
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("ordinary event waited for accumulated urgent burst debt")
+		}
+	})
+}

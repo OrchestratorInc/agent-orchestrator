@@ -2,20 +2,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../../api/schema";
-import { type Bot, botRepoInputs, useBots, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
-import { cloudProjectsQueryKey, toWorkspaceSession, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 
 /**
  * What the bot screens (chat, setup questions, panel, repo tray) show and
- * change, whatever is behind them: a standalone bot, or a project that
- * Orchestrator V2 shows as its orchestrator. Each screen reads the bot from
- * its props and changes it only through these operations.
+ * change: a project that Orchestrator V2 shows as its orchestrator. Each
+ * screen reads the bot from its props and changes it only through these
+ * operations, so the screens never call a project route themselves.
  */
 
 /** One of the bot's repos. */
@@ -33,7 +32,7 @@ export type BotView = {
 	repos: BotViewRepo[];
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
-	/** A project's orchestrator rather than a standalone bot, so it is named one. */
+	/** True when this view represents a project's orchestrator in V2. */
 	orchestrator?: boolean;
 };
 
@@ -41,6 +40,8 @@ export type BotView = {
 export type BotRecentRepo = { path: string; name: string; addedAt?: string };
 
 export type BotOps = {
+	/** Someone else's orchestrator: it is shown and talked to, with nothing to edit. */
+	readOnly?: boolean;
 	/**
 	 * Saves the bot's whole repo list, by path; paths not yet its repos are
 	 * added. A path is a folder on the bot's machine, or for a cloud
@@ -84,7 +85,8 @@ export type BotOps = {
 };
 
 /** A routine as the panel shows it. */
-export type ProjectRoutine = components["schemas"]["RoutineResponse"];
+type RoutineResponse = components["schemas"]["RoutineResponse"];
+export type ProjectRoutine = Pick<RoutineResponse, "id" | "name" | "instruction" | "scheduleText" | "paused"> & Partial<RoutineResponse>;
 
 /** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
 export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
@@ -105,50 +107,6 @@ export function useOptionalBotOps(): BotOps | null {
 
 export function BotOpsProvider({ ops, children }: { ops: BotOps; children: ReactNode }) {
 	return <BotOpsContext.Provider value={ops}>{children}</BotOpsContext.Provider>;
-}
-
-/** A standalone bot as the screens draw it. */
-export function standaloneBotView(bot: Bot): BotView {
-	return {
-		id: bot.id,
-		name: bot.name,
-		color: bot.color,
-		createdAt: bot.createdAt,
-		homeSessionId: bot.homeSessionId,
-		repos: bot.repos.map((repo) => ({ id: repo.id, name: repo.name, path: repo.path, defaultBranch: repo.defaultBranch, addedAt: repo.addedAt })),
-	};
-}
-
-/** A standalone bot's operations, through the bots API. */
-export function useStandaloneBotOps(bot: Bot): BotOps {
-	const replace = useReplaceBotRepos();
-	const update = useUpdateBot();
-	const bots = useBots();
-	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
-	return useMemo(() => ({
-		saveRepos: (paths: string[]) => replace.mutateAsync({
-			botId: bot.id,
-			repos: paths.map((path) => botRepoInputs(bot.repos).find((repo) => repo.path === path) ?? { path }),
-		}),
-		savingRepos: replace.isPending,
-		reposError: replace.error,
-		update: (patch) => update.mutate({ botId: bot.id, ...patch }),
-		updating: update.isPending,
-		updateError: update.error,
-		recentRepos: (bots.data ?? []).flatMap((other) => other.repos.map((repo) => ({ path: repo.path, name: repo.name, addedAt: repo.addedAt }))),
-		sessions: {
-			data: sessionsQuery.data?.map((session) => toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: "" })),
-			isLoading: sessionsQuery.isLoading,
-			// A retry of a failed first read goes back to pending; still failed until a list arrives.
-			failed: sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0),
-		},
-	}), [bot, bots.data, replace, sessionsQuery.data, sessionsQuery.errorUpdateCount, sessionsQuery.isError, sessionsQuery.isLoading, update]);
-}
-
-/** Provides a standalone bot's operations to the screens under it. */
-export function StandaloneBotOpsProvider({ bot, children }: { bot: Bot; children: ReactNode }) {
-	const ops = useStandaloneBotOps(bot);
-	return <BotOpsProvider ops={ops}>{children}</BotOpsProvider>;
 }
 
 /** The id a project's orchestrator has on the bot screens, apart from an equal id on another machine. */
@@ -189,27 +147,43 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	const cloudOrgId = target.cloudOrgId;
 	const queryClient = useQueryClient();
 	const setBot = useSetOrchestratorIdentity(projectId, target);
-	const repos = useProjectRepos(projectId, target);
-	const { client: cloudClient } = useCloudCp(Boolean(cloudOrgId));
-	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	// The control plane answers a guest's reads of these with a refusal.
+	const readOnly = Boolean(workspace.shared);
+	const repos = useProjectRepos(projectId, target, !readOnly);
+	const { client: cloudClient, userId } = useCloudCp(Boolean(cloudOrgId));
+	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId) && !readOnly);
+	// Kept per account: the next person to sign in here may not be allowed to read them.
+	const routinesScope = cloudOrgId ? `cloud:${cloudOrgId}:${userId}` : (hostId ?? "local");
+	const routinesKey = ["project-routines", routinesScope, projectId];
 	const routines = useQuery({
-		queryKey: ["project-routines", hostId ?? "local", projectId],
-		queryFn: async () => {
+		queryKey: routinesKey,
+		queryFn: async (): Promise<ProjectRoutine[]> => {
+			if (cloudOrgId) {
+				const { routines } = await cloudClient.listProjectRoutines(cloudOrgId, projectId);
+				const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+				// Its schedule is in the zone it was set up in, named when that is not this computer's.
+				return routines.map((r) => ({ ...r, scheduleText: r.timezone === here ? r.scheduleText : `${r.scheduleText} (${r.timezone})` }));
+			}
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;
-			return data.routines ?? [];
+			// Routines Orchestrator set up for the objective are how the orchestrator works; the user sees what they bring, not them.
+			return (data.routines ?? []).filter((routine) => !routine.objectiveManaged);
 		},
 		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
-		enabled: !cloudOrgId && readRoutines,
+		// A guest can't read them, and only a V2 orchestrator has any in Cloud.
+		enabled: readRoutines && (!cloudOrgId || (!readOnly && workspace.cloudOrchestratorMode === "v2")),
 	});
-	const routinesKey = ["project-routines", hostId ?? "local", projectId];
 	// Every routine with a pause still saving: the mutation itself only names the latest.
 	const [pausing, setPausing] = useState<readonly string[]>([]);
-	const pauseKey = ["project-routine-pause", hostId ?? "local", projectId];
+	const pauseKey = ["project-routine-pause", routinesScope, projectId];
 	const pauseRoutine = useMutation({
 		mutationKey: pauseKey,
 		mutationFn: async ({ routineId, paused }: { routineId: string; paused: boolean }) => {
+			if (cloudOrgId) {
+				await cloudClient.pauseProjectRoutine(cloudOrgId, projectId, routineId, paused);
+				return;
+			}
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/routines/{routineId}/pause", {
 				params: { path: { id: projectId, routineId } },
 				body: { paused },
@@ -298,6 +272,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator" && session.isTerminated !== true)
 			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
 		return {
+			...(readOnly ? { readOnly } : {}),
 			saveRepos: (paths: string[]) => save.mutateAsync(paths),
 			...(cloudOrgId ? { repoKind: "github" as const, cloudOrgId } : {}),
 			...(hostId ? { host: { id: hostId, label: hostLabel || hostId } } : {}),
@@ -313,9 +288,9 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			routines: {
 				data: routines.data,
 				failed: routines.isError,
-				setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }),
+				...(readOnly ? {} : { setPaused: (routineId: string, paused: boolean) => pauseRoutine.mutate({ routineId, paused }) }),
 				pausing,
 			},
 		};
-	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, routines.data, routines.isError, save, setBot, workspace.sessions]);
+	}, [cloudOrgId, homeSessionId, hostId, hostLabel, pauseRoutine, pausing, readOnly, routines.data, routines.isError, save, setBot, workspace.sessions]);
 }
