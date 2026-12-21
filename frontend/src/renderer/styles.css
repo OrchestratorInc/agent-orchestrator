@@ -644,10 +644,19 @@ html[data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"][data-state
  * covers page top bars, which set drag inline on the header (PageTopbar.tsx).
  * A control's own no-drag must come after the header in the DOM: Electron
  * builds the region in document order. */
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar) {
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header]) {
 	-webkit-app-region: drag;
 }
-html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
+html[data-ao-platform="darwin"] [data-artifact-fullscreen-header] {
+	min-height: var(--size-traffic-light-clearance);
+	padding-left: var(--size-titlebar-cluster-left);
+	padding-right: calc(var(--size-center-panel-inset-mac) + var(--gap-topbar-control));
+}
+html[data-ao-platform="darwin"][data-native-fullscreen] [data-artifact-fullscreen-header] {
+	min-height: 2.25rem;
+	padding-inline: var(--space-2);
+}
+html[data-ao-platform="darwin"] :is([data-testid="session-topbar-host"], [data-slot="inspector-container"] .session-inspector__topbar, [data-artifact-fullscreen-header], .workspace-topbar-actions) :is(button, a, input, select, textarea, label, form, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="switch"], [role="checkbox"], [role="radio"], [title]) {
 	-webkit-app-region: no-drag;
 }
 
@@ -1026,6 +1035,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Its drag region went with it, so the page's invisible drag strip takes over. */
 .bare-topbar-drag-strip {
 	display: none;
+	top: var(--floating-panel-top, 0);
 }
 
 .center-panel-shell--bare .bare-topbar-drag-strip {
@@ -1091,7 +1101,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 }
 
 /* The divider: a 9px hit strip with negative margins, so it takes no room,
- * centred on the Orchestrators section's bottom margin (mb-2). Its hairline
+ * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
  * (::before) shows while the pointer is anywhere over the sidebar; over the
  * strip itself, the cursor turns to row-resize and the pane split grip
  * (::after) shows. Everything shows at once, with no fade. */
@@ -1099,8 +1109,8 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	position: relative;
 	z-index: 1;
 	height: 9px;
-	margin-top: calc(var(--space-2) / -2 - 4.5px);
-	margin-bottom: calc(var(--space-2) / 2 - 4.5px);
+	margin-top: -4.5px;
+	margin-bottom: -4.5px;
 	flex: none;
 	cursor: row-resize;
 	touch-action: none;
@@ -1127,8 +1137,8 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 .sidebar-section-divider::after {
 	content: "";
 	position: absolute;
-	left: 0;
-	right: 0;
+	left: var(--space-2);
+	right: var(--space-2);
 	pointer-events: none;
 	opacity: 0;
 }
@@ -3037,6 +3047,18 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 	);
 }
 
+.edge-fade[data-fade-start][data-fade-start-offset] {
+	mask-image: linear-gradient(
+		var(--edge-fade-direction),
+		#000,
+		#000 var(--edge-fade-start-offset),
+		transparent var(--edge-fade-start-offset),
+		#000 calc(var(--edge-fade-start-offset) + var(--edge-fade-start)),
+		#000 calc(100% - var(--edge-fade-end)),
+		transparent
+	);
+}
+
 /* Over opaque surfaces (the default non-translucent window), large scroll
    containers that host live animations (.chat-scroll-viewport, sidebar section
    scrollers) paint lightweight top/bottom gradient caps instead of wrapping the
@@ -3071,7 +3093,7 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-inst
 
 html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--start,
 html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
-	top: 0;
+	top: var(--edge-fade-start-offset, 0px);
 	height: var(--edge-fade-start-size, var(--edge-fade-size, 24px));
 	background: linear-gradient(to bottom, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
 }
@@ -3419,6 +3441,11 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 /* ── Global resize state (sidebar / inspector drag) ─────────────────────── */
+@property --ao-sidebar-w {
+	syntax: "*";
+	inherits: false;
+}
+
 /* No grip is painted on resize handles — DO NOT restore
    `body.is-resizing-x [data-slot="resize-handle"]::after` (rejected chrome). */
 body.is-resizing-x {
@@ -3656,6 +3683,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 
 	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row) {
 		--nav-row-reach: 2px;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):first-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		top: 0;
+	}
+
+	[data-slot="sidebar"] [data-orchestrators-section] :is([data-orchestrator-row], [data-orchestrator-starter]):last-child :is([data-orchestrator-open], button.group\/nav-row)::after {
+		bottom: 0;
 	}
 
 	/* A project's list sits 4px under its row and ends 4px above the next
@@ -4294,7 +4329,12 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	border-radius: var(--radius-chat-composer);
 	background: var(--composer-bg);
 	box-shadow: none;
+	contain: style;
 	transition: box-shadow var(--duration-slow) var(--ease-out);
+}
+
+.cursor-chat-composer [contenteditable="true"] {
+	contain: layout style;
 }
 
 /* With a tray tucked under it, a hairline edge keeps the composer the layer on top. */
@@ -7946,9 +7986,10 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
-/* Text an unsent artifact comment is on, until the comment goes to the agent. */
+/* Text an unsent artifact note is on, until it goes to the agent. */
 [data-artifact-selection-scope] ::highlight(artifact-comment-pending) {
-	background-color: color-mix(in oklch, var(--color-brand-logo) 18%, transparent);
+	/* A chat annotation's tint (chat-annotations above). */
+	background-color: color-mix(in srgb, var(--primary) 14%, transparent);
 	color: inherit;
 }
 
@@ -9011,13 +9052,9 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shel
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface {
 	--floating-panel-top: var(--size-center-panel-inset-mac);
-	-webkit-mask:
-		linear-gradient(#000 0 0) 0 calc(var(--floating-panel-edge) + var(--floating-panel-radius)) / 100% calc(100% - var(--floating-panel-edge) - 2 * var(--floating-panel-radius)) no-repeat,
-		linear-gradient(#000 0 0) var(--floating-panel-radius) var(--floating-panel-edge) / calc(100% - 2 * var(--floating-panel-radius)) calc(100% - var(--floating-panel-edge)) no-repeat,
-		radial-gradient(circle, #000 70%, transparent 71%) 0 var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
-		radial-gradient(circle, #000 70%, transparent 71%) 100% var(--floating-panel-edge) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
-		radial-gradient(circle, #000 70%, transparent 71%) 0 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
-		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
+	-webkit-mask: none;
+	mask: none;
+	clip-path: inset(var(--floating-panel-edge) 0 0 0 round var(--floating-panel-radius));
 }
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare > .center-panel-surface .cursor-chat-surface {
@@ -9759,9 +9796,14 @@ html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme=
 	--color-bg-sidebar: var(--ao-opaque-frame);
 }
 
-html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) .center-panel-surface {
+html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) :is(.center-panel-surface, [data-artifact-fullscreen]) {
 	--background: var(--ao-opaque-center);
 	--color-bg-primary: var(--ao-opaque-center);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-artifact-fullscreen] {
+	--background: var(--solid-bg-sidebar);
+	--color-bg-primary: var(--solid-bg-sidebar);
 }
 
 /* Motion: hovers are instant and nothing fades. Dialogs, backdrops, tooltips
@@ -10690,9 +10732,11 @@ html[data-window-inactive="true"] :is(
 	.canvas-frame-skeleton,
 	.ultra-text,
 	.animate-pulse,
+	.animate-status-pulse,
 	.animate-spin,
 	.animate-bounce,
 	.animate-ping,
+	.bot-typing-dot,
 	.session-title[data-overflow],
 	.session-title[data-overflow] .session-title-track
 ),

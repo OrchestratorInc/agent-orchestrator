@@ -89,6 +89,10 @@ export function setApiBaseUrl(nextBaseUrl: string | null): void {
 	baseUrlListeners.forEach((listener) => listener());
 }
 
+export function getApiDaemonStatus(): DaemonStatus {
+	return daemonStatus;
+}
+
 // The renderer records every supervisor status here so API requests made while
 // no daemon URL is trusted can return the actual startup failure, not a generic
 // availability message.
@@ -106,11 +110,7 @@ export function setApiDaemonStatus(nextStatus: DaemonStatus): void {
 // still normalizes IDs for every resource, including ones a segment heuristic
 // would miss (orchestrators/{id}). Keep in sync with schema.ts.
 const ROUTE_TEMPLATES = [
-    "/api/v1/awake/observations", "/api/v1/awake", "/api/v1/awake/sessions", "/api/v1/awake/settings",
-    "/api/v1/awake/rules", "/api/v1/awake/stop", "/api/v1/awake/resume",
-    "/api/v1/awake/recover", "/api/v1/awake/history", "/api/v1/awake/downloads",
-    "/api/v1/awake/low-power/authorize", "/api/v1/awake/low-power/revoke", "/api/v1/awake/sessions/{awakeId}/end",
-    "/api/v1/awake/sessions/{awakeId}/extend",
+    "/api/v1/awake", "/api/v1/awake/sessions", "/api/v1/awake/stop", "/api/v1/awake/resume",
     "/api/v1/session-import",
 	"/api/v1/agents",
 	"/api/v1/attachment-uploads",

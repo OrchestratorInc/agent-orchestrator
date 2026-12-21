@@ -619,6 +619,8 @@ type ChatTurnSettings struct {
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
 	Plan bool
+	// ApprovalRevision orders this snapshot against live SetApprovalMode updates.
+	ApprovalRevision uint64
 }
 
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
@@ -1499,6 +1501,12 @@ type ChatTurnSettingsValidator interface {
 	ValidateTurnSettings(settings ChatTurnSettings) error
 }
 
+// ChatApprovalModeSetter is optionally implemented by a live conversation so an
+// approval-mode change saved mid-turn takes effect before the next permission request.
+type ChatApprovalModeSetter interface {
+	SetApprovalMode(mode PermissionMode, revision uint64)
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
@@ -1512,6 +1520,12 @@ type ChatProviderHibernator interface {
 	// An error must leave the provider running.
 	CanHibernate(ctx context.Context) (bool, error)
 	Hibernate() error
+}
+
+// ChatEndpointRefresher reports a live-reconnected provider holding a stale
+// daemon endpoint that should be replaced once CanHibernate allows it.
+type ChatEndpointRefresher interface {
+	NeedsEndpointRefresh() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider

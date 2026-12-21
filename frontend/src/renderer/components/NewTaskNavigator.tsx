@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -28,7 +28,10 @@ export function NewTaskNavigator() {
 	const queryClient = useQueryClient();
 	const newTaskRequest = useUiStore((state) => state.newTaskRequest);
 	const lastNonce = useRef(newTaskRequest?.nonce ?? 0);
-	const [dialog, setDialog] = useState<{ open: boolean; projectId?: string; hostId?: string }>({ open: false });
+	const [dialog, setDialog] = useState<{ open: boolean; projectId?: string; hostId?: string; entry?: string }>({ open: false });
+	// The dialog belongs to the history entry it opened on: a navigation (Top up to Usage) puts it away.
+	const entry = useRouterState({ select: (state) => state.location.state.__TSR_key });
+	const dialogShown = dialog.open && dialog.entry === entry;
 	const cloudProjectsQuery = useCloudProjectsQuery();
 	const sharedWorkspacesQuery = useSharedCloudWorkspacesQuery();
 	const cloudProjects = cloudProjectsQuery.data;
@@ -53,7 +56,12 @@ export function NewTaskNavigator() {
 	const cloudOffering = useCloudOffering();
 
 	useEffect(() => {
-		if (!newTaskRequest || newTaskRequest.nonce === lastNonce.current) return;
+		if (!newTaskRequest) {
+			clearTimeout(waiting.current?.timer);
+			waiting.current = null;
+			return;
+		}
+		if (newTaskRequest.nonce === lastNonce.current) return;
 		const { projectId, hostId, report } = newTaskRequest;
 		const cloudProject = hostId ? undefined : cloudProjects?.find((project) => project.id === projectId);
 		// A request for a project the lists can't place yet waits for them, so it
@@ -86,10 +94,11 @@ export function NewTaskNavigator() {
 		const target = cloudProject?.standaloneAgent ? CLOUD_STANDALONE_WORKSPACE_ID : sharedAgent ? STANDALONE_WORKSPACE_ID : projectId;
 		if (cloudProject && !cloudProject.standaloneAgent && projectSandboxProvider(cloudProject.config, cloudOffering) === CODER_PROVIDER) {
 			// An open dialog keeps its form rather than retargeting to another project.
-			setDialog((current) => current.open ? current : { open: true, projectId, hostId });
+			setDialog((current) => current.open && current.entry === entry ? current : { open: true, projectId, hostId, entry });
 			return;
 		}
-		useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
+		const onNewChat = Boolean(router.matchRoute({ to: "/new" }));
+		if (onNewChat) useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
 		void navigate({
 			to: "/new",
 			search: {
@@ -97,10 +106,9 @@ export function NewTaskNavigator() {
 				host: hostId,
 				report,
 			},
-			// A new task from the new chat page replaces it rather than stacking history.
-			replace: Boolean(router.matchRoute({ to: "/new" })),
+			replace: onNewChat,
 		});
-	}, [classifying, cloudOffering, cloudProjects, router, navigate, newTaskRequest, queryClient, sharedWorkspaces, waitExpired]);
+	}, [classifying, cloudOffering, cloudProjects, entry, router, navigate, newTaskRequest, queryClient, sharedWorkspaces, waitExpired]);
 
 	const handleCreated = async (sessionId: string) => {
 		if (!dialog.projectId) return;
@@ -110,7 +118,7 @@ export function NewTaskNavigator() {
 
 	return (
 		<NewTaskDialog
-			open={dialog.open}
+			open={dialogShown}
 			projectId={dialog.projectId}
 			hostId={dialog.hostId}
 			onProjectChange={(projectId) => setDialog((current) => ({ ...current, projectId }))}
