@@ -11,8 +11,10 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func killedProcessError(t *testing.T) error {
@@ -145,5 +147,31 @@ func TestLaunchPropsOmitModeBeforeSelection(t *testing.T) {
 		} else if payload["mode"] != tc.want {
 			t.Fatalf("mode = %v, want %s", payload["mode"], tc.want)
 		}
+	}
+}
+
+func TestTypedModelRefusalFromTheCLIIsNotADaemonFault(t *testing.T) {
+	for _, tc := range []struct {
+		surface domain.RequestSurface
+		fault   bool
+	}{{domain.RequestSurfaceCLI, false}, {domain.RequestSurfaceDesktop, true}} {
+		t.Run(string(tc.surface), func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnErr: fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort)}, Store: st})
+			ctx := telemetrymeta.WithSurface(context.Background(), tc.surface)
+
+			_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex})
+			var apiErr *apierr.Error
+			if !errors.As(err, &apiErr) || apiErr.Code != "UNSUPPORTED_EFFORT" {
+				t.Fatalf("err = %v, want UNSUPPORTED_EFFORT", err)
+			}
+			if got := sentryobs.IsFault(apiErr.Code, err); got != tc.fault {
+				t.Fatalf("IsFault = %v, want %v", got, tc.fault)
+			}
+			if !errors.Is(err, ports.ErrUnsupportedEffort) {
+				t.Fatal("the refusal lost its cause")
+			}
+		})
 	}
 }

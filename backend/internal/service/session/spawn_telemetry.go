@@ -1,10 +1,14 @@
 package session
 
 import (
+	"context"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // addSpawnLaunchProps adds what a spawn outcome event says about the launch:
@@ -45,4 +49,37 @@ func withSpawnClassification(mapped, err error) error {
 	clone := *apiErr
 	clone.Cause = &sessionmanager.ClassifiedSpawnError{Err: apiErr.Cause, Step: classified.Step, Cause: classified.Cause}
 	return &clone
+}
+
+// markTypedModelRefusal marks a model or effort refusal of a CLI request (the
+// ao CLI or a script calling the API) as caller input: the caller typed the
+// value, so it is bad input, not a daemon fault. The same refusal from the app
+// means its picker offered a value the agent refused, which stays reported.
+func markTypedModelRefusal(ctx context.Context, mapped error) error {
+	var apiErr *apierr.Error
+	if !errors.As(mapped, &apiErr) || (apiErr.Code != "UNSUPPORTED_MODEL" && apiErr.Code != "UNSUPPORTED_EFFORT") {
+		return mapped
+	}
+	if surface, ok := telemetrymeta.SurfaceFromContext(ctx); !ok || surface != domain.RequestSurfaceCLI {
+		return mapped
+	}
+	clone := *apiErr
+	clone.Cause = callerInputError{cause: apiErr.Cause}
+	return &clone
+}
+
+type callerInputError struct{ cause error }
+
+func (e callerInputError) Error() string {
+	if e.cause == nil {
+		return sentryobs.ErrCallerInput.Error()
+	}
+	return e.cause.Error()
+}
+
+func (e callerInputError) Unwrap() []error {
+	if e.cause == nil {
+		return []error{sentryobs.ErrCallerInput}
+	}
+	return []error{sentryobs.ErrCallerInput, e.cause}
 }
