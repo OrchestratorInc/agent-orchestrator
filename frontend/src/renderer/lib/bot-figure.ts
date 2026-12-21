@@ -684,10 +684,14 @@ function outward(a: Flat, c: Flat): Flat {
 
 type Level = {
 	stride: number;
-	/** The outward direction of each strip around the body. */
-	strips: Flat[];
 	/** The rings from the back face round to the front: how far each is pulled in, its depth, and its angle on the bevel. */
 	profile: [inset: number, z: number, angle: number][];
+	/**
+	 * The outward normal of every strip, band by band between two rings, taken
+	 * from the strip's own corners, so it stays true where a tight corner pulls
+	 * the bevel in less than a full quarter circle.
+	 */
+	normals: Point[][];
 };
 
 type Geometry = {
@@ -736,8 +740,6 @@ function geometryOf(shape: BodyShape): Geometry {
 		return [((a[0] + c[0]) / length) * reach, ((a[1] + c[1]) / length) * reach];
 	});
 	const level = ({ stride, steps }: { stride: number; steps: number }): Level => {
-		const strips: Flat[] = [];
-		for (let i = 0; i < RING; i += stride) strips.push(outward(ring[i], ring[(i + stride) % RING]));
 		const profile: Level["profile"] = [];
 		for (let j = steps; j >= 0; j--) {
 			const a = ((j / steps) * Math.PI) / 2;
@@ -747,7 +749,37 @@ function geometryOf(shape: BodyShape): Geometry {
 			const a = ((j / steps) * Math.PI) / 2;
 			profile.push([BEVEL * (1 - Math.cos(a)), DEPTH - BEVEL + BEVEL * Math.sin(a), a]);
 		}
-		return { stride, strips, profile };
+		// Each strip's normal is the cross of its diagonals, turned to face away
+		// from the body (the side the uncapped quarter circle's normal points to).
+		const count = RING / stride;
+		const at = (r: number, inset: number, z: number): Point => [ring[r][0] - pull[r][0] * inset, ring[r][1] - pull[r][1] * inset, z];
+		const normals: Point[][] = [];
+		for (let b = 0; b + 1 < profile.length; b++) {
+			const [ia, za, aa] = profile[b];
+			const [ib, zb, ab] = profile[b + 1];
+			const angle = (aa + ab) / 2;
+			const across = Math.cos(angle);
+			const nz = (za + zb > 0 ? 1 : -1) * Math.sin(angle);
+			const band: Point[] = [];
+			for (let i = 0; i < count; i++) {
+				const [p, q] = [i * stride, ((i + 1) % count) * stride];
+				const away = outward(ring[p], ring[q]);
+				const guess: Point = [away[0] * across, away[1] * across, nz];
+				const [n0, n1, f0, f1] = [at(p, ia, za), at(q, ia, za), at(p, ib, zb), at(q, ib, zb)];
+				const d1 = [f1[0] - n0[0], f1[1] - n0[1], f1[2] - n0[2]];
+				const d2 = [f0[0] - n1[0], f0[1] - n1[1], f0[2] - n1[2]];
+				const n: Point = [d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]];
+				const length = Math.hypot(n[0], n[1], n[2]);
+				if (length < 1e-9) {
+					band.push(guess);
+					continue;
+				}
+				const sign = n[0] * guess[0] + n[1] * guess[1] + n[2] * guess[2] < 0 ? -1 : 1;
+				band.push([(sign * n[0]) / length, (sign * n[1]) / length, (sign * n[2]) / length]);
+			}
+			normals.push(band);
+		}
+		return { stride, profile, normals };
 	};
 	// The feet stand on the outline's own bottom edge under them.
 	const footY = (x: number) => Math.max(...ring.filter(([px, py]) => py > 55 && Math.abs(px - x) < 4).map(([, py]) => py)) - 2;
@@ -845,16 +877,11 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	// (from in front and a little above) are drawn; on a convex body they never
 	// overlap, so strips of one tone share a path.
 	const tones = new Map<number, string>();
-	const count = level.strips.length;
 	for (let b = 0; b + 1 < rings.length; b++) {
-		const [, za, aa] = level.profile[b];
-		const [, zb, ab] = level.profile[b + 1];
-		const angle = (aa + ab) / 2;
-		const across = Math.cos(angle);
-		const nz = (za + zb > 0 ? 1 : -1) * Math.sin(angle);
+		const band = level.normals[b];
+		const count = band.length;
 		for (let i = 0; i < count; i++) {
-			const nx = level.strips[i][0] * across;
-			const ny = level.strips[i][1] * across;
+			const [nx, ny, nz] = band[i];
 			const tx = nx * co + nz * si;
 			const tz = -nx * si + nz * co;
 			if (-ny * lift + tz <= 0) continue;
