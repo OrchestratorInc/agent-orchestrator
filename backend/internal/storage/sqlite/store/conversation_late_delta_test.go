@@ -74,3 +74,44 @@ func TestAssistantDeltaStillStreamsActiveAndUnboundTurns(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantDeltaResultReportsPostUpdateStreamingState(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	const providerTurn = "provider-turn"
+	if err := s.AdoptProviderTurn(ctx, conversation, session, "gen-1", "turn", providerTurn, histClock); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := s.AppendAssistantDeltaResult(ctx, conversation, "item-1", providerTurn, "hello", "msg-1", histClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Streaming || first.Revision != 0 {
+		t.Fatalf("first delta = %+v, want streaming=true rev=0", first)
+	}
+
+	if err := s.SettleAssistantMessage(ctx, conversation, "item-1", providerTurn, "hello", "msg-1", histClock.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := s.AppendAssistantDeltaResult(ctx, conversation, "item-1", providerTurn, " world", "msg-1", histClock.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.Streaming || reopened.Revision != 2 || reopened.MessageID != first.MessageID || reopened.Sequence != first.Sequence {
+		t.Fatalf("reopened delta = %+v, want streaming=true rev=2 message=%s seq=%d", reopened, first.MessageID, first.Sequence)
+	}
+
+	if err := s.SettleTurn(ctx, conversation, providerTurn, domain.TurnStateCompleted, "", histClock.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	late, err := s.AppendAssistantDeltaResult(ctx, conversation, "item-1", providerTurn, "!", "msg-1", histClock.Add(4*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.Streaming || late.Revision != 4 {
+		t.Fatalf("late delta on settled turn = %+v, want streaming=false rev=4", late)
+	}
+}

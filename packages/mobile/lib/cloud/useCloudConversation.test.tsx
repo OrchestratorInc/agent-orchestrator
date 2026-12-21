@@ -2,7 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
-import { turnSettingsRows } from "../chat/turnSettingsModel";
+import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
@@ -563,6 +563,30 @@ describe("a shared session's owner-set settings", () => {
 		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
 		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
 		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
+	});
+
+	it("names no AGY model from the release list's default until the account's list answers", async () => {
+		const names: Record<string, string> = {
+			"gemini-4-neon-high": "Gemini 4 Neon (High)",
+			"gemini-4-neon-low": "Gemini 4 Neon (Low)",
+			"gemini-4-hydrogen-high": "Gemini 4 Hydrogen (High)",
+			"gemini-4-hydrogen-low": "Gemini 4 Hydrogen (Low)",
+		};
+		const listed = (defaultId: string) => Object.entries(names).map(([id, displayName]) => ({ id, displayName, default: id === defaultId }));
+		let answerWorker!: () => void;
+		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: "" } }),
+			listChatModels: async () => { await worker; return { models: listed("gemini-4-neon-high"), accountListed: true }; },
+			listAgentModels: vi.fn(async () => ({ models: listed("gemini-4-hydrogen-high"), source: "release" })),
+		});
+		await open(client);
+		await settle();
+		const model = () => turnSettingsRows(chat.snapshot!, chat.models, []).find((row) => row.id === "model")?.value;
+		expect(model()).toBe(NOT_REPORTED);
+		await act(async () => { answerWorker(); });
+		await settle();
+		expect(model()).toBe("Gemini 4 Neon");
 	});
 
 	// The new agent answers a message sent with an agent switch, on the model the

@@ -1716,11 +1716,11 @@ describe("Orchestrator V2 chat", () => {
 		]);
 		expect(screen.getByText("B needs a database choice. I recommend Postgres.")).toBeInTheDocument();
 		expect(screen.getByText(/The schema needs JSON columns/)).toBeInTheDocument();
-		for (const told of ["B needs a database choice. I recommend Postgres.", "While you were away"]) {
+		for (const told of ["B needs a database choice. I recommend Postgres.", "A merged the schema"]) {
 			expect(screen.getByText(told).closest("[data-chat-message-role='assistant']")).not.toBeNull();
 		}
-		expect(screen.getByText("While you were away")).toBeInTheDocument();
-		expect(screen.getByText("A merged the schema")).toBeInTheDocument();
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+		expect(screen.queryByText("While you were away")).not.toBeInTheDocument();
 		for (const hidden of ["Telling the user.", "CI is still green.", "Why you woke: B needs input.", "Why you woke: Timer 'check CI' fired."]) {
 			expect(screen.queryByText(hidden, { exact: false })).not.toBeInTheDocument();
 		}

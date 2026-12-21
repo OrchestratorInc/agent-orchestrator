@@ -16,7 +16,7 @@ const { getMock, putMock, postMock, cloudProjectsState, localWorkspacesState } =
 	putMock: vi.fn(),
 	postMock: vi.fn(),
 	cloudProjectsState: {
-		data: [] as Array<{ id: string; orgId?: string; displayName: string }> | undefined,
+		data: [] as Array<{ id: string; orgId?: string; displayName: string; orchestratorMode?: "v1" | "v2"; identity?: { name: string } }> | undefined,
 		isLoading: false,
 		isError: false,
 		error: null as Error | null,
@@ -383,6 +383,15 @@ describe("SettingsDialog", () => {
 		render(settingsTree({}, client));
 		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
 		expect(await screen.findByText("Orchestrator settings")).toBeInTheDocument();
+	});
+
+	it("shows a Cloud project in V2 as its orchestrator's settings, whatever this desktop's own mode", async () => {
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing", orchestratorMode: "v2", identity: { name: "Nova" } }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		renderSettingsDialog();
+		expect(await screen.findByText("Orchestrator settings")).toBeInTheDocument();
+		const nav = screen.getByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).getByRole("button", { name: "Pull requests" })).toBeInTheDocument();
 	});
 
 	it("keeps Project settings and no Pull requests page in Orchestrator V1", async () => {

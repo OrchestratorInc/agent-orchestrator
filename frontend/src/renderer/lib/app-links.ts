@@ -239,7 +239,7 @@ function focusSection(target: HTMLElement): void {
 }
 
 /**
- * The `ao app highlight` ring (#9724): a 2px accent ring 4px outside the
+ * The in-app link ring: a 2px accent ring 4px outside the
  * element, drawn on a layer above the app so no scroller clips it. Here it is
  * a brief "here it is": it fades in, holds, and fades out on opacity only
  * (none under reduced motion), and never takes a click.

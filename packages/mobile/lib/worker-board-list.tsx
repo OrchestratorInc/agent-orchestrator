@@ -30,6 +30,8 @@ import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
 import { filterWorkerSessions } from "./worker-search";
+import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
+import { beginRestore, endRestore, useRestoreInFlight } from "./archive/restoreGate";
 import { iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
@@ -139,7 +141,7 @@ function WorkerBoard({
 	 * sessions shared with them, so a shared row names its project too.
 	 */
 	extraProjects?: readonly { id: string; hostId?: string; name: string }[];
-	/** Non-empty switches the board to a single flat "Search results" section. */
+	/** Non-empty switches the board to "Search results", with archived matches under Archive. */
 	query?: string;
 	listRef?: RefObject<FlatList<BoardRow> | null>;
 	contentBottomInset: number;
@@ -252,12 +254,22 @@ function WorkerBoard({
 
 	// The archive: inline from a machine that still sends it with the poll, paged
 	// from one that does not, and merged into one list in archive order. It is
-	// only fetched while someone is looking at it (Archive open, or a search).
+	// only fetched while someone is looking at it: Archive open, or a search's
+	// Archive opened. A search alone reads none of it, since searching the
+	// archive means reading all of it.
 	const searching = query.trim().length > 0;
+	// The search's own Archive, folded until tapped, so closing it never folds
+	// the board's Archive.
+	const [searchArchiveOpen, setSearchArchiveOpen] = useState(false);
+	if (!searching && searchArchiveOpen) setSearchArchiveOpen(false);
+	const archiveSearched = searching && searchArchiveOpen;
+	// What the page shows, so a board Archive left open neither reads nor pages
+	// behind the search's folded one.
+	const archiveShown = searching ? searchArchiveOpen : archiveOpen;
 	const [archiveRefresh, setArchiveRefresh] = useState(0);
 	const pagedArchive = useArchivedSessions(archiveSources, {
-		active: archiveOpen || searching,
-		exhaustive: searching,
+		active: archiveShown,
+		exhaustive: archiveSearched,
 		inline: fresh.archived,
 		refreshToken: archiveRefresh,
 	});
@@ -269,12 +281,15 @@ function WorkerBoard({
 	);
 	const archiveCount = pagedArchive.total;
 	const searchedArchive = useMemo(
-		() => searching
+		() => archiveSearched
 			? filterWorkerSessions(archived, query, (_projectId, session) => projectNameFor(session), (status) => statusVisual(t, status).label)
 			: [],
-		[searching, archived, query, projectNameFor, t],
+		[archiveSearched, archived, query, projectNameFor, t],
 	);
 	const archiveStatusShown = pagedArchive.loading || pagedArchive.error !== null || pagedArchive.hasMore;
+	// A search's matches once its Archive is open; folded, it has none to count
+	// (the archive's total is not a match count).
+	const archiveHeaderCount = !searching ? archiveCount : searchArchiveOpen ? searchedArchive.length : undefined;
 	const [shownIdentity, setShownIdentity] = useState(identityKey);
 	const boardMoved = shownIdentity !== identityKey;
 	if (boardMoved) {
@@ -364,13 +379,18 @@ function WorkerBoard({
 	// strip costs nothing to scroll past.
 	const listSections = useMemo<ListSection[]>(() => {
 		if (searching) {
-			const data = [...filteredGroups.pinned, ...filteredGroups.sections.flatMap((section) => section.data), ...searchedArchive];
-			// Kept while the archive is still being read, or could not be, so its
-			// status row (progress, or the error and Retry) shows instead of "no
-			// results" for a match that has not arrived yet.
-			return data.length === 0 && !pagedArchive.loading && !pagedArchive.error
-				? []
-				: [{ zone: "search", label: "Search results", color: t.accent, data }];
+			// Live and archived matches stay apart, behind the same Archive row as the
+			// board, so a search never passes history off as running work.
+			const live = [...filteredGroups.pinned, ...filteredGroups.sections.flatMap((section) => section.data)];
+			// Folded, Archive is offered whenever there is one to search; opened, it
+			// stays so a search that found nothing there says so.
+			const archiveKept = searchArchiveOpen || archiveCount > 0 || archived.length > 0;
+			return [
+				...(live.length ? [{ zone: "search" as const, label: "Search results", color: t.accent, data: live }] : []),
+				...(archiveKept
+					? [{ zone: "archive" as const, label: "Archive", color: t.textFaint, data: searchArchiveOpen ? searchedArchive : [] }]
+					: []),
+			];
 		}
 		const liveSections: ListSection[] = [
 			...(pinned.length ? [{ zone: "pinned" as const, label: "Pinned", color: t.amber, data: pinned }] : []),
@@ -381,18 +401,20 @@ function WorkerBoard({
 			...liveSections,
 			{ zone: "archive" as const, label: "Archive", color: t.textFaint, data: archiveOpen ? archived : [] },
 		];
-	}, [searching, filteredGroups, searchedArchive, pagedArchive.loading, pagedArchive.error, pinned, sections, archiveCount, archived, archiveOpen, t]);
+	}, [searching, filteredGroups, searchedArchive, searchArchiveOpen, pinned, sections, archiveCount, archived, archiveOpen, t]);
 	// Nothing live, only history. The Archive row used to be the whole board then,
 	// which kept the list non-empty and so hid the empty state behind it. Now the
 	// empty state fills the screen and Archive sits beneath it as a footer.
-	const archiveOnly = archiveFooter && listSections.length === 1 && listSections[0].zone === "archive";
+	// A search with no live match is the same: its "no results" fills the screen,
+	// with the folded Archive beneath; once opened, its matches are results.
+	const archiveOnly = archiveFooter && !archiveSearched && listSections.length === 1 && listSections[0].zone === "archive";
 
 	// Headers and rows as one array of siblings, so a row changing section is a
 	// reorder rather than an unmount. See BoardRow.
 	const listData = useMemo<BoardRow[]>(
 		() =>
 			listSections.flatMap((section): BoardRow[] => {
-				const status: BoardRow[] = archiveStatusShown && (section.zone === "search" || (section.zone === "archive" && archiveOpen))
+				const status: BoardRow[] = archiveStatusShown && section.zone === "archive" && archiveShown
 					? [{ kind: "archive-status", key: "archive:status" }]
 					: [];
 				if (section.zone === "archive") {
@@ -406,12 +428,11 @@ function WorkerBoard({
 				const open = !collapsible || !collapsedSections[section.zone];
 				return [
 					{ kind: "header", key: `header:${section.zone}`, label: section.label, open, collapsible } as const,
-					// Search mixes live and archived workers; each keeps its own row.
 					...(open ? section.data.map(sessionRow) : []),
 					...status,
 				];
 			}),
-		[collapsedSections, listSections, archiveStatusShown, archiveOpen, archiveOnly],
+		[collapsedSections, listSections, archiveStatusShown, archiveShown, archiveOnly],
 	);
 
 	// Disclosure and plain presses stay silent; haptics mark an outcome (a pin, a
@@ -515,6 +536,7 @@ function WorkerBoard({
 	const restoreArchived = useCallback(async (session: DashboardSession) => {
 		if (restoringRef.current || machineOffline(session)) return;
 		const key = hostedSessionKey(session);
+		if (!beginRestore(key)) return;
 		const generation = restoreGeneration.current;
 		const current = () => generation === restoreGeneration.current;
 		const focus = focusEpoch.current;
@@ -536,15 +558,27 @@ function WorkerBoard({
 			haptics.error();
 			setRestoreErrors((errors) => ({ ...errors, [key]: userFacingError(cause, "Couldn't restore this session.") }));
 		} finally {
+			endRestore(key);
 			if (current()) {
 				restoringRef.current = undefined;
 				setRestoringKey(undefined);
 			}
 		}
 	}, [restore, router, currentHostId, machineOffline]);
+	// Also held by an archived conversation's own Restore.
+	const restoreInFlight = useRestoreInFlight();
+	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
+	const openArchived = useCallback((session: DashboardSession) => {
+		const href = archivedSessionHref(session, currentHostId);
+		rememberArchivedRow(session, href.params.hostId);
+		router.push(href);
+	}, [router, currentHostId]);
 
 	// Recycled list cells must never carry animated offsets across reordering.
-	const toggleArchive = useCallback(() => setArchiveOpen((value) => !value), []);
+	const toggleArchive = useCallback(() => {
+		if (searching) setSearchArchiveOpen((value) => !value);
+		else setArchiveOpen((value) => !value);
+	}, [searching]);
 	const actions = useMemo(() => ({
 		renameStart: setRenamingWorkerId,
 		rename: renameWorker,
@@ -554,22 +588,22 @@ function WorkerBoard({
 		recover: runWorkerRecovery,
 	}), [renameWorker, updateWorkerPin, updateWorkerRead, confirmDeleteSession, runWorkerRecovery]);
 	const renderItem = useCallback(({ item }: { item: BoardRow }) => {
-		if (item.kind === "archive") return <ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} />;
+		if (item.kind === "archive") return <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} />;
 		if (item.kind === "archive-status") return <ArchiveStatusRow loading={pagedArchive.loading} error={pagedArchive.error}
 			hasMore={pagedArchive.hasMore} onRetry={pagedArchive.retry} onLoadMore={pagedArchive.loadMore} />;
 		if (item.kind === "header") return <ListSectionHeader label={item.label} open={item.open} bare icon={SECTION_ICONS[item.key.replace("header:", "")]}
 			onToggle={item.collapsible ? () => toggleSection(item.key.replace("header:", "")) : undefined} />;
 		if (item.kind === "archived") return <ArchivedWorkerRow session={item.session} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
-			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined}
-			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} showMachine={showMachine} />;
+			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined || restoreInFlight}
+			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} onOpen={openArchived} showMachine={showMachine} />;
 		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
-	}, [archiveCount, archiveOpen, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
+	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, freshness]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -606,7 +640,7 @@ function WorkerBoard({
 		<View style={archiveOnly ? styles.archiveOnly : undefined}>
 			{ListHeaderComponent}
 			{archiveOnly ? ListEmptyComponent : null}
-			{archiveOnly ? <ArchiveHeader count={archiveCount} open={archiveOpen} onToggle={toggleArchive} /> : null}
+			{archiveOnly ? <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} /> : null}
 		</View>
 	) : ListHeaderComponent;
 
@@ -636,7 +670,7 @@ function WorkerBoard({
 					ListFooterComponent={renameRoom ? <View style={{ height: renameRoom }} /> : undefined}
 					renderItem={renderItem}
 					// The next archive page loads as its end comes into view.
-					onEndReached={archiveOpen || searching ? pagedArchive.loadMore : undefined}
+					onEndReached={archiveShown ? pagedArchive.loadMore : undefined}
 					onEndReachedThreshold={1.5}
 					onScroll={handleScroll}
 					scrollEventThrottle={16}
@@ -740,7 +774,7 @@ const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMor
 	);
 });
 
-const ArchiveHeader = memo(function ArchiveHeader({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+const ArchiveHeader = memo(function ArchiveHeader({ count, open, onToggle }: { count?: number; open: boolean; onToggle: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -748,14 +782,15 @@ const ArchiveHeader = memo(function ArchiveHeader({ count, open, onToggle }: { c
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
-			accessibilityLabel={`Archive, ${count} session${count === 1 ? "" : "s"}`}
+			accessibilityLabel={count === undefined ? "Archive" : `Archive, ${count} session${count === 1 ? "" : "s"}`}
+			accessibilityHint={count === undefined ? "Searches archived workers" : undefined}
 			android_ripple={feedback.android_ripple}
 			onPress={onToggle}
 			style={({ pressed }) => [styles.archiveHeader, pressed && feedback.pressed]}
 		>
 			<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.sm} color={t.textTertiary} />
 			<Text style={styles.archiveLabel}>Archive</Text>
-			<Text style={styles.archiveCount}>{count}</Text>
+			{count === undefined ? null : <Text style={styles.archiveCount}>{count}</Text>}
 		</Pressable>
 	);
 });
