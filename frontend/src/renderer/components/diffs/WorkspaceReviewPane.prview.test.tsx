@@ -224,16 +224,16 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		expect(screen.queryByTestId("line-additions-13")).toBeNull();
 		view.again({ filter: "" });
 		const reopened = within(await screen.findByTestId("line-additions-13"));
-		const reply = reopened.getByRole("button", { name: "Reply" });
+		const sending = reopened.getByRole("button", { name: "Sending" });
 		expect(reopened.getByRole("textbox")).toHaveValue("On it");
-		expect(reply).toBeDisabled();
-		await userEvent.click(reply);
+		expect(sending).toBeDisabled();
+		await userEvent.click(sending);
 		expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted]);
 
 		first.resolve({ error: new Error("Post failed") });
-		await waitFor(() => expect(reply).toBeEnabled());
+		await waitFor(() => expect(reopened.getByRole("button", { name: "Reply" })).toBeEnabled());
 		expect(reopened.getByRole("textbox")).toHaveValue("On it");
-		await userEvent.click(reply);
+		await userEvent.click(reopened.getByRole("button", { name: "Reply" }));
 		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted, submitted]));
 		await waitFor(() => expect(reopened.queryByRole("textbox")).toBeNull());
 	});
