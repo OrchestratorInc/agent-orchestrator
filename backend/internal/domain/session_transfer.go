@@ -88,6 +88,15 @@ type SessionMovedTo struct {
 // Pending reports a move that was prepared but not yet finished.
 func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
 
+func RenamedRepoKey(key string, renames []RepositoryRename) string {
+	for _, r := range renames {
+		if key == r.Host+"/"+r.OldName {
+			return r.Host + "/" + r.Name
+		}
+	}
+	return key
+}
+
 // TransferRepoKey names the repository a move must find on the other
 // computer: RepositoryKey, or the remote without credentials when it names no
 // provider repository, such as a local path or a git:// path on the network.

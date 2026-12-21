@@ -71,6 +71,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 
 type fakeStore struct {
 	cleanupMu                          sync.Mutex
+	renames                            []domain.RepositoryRename
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
 	createdRows                        []domain.SessionRecord
@@ -425,6 +426,10 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	rec.UpdatedAt = now
 	f.sessions[id] = rec
 	return true, nil
+}
+
+func (f *fakeStore) ListRepositoryRenames(context.Context) ([]domain.RepositoryRename, error) {
+	return f.renames, nil
 }
 
 func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID) (bool, error) {

@@ -202,6 +202,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(projects))
 	views := m.identities(projects)
+	renames, _ := m.store.ListRepositoryRenames(ctx)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -219,7 +220,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
-			RepoKey:           summaryRepoKey(row),
+			RepoKey:           summaryRepoKey(row, renames),
 			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 			RootManaged:       row.RootManaged,
 		})
@@ -233,11 +234,11 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 	return out, nil
 }
 
-func summaryRepoKey(row domain.ProjectRecord) string {
+func summaryRepoKey(row domain.ProjectRecord, renames []domain.RepositoryRename) string {
 	if row.Kind.WithDefault() != domain.ProjectKindSingleRepo || row.RepoOriginURL == "" {
 		return ""
 	}
-	return domain.TransferRepoKey(row.RepoOriginURL)
+	return domain.RenamedRepoKey(domain.TransferRepoKey(row.RepoOriginURL), renames)
 }
 
 // Get returns one active project by id.
