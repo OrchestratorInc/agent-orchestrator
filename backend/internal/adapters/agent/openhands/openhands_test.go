@@ -406,7 +406,7 @@ func TestCloudAPIKeyAuthStatus(t *testing.T) {
 	}{
 		{"missing", filepath.Join(dir, "missing.txt"), ports.AgentAuthStatusUnauthorized},
 		{"blank", write("  \n\t "), ports.AgentAuthStatusUnauthorized},
-		{"token", write("oh-cloud-token\n"), ports.AgentAuthStatusAuthorized},
+		{"token", write("oh-cloud-token\n"), ports.AgentAuthStatusConfigured},
 		{"no path", "", ports.AgentAuthStatusUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -437,8 +437,8 @@ func TestAuthStatusRecognizesCloudAPIKey(t *testing.T) {
 	}
 
 	status, err = testPlugin().AuthStatus(t.Context())
-	if err != nil || status != ports.AgentAuthStatusAuthorized {
-		t.Fatalf("with cloud token: status = %q, err = %v; want authorized", status, err)
+	if err != nil || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("with cloud token: status = %q, err = %v; want configured", status, err)
 	}
 }
 

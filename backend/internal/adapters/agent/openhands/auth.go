@@ -36,7 +36,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	}
 	cloudPath := cloudAPIKeyPath()
 	cloudStatus, cloudErr := cloudAPIKeyAuthStatus(cloudPath)
-	if cloudStatus == ports.AgentAuthStatusAuthorized {
+	if cloudStatus == ports.AgentAuthStatusConfigured {
 		ports.RecordAuthEvidence(ctx, authprobe.FileSource(cloudPath))
 		return cloudStatus, nil
 	}
@@ -90,7 +90,7 @@ func cloudAPIKeyAuthStatus(path string) (ports.AgentAuthStatus, error) {
 	if strings.TrimSpace(string(data)) == "" {
 		return ports.AgentAuthStatusUnauthorized, nil
 	}
-	return ports.AgentAuthStatusAuthorized, nil
+	return ports.AgentAuthStatusConfigured, nil
 }
 
 func settingsAuthStatus(path string) (ports.AgentAuthStatus, error) {
