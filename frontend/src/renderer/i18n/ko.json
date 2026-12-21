@@ -63,6 +63,7 @@
 	"dictation.loadFailed": "음성 입력 설정을 불러오지 못했습니다.",
 	"dictation.updateFailed": "음성 입력을 업데이트하지 못했습니다.",
 	"dictation.nativeDetail": "다운로드 불필요 · 기기 내 언어 지원 필요",
+	"dictation.tinyasrRunnerHint": "TinyASR 모델은 직접 설치하는 별도 프로그램에서 실행됩니다(Orchestrator는 Apache-2.0이며 TinyASR 코드를 포함하지 않습니다). ao-tinyasr(frontend/native/dictation-helper/tinyasr-runner)을 빌드해 {{path}}에 배치하거나 AO_TINYASR_BIN을 설정하세요.",
 	"dictation.modelDetail": "{{size}} MB 모델 · {{status}}",
 	"dictation.installed": "설치됨",
 	"dictation.notInstalled": "설치되지 않음",

@@ -81,8 +81,11 @@ export const dictationClient = {
 		if (started !== generation) return;
 		const selectedModel = data.models?.find((model) => model.id === data.selected);
 		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
+		// Path without Installed: the pack is downloaded but the runner may
+		// be gone; starting then fails over to Apple dictation below instead
+		// of reporting the selected model missing.
 		const tinyAsrModel = data.selected.startsWith("tinyasr/")
-			? data.models.find((model) => model.id === data.selected && model.installed && model.path)
+			? data.models.find((model) => model.id === data.selected && model.path)
 			: undefined;
 		if (data.selected === "native-macos" || tinyAsrModel) {
 			if (!nativeDictationAvailable())
@@ -106,7 +109,10 @@ export const dictationClient = {
 				if (started !== generation || finishRequested || !nativeAccess.granted) return false;
 				return aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
 			};
-			const accepted = await aoBridge.dictation.start(started, tinyAsrModel ? { tinyAsrModelPath: tinyAsrModel.path } : { onDeviceOnly: true, ...(language ? { language } : {}) });
+			const accepted = await aoBridge.dictation.start(
+				started,
+				tinyAsrModel ? { tinyAsrModelPath: tinyAsrModel.path, tinyAsrRunnerPath: data.tinyasrRunnerPath } : { onDeviceOnly: true, ...(language ? { language } : {}) },
+			);
 			if (started !== generation) return;
 			if (!accepted && tinyAsrModel) {
 				const fellBack = await fallBackToNative();

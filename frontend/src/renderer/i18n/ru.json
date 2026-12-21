@@ -65,6 +65,7 @@
 	"dictation.loadFailed": "Не удалось загрузить настройки диктовки.",
 	"dictation.updateFailed": "Не удалось обновить диктовку.",
 	"dictation.nativeDetail": "Без загрузки · требуется поддержка языка на устройстве",
+	"dictation.tinyasrRunnerHint": "Модели TinyASR работают в отдельной программе, которую вы ставите сами (Orchestrator под Apache-2.0, кода TinyASR в нём нет). Соберите ao-tinyasr (frontend/native/dictation-helper/tinyasr-runner) и положите в {{path}} или задайте AO_TINYASR_BIN.",
 	"dictation.modelDetail": "Модель {{size}} МБ · {{status}}",
 	"dictation.installed": "Установлена",
 	"dictation.notInstalled": "Не установлена",

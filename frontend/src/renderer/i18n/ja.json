@@ -63,6 +63,7 @@
 	"dictation.loadFailed": "音声入力の設定を読み込めませんでした。",
 	"dictation.updateFailed": "音声入力を更新できませんでした。",
 	"dictation.nativeDetail": "ダウンロード不要 · 言語のオンデバイス対応が必要",
+	"dictation.tinyasrRunnerHint": "TinyASRモデルは、ご自身でインストールする別のプログラムで実行されます（OrchestratorはApache-2.0で、TinyASRコードは含まれません）。ao-tinyasr（frontend/native/dictation-helper/tinyasr-runner）をビルドして{{path}}に配置するか、AO_TINYASR_BINを設定してください。",
 	"dictation.modelDetail": "{{size}} MB のモデル · {{status}}",
 	"dictation.installed": "インストール済み",
 	"dictation.notInstalled": "未インストール",

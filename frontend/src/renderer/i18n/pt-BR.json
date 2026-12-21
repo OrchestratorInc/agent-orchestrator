@@ -64,6 +64,7 @@
 	"dictation.loadFailed": "Não foi possível carregar as configurações de ditado.",
 	"dictation.updateFailed": "Não foi possível atualizar o ditado.",
 	"dictation.nativeDetail": "Sem download · requer suporte local ao idioma",
+	"dictation.tinyasrRunnerHint": "Os modelos TinyASR rodam em um programa separado que você mesmo instala (o Orchestrator é Apache-2.0 e não inclui código TinyASR). Compile o ao-tinyasr (frontend/native/dictation-helper/tinyasr-runner) e coloque-o em {{path}}, ou defina AO_TINYASR_BIN.",
 	"dictation.modelDetail": "Modelo de {{size}} MB · {{status}}",
 	"dictation.installed": "Instalado",
 	"dictation.notInstalled": "Não instalado",

@@ -63,6 +63,7 @@
 	"dictation.loadFailed": "无法加载语音输入设置。",
 	"dictation.updateFailed": "无法更新语音输入。",
 	"dictation.nativeDetail": "无需下载 · 需要支持设备端语言识别",
+	"dictation.tinyasrRunnerHint": "TinyASR 模型运行在一个由您自行安装的独立程序中（Orchestrator 为 Apache-2.0，不包含 TinyASR 代码）。请构建 ao-tinyasr（frontend/native/dictation-helper/tinyasr-runner）并将其放在 {{path}}，或设置 AO_TINYASR_BIN。",
 	"dictation.modelDetail": "{{size}} MB 模型 · {{status}}",
 	"dictation.installed": "已安装",
 	"dictation.notInstalled": "未安装",

@@ -30,6 +30,7 @@ const idle: DictationStatus = {
 	platformReason: "",
 	compute: "mlx",
 	loaded: false,
+	tinyasrRunnerInstalled: false,
 	models: [{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 1, languageControl: false }],
 };
 const busy = (done: number): DictationStatus => ({

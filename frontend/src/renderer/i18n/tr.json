@@ -6435,6 +6435,7 @@
 	"dictation.loadFailed": "Dikte ayarları yüklenemedi.",
 	"dictation.updateFailed": "Dikte güncellenemedi.",
 	"dictation.nativeDetail": "İndirme yok · cihaz içi dil desteği gerektirir",
+	"dictation.tinyasrRunnerHint": "TinyASR modelleri, kendiniz kurduğunuz ayrı bir programda çalışır (Orchestrator Apache-2.0'dır ve TinyASR kodu içermez). ao-tinyasr'ı derleyin (frontend/native/dictation-helper/tinyasr-runner) ve {{path}} konumuna yerleştirin veya AO_TINYASR_BIN'i ayarlayın.",
 	"dictation.modelDetail": "{{size}} MB model · {{status}}",
 	"dictation.installed": "Yüklü",
 	"dictation.notInstalled": "Yüklü değil",

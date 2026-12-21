@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -135,6 +138,31 @@ describe("registerDictationIpc", () => {
 			expect(helper.stdin.write).not.toHaveBeenCalled();
 		},
 	);
+
+	it("starts TinyASR with its pack path, and refuses an invalid one instead of falling back to native", () => {
+		spawns.length = 0;
+		const packDir = mkdtempSync(join(tmpdir(), "ao-dictation-pack-"));
+		expect(call("dictation:start", page, 1, { tinyAsrModelPath: packDir })).toBe(true);
+		expect(spawns[0]).toEqual(["--tinyasr", packDir]);
+		expect(call("dictation:start", page, 2, { tinyAsrModelPath: "relative/pack" })).toBe(false);
+		expect(call("dictation:start", page, 3, { tinyAsrModelPath: join(packDir, "missing") })).toBe(false);
+		expect(spawns).toHaveLength(1);
+	});
+
+	it("passes the pinned TinyASR runner path to the helper and refuses unpinned ones", () => {
+		spawns.length = 0;
+		const packDir = mkdtempSync(join(tmpdir(), "ao-dictation-pack-"));
+		const runnerDir = join(mkdtempSync(join(tmpdir(), "ao-dictation-runner-")), "tinyasr");
+		mkdirSync(runnerDir);
+		const runner = join(runnerDir, "ao-tinyasr");
+		writeFileSync(runner, "#!/bin/sh\n");
+		chmodSync(runner, 0o755);
+		expect(call("dictation:start", page, 1, { tinyAsrModelPath: packDir, tinyAsrRunnerPath: runner })).toBe(true);
+		expect(spawns[0]).toEqual(["--tinyasr", packDir, "--tinyasr-bin", runner]);
+		// An arbitrary executable a surface names is not the daemon's runner.
+		expect(call("dictation:start", page, 2, { tinyAsrModelPath: packDir, tinyAsrRunnerPath: "/bin/sh" })).toBe(false);
+		expect(spawns).toHaveLength(1);
+	});
 
 	it("leaves the current owner's dictation alone when a former owner goes away", () => {
 		call("dictation:start", page, 1);

@@ -219,6 +219,11 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					aria-label={t("dictation.searchModels")}
 				/>
 			</div>
+			{status.data && !status.data.tinyasrRunnerInstalled && status.data.tinyasrRunnerPath && status.data.models.some((model) => model.id.startsWith("tinyasr/")) ? (
+				<div className="settings-content-row text-xs text-muted-foreground">
+					{t("dictation.tinyasrRunnerHint", { path: status.data.tinyasrRunnerPath })}
+				</div>
+			) : null}
 			{status.data?.models
 				.filter((model) =>
 					`${model.name} ${model.description ?? ""} ${model.languages?.join(" ") ?? ""}`

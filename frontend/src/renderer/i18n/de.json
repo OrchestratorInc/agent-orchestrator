@@ -63,6 +63,7 @@
 	"dictation.loadFailed": "Diktiereinstellungen konnten nicht geladen werden.",
 	"dictation.updateFailed": "Diktiereinstellungen konnten nicht aktualisiert werden.",
 	"dictation.nativeDetail": "Kein Download · benötigt lokale Sprachunterstützung",
+	"dictation.tinyasrRunnerHint": "TinyASR-Modelle laufen in einem separaten Programm, das Sie selbst installieren (Orchestrator ist Apache-2.0 und enthält keinen TinyASR-Code). Erstellen Sie ao-tinyasr (frontend/native/dictation-helper/tinyasr-runner) und legen Sie es unter {{path}} ab, oder setzen Sie AO_TINYASR_BIN.",
 	"dictation.modelDetail": "{{size}} MB Modell · {{status}}",
 	"dictation.installed": "Installiert",
 	"dictation.notInstalled": "Nicht installiert",
