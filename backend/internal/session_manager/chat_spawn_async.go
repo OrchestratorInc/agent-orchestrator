@@ -84,7 +84,11 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 			rec.Metadata.Prompt = in.prompt
 			updateErr = m.store.UpdateSession(ctx, rec)
 		}
-		if len(in.cfg.Attachments) > 0 || m.attachments.HasCanonical(id) {
+		if len(in.cfg.Attachments) > 0 {
+			attachErr = m.restoreAttachments(ctx, id, in.preparation.workspace)
+		} else if hasCanonical, err := m.attachments.HasCanonical(id); err != nil {
+			attachErr = err
+		} else if hasCanonical {
 			attachErr = m.restoreAttachments(ctx, id, in.preparation.workspace)
 		}
 		if err := errors.Join(updateErr, attachErr); err != nil {
@@ -311,7 +315,17 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	// write directly into it, or land in canonical storage before this replay.
 	// This also projects opening attachments saved before the early response.
 	stageStarted = time.Now()
-	if len(in.cfg.Attachments) > 0 || m.attachments.HasCanonical(id) {
+	hasAttachments := len(in.cfg.Attachments) > 0
+	if !hasAttachments {
+		var hasCanonical bool
+		hasCanonical, err = m.attachments.HasCanonical(id)
+		if err != nil {
+			fail(wrapSpawnStage(id, ErrSpawnAttachments, err))
+			return
+		}
+		hasAttachments = hasCanonical
+	}
+	if hasAttachments {
 		if err := m.restoreAttachments(ctx, id, ws); err != nil {
 			fail(wrapSpawnStage(id, ErrSpawnAttachments, err))
 			return

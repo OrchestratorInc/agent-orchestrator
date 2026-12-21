@@ -1653,6 +1653,9 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 	if err != nil {
 		return err
 	}
+	if existing, bound, getErr := s.store.GetSessionAgentAccount(ctx, id, p); getErr == nil && bound && existing == account.ID {
+		return nil
+	}
 	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 }
 

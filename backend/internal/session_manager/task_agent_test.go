@@ -488,8 +488,20 @@ func (a *switchingDefaultAccounts) BindSession(ctx context.Context, id domain.Se
 	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
 }
 
-func TestEarlyAgentAccountBindingSkipsExplicitMatchAndRechecksDefault(t *testing.T) {
-	t.Run("explicit matching account skips second bind", func(t *testing.T) {
+type signOutAccounts struct {
+	*transitionAccounts
+	signedOut string
+}
+
+func (a *signOutAccounts) BindSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
+	if accountID != "" && accountID == a.signedOut {
+		return ports.ErrAgentAccountSignedOut
+	}
+	return a.transitionAccounts.BindSession(ctx, id, harness, accountID)
+}
+
+func TestEarlyAgentAccountBindingValidatesExplicitAndRechecksDefault(t *testing.T) {
+	t.Run("explicit matching account validates on send and reuses early agent", func(t *testing.T) {
 		m, _, launcher, token := newTaskAgentManager(t)
 		var log []string
 		m.agentAccounts = newTransitionAccounts(&log)
@@ -502,8 +514,26 @@ func TestEarlyAgentAccountBindingSkipsExplicitMatchAndRechecksDefault(t *testing
 		if _, _, _, err := m.Spawn(context.Background(), send); err != nil {
 			t.Fatal(err)
 		}
-		if len(log) != 1 || log[0] != "bind:acct-b" || len(launcher.started) != 1 {
-			t.Fatalf("binds = %v, starts = %d; want single bind and early-agent reuse", log, len(launcher.started))
+		if len(log) != 2 || log[0] != "bind:acct-b" || log[1] != "bind:acct-b" || len(launcher.started) != 1 {
+			t.Fatalf("binds = %v, starts = %d; want send-time validation and early-agent reuse", log, len(launcher.started))
+		}
+	})
+
+	t.Run("signed-out explicit matching account is refused on send", func(t *testing.T) {
+		m, _, _, token := newTaskAgentManager(t)
+		var log []string
+		accounts := &signOutAccounts{transitionAccounts: newTransitionAccounts(&log)}
+		m.agentAccounts = accounts
+		early := asyncChatSpawnConfig("")
+		early.AgentAccountID = "acct-b"
+		m.StartTaskAgent(token, early)
+		accounts.signedOut = "acct-b"
+		send := asyncChatSpawnConfig("do the thing")
+		send.TaskPreparation = token
+		send.AgentAccountID = "acct-b"
+		_, _, _, err := m.Spawn(context.Background(), send)
+		if !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+			t.Fatalf("Spawn err = %v, want ErrAgentAccountSignedOut", err)
 		}
 	})
 

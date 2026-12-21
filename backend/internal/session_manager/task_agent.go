@@ -300,16 +300,6 @@ func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) erro
 	return nil
 }
 
-func (m *Manager) hasMatchingEarlyAccount(prep *taskPreparation, id domain.SessionID, harness domain.AgentHarness, accountID string) bool {
-	if prep == nil || accountID == "" || m.agentAccounts == nil || m.chat == nil || !m.chat.HasLiveChatController(id) {
-		return false
-	}
-	prep.agentMu.Lock()
-	matched := prep.agent != nil && prep.agent.harness == harness && prep.agent.accountID == accountID
-	prep.agentMu.Unlock()
-	return matched
-}
-
 func (m *Manager) clearTaskPreparationChat(ctx context.Context, id domain.SessionID) error {
 	if err := m.chat.StopChat(ctx, id); err != nil {
 		return errors.Errorf("stop prepared task's agent: %w", err)

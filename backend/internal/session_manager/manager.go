@@ -1836,7 +1836,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
-	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID) {
+	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
 			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)

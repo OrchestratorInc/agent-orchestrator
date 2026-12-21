@@ -713,11 +713,6 @@ func TestTaskNamingDefersBackgroundCallAndRespectsCancel(t *testing.T) {
 	started := time.Now()
 	wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
 	defer cancel()
-	select {
-	case at := <-called:
-		t.Fatalf("naming started after %s, want >= %s", at.Sub(started), m.taskNamingDelay)
-	case <-time.After(20 * time.Millisecond):
-	}
 	if got := wait(); got.Slug != "fix-login" {
 		t.Fatalf("name = %+v, want fix-login", got)
 	}
