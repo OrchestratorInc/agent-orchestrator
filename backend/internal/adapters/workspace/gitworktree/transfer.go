@@ -137,8 +137,7 @@ func gitSaid(out []byte) string {
 	return text
 }
 
-// CheckTransfer refuses a worktree whose work a move cannot carry, and
-// returns the branch it has checked out.
+// CheckTransfer refuses a worktree a move cannot carry and names its checked-out branch.
 func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
 	path, err := w.validateManagedPath(info.Path)
 	if err != nil {

@@ -464,8 +464,7 @@ type Workspace interface {
 
 // WorkspaceTransfer moves a session's git state between machines in a git bundle.
 type WorkspaceTransfer interface {
-	// CheckTransfer refuses a worktree whose work BundleTransfer cannot carry,
-	// and returns the branch it has checked out, which the move carries.
+	// CheckTransfer refuses a worktree BundleTransfer cannot carry and names its checked-out branch.
 	CheckTransfer(ctx context.Context, info WorkspaceInfo) (string, error)
 	// BundleTransfer writes to bundlePath what origin may not have of the
 	// worktree's work: unpushed commits and, at remotePreservedRef, the

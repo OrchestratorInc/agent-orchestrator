@@ -245,6 +245,9 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			return err
 		}
 		ws := workspaceInfo(rec)
+		if branch, err = git.CheckTransfer(ctx, ws); err != nil {
+			return errors.Errorf("transfer %s: %w", id, err)
+		}
 		ws.Branch = branch
 		localRef, err := m.workspace.StashUncommitted(ctx, ws)
 		if err != nil {
