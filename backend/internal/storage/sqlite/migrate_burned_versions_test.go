@@ -319,6 +319,7 @@ var shippedMigrations = map[int64]string{
 	20261201073627152: "20261201073627152_bots_experience.sql",
 	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
 	20261202090404360: "20261202090404360_pr_detail_cdc.sql",
+	20261202121620709: "20261202121620709_chat_attachment_reclaimed_image_refs.sql",
 	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
 	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
 	20261203170000000: "20261203170000000_canvas.sql",
@@ -400,6 +401,10 @@ func burnedVersion(v int64) bool {
 		// 20261127064704491 was the usage CHECK repair's number before main's
 		// 20261127085740884 landed below it.
 		v == 20261127064704491 ||
+		// 20261128124615916 and 20261201105807521 were the staged-image lease
+		// triggers' numbers before main's 20261129095254135 and
+		// 20261201214435151 landed below them.
+		v == 20261128124615916 || v == 20261201105807521 ||
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
