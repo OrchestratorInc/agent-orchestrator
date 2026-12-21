@@ -508,6 +508,24 @@ describe("AssistantMessage streaming", () => {
 		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
 	});
 
+	it("cancels a pending drain when a streaming correction matches the already visible text", () => {
+		const view = render(<AssistantMessage message={message({ text: "a", streaming: true })} />);
+		expect(document.querySelector("p")?.textContent).toBe("a");
+
+		view.rerender(<AssistantMessage message={message({ text: "abcd", streaming: true, revision: 2 })} />);
+		expect(frames.size).toBeGreaterThan(0);
+		expect(document.querySelector("p")?.textContent).toBe("a");
+
+		view.rerender(<AssistantMessage message={message({ text: "a", streaming: true, revision: 3 })} />);
+		expect(frames.size).toBe(0);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe("a");
+
+		view.rerender(<AssistantMessage message={message({ text: "aXYZ", streaming: true, revision: 4 })} />);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe("aXYZ");
+	});
+
 	it("does not force a character on high-refresh frames", () => {
 		const view = render(<AssistantMessage message={message()} />);
 		view.rerender(<AssistantMessage message={message({ text: "abcdefghij" })} />);

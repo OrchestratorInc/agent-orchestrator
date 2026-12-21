@@ -524,6 +524,8 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			return;
 		}
 		if (message.text === visibleRef.current) {
+			cancelDrain();
+			resetGraphemes();
 			endFinishing();
 			return;
 		}

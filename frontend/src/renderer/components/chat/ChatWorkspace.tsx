@@ -5620,7 +5620,15 @@ export function Timeline({
 	const bubbleChatRows = useContext(BubbleReplies);
 	const paddedRows = Boolean(eraLook ? eraLook.bubbles : bubbleChatRows);
 	const turnGap = paddedRows ? 0 : CHAT_TURN_GAP;
-	const virtualItemKey = useCallback((index: number) => groupsRef.current[index]!.key, []);
+	const groupKeysRef = useRef<string[]>([]);
+	const groupKeys = useMemo(() => {
+		const prev = groupKeysRef.current;
+		if (prev.length === groups.length && prev.every((key, index) => key === groups[index]!.key)) return prev;
+		const next = groups.map(groupKey);
+		groupKeysRef.current = next;
+		return next;
+	}, [groups]);
+	const virtualItemKey = useCallback((index: number) => groupKeys[index]!, [groupKeys]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
 		const node = instance.scrollElement;
 		// Hidden (Settings over the page) is not a resize: keep the size it left with.
