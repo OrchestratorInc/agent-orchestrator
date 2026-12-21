@@ -16,6 +16,7 @@ import type { ThemePreference } from "../lib/theme";
 
 import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
+import { PilotAgentGroups } from "./PilotAgentGroups";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -309,12 +310,8 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
 						existing={dialog === "link" ? { id: project, name: projects.get(project)!, pc: !!pc, remote: !!closet } : undefined} />}
 					<div><small>Agents</small><button disabled={!pc && !online} onClick={newAgent} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
-					<nav>{sessions.map(({ session, host }) =>
-						<button key={(host ?? "local") + "/" + session.id} aria-current={session.id === activeId && host === activeHost}
-							onClick={() => void navigate(sessionNavigateTarget(project, session.id, host))}>
-							<span>{session.title || session.id}</span>
-							<small>{host ? "the-closet" : "PC"} · {session.provider === "claude-code" ? "Claude" : session.provider}</small>
-						</button>)}</nav>
+					<PilotAgentGroups key={project} project={project} entries={sessions} activeId={activeId} activeHost={activeHost}
+						select={({ session, host }) => void navigate(sessionNavigateTarget(project, session.id, host))} />
 					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
