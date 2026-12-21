@@ -39,6 +39,7 @@ vi.mock("./otherHosts", async (importOriginal) => ({ ...(await importOriginal<ty
 import { UnreachableError } from "./connectionError";
 import { IncompatibleHostVersionError } from "./race";
 import { AppProvider, FrozenAppScope, HostScope, useApp } from "./store";
+import { useComposerMachineState } from "./chat/useComposerMachineState";
 import { EMPTY_LINK_TRACKER, recordPoll } from "./linkHealth";
 import { noteRequestAnswered, resetAnsweredRequestsForTests } from "./answeredRequests";
 let current!: ReturnType<typeof useApp>;
@@ -81,6 +82,26 @@ it("waits for a slow board load to complete before scheduling the next poll", as
 	expect(state.sessions).toHaveBeenCalledTimes(1);
 	await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 	expect(current.sessions[0].displayName).toBe("Fresh");
+});
+
+it("skips composer renders for badge updates but reports a lost link immediately", async () => {
+	state.paired = [{ id: "a", name: "Studio", endpoints: [], token: "secret" }];
+	const seen: ReturnType<typeof useComposerMachineState>[] = [];
+	function Composer() { seen.push(useComposerMachineState("a")); return null; }
+	await act(async () => { renderer = create(<AppProvider><Harness /><Composer /></AppProvider>); });
+	expect(seen.at(-1)).toBeNull();
+	seen.length = 0;
+	state.notifications.mockResolvedValue({ notifications: [], unreadCount: 1 });
+	await act(async () => { await current.refresh(); });
+	expect(current.notificationsUnread).toBe(1);
+	expect(seen).toHaveLength(0);
+
+	state.sessions.mockRejectedValue(new UnreachableError("offline"));
+	await act(async () => { await current.refresh(); });
+	expect(seen.at(-1)?.kind).toBe("reconnecting");
+	const renders = seen.length;
+	await act(async () => { await current.refresh(); });
+	expect(seen).toHaveLength(renders);
 });
 
 it("coalesces manual refreshes into one follow-up so a completed mutation is not lost", async () => {
