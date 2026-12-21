@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ org: null, projects: [], sessions: [], connections: [], chatHarnesses: [], client: {}, upsertSession: () => {}, refreshSessions: async () => {}, refresh: async () => {} }) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
+vi.mock("expo-router", () => ({ useFocusEffect: () => {} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: (_: string, callback: (value: string) => void) => {
 	state.onState = callback; return { remove: () => {} };
 } } }));
@@ -40,6 +41,7 @@ import { UnreachableError } from "./connectionError";
 import { IncompatibleHostVersionError } from "./race";
 import { AppProvider, FrozenAppScope, HostScope, useApp } from "./store";
 import { useComposerMachineState } from "./chat/useComposerMachineState";
+import { useSessionArtifacts } from "./useSessionArtifacts";
 import { EMPTY_LINK_TRACKER, recordPoll } from "./linkHealth";
 import { noteRequestAnswered, resetAnsweredRequestsForTests } from "./answeredRequests";
 let current!: ReturnType<typeof useApp>;
@@ -84,11 +86,15 @@ it("waits for a slow board load to complete before scheduling the next poll", as
 	expect(current.sessions[0].displayName).toBe("Fresh");
 });
 
-it("skips composer renders for badge updates but reports a lost link immediately", async () => {
+it("skips chat renders for badge updates but reports a lost link immediately", async () => {
 	state.paired = [{ id: "a", name: "Studio", endpoints: [], token: "secret" }];
 	const seen: ReturnType<typeof useComposerMachineState>[] = [];
-	function Composer() { seen.push(useComposerMachineState("a")); return null; }
-	await act(async () => { renderer = create(<AppProvider><Harness /><Composer /></AppProvider>); });
+	function Chat() {
+		useSessionArtifacts("worker", null);
+		seen.push(useComposerMachineState("a"));
+		return null;
+	}
+	await act(async () => { renderer = create(<AppProvider><Harness /><Chat /></AppProvider>); });
 	expect(seen.at(-1)).toBeNull();
 	seen.length = 0;
 	state.notifications.mockResolvedValue({ notifications: [], unreadCount: 1 });
