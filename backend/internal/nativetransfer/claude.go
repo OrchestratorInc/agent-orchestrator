@@ -69,6 +69,9 @@ type ClaudeExportOptions struct {
 	// first: a conversation moved away and back leaves older copies with the
 	// same id in other folders.
 	Cwd string
+	// ArtifactDir is the session's artifact folder, written for AO Cloud as
+	// CloudArtifactsPlaceholder.
+	ArtifactDir string
 }
 
 // ExportClaude writes an archive holding the conversation's transcript and its

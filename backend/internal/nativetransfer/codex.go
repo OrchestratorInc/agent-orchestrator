@@ -33,6 +33,9 @@ type CodexOptions struct {
 	// Home is Codex's home folder (CODEX_HOME, or ~/.codex).
 	Home     string
 	NativeID string
+	// ArtifactDir is the session's artifact folder, written for AO Cloud as
+	// CloudArtifactsPlaceholder.
+	ArtifactDir string
 }
 
 // CodexRollout finds the conversation's rollout under <home>/sessions, plain
@@ -74,7 +77,7 @@ func WriteCodexRolloutForCloud(ctx context.Context, w io.Writer, opts CodexOptio
 	if meta.ID != id {
 		return "", errors.Errorf("nativetransfer: rollout %s records conversation %s", path, meta.ID)
 	}
-	paths, err := cloudPaths(map[string]string{meta.Cwd: CloudCwdPlaceholder})
+	paths, err := cloudPaths(map[string]string{meta.Cwd: CloudCwdPlaceholder}, opts.ArtifactDir)
 	if err != nil {
 		return "", err
 	}

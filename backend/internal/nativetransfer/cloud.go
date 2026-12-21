@@ -27,6 +27,11 @@ const (
 // and a conversation moved here has it filled in with this machine's home.
 const CloudHomePlaceholder = "/ao-moved/home"
 
+// CloudArtifactsPlaceholder stands for the session's artifact folder. The
+// Cloud worker replaces it with the moved session's own artifact folder, where
+// the move's copied artifact files are.
+const CloudArtifactsPlaceholder = "/ao-moved/artifacts"
+
 // MaxSidecarEntries is the most files a sidecar folder may hold, as AO Cloud
 // accepts.
 const MaxSidecarEntries = 10_000
@@ -44,9 +49,15 @@ var userHome = func() string {
 	return home
 }
 
-// cloudPaths maps pairs, and the rest of this machine's home folder, to the
-// AO Cloud placeholders. The longer, more specific pairs are replaced first.
-func cloudPaths(pairs map[string]string) (pathMap, error) {
+// cloudPaths maps pairs, the session's artifact folder when known, and the
+// rest of this machine's home folder, to the AO Cloud placeholders. The
+// longer, more specific pairs are replaced first.
+func cloudPaths(pairs map[string]string, artifactDir string) (pathMap, error) {
+	if artifactDir = filepath.Clean(artifactDir); artifactDir != "." && filepath.IsAbs(artifactDir) {
+		if _, taken := pairs[artifactDir]; !taken {
+			pairs[artifactDir] = CloudArtifactsPlaceholder
+		}
+	}
 	if home := userHome(); home != "" {
 		if _, taken := pairs[home]; !taken {
 			pairs[home] = CloudHomePlaceholder
@@ -153,7 +164,7 @@ func WriteClaudeTranscriptForCloud(ctx context.Context, w io.Writer, opts Claude
 	if cwd == "" {
 		return "", errors.New("nativetransfer: transcript records no working directory")
 	}
-	paths, err := cloudPaths(map[string]string{cwd: CloudCwdPlaceholder, filepath.Dir(path): CloudProjectDirPlaceholder})
+	paths, err := cloudPaths(map[string]string{cwd: CloudCwdPlaceholder, filepath.Dir(path): CloudProjectDirPlaceholder}, opts.ArtifactDir)
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +238,7 @@ func WriteClaudeSidecarForCloud(ctx context.Context, w io.Writer, opts ClaudeExp
 	if err != nil {
 		return false, err
 	}
-	paths, err := cloudPaths(map[string]string{cwd: CloudCwdPlaceholder, projectDir: CloudProjectDirPlaceholder})
+	paths, err := cloudPaths(map[string]string{cwd: CloudCwdPlaceholder, projectDir: CloudProjectDirPlaceholder}, opts.ArtifactDir)
 	if err != nil {
 		return false, err
 	}

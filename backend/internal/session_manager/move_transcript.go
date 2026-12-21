@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // ErrCloudTranscriptUnsupported reports an agent whose conversation AO Cloud
@@ -69,7 +70,7 @@ func (m *Manager) WriteCloudTranscript(ctx context.Context, rec domain.SessionRe
 	}
 	switch rec.Harness {
 	case domain.HarnessCodex:
-		return nativetransfer.WriteCodexRolloutForCloud(ctx, w, nativetransfer.CodexOptions{Home: opts.ConfigDir, NativeID: opts.NativeID}, maxBytes)
+		return nativetransfer.WriteCodexRolloutForCloud(ctx, w, nativetransfer.CodexOptions{Home: opts.ConfigDir, NativeID: opts.NativeID, ArtifactDir: opts.ArtifactDir}, maxBytes)
 	case domain.HarnessCursor:
 		path, err := cursorChat(ctx, opts)
 		if err != nil {
@@ -129,7 +130,16 @@ func (m *Manager) cloudTranscriptOptions(ctx context.Context, rec domain.Session
 	if err != nil {
 		return nativetransfer.ClaudeExportOptions{}, err
 	}
-	return nativetransfer.ClaudeExportOptions{ConfigDir: configDir, NativeID: nativeID, Cwd: rec.Metadata.WorkspacePath}, nil
+	return nativetransfer.ClaudeExportOptions{ConfigDir: configDir, NativeID: nativeID, Cwd: rec.Metadata.WorkspacePath, ArtifactDir: m.artifactDirOf(rec)}, nil
+}
+
+// artifactDirOf is the session's artifact folder: the one it recorded, or the
+// canonical one under the data folder for a row recorded without one.
+func (m *Manager) artifactDirOf(rec domain.SessionRecord) string {
+	if dir := strings.TrimSpace(rec.Metadata.ArtifactDir); dir != "" {
+		return dir
+	}
+	return sessionartifacts.Dir(m.dataDir, rec.ID)
 }
 
 // recordedConversation is the conversation the session recorded. An id
@@ -219,7 +229,7 @@ func (m *Manager) openCodeExport(ctx context.Context, rec domain.SessionRecord, 
 	if err != nil {
 		return nil, "", err
 	}
-	data, err = nativetransfer.RewriteOpenCodeExport(data, nativetransfer.CloudCwdPlaceholder)
+	data, err = nativetransfer.RewriteOpenCodeExportForCloud(data, m.artifactDirOf(rec))
 	return data, id, err
 }
 

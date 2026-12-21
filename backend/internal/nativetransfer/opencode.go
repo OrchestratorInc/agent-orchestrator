@@ -13,6 +13,17 @@ import (
 // CloudCwdPlaceholder) also writes the rest of the home folder as
 // CloudHomePlaceholder; moving here fills that placeholder in.
 func RewriteOpenCodeExport(data []byte, to string) ([]byte, error) {
+	return rewriteOpenCodeExport(data, to, "")
+}
+
+// RewriteOpenCodeExportForCloud is RewriteOpenCodeExport for a move to AO
+// Cloud, with the session's artifact folder written as
+// CloudArtifactsPlaceholder too.
+func RewriteOpenCodeExportForCloud(data []byte, artifactDir string) ([]byte, error) {
+	return rewriteOpenCodeExport(data, CloudCwdPlaceholder, artifactDir)
+}
+
+func rewriteOpenCodeExport(data []byte, to, artifactDir string) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc map[string]any
@@ -29,7 +40,7 @@ func RewriteOpenCodeExport(data []byte, to string) ([]byte, error) {
 	var paths pathMap
 	var err error
 	if to == CloudCwdPlaceholder {
-		paths, err = cloudPaths(pairs)
+		paths, err = cloudPaths(pairs, artifactDir)
 	} else {
 		if home := userHome(); home != "" && dir != CloudHomePlaceholder {
 			pairs[CloudHomePlaceholder] = home

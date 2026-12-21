@@ -44,7 +44,9 @@ func TestCloudTranscriptHidesTheHomeFolderAndComesBackFilled(t *testing.T) {
 	f := newClaudeFixture(t)
 	home := filepath.Dir(filepath.Dir(filepath.Dir(f.cwdA))) // .../alice
 	withHome(t, home)
+	artifacts := filepath.Join(home, ".ao", "data", "artifacts", "s-1")
 	line := `{"type":"user","cwd":"` + f.cwdA + `","message":{"role":"user","content":"read ` + home + `/.ssh/config, ` + home + ` and ` + home + `x/y"}}`
+	line += "\n" + `{"type":"user","cwd":"` + f.cwdA + `","message":{"role":"user","content":"open ` + artifacts + `/proof/index.html"}}`
 	transcript := filepath.Join(f.projA, testID+".jsonl")
 	data, err := os.ReadFile(transcript)
 	if err != nil {
@@ -53,13 +55,14 @@ func TestCloudTranscriptHidesTheHomeFolderAndComesBackFilled(t *testing.T) {
 	writeFile(t, transcript, string(data)+line+"\n")
 
 	var out bytes.Buffer
-	if _, err := WriteClaudeTranscriptForCloud(context.Background(), &out, ClaudeExportOptions{ConfigDir: f.cfgA, NativeID: testID, Cwd: f.cwdA}, 1<<20); err != nil {
+	if _, err := WriteClaudeTranscriptForCloud(context.Background(), &out, ClaudeExportOptions{ConfigDir: f.cfgA, NativeID: testID, Cwd: f.cwdA, ArtifactDir: artifacts}, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
 	for _, want := range []string{
 		`"cwd":"` + CloudCwdPlaceholder + `"`,
 		"read " + CloudHomePlaceholder + "/.ssh/config, " + CloudHomePlaceholder + " and " + home + "x/y",
+		"open " + CloudArtifactsPlaceholder + "/proof/index.html",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("transcript lacks %s:\n%s", want, got)
