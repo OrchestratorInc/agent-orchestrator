@@ -2557,7 +2557,7 @@ const ProjectItem = memo(function ProjectItem({
 								dndId={sessionDndId(projectKey)}
 								testId={`session-list-${projectKey}`}
 								className={cn(
-									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
+									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-px",
 									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
