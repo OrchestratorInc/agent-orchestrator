@@ -1977,7 +1977,7 @@ export function processSourceReader(spawn: () => SourceReadProcess): SourceReade
 					if (response.ok) resolve(response.value);
 					else reject(Object.assign(new Error(response.message), response.code ? { code: response.code } : {}));
 				});
-				void exited.then(() => reject(new Error("The browser import reader stopped before it finished. Retry the import.")));
+				void exited.then(() => reject(new AoError("BROWSER_IMPORT_READER_STOPPED", "The browser import reader stopped before it finished. Retry the import.")));
 				child.postMessage(request);
 			});
 		} finally {
