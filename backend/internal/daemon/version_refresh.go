@@ -29,14 +29,15 @@ type versionRefreshSettings interface {
 // also resumes the sessions the last desktop quit stopped mid-turn, so they
 // carry on after a restart without a person asking them to.
 func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, startupReconciled <-chan struct{}, log *slog.Logger) {
-	ticker := time.NewTicker(versionRefreshSweepTick)
-	defer ticker.Stop()
+	timer := time.NewTimer(versionRefreshSweepTick + 17*time.Second)
+	defer timer.Stop()
 	gauge := staleSessionsGauge{log: log}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(versionRefreshSweepTick)
 		}
 		gauge.observe(ctx, sessions)
 		policy := versionRefreshPolicy(ctx, cfg, settings)
