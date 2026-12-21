@@ -118,8 +118,19 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 		}
 	}
 	runGit(t, git, info.Path, "symbolic-ref", "HEAD", "refs/heads/"+renamed.Root.Branch)
+	ran := filepath.Join(tmp, "ran")
+	nested := filepath.Join(info.Path, "nested")
+	runGit(t, git, tmp, "init", "--quiet", nested)
+	runGit(t, git, nested, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", "nested")
+	runGit(t, git, info.Path, "add", "nested")
+	runGit(t, git, info.Path, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "-m", "nested")
+	commit = gitOutput(t, git, info.Path, "rev-parse", "HEAD")
+	runGit(t, git, nested, "config", "core.fsmonitor", "touch '"+ran+"' 2>/dev/null; false")
 	if err := ws.Destroy(ctx, renamed.Root); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("removing the worktree ran the agent's program outside the wall")
 	}
 	restored, err := ws.Restore(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-1", Branch: renamed.Root.Branch, BaseBranch: "main", BaseRef: info.BaseRef, Path: info.Path})
 	if err != nil {
