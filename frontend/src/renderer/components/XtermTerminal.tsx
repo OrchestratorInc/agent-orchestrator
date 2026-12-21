@@ -1523,6 +1523,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// any ghost frame). fit() is idempotent: a no-op when the grid is already
 		// right, so a correct terminal never reflows.
 		const settleTimers = [50, 250, 600, 1200].map((ms) => window.setTimeout(scheduleVisibleFit, ms));
+		// oxlint-disable-next-line typescript/no-misused-promises -- tests stub document.fonts without ready
 		if (document.fonts?.ready) {
 			void document.fonts.ready.then(() => scheduleStableFit());
 		}

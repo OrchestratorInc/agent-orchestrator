@@ -173,6 +173,9 @@ jobs:
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
 
+      - name: Type-aware lint
+        run: npm run lint:types
+
       # Design lint (@shadcn/lint on Oxlint, scripts/design-lint.mjs). Raw
       # colours and unknown classes allow none; off-scale values, restyled
       # primitives, inline styles and dynamic classes are ratcheted per file

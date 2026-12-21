@@ -295,6 +295,8 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			const command = input("command");
 			return command ? describeCommandStep(unwrapShellCommand(command)) : GENERIC_STEP;
 		}
+		case undefined:
+			break;
 	}
 	const label = activity.summary.trim();
 	// A call with a tool name this does not know keeps its own title.
@@ -688,6 +690,8 @@ function shellSetupStep(command: string): CommandStep | undefined {
 				case "[":
 				case "[[":
 					return { done: "Checked condition", live: "Checking condition", icon: "check" };
+				case undefined:
+					break;
 			}
 		}
 	}
@@ -1542,6 +1546,8 @@ function aoBrowserStep(
 		case "text":
 		case "find":
 			return { done: "Inspected the page", live: "Inspecting the page", icon: "web" };
+		case undefined:
+			break;
 	}
 	return { done: "Interacted with the page", live: "Interacting with the page", icon: "web" };
 }
