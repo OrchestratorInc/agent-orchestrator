@@ -283,7 +283,7 @@ describe("in-app nudges", () => {
 			expect(band).toHaveAttribute("data-nudge", "full");
 			// The window's length comes with the billing read.
 			await waitFor(() => expect(band).toHaveTextContent("You've reached this 6-hour window's limit"));
-			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. This session picks its work back up then\./);
+			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. This session picks its work back up after the limit resets\./);
 			expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 			expect(await screen.findByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "See usage" })).toBeInTheDocument();
@@ -338,7 +338,32 @@ describe("in-app nudges", () => {
 			expect(await screen.findByRole("button", { name: "Resume automatically" })).toBeInTheDocument();
 			view.rerender(chat("session-b"));
 			expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
-			expect(screen.getByTestId("nudge-composer-band")).toHaveTextContent("This session picks its work back up then.");
+			expect(screen.getByTestId("nudge-composer-band")).toHaveTextContent("This session picks its work back up after the limit resets.");
+			expect(screen.queryByRole("button", { name: "Resume now" })).toBeNull();
+		});
+
+		it("says the limit has reset, and keeps Resume now, once a pause nothing resumes outlives its reset", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.resumeSession.mockResolvedValue({});
+			const past = new Date(NOW - HOUR).toISOString();
+			const view = renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt: past, autoResume: false }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("The limit has reset. Resume this session to continue.");
+			expect(band).not.toHaveTextContent("paused until");
+			expect(await screen.findByRole("button", { name: "Resume now" })).toBeInTheDocument();
+			view.unmount();
+
+			// Paused while idle (no auto-resume to speak of): the same.
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-2" planPause={{ scope: "window", resetsAt: past }} />);
+			expect(await screen.findByTestId("nudge-composer-band")).toHaveTextContent("The limit has reset. Resume this session to continue.");
+		});
+
+		it("keeps saying when work resumes past the reset while auto-resume is on: the control plane resumes it once the plan admits it", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			const past = new Date(NOW - HOUR).toISOString();
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt: past, autoResume: true }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("This session picks its work back up after the limit resets.");
 			expect(screen.queryByRole("button", { name: "Resume now" })).toBeNull();
 		});
 

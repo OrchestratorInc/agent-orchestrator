@@ -28,7 +28,7 @@ import {
 } from "../../lib/nudges/hooks";
 import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type UpgradeNudge } from "../../lib/nudges/rules";
 import type { NudgeSurface } from "../../lib/nudges/telemetry";
-import { planPauseFromRefusal, type CloudPlanPause } from "../../lib/cloud-plan-pause";
+import { planPauseFromRefusal, planResetPassed, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { SettingsRow } from "../settings/SettingsRow";
@@ -315,7 +315,11 @@ function useResumeNow(orgId: string | undefined, sessionId: string | undefined, 
 	};
 }
 
-function planPausedMessage(autoResume: boolean | undefined, when: string, t: TFunction): string {
+function planPausedMessage(autoResume: boolean | undefined, when: string, resetPassed: boolean, t: TFunction): string {
+	// A stopped or idle plan pause stays paused past its reset until somebody
+	// wakes it (only work with auto-resume on resumes on its own): say so, not
+	// "paused until" a time that has gone.
+	if (autoResume !== true && resetPassed) return t("nudges.planPaused.resetPassed");
 	if (autoResume === true) return when ? t("nudges.planPaused.autoResume", { when }) : t("nudges.planPaused.autoResumeNoReset");
 	if (autoResume === false) return when ? t("nudges.planPaused.manual", { when }) : t("nudges.planPaused.manualNoReset");
 	return when ? t("nudges.nearLimit.fullBody", { when }) : t("nudges.nearLimit.fullBodyNoReset");
@@ -350,7 +354,7 @@ function PlanPausedBand({ shown, offers, pause, orgId, sessionId }: {
 				// The window's length comes from the billing read: absent (another
 				// org's chat, or not read yet), the title does not guess one.
 				: hours ? t("nudges.nearLimit.full.window", { hours }) : t("nudges.planPaused.windowTitle")}
-			message={planPausedMessage(toggle?.on, when, t)}
+			message={planPausedMessage(toggle?.on, when, planResetPassed(pause.resetsAt), t)}
 			actions={offers || toggle || resume ? (
 				<>
 					{offers ? <NearLimitActions shown={shown} /> : null}

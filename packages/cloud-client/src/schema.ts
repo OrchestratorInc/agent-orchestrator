@@ -1773,7 +1773,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Turns on or off whether the work of a session the usage enforcer paused for its plan's usage window or week (pausedReason window_limit or weekly_limit, paused while busy) resumes on its own once the plan admits it again. Off ("Stop auto-resume"), the session stays paused until someone resumes it; on again, it resumes at the next pass. The setting is the session's own: the organization's other paused sessions keep theirs, and a new pause starts with it on. A viewer gets 403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that way with work to resume (it was idle, it was resumed, or it is paused for another reason). */
+        /** @description Turns on or off whether the work of a session the usage enforcer paused for its plan's usage window or week (pausedReason window_limit or weekly_limit, paused with a turn in flight) resumes on its own once the plan admits it again. Off ("Stop auto-resume"), the session stays paused until someone resumes it; on again, it resumes at the next pass. The setting is the session's own: the organization's other paused sessions keep theirs, and a new pause starts with it on. A viewer gets 403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that way with work to resume (it was idle, it was resumed, or it is paused for another reason). */
         put: operations["setSessionPausedAutoResume"];
         post?: never;
         delete?: never;
@@ -8599,14 +8599,14 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
-            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled); window_limit or weekly_limit while the usage enforcer holds it paused because the organization used its plan's usage window or week (its work is kept; see pausedResetsAt and pausedAutoResume). Absent for any other session. A client reads an unknown value as a pause it has no words for. */
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled); window_limit or weekly_limit while the usage enforcer holds it paused because the organization used its plan's usage window or week (its work is kept; see pausedResetsAt and pausedAutoResume). A plan pause nothing resumes on its own (paused while idle, or its auto-resume stopped) keeps window_limit or weekly_limit past pausedResetsAt until the session is woken: a client says the limit has reset and offers to resume it. Absent for any other session. A client reads an unknown value as a pause it has no words for. */
             pausedReason?: string;
             /**
              * Format: date-time
              * @description With pausedReason window_limit or weekly_limit, when that window or week resets. Absent otherwise, and from a control plane that does not record it.
              */
             pausedResetsAt?: string;
-            /** @description With pausedReason window_limit or weekly_limit, for a session that was busy when it was paused: whether its work resumes on its own once the plan admits it again (the window or week reset, the plan changed, or the organization runs on usage credits past its limits). True unless someone stopped it for this session (setSessionPausedAutoResume). Absent for a session paused while idle (nothing resumes it on its own), for any other session, and from a control plane without auto-resume. */
+            /** @description With pausedReason window_limit or weekly_limit, for a session paused with a turn in flight that is still left to run: whether that work resumes on its own once the plan admits it again (the window or week reset, the plan changed, or the organization runs on usage credits past its limits). True unless someone stopped it for this session (setSessionPausedAutoResume). Absent for a session paused while idle or whose turn finished before the pause took hold (nothing resumes it on its own), for any other session, and from a control plane without auto-resume. */
             pausedAutoResume?: boolean;
             startupError?: components["schemas"]["SessionStartupError"];
             /**

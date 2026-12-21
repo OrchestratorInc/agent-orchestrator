@@ -927,6 +927,23 @@ describe("CloudSessionChatSurface", () => {
 		] as CloudCpClientEvent[];
 		const pauseNotice = { sessionId: session.id, sequence: 4, type: "session.notice", payload: { code: "plan_limit_paused", level: "warning", limit: "WINDOW_LIMIT_REACHED", resetsAt: "2026-09-22T06:00:00Z" }, createdAt: "2026-09-22T01:00:00Z" } as unknown as CloudCpClientEvent;
 
+		it("takes down a notice-based pause's strip when its reset passes, with nothing else changing", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				const resetsAt = new Date(Date.now() + 60_000).toISOString();
+				const notice = { ...pauseNotice, payload: { ...(pauseNotice.payload as object), resetsAt } } as CloudCpClientEvent;
+				cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [...runningTurn, notice], hasMore: false, nextAfter: 0 });
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={paused()} /></QueryClientProvider>);
+				const band = await screen.findByTestId("nudge-composer-band");
+				expect(band).toHaveTextContent("Cloud agents are paused until");
+				await act(async () => { vi.advanceTimersByTime(61_000); });
+				await waitFor(() => expect(screen.queryByTestId("nudge-composer-band")).toBeNull());
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("stops reading as Thinking once an older control plane's pause notice says the sandbox is frozen", () => {
 			// The RCA's reproduction: before the fix this was a running turn and a busy controller.
 			const snapshot = toSnapshot(paused(), [...runningTurn, pauseNotice]);
@@ -4051,6 +4068,34 @@ describe("CloudSessionChatSurface", () => {
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }}
 			subagentContainer={container} onRevealSubagents={reveal} onSubagentsAvailableChange={report} /></QueryClientProvider>);
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel).toMatchObject({ container, reveal, onAvailableChange: report }));
+	});
+
+	it("shows a plan-paused session's strip, with its reset and Stop auto-resume, over an earlier refusal's notice", async () => {
+		const activity = (sequence: number, id: string, status: string, detail: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
+			payload: { turnId: "turn-1", activity: { id, kind: "command", status, detail } },
+		});
+		const page = (...events: CloudCpClientEvent[]) => ({ events, hasMore: false, hasOlder: false, nextAfter: events.at(-1)?.sequence ?? 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset()
+			.mockResolvedValueOnce(page(activity(1, "spawn", "running", { outputDelta: "ao: WORKER_" })))
+			.mockResolvedValueOnce(page(activity(2, "spawn", "failed", { outputDelta: "SLOTS_FULL: All your plan's running sessions are in use." })))
+			.mockResolvedValue(page());
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["cloud-chat-events", "org-1", session.id];
+		const view = (cloud: Partial<NonNullable<WorkspaceSession["cloud"]>>) => (
+			<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1", ...cloud } as WorkspaceSession["cloud"] }} /></QueryClientProvider>
+		);
+		const { rerender } = render(view({}));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(1));
+		await act(() => queryClient.refetchQueries({ queryKey: key }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Some sessions didn't start");
+
+		rerender(view({ desiredState: "paused", pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true }));
+		const band = await screen.findByTestId("nudge-composer-band");
+		expect(band).toHaveTextContent("Cloud agents are paused until");
+		expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
+		expect(screen.queryByText(/Some sessions didn't start/)).toBeNull();
 	});
 
 	it("explains a plan refusal in the chat only for a tool that fails with one while the chat is open", async () => {
