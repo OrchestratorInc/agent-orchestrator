@@ -3113,6 +3113,23 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(localModelReads()).toEqual([]);
 	});
 
+	it("says a failed Cloud refresh failed while keeping the cached list, until a refresh works", async () => {
+		const queryClient = cloudFixture("claude-code");
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "opus", displayName: "Opus", default: true }]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const picker = await screen.findByRole("button", { name: "Model" });
+		await waitFor(() => expect(picker).toHaveTextContent("Opus"));
+		h.cloudListUserAgentModels.mockRejectedValue(new Error("control plane unavailable"));
+		await userEvent.click(picker);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Refresh models" }));
+		const retry = await screen.findByRole("menuitem", { name: /Retry refresh/ });
+		expect(screen.getByRole("menuitem", { name: "Opus" })).toBeInTheDocument();
+		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "opus", displayName: "Opus", default: true }]));
+		await userEvent.click(retry);
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Retry refresh/ })).not.toBeInTheDocument());
+		expect(screen.getByRole("menuitem", { name: "Opus" })).toBeInTheDocument();
+	});
+
 	it("names Claude's aliases by the models Cloud's catalog describes, as the Cloud chat does", async () => {
 		const queryClient = cloudFixture("claude-code");
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([

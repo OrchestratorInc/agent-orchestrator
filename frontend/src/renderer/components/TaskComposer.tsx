@@ -1383,7 +1383,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// computer only when the answer still points here.
 			if (!cloudCatalogAgent || !cloudOrg?.id) return;
 			const result = await cloudModelCatalogQuery.refetch();
-			if (result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
+			// A failed read keeps the list it had: the picker keeps showing it and
+			// offers to retry, which clears the failure once a read works.
+			if (result.data && result.isError) throw result.error;
+			if (result.data ||!listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
 		}
 		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, modelScope, hostId), refreshed);
