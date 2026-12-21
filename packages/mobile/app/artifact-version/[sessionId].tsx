@@ -228,11 +228,13 @@ function VersionPage({ backend, sessionId, path, version }: { backend: Artifacts
 	const theme = useRenderTheme();
 	const themed = useMemo(() => versionPageHtml(version.content, theme), [theme, version.content]);
 	const [built, setBuilt] = useState<{ from: string; file?: string; folder?: string; page?: HeldPage }>();
+	const handed = useRef<HeldPage | undefined>(undefined);
 	useEffect(() => {
 		let live = true;
 		localArtifactPage({ backend, sessionId, path, versionOf: noVersion, html: async () => themed })
 			.then((page) => {
 				if (!live) return page.release();
+				handed.current = page;
 				const next = { from: themed, file: localPageFile(page, page.html), folder: page.folder, page };
 				setBuilt((before) => {
 					if (before?.page && before.page !== page) before.page.release();
@@ -240,7 +242,9 @@ function VersionPage({ backend, sessionId, path, version }: { backend: Artifacts
 				});
 			})
 			.catch(() => { if (live) setBuilt({ from: themed }); });
-		return () => { live = false; };
+		// A page handed over but never shown (the screen closed first) lets go of
+		// its folder; once shown, useShownPage holds it and this does nothing.
+		return () => { live = false; handed.current?.release(); handed.current = undefined; };
 	}, [backend, path, sessionId, themed]);
 	// Held while shown: the live viewer behind this screen may build the same page again.
 	useShownPage(built?.page);

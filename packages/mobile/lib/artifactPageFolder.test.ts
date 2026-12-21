@@ -302,6 +302,33 @@ describe("holding a shown page", () => {
 		expect(fs.dirs.has(page.folder)).toBe(false);
 	});
 
+	it("lets go of a page once the viewer stops showing it for a newer version", async () => {
+		let finish!: (page: string) => void;
+		let calls = 0;
+		const fake = backend({ page: () => {
+			calls += 1;
+			return calls === 1 ? Promise.resolve('<img src="a.png">') : new Promise<string>((resolve) => { finish = resolve; });
+		} });
+		const seen: Array<string | undefined> = [];
+		const Viewer = ({ version }: { version: string }) => {
+			seen.push(useLocalArtifactPage({ enabled: true, backend: fake, sessionId: "s", path: "next.html", version, versionOf: () => version }).page?.folder);
+			return null;
+		};
+		let viewer!: ReturnType<typeof create>;
+		await act(async () => { viewer = create(createElement(Viewer, { version: "1" })); });
+		await act(async () => { await settle(); });
+		const folder = seen[seen.length - 1]!;
+		expect(folder).toBeDefined();
+
+		// Version 2 is still building: the viewer shows its loading state, and version 1's folder is free to trim.
+		await act(async () => { viewer.update(createElement(Viewer, { version: "2" })); });
+		expect(seen[seen.length - 1]).toBeUndefined();
+		await settle();
+		held(await localArtifactPage({ backend: backend({ page: '<img src="a.png">' }), sessionId: "s", path: "next.html", version: "3", versionOf: () => "3" }));
+		expect(fs.dirs.has(folder)).toBe(false);
+		await act(async () => { finish('<img src="a.png">'); viewer.unmount(); });
+	});
+
 	it("keeps holding a shown page while the same page is built again for a new backend", async () => {
 		const first = backend({ page: '<img src="a.png">' });
 		let image = "1";

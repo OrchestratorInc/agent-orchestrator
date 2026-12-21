@@ -1,5 +1,5 @@
 import { Directory, File, Paths } from "expo-file-system";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { inlineArtifactPage, LOCAL_PAGE_LIMITS, type ArtifactAssetLoader } from "./artifactPageInliner";
 import { localAssetName, MAX_PAGE_FOLDERS_BYTES, PAGE_FOLDERS_DIRECTORY, PAGE_MANIFEST, pageFolderEntry, pageManifestCurrent, parsePageManifest, type PageManifest } from "./artifactPageFolderModel";
 import { artifactCacheEvictions, type CachedArtifactFile } from "./artifacts";
@@ -304,21 +304,27 @@ export function useLocalArtifactPage({ enabled, backend, sessionId, path, versio
 	const key = `${backend?.key ?? ""}|${sessionId}|${path}|${version ?? ""}|${attempt}`;
 	const [state, setState] = useState<{ key: string; page?: HeldPage; failed: boolean }>({ key: "", failed: false });
 	const active = enabled && Boolean(backend);
+	const handed = useRef<HeldPage | undefined>(undefined);
 	useEffect(() => {
 		if (!active || !backend) return;
 		let live = true;
 		localArtifactPage({ backend, sessionId, path, version, versionOf })
 			.then((page) => {
 				if (!live) return page.release();
+				handed.current = page;
 				setState((before) => shownAfter(before, { key, page, failed: false }));
 			})
 			.catch(() => { if (live) setState((before) => shownAfter(before, { key, failed: true })); });
-		return () => { live = false; };
+		// A page handed over but never shown (the screen closed first) lets go of
+		// its folder; once shown, useShownPage holds it and this does nothing.
+		return () => { live = false; handed.current?.release(); handed.current = undefined; };
 		// versionOf changes with every artifact list; a file's change reaches `version` or the next open.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, backend, key, path, sessionId, version]);
-	useShownPage(state.page);
-	if (!active || state.key !== key) return { failed: false };
+	const current = active && state.key === key;
+	// Only the page returned is held: one this page no longer shows can be trimmed.
+	useShownPage(current ? state.page : undefined);
+	if (!current) return { failed: false };
 	return { page: state.page, failed: state.failed };
 }
 
