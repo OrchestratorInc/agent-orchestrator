@@ -1292,108 +1292,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/awake/downloads": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["awakeDownloads"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Manage desktop Stay Awake */
-        delete: operations["clearAwakeHistory"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/low-power/authorize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["authorizeAwakeLowPower"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/low-power/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["revokeAwakeLowPower"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/observations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Manage desktop Stay Awake */
-        get: operations["observeAwake"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/recover": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["recoverAwake"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/awake/resume": {
         parameters: {
             query?: never;
@@ -1411,23 +1309,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/awake/rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Manage desktop Stay Awake */
-        put: operations["setAwakeRules"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/awake/sessions": {
         parameters: {
             query?: never;
@@ -1439,57 +1320,6 @@ export interface paths {
         put?: never;
         /** Manage desktop Stay Awake */
         post: operations["startAwake"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/sessions/{awakeId}/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["endAwake"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/sessions/{awakeId}/extend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manage desktop Stay Awake */
-        post: operations["extendAwake"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/awake/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Manage desktop Stay Awake */
-        put: operations["setAwakeSettings"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8474,7 +8304,7 @@ export interface components {
              * @description Why it was left out.
              * @enum {string}
              */
-            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video";
+            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video" | "script_path";
             /** @description The reference as the page writes it. */
             reference: string;
         };
@@ -8658,73 +8488,21 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "spawning" | "running" | "completed" | "failed";
         };
-        AwakeApplication: {
-            id: string;
-            identity: string;
-            name: string;
-            protected: boolean;
-        };
         AwakeCapability: {
             available: boolean;
             id: string;
             reason: string;
         };
-        AwakeCondition: {
-            end: string;
-            /** @enum {string} */
-            kind: "agent_activity" | "schedule" | "power" | "battery" | "network" | "device" | "display" | "app" | "uptime" | "download";
-            start: string;
-            threshold: number;
-            timezone: string;
-            value: string;
-        };
-        AwakeDownloadsRequest: {
-            activeIds: string[];
-        };
         AwakeObservation: {
-            agentActive?: null | boolean;
-            appPause: boolean;
-            applications: components["schemas"]["AwakeApplication"][];
-            audioControl: boolean;
             batteryPercent?: null | number;
-            browsers: components["schemas"]["AwakeApplication"][];
-            devices: string[];
-            displayControl: boolean;
-            externalDisplays: number;
-            keyboardControl: boolean;
-            knownNetworks: string[];
-            lowPowerAuthorized: boolean;
-            lowPowerControl: boolean;
-            lowPowerMode: boolean;
-            networkAddresses: string[];
-            networkConnected?: null | boolean;
             /** Format: date-time */
             observedAt: string;
             onBattery?: null | boolean;
             thermal: string;
-            /** Format: double */
-            uptimeSeconds: number;
-        };
-        AwakeRule: {
-            conditions: components["schemas"]["AwakeCondition"][];
-            enabled: boolean;
-            id: string;
-            lidClosed: boolean;
-            /** @enum {string} */
-            match: "all" | "any";
-            name: string;
-            suppressed: boolean;
-        };
-        AwakeRulesRequest: {
-            rules: components["schemas"]["AwakeRule"][];
         };
         AwakeSession: {
-            boundId: string;
-            boundIdentity: string;
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
-            deadline?: null | string;
             endReason: string;
             /** Format: date-time */
             endedAt?: null | string;
@@ -8735,34 +8513,17 @@ export interface components {
             mode: "indefinite" | "duration" | "until" | "app" | "download";
             /** @enum {string} */
             scope: "ao" | "session";
-            sessionId: string;
         };
         AwakeSettings: {
-            agentReconnect: boolean;
-            browserActions: boolean;
-            darkenKeyboard: boolean;
-            displayAwake: boolean;
-            hotspotName: string;
-            hotspotRecovery: boolean;
-            lidClosed: boolean;
-            lowPowerBatteryPercent: number;
-            lowPowerOnSeriousHeat: boolean;
-            muteAudio: boolean;
-            pauseApps: string[];
-            restoreDisplay: boolean;
             stopBatteryPercent: number;
         };
         AwakeState: {
             active: boolean;
-            activeRules: string[];
-            agentOutcome: string;
             capabilities: components["schemas"]["AwakeCapability"][];
             lidActive: boolean;
-            networkOutcome: string;
             observation: components["schemas"]["AwakeObservation"];
             paused: boolean;
             reason: string;
-            rules: components["schemas"]["AwakeRule"][];
             sessions: components["schemas"]["AwakeSession"][];
             settings: components["schemas"]["AwakeSettings"];
             /** Format: date-time */
@@ -11124,9 +10885,6 @@ export interface components {
             frameId: string;
             /** @description The file, relative to the session's artifact directory. */
             path: string;
-        };
-        ExtendAwakeRequest: {
-            durationSeconds: number;
         };
         FSEntry: {
             /** @description True when the directory carries a .git entry (clone or worktree checkout). */
@@ -13964,17 +13722,14 @@ export interface components {
             secret?: string;
         };
         StartAwakeRequest: {
-            boundId: string;
-            boundIdentity?: string;
-            durationSeconds: number;
+            boundId?: string;
+            durationSeconds?: number;
             lidClosed: boolean;
             /** @enum {string} */
-            mode: "indefinite" | "duration" | "until" | "app" | "download";
+            mode: "indefinite";
             /** @enum {string} */
-            scope: "ao" | "session";
-            sessionId: string;
-            /** Format: date-time */
-            until?: null | string;
+            scope: "ao";
+            sessionId?: string;
         };
         StartCodexAccountSwitchRequest: {
             /** @deprecated */
@@ -19675,292 +19430,6 @@ export interface operations {
             };
         };
     };
-    awakeDownloads: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AwakeDownloadsRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    clearAwakeHistory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    authorizeAwakeLowPower: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    revokeAwakeLowPower: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    observeAwake: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    recoverAwake: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     resumeAwake: {
         parameters: {
             query?: never;
@@ -19969,57 +19438,6 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setAwakeRules: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AwakeRulesRequest"];
-            };
-        };
         responses: {
             /** @description OK */
             200: {
@@ -20069,159 +19487,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["StartAwakeRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    endAwake: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                awakeId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    extendAwake: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                awakeId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExtendAwakeRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AwakeState"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setAwakeSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AwakeSettings"];
             };
         };
         responses: {
@@ -21440,7 +20705,10 @@ export interface operations {
     };
     getComputerUseStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, skip cua-driver CLI probes and return in-memory platform and remote routing status only. */
+                summary?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

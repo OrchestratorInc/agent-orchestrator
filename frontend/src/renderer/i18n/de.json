@@ -4808,6 +4808,8 @@
 	"artifacts.share.pageFiles.reason.library_integrity": "Integritätsprüfung fehlgeschlagen",
 	"artifacts.share.pageFiles.reason.library_limit": "Über dem Bibliothekslimit",
 	"artifacts.share.pageFiles.reason.cloud_session": "Noch nicht für Cloud-Sitzungsseiten",
+	"artifacts.share.pageFiles.reason.script_path": "Von einem Skript erzeugt; keine passende Datei gefunden",
+	"artifacts.share.pageFiles.reason.unchecked": "Von einem Skript erzeugt; konnte nicht geprüft werden",
 	"artifacts.share.pageFiles.hostOutdated": "Einige liegen auf einem Rechner mit einer älteren Orchestrator-Version: Aktualisiere sie dort, um sie einzubeziehen.",
 	"artifacts.share.unpublished": "Die Veröffentlichung des Links dieser Datei wurde aufgehoben. Beim Veröffentlichen erhält sie einen neuen Link.",
 	"artifacts.share.upgradeTitle": "Upgrade, um mehr zu teilen",

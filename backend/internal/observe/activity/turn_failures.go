@@ -50,8 +50,9 @@ type TurnFailureConfig struct {
 	// IdleTick otherwise; a wake while it watches none polls at once, or one
 	// Tick after the previous poll if that is later. Without it (or with
 	// IdleTick not above Tick) it polls every Tick, as before.
-	Wake     <-chan struct{}
-	IdleTick time.Duration
+	Wake       <-chan struct{}
+	IdleTick   time.Duration
+	StartDelay time.Duration
 }
 
 // TurnFailureObserver marks a terminal session idle when its harness's
@@ -69,8 +70,9 @@ type TurnFailureObserver struct {
 	logger   *slog.Logger
 	watches  map[domain.SessionID]*turnFailureWatch
 
-	wake     <-chan struct{}
-	idleTick time.Duration
+	wake       <-chan struct{}
+	idleTick   time.Duration
+	startDelay time.Duration
 	// candidates is how many sessions the last poll found in a turn. The
 	// observer stays on its short tick while there is one, even before a watch
 	// opens on it (its transcript may not be readable yet).
@@ -110,14 +112,15 @@ type turnFailureKey struct {
 // NewTurnFailureObserver builds a failed-turn observer.
 func NewTurnFailureObserver(sessions turnFailureSource, sink activitySink, agents ports.AgentResolver, cfg TurnFailureConfig) *TurnFailureObserver {
 	o := &TurnFailureObserver{
-		sessions: sessions,
-		sink:     sink,
-		agents:   agents,
-		tick:     cfg.Tick,
-		logger:   cfg.Logger,
-		watches:  make(map[domain.SessionID]*turnFailureWatch),
-		wake:     cfg.Wake,
-		idleTick: cfg.IdleTick,
+		sessions:   sessions,
+		sink:       sink,
+		agents:     agents,
+		tick:       cfg.Tick,
+		logger:     cfg.Logger,
+		watches:    make(map[domain.SessionID]*turnFailureWatch),
+		wake:       cfg.Wake,
+		idleTick:   cfg.IdleTick,
+		startDelay: cfg.StartDelay,
 	}
 	if o.tick <= 0 {
 		o.tick = DefaultTurnFailureTick
@@ -131,7 +134,7 @@ func NewTurnFailureObserver(sessions turnFailureSource, sink activitySink, agent
 // Start runs polling until the context is canceled.
 func (o *TurnFailureObserver) Start(ctx context.Context) <-chan struct{} {
 	if o.wake == nil || o.idleTick <= o.tick {
-		return observe.StartPollLoop(ctx, o.tick, o.Poll, o.logger, "turn failure observer")
+		return observe.StartStaggeredPollLoop(ctx, o.tick, o.startDelay, o.Poll, o.logger, "turn failure observer")
 	}
 	done := make(chan struct{})
 	go func() {
@@ -141,7 +144,11 @@ func (o *TurnFailureObserver) Start(ctx context.Context) <-chan struct{} {
 		// wait IdleTick. A turn starting changes its session, and that change
 		// polls at once, no sooner than one tick after the previous poll.
 		watching := o.busy()
-		timer := time.NewTimer(o.nextPoll(watching))
+		firstWait := o.nextPoll(watching)
+		if !watching && o.startDelay > 0 {
+			firstWait += o.startDelay
+		}
+		timer := time.NewTimer(firstWait)
 		defer timer.Stop()
 		for {
 			select {

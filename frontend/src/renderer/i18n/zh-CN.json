@@ -4790,6 +4790,8 @@
 	"artifacts.share.pageFiles.reason.library_integrity": "未通过完整性校验",
 	"artifacts.share.pageFiles.reason.library_limit": "超出库数量上限",
 	"artifacts.share.pageFiles.reason.cloud_session": "云会话页面暂不支持",
+	"artifacts.share.pageFiles.reason.script_path": "由脚本生成；未找到匹配的文件",
+	"artifacts.share.pageFiles.reason.unchecked": "由脚本生成；无法检查",
 	"artifacts.share.pageFiles.hostOutdated": "其中一些位于运行旧版 Orchestrator 的机器上：请在该机器上更新 Orchestrator 以包含它们。",
 	"artifacts.share.unpublished": "此文件的链接已取消发布。发布后会生成新链接。",
 	"artifacts.share.upgradeTitle": "升级以分享更多",

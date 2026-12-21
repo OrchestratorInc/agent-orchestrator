@@ -96,12 +96,13 @@ type Service struct {
 	renderCheck      RenderCheck
 	renderMeasure    RenderMeasure
 	// renderMeasures tracks background measures, so tests can wait for them.
-	renderMeasures     sync.WaitGroup
-	sides              *sideManager
-	wakeChat           func(context.Context, domain.SessionID) error
-	resumeAgent        func(context.Context, domain.SessionID) error
-	coldSwitchLaunch   ColdSwitchLauncher
-	hibernationEnabled func() bool
+	renderMeasures        sync.WaitGroup
+	sides                 *sideManager
+	sideCleanupStartDelay time.Duration
+	wakeChat              func(context.Context, domain.SessionID) error
+	resumeAgent           func(context.Context, domain.SessionID) error
+	coldSwitchLaunch      ColdSwitchLauncher
+	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
 	orchestratorsBypass func(context.Context) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
@@ -165,7 +166,6 @@ type Service struct {
 	taskSubscribers  map[chan domain.SessionID]struct{}
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
-	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
 	handoffInterrupted map[domain.SessionID]string
@@ -399,7 +399,8 @@ type Options struct {
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
-	VersionRefresh func() (time.Duration, bool)
+	VersionRefresh        func() (time.Duration, bool)
+	SideCleanupStartDelay time.Duration
 }
 
 // New builds a Chat service.
@@ -447,11 +448,11 @@ func New(opts Options) *Service {
 		hibernationEnabled:     opts.HibernationEnabled,
 		orchestratorsBypass:    opts.OrchestratorPermissionsFixed,
 		versionRefresh:         opts.VersionRefresh,
+		sideCleanupStartDelay:  opts.SideCleanupStartDelay,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
 		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
-		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
 		gates:                  make(map[domain.ConversationOwner]controllerGate),
 		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
@@ -627,10 +628,6 @@ func openCodeConfigWithAutoCompactRestored(content string) string {
 
 func cloneStartConfig(cfg StartConfig) StartConfig {
 	cloned := cfg
-	if cfg.AwakeReconnectTarget != nil {
-		target := *cfg.AwakeReconnectTarget
-		cloned.AwakeReconnectTarget = &target
-	}
 	cloned.Env = make(map[string]string, len(cfg.Env))
 	for key, value := range cfg.Env {
 		cloned.Env[key] = value
@@ -763,19 +760,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if writesOnlyArtifacts && cfg.Kind == domain.KindSubagent && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
 		if chosenPermissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
 			return nil, err
-		}
-	}
-	if target := cfg.AwakeReconnectTarget; target != nil {
-		s.mu.Lock()
-		candidate, exists := s.awakeInterrupted[owner]
-		old, hasConfig := s.startConfigs[owner]
-		valid := cfg.ReconnectOnly && !cfg.FreshIfProviderConversationMissing && owner.Kind == domain.ConversationOwnerSession && target.SessionID == cfg.SessionID && target.Owner == cfg.ExpectedControllerOwner && exists && candidate == *target && hasConfig && old.ExpectedControllerOwner == target.Owner && s.ownerControllers[owner] == nil
-		if valid {
-			delete(s.awakeInterrupted, owner)
-		}
-		s.mu.Unlock()
-		if !valid {
-			return nil, errors.Errorf("%w: interrupted attachment proof expired or was explicitly stopped", ports.ErrChatRecoveryInconclusive)
 		}
 	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
@@ -1756,13 +1740,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	cfg.ProviderHandoff = nil
 	cfg.ProviderSwitch = nil
 	cfg.ProviderScopeID = ""
-	cfg.AwakeReconnectTarget = nil
 	cfg.HistoryMode = ports.ChatHistoryImport
 	// The starting Fast mode and auto-compaction are saved with the
 	// conversation now; a restart must not put them back over a later change.
 	cfg.FastMode, cfg.AutoCompactWindow = false, ""
 	s.startConfigs[owner] = cloneStartConfig(cfg)
-	delete(s.awakeInterrupted, owner)
 	controller.start()
 	s.mu.Unlock()
 	if owner.Kind == domain.ConversationOwnerSession {
@@ -1777,12 +1759,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.waitForBranchHandoff()
 		s.mu.Lock()
 		if current, ok := s.ownerControllers[owner]; ok && current == controller {
-			controller.mu.Lock()
-			interrupted := controller.transportInterrupted && !controller.explicitClose
-			controller.mu.Unlock()
-			if interrupted && owner.Kind == domain.ConversationOwnerSession && cfg.ExpectedControllerOwner.ControllerGeneration != "" {
-				s.awakeInterrupted[owner] = domain.AwakeAgentTarget{SessionID: cfg.SessionID, Owner: cfg.ExpectedControllerOwner}
-			}
 			delete(s.ownerControllers, owner)
 			if owner.Kind == domain.ConversationOwnerSession {
 				delete(s.controllers, cfg.SessionID)
@@ -2436,7 +2412,6 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	if !ok {
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
-		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 		var stopErr error
 		if s.stopProviderHost != nil {
@@ -2477,7 +2452,6 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 			delete(s.controllers, id)
 		}
 		delete(s.startConfigs, owner)
-		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 	default:
 	}
@@ -2500,7 +2474,6 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	if errors.Is(err, ErrNoController) {
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
-		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
 		return nil
 	}
@@ -2514,7 +2487,6 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		if s.ownerControllers[owner] == controller {
 			delete(s.ownerControllers, owner)
 			delete(s.startConfigs, owner)
-			delete(s.awakeInterrupted, owner)
 			if owner.Kind == domain.ConversationOwnerSession {
 				delete(s.controllers, controller.sessionID)
 			}
@@ -4339,19 +4311,4 @@ func truncateUTF8Head(text string, limit int) string {
 		end--
 	}
 	return text[:end]
-}
-
-// InterruptedAwakeAgents exposes only a positively observed transport loss.
-// It does not infer failure from inactivity, lack of network, or a missing PID.
-func (s *Service) InterruptedAwakeAgents() []domain.AwakeAgentTarget {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	result := []domain.AwakeAgentTarget{}
-	for owner, target := range s.awakeInterrupted {
-		cfg, ok := s.startConfigs[owner]
-		if ok && cfg.ExpectedControllerOwner == target.Owner && s.ownerControllers[owner] == nil {
-			result = append(result, target)
-		}
-	}
-	return result
 }
