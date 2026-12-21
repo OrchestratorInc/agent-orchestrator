@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
 import { cloudInboxUnavailable } from "../lib/cloud-notifications";
 import { useCloudGate } from "./useCloudGate";
@@ -32,7 +33,7 @@ export function useOrchestratorNotifications() {
 		mutationFn: async (body: Partial<OrchestratorNotifications>) => {
 			// Signed in or not decides where the switches are kept; the switches
 			// wait for it, and a change made meanwhile fails rather than skip the Cloud.
-			if (cloud.signingIn) throw new Error("Orchestrator Cloud sign-in is still loading");
+			if (cloud.signingIn) throw new AoError("CLOUD_SIGNIN_LOADING", "Orchestrator Cloud sign-in is still loading");
 			// A Cloud answer still loading, or that failed, is asked for again: only an
 			// answer says whether the Cloud keeps these switches. One that cannot be
 			// read fails the save, so the two never differ without a word.
