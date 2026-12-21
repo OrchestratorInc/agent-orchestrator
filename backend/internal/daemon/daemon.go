@@ -2311,6 +2311,14 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	turnID, err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	// A retried wake has a new key and status in its text, so the chat sees a different message.
+	if errors.Is(err, domain.ErrClientMessageConflict) && d.chat != nil {
+		if accepted, found, lookupErr := d.chat.AcceptedTurnID(ctx, id, idempotencyKey); lookupErr != nil {
+			return "", errors.Join(err, lookupErr)
+		} else if found {
+			return accepted, nil
+		}
+	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}

@@ -122,3 +122,16 @@ func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg
 	}
 	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
 }
+
+// AcceptedTurnID finds the turn that already carries a client message id, whatever its text.
+func (s *Service) AcceptedTurnID(ctx context.Context, id domain.SessionID, clientMessageID string) (string, bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return "", false, errors.Errorf("find accepted turn: %w", err)
+	}
+	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+	if err != nil || !found || (turn.State == domain.TurnStateFailed && turn.ProviderTurnID == "") {
+		return "", false, err
+	}
+	return turn.ID, true, nil
+}
