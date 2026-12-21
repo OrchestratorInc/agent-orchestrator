@@ -561,6 +561,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
 		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
 		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
+		{"openhands", "device_code", []string{"login"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
@@ -591,6 +592,9 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
 		}
 	})
+	if got := nativeLoginMethods("openhands"); len(got) != 1 || got[0].ID != "device_code" {
+		t.Fatalf("nativeLoginMethods(openhands) = %#v, want single device_code method", got)
+	}
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
@@ -641,6 +645,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 	for _, raw := range []string{"http://app.cline.bot/auth/cli", "https://app.cline.bot.evil.test/auth/cli", "https://evil@app.cline.bot/auth/cli", "https://app.cline.bot:444/auth/cli"} {
 		if safeLoginURL("cline", raw) {
 			t.Fatalf("accepted unsafe Cline URL: %s", raw)
+		}
+	}
+	if !safeLoginURL("openhands", "https://app.all-hands.dev/oauth/device?user_code=ABCD-EFGH") {
+		t.Fatal("rejected OpenHands Cloud host")
+	}
+	for _, raw := range []string{"http://app.all-hands.dev/oauth/device", "https://app.all-hands.dev.evil.test/oauth/device", "https://evil@app.all-hands.dev/oauth/device", "https://app.all-hands.dev:444/oauth/device"} {
+		if safeLoginURL("openhands", raw) {
+			t.Fatalf("accepted unsafe OpenHands URL: %s", raw)
 		}
 	}
 }

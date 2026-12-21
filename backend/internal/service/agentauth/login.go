@@ -95,6 +95,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "GitHub account in browser", false}, {"device_code", "Device code", false}, {"copilot_token", "GitHub token", true}, {"native", "Other native sign-in", false}}
 	case "kimi":
 		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
+	case "openhands":
+		return []LoginMethod{{"device_code", "Device code", false}}
 	case "agy":
 		if !planByAgentID[agentID].guidedSupported() {
 			return []LoginMethod{{"native", "Native sign-in", false}}
@@ -1673,6 +1675,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--region", "mainland-cn"}, false, nil
 		}
 	}
+	if agentID == "openhands" && method == "device_code" {
+		return []string{"login"}, false, nil
+	}
 	return nil, false, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness does not support that UI login method. Use terminal login instead.", nil)
 }
 
@@ -2009,6 +2014,9 @@ func safeLoginURL(agentID, raw string) bool {
 			return true
 		}
 		return false
+	}
+	if agentID == "openhands" {
+		return u.Hostname() == "app.all-hands.dev"
 	}
 	if agentID != "claude-code" {
 		return false
