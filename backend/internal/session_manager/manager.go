@@ -530,6 +530,7 @@ type Manager struct {
 	taskAgentTail      chan struct{}
 	taskPreparations   map[domain.TaskPreparationToken]*taskPreparation
 	taskNamingSlots    chan struct{}
+	taskNamingDelay    time.Duration
 	taskPreparationTTL time.Duration
 	// Snapshot before the listener binds; background cleanup must never reclaim
 	// a preparation opened in this daemon after the listener is live.
@@ -1381,6 +1382,7 @@ func New(d Deps) *Manager {
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
 		taskPreparations:               make(map[domain.TaskPreparationToken]*taskPreparation),
 		taskNamingSlots:                make(chan struct{}, 4),
+		taskNamingDelay:                defaultTaskNamingDelay,
 		asyncChatSpawns:                make(map[domain.SessionID]*asyncChatSpawnRun),
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
@@ -1902,19 +1904,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
-	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
-	if err != nil {
-		m.cleanupArtifactDir(id)
-		if prep != nil {
-			cleanupCtx, cancel := spawnRollbackContext(ctx)
-			m.discardClaimedTaskPreparation(cleanupCtx, prep)
-			cancel()
-		} else {
-			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
-		}
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
-	}
 	earlyAgent := false
+	var systemPromptFile string
 	if prep != nil {
 		// Decided while the session is still hidden.
 		earlyAgent, err = m.takeTaskAgent(ctx, prep, cfg, project, systemPrompt, asyncChat)
@@ -1922,6 +1913,27 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.returnTaskPreparation(prep)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrChatController, err)
 		}
+		if earlyAgent {
+			prep.agentMu.Lock()
+			systemPromptFile = prep.systemPromptFile
+			prep.agentMu.Unlock()
+		}
+	}
+	if !earlyAgent || systemPromptFile == "" {
+		systemPromptFile, err = m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
+		}
+	}
+	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
 		// preparation has finished publishing its worktree. Otherwise its late
 		// publication loses the provisioning-state fence and deletes the worktree.

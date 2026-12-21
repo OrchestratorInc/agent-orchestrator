@@ -3674,27 +3674,6 @@ func (q *Queries) SelectConversationBySession(ctx context.Context, currentSessio
 	return i, err
 }
 
-const selectConversationContextResetSequence = `-- name: SelectConversationContextResetSequence :one
-SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) AS sequence
-FROM conversation_activities
-WHERE conversation_id = ?
-  AND kind = 'system'
-  AND provider_item_id = ?
-  AND provider_item_id <> ''
-`
-
-type SelectConversationContextResetSequenceParams struct {
-	ConversationID string
-	ProviderItemID string
-}
-
-func (q *Queries) SelectConversationContextResetSequence(ctx context.Context, arg SelectConversationContextResetSequenceParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, selectConversationContextResetSequence, arg.ConversationID, arg.ProviderItemID)
-	var sequence int64
-	err := row.Scan(&sequence)
-	return sequence, err
-}
-
 const selectConversationDeliveryContent = `-- name: SelectConversationDeliveryContent :many
 SELECT id, delivery_content_json FROM conversation_messages
 WHERE conversation_id = ? AND delivery_content_json <> ''

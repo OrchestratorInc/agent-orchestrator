@@ -1866,4 +1866,48 @@ describe("board PR summaries and kept artifacts", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("marks a closed cached conversation stale once instead of repeatedly invalidating on bursts", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "bg-chat"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-bg",
+				sessionId: "bg-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const emitBg = () => emitLocal("session_updated", { sessionId: "bg-chat", payload: { conversationId: "conv-bg" } });
+			emitBg();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			for (let i = 0; i < 6; i += 1) {
+				emitBg();
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
 });

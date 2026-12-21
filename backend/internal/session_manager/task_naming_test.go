@@ -696,3 +696,76 @@ func TestTaskNamingForwardsImageAttachments(t *testing.T) {
 		t.Fatalf("image-only name = %+v, want sidebar-alignment", got)
 	}
 }
+
+func TestTaskNamingDefersBackgroundCallAndRespectsCancel(t *testing.T) {
+	called := make(chan time.Time, 4)
+	launcher := &taskNamingLauncher{
+		result:   `{"title":"Fix login","slug":"fix-login"}`,
+		onNaming: func() { called <- time.Now() },
+	}
+	m, st, _ := newChatManager(t, launcher)
+	m.dataDir = t.TempDir()
+	m.taskNamingDelay = 60 * time.Millisecond
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	rec := domain.SessionRecord{ID: "mer-1", Harness: cfg.Harness}
+
+	started := time.Now()
+	wait, cancel := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer cancel()
+	if got := wait(); got.Slug != "fix-login" {
+		t.Fatalf("name = %+v, want fix-login", got)
+	}
+	if at := <-called; at.Sub(started) < m.taskNamingDelay {
+		t.Fatalf("naming ran after %s, want >= %s", at.Sub(started), m.taskNamingDelay)
+	}
+
+	m.taskNamingSlots = make(chan struct{}, 1)
+	m.taskNamingDelay = time.Hour
+	waitSleeping, stopSleeping := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	if occupied := len(m.taskNamingSlots); occupied != 0 {
+		stopSleeping()
+		t.Fatalf("taskNamingSlots occupied = %d while sleeping, want 0", occupied)
+	}
+	m.taskNamingDelay = 0
+	waitImmediate, stopImmediate := m.startTaskNaming(cfg, rec, st.projects["mer"].Config)
+	defer stopImmediate()
+	if got := waitImmediate(); got.Slug != "fix-login" {
+		stopSleeping()
+		t.Fatalf("immediate naming while another sleeps = %+v, want fix-login", got)
+	}
+	<-called
+
+	stopSleeping()
+	if got := waitSleeping(); got.Slug != "fix-login" {
+		t.Fatalf("cancelled fallback = %+v, want fix-login", got)
+	}
+	if err := m.WaitBackgroundWorkers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+		t.Fatal("cancelled naming still invoked RunBackgroundTask")
+	default:
+	}
+}
+
+func TestAsyncChatSpawnMarksBranchNamingOnce(t *testing.T) {
+	m, st, _, _ := newGitTaskPreparationManager(t)
+	m.dataDir = t.TempDir()
+	m.chat = &taskNamingLauncher{result: `{"title":"Fix login","slug":"fix-login"}`}
+	store := &namingWritesStore{fakeStore: st, writes: make(chan bool, 8)}
+	m.store = store
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.NameFromPrompt = true
+	if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for len(store.writes) > 0 {
+		got = append(got, <-store.writes)
+	}
+	if !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("SetSessionBranchNaming writes = %v, want [true false]", got)
+	}
+}

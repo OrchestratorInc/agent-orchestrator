@@ -17,6 +17,7 @@ import (
 )
 
 const taskNamingTimeout = time.Minute
+const defaultTaskNamingDelay = 3 * time.Second
 const taskSlugMaxWords = 3
 const taskSlugMaxLength = 24
 const maxTaskNamingImageBytes = 10 << 20
@@ -46,48 +47,62 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		fallback.Slug = taskSlug(string(rec.ID))
 	}
 	// Clients keep the temporary branch private until the rename settles.
-	m.setBranchNaming(rec.ID, true)
+	if !rec.BranchNaming {
+		m.setBranchNaming(rec.ID, true)
+	}
 	settled := func() { m.setBranchNaming(rec.ID, false) }
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return func() generatedTaskName { return fallback }, settled
 	}
-	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout)
+	delay := max(m.taskNamingDelay, 0)
+	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout+delay)
 	cancel := func() { cancelNaming(); settled() }
 	done := make(chan generatedTaskName, 1)
 	slots := m.taskNamingSlots
-	select {
-	case slots <- struct{}{}:
-		config := cfg.AgentConfig
-		if !cfg.AgentConfigResolved {
-			config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
-		}
-		// Chat has already resolved model/effort; TUI callers carry their resolved
-		// config below. This temporary call never owns the worker's conversation.
-		rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort
-		m.runInBackground(func() {
-			defer func() { <-slots }()
-			content := m.taskNamingAttachments(namingCtx, rec.ID, cfg.Attachments)
-			if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+	config := cfg.AgentConfig
+	if !cfg.AgentConfigResolved {
+		config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
+	}
+	// Chat has already resolved model/effort; TUI callers carry their resolved
+	// config below. This temporary call never owns the worker's conversation.
+	rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort
+	m.runInBackground(func() {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-namingCtx.Done():
+				timer.Stop()
 				done <- fallback
 				return
 			}
-			started := time.Now()
-			raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, content, runner.RunBackgroundTask)
-			name := fallback
-			if err == nil {
-				name = parseTaskName(raw, fallback)
-			}
-			m.logger.Info("task naming", "sessionID", rec.ID, "durationMs", time.Since(started).Milliseconds(), "generated", name.Title != "", "error", err)
-			if cfg.KeepDisplayName {
-				name.Title = ""
-			}
-			done <- name
-		})
-	default:
-		// ponytail: overflow uses the local slug; queue only if skipped AI names become a problem.
-		done <- fallback
-	}
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			// ponytail: overflow uses the local slug; queue only if skipped AI names become a problem.
+			done <- fallback
+			return
+		}
+		content := m.taskNamingAttachments(namingCtx, rec.ID, cfg.Attachments)
+		if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+			done <- fallback
+			return
+		}
+		started := time.Now()
+		raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, content, runner.RunBackgroundTask)
+		name := fallback
+		if err == nil {
+			name = parseTaskName(raw, fallback)
+		}
+		m.logger.Info("task naming", "sessionID", rec.ID, "durationMs", time.Since(started).Milliseconds(), "generated", name.Title != "", "error", err)
+		if cfg.KeepDisplayName {
+			name.Title = ""
+		}
+		done <- name
+	})
 	return func() generatedTaskName {
 		select {
 		case name := <-done:
@@ -338,10 +353,12 @@ func sameTaskBranches(a, b ports.WorkspaceProjectInfo) bool {
 }
 
 // setBranchNaming publishes whether a task's generated branch name is on the way.
-func (m *Manager) setBranchNaming(id domain.SessionID, naming bool) {
+func (m *Manager) setBranchNaming(id domain.SessionID, naming bool) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.backgroundContext), taskNamingWriteTimeout)
 	defer cancel()
 	if err := m.store.SetSessionBranchNaming(ctx, id, naming); err != nil {
 		m.logger.Warn("task naming: record branch naming", "sessionID", id, "error", err)
+		return false
 	}
+	return true
 }

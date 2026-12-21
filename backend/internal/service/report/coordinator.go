@@ -1004,8 +1004,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 	if shift > 6 {
 		shift = 6
 	}
-	factor := time.Duration(1 << shift)
-	return c.retryDelay * factor
+	return c.retryDelay * time.Duration(1<<shift)
 }
 
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
@@ -1229,11 +1228,6 @@ func (b PreparedBatch) RenderByWorker() string {
 		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
 	}
 	return out.String()
-}
-
-// SessionLabel is how a wake names a report's worker.
-func SessionLabel(r domain.ReportRecord) string {
-	return reportSessionLink(r)
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {

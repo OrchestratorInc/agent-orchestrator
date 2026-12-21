@@ -17,7 +17,6 @@ const (
 	MaxOrchestratorObjectiveBytes  = 16 << 10
 	MaxOrchestratorObjectiveRules  = 8 << 10
 	MaxOrchestratorColorLength     = 32
-	DefaultOrchestratorColor       = "blue"
 	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
 )
 

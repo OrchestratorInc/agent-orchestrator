@@ -41,6 +41,7 @@ type taskPreparation struct {
 	cancelAgentStart context.CancelFunc
 	agentMu          sync.Mutex
 	agent            *earlyAgent // guarded by agentMu
+	systemPromptFile string      // guarded by agentMu
 }
 
 // PrepareTaskWorkspace reserves the final session id and starts only the Git

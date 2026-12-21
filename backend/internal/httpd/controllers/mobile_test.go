@@ -293,11 +293,7 @@ func TestMobileStatusTailscaleHostEmptyWhenAbsent(t *testing.T) {
 	}
 }
 
-// Unset pickers must fall back to the real autopickers rather than panicking on
-// a nil func — production wiring in daemon.go leaves them unset. This also
-// proves the call actually completed (not just "didn't panic"): the real
-// AutopickLANIP/AutopickTailscaleIP paths run, and Port still comes through
-// from the LAN controller untouched by that fallback.
+// Unset pickers must fall back to real interfaces and preserve the LAN port.
 func TestMobileStatusHostPickersDefaultWhenUnset(t *testing.T) {
 	b := &BridgeService{
 		LAN:         &fakeLAN{running: true},

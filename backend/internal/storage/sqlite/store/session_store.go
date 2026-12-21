@@ -1339,6 +1339,20 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 	return mapListAllSessionsRows(rows), nil
 }
 
+// HasClaimingSession reports whether any non-preparation session claims the install's first-session slot.
+func (s *Store) HasClaimingSession(ctx context.Context) (bool, error) {
+	var exists int
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE is_task_preparation = 0 AND COALESCE(requested_output, '') NOT IN (?, ?))`,
+		string(domain.RequestedOutputLegacyOnboarding),
+		string(domain.RequestedOutputRoutine),
+	).Scan(&exists)
+	if err != nil {
+		return false, errors.Errorf("has claiming session: %w", err)
+	}
+	return exists != 0, nil
+}
+
 // ListPreviewSessions avoids allocating full session records four times a second.
 func (s *Store) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	rows, err := s.qr.ListPreviewSessions(ctx)

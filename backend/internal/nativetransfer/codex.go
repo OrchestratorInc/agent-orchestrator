@@ -20,9 +20,6 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 )
 
-// HarnessCodex is the harness id for Codex.
-const HarnessCodex = "codex"
-
 // ErrSegmented reports a Codex thread continued in segment files
 // (rollout-<time>-<id>_<segment>.jsonl). A move carries one rollout file, so
 // it refuses these rather than drop the later turns.
