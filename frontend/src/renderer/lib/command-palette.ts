@@ -1194,41 +1194,56 @@ export function bestMatch(items: readonly CommandItem[], query: string): Command
 	return rankCommandMatches(items.filter((item) => matchScore(query, item) > 0), query)[0];
 }
 
+type TitleSpan = { start: number; end: number };
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /**
  * The spans of a row title the query matched, for drawing them brighter: the
  * typed text where it appears whole, else each typed word, else the letters a
  * loose match picked in order.
  */
-export function titleHighlights(query: string, title: string): { start: number; end: number }[] {
+export function titleHighlights(query: string, title: string): TitleSpan[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
 	const lower = title.toLowerCase();
 	const whole = lower.indexOf(q);
-	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
-	const spans: { start: number; end: number }[] = [];
+	if (whole >= 0) return highlightSpans(title, [{ start: whole, end: whole + q.length }]);
+	const spans: TitleSpan[] = [];
 	for (const word of q.split(/\s+/)) {
 		const at = lower.indexOf(word);
 		if (at >= 0) spans.push({ start: at, end: at + word.length });
 	}
-	if (spans.length > 0) return mergeSpans(spans);
+	if (spans.length > 0) return highlightSpans(title, spans);
 	let at = 0;
 	for (const char of q) {
 		if (char === " ") continue;
 		const found = lower.indexOf(char, at);
 		if (found < 0) return [];
-		spans.push({ start: found, end: found + 1 });
-		at = found + 1;
+		at = found + char.length;
+		spans.push({ start: found, end: at });
 	}
-	return mergeSpans(spans);
+	return highlightSpans(title, spans);
 }
 
-function mergeSpans(spans: { start: number; end: number }[]): { start: number; end: number }[] {
-	const sorted = [...spans].sort((a, b) => a.start - b.start);
-	const merged: { start: number; end: number }[] = [];
-	for (const span of sorted) {
+function highlightSpans(title: string, spans: TitleSpan[]): TitleSpan[] {
+	if (/[^\x20-\x7e]/.test(title)) {
+		const byLowercaseOffset: TitleSpan[] = [];
+		for (const { index, segment } of titleGraphemes.segment(title)) {
+			const range = { start: index, end: index + segment.length };
+			const length = segment.toLowerCase().length;
+			for (let i = 0; i < length; i++) byLowercaseOffset.push(range);
+		}
+		for (const span of spans) {
+			span.start = byLowercaseOffset[span.start].start;
+			span.end = byLowercaseOffset[span.end - 1].end;
+		}
+	}
+	if (spans.length < 2) return spans;
+	const merged: TitleSpan[] = [];
+	for (const span of spans.sort((a, b) => a.start - b.start)) {
 		const last = merged[merged.length - 1];
 		if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
-		else merged.push({ ...span });
+		else merged.push(span);
 	}
 	return merged;
 }
