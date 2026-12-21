@@ -31,7 +31,9 @@ Mobile access is not required.
 - Test logout/login, normal quit, updater replacement and shutdown/reboot.
   Preserve recovery journals until the changes are reconciled. On upgrade from
   helper protocol 2, 3 or 4, follow ADR 0006's lid-open/off/unload/re-enable
-  instructions.
+  instructions. Lid sleep recovers after an upgrade, but Low Power Mode or
+  muted audio left on by a killed helper from an older release does not; the
+  user turns it off in System Settings.
 
 Cover representative supported macOS versions on Apple Silicon. Core wake is
 capability-gated for macOS 13–27; a successful compiler target does not substitute
