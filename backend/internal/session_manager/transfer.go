@@ -195,6 +195,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if err := git.CheckTransfer(ctx, workspaceInfo(rec)); err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
+	renames, err := m.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
+	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionTransfer{}, ErrTransferAgentBusy
 	}
@@ -273,10 +277,6 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	branch := rec.Metadata.Branch
 	if rec.Kind == domain.KindOrchestrator {
 		branch = ""
-	}
-	renames, err := m.store.ListRepositoryRenames(ctx)
-	if err != nil {
-		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
 	}
 	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
