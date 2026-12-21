@@ -24,28 +24,21 @@ type orchestratorNotifications struct {
 	settings orchestratorNotificationSettings
 }
 
-func (o orchestratorNotifications) reply(ctx context.Context, rec domain.SessionRecord) (name string, muted, ok bool) {
-	if rec.Kind != domain.KindOrchestrator || rec.ProjectID == "" || o.settings.OrchestratorMode(ctx).WithDefault() != domain.OrchestratorModeV2 {
-		return "", false, false
-	}
-	project, _, err := o.store.GetProject(ctx, string(rec.ProjectID))
-	if err != nil {
-		return "", false, false
-	}
-	return cmp.Or(project.DisplayName, "Orchestrator"), !o.settings.OrchestratorNotifications(ctx).NeedsYou, true
+func (o orchestratorNotifications) v2(ctx context.Context, rec domain.SessionRecord) bool {
+	return rec.Kind == domain.KindOrchestrator && rec.ProjectID != "" && o.settings.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
 }
 
 func (o orchestratorNotifications) waiting(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool) {
 	rec, found, err := o.store.GetSession(ctx, id)
-	if err != nil || !found {
+	if err != nil || !found || !o.v2(ctx, rec) {
 		return "", "", false, false
 	}
-	name, muted, ok = o.reply(ctx, rec)
-	if !ok {
+	project, _, err := o.store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
 		return "", "", false, false
 	}
 	if pending, err := o.store.PendingInteractions(ctx, source); err == nil && len(pending) > 0 {
 		question = pending[len(pending)-1].Summary
 	}
-	return name, question, muted, true
+	return cmp.Or(project.DisplayName, "Orchestrator"), question, !o.settings.OrchestratorNotifications(ctx).NeedsYou, true
 }

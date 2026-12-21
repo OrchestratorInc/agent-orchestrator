@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 type outcomeRig struct {
@@ -983,5 +984,31 @@ func TestRoutineFilesLinkToTheWorkersOrchestratorNotAReplacement(t *testing.T) {
 	}
 	if got := r.o.routineFileHolder(r.ctx, "gone", "orch-replacement"); got != "orch-replacement" {
 		t.Fatalf("holder of an unknown worker = %q, want the delivery target", got)
+	}
+}
+
+func TestSubagentResultsSayHowToAnswerInV2Only(t *testing.T) {
+	for _, mode := range []domain.OrchestratorMode{domain.OrchestratorModeV2, domain.OrchestratorModeV1} {
+		r := newOutcomeRig(t)
+		r.mode = mode
+		rec, err := r.store.CreateSession(r.ctx, domain.SessionRecord{
+			ProjectID: "proj", Kind: domain.KindSubagent, ParentSessionID: r.orchestratorID(), Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: r.now}, CreatedAt: r.now, UpdatedAt: r.now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.reports.FileForSubagent(r.ctx, rec, reportsvc.SubagentReport{ID: "rpt_sub", State: domain.ReportDone, Note: "use Decimal"}); err != nil {
+			t.Fatal(err)
+		}
+		r.afterGather()
+		r.runDue()
+		if len(r.delivery.sent) != 1 {
+			t.Fatalf("%s submissions = %+v", mode, r.delivery.sent)
+		}
+		msg := r.delivery.sent[0].message
+		if !strings.Contains(msg, "use Decimal") || strings.Contains(msg, "end with no text") != (mode == domain.OrchestratorModeV2) {
+			t.Fatalf("%s subagent result:\n%s", mode, msg)
+		}
 	}
 }
