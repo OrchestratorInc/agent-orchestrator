@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { relativeTime } from "../notificationView";
+import { spokenAge } from "../workerRowPullRequest";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, space, type } from "../tokens";
@@ -24,7 +25,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const time = entry.at ? relativeTime(entry.at) : "";
 	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const label = [entry.name, machine && `on ${machine}`, entry.unread ? "Unread" : undefined, entry.preview, time && `Updated ${time} ago`].filter(Boolean).join(". ");
+	const label = [entry.name, machine && `on ${machine}`, entry.unread ? "Unread" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}
