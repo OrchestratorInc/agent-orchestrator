@@ -582,6 +582,7 @@
 	"activity.exited": "Sona erdi",
 	"activity.idle": "Boşta",
 	"activity.unknown": "Bilinmiyor",
+	"activity.quietFor": "{{duration}} süredir sessiz",
 	"activity.waiting_input": "Girdi Gerekli",
 	"common.maximize": "Büyütün",
 	"common.returnToPanel": "Panele dönün",

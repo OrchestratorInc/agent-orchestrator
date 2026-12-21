@@ -30,6 +30,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
+import { formatQuietActivityLabel, isAgentActivityQuiet } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
@@ -98,6 +99,18 @@ export function toBoardSessionPresentation(
 				tone: "var(--color-status-idle)",
 			}
 		: undefined;
+	const quietLabel = !session.isTerminated && isAgentActivityQuiet(session.activity)
+		? formatQuietActivityLabel(session.activity, appI18n.t)
+		: undefined;
+	const quietStatus = quietLabel
+		? {
+				className: "text-warning",
+				indicatorClassName: "bg-warning",
+				label: quietLabel,
+				title: quietLabel,
+				tone: "var(--color-warning)",
+			}
+		: undefined;
 	return {
 		activity: session.activity,
 		branch: sessionBranchPresentation(session).branch,
@@ -109,7 +122,7 @@ export function toBoardSessionPresentation(
 		provider: session.provider,
 		status: session.status,
 		statusReadiness: session.statusReadiness,
-		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus,
+		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus ?? quietStatus,
 		title: session.title,
 		trackerIssue: issue,
 		updatedAt: session.updatedAt,

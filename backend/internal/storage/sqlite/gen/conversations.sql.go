@@ -3943,6 +3943,78 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 	return i, err
 }
 
+const selectConversationLivenessForSessions = `-- name: SelectConversationLivenessForSessions :many
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+conversation_life AS (
+    SELECT conversation_id, updated_at FROM conversation_messages
+    UNION ALL
+    SELECT conversation_id, updated_at FROM conversation_activities
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       MAX(conversation_life.updated_at) AS last_life_at,
+       CAST(EXISTS (
+           SELECT 1 FROM conversation_activities AS running_act
+           JOIN conversations AS conv ON conv.id = running_act.conversation_id
+           WHERE running_act.conversation_id = session_conversation.conversation_id
+             AND running_act.branch_id = conv.active_branch_id
+             AND running_act.status = 'running'
+             AND running_act.kind IN ('command', 'file_change', 'mcp_tool')
+             AND NOT EXISTS (
+                 SELECT 1 FROM conversation_turns AS settled_turn
+                 WHERE settled_turn.id = running_act.turn_id
+                   AND (settled_turn.rolled_back_at IS NOT NULL
+                        OR settled_turn.state IN ('cancelled', 'completed', 'failed', 'interrupted'))
+             )
+       ) AS INTEGER) AS has_running_tool
+FROM session_conversation
+LEFT JOIN conversation_life ON conversation_life.conversation_id = session_conversation.conversation_id
+WHERE session_conversation.conversation_id IS NOT NULL
+GROUP BY session_conversation.session_id
+`
+
+type SelectConversationLivenessForSessionsRow struct {
+	SessionID      string
+	LastLifeAt     interface{}
+	HasRunningTool int64
+}
+
+// Newest sign of life per active Chat session (latest message or activity write)
+// plus whether a tool call is still running on the active branch.
+func (q *Queries) SelectConversationLivenessForSessions(ctx context.Context, jsonEach interface{}) ([]SelectConversationLivenessForSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectConversationLivenessForSessions, jsonEach)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectConversationLivenessForSessionsRow{}
+	for rows.Next() {
+		var i SelectConversationLivenessForSessionsRow
+		if err := rows.Scan(&i.SessionID, &i.LastLifeAt, &i.HasRunningTool); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectConversationMessageByClientID = `-- name: SelectConversationMessageByClientID :one
 SELECT id, conversation_id, turn_id, sequence, revision, role, origin, text, streaming, provider_item_id, client_message_id, created_at, updated_at, delivery_content_json, branch_id, client_payload_hash, sender_session_id, sender_project_id, sender_display_name, continuation, authored_by_user FROM conversation_messages
 WHERE conversation_id = ? AND client_message_id = ? AND client_message_id <> ''

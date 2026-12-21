@@ -461,6 +461,13 @@ type PreviewSession struct {
 	PreviewRevision int64
 }
 
+// ConversationLiveness summarizes a Chat session's newest persisted turn
+// activity and whether any tool call is currently running.
+type ConversationLiveness struct {
+	LastLifeAt     time.Time
+	HasRunningTool bool
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -832,8 +839,14 @@ type Session struct {
 	// important current fact about the session at the stage it sits in. It is
 	// derived after the column, from the facts that column reads, and ships in
 	// renderable form so clients print it without a mapping table of their own.
-	DisplayStatus    DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Mergeable,Approved,Merged,Closed without merge,Terminated"`
-	TerminalHandleID string        `json:"terminalHandleId,omitempty"`
+	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Mergeable,Approved,Merged,Closed without merge,Terminated"`
+	// TurnStalled reports whether the active turn has gone quiet past the
+	// silence threshold with no running tool. Derived at read time, never stored.
+	TurnStalled bool `json:"turnStalled,omitempty" description:"Whether the active turn has been quiet past the silence threshold with no running tool."`
+	// TurnSilentForMs is how long the active turn has shown no signs of life,
+	// in milliseconds, when TurnStalled is true.
+	TurnSilentForMs  int64  `json:"turnSilentForMs,omitempty" description:"Milliseconds the active turn has shown no output, tool activity, or hook events when turnStalled is true."`
+	TerminalHandleID string `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit
 	// name outranks it. It never replaces the session's id or stored name.

@@ -118,6 +118,48 @@ JOIN conversation_turns ON conversation_turns.id = (
 )
 WHERE conversation_turns.state = 'failed';
 
+-- Newest sign of life per active Chat session (latest message or activity write)
+-- plus whether a tool call is still running on the active branch.
+-- name: SelectConversationLivenessForSessions :many
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+conversation_life AS (
+    SELECT conversation_id, updated_at FROM conversation_messages
+    UNION ALL
+    SELECT conversation_id, updated_at FROM conversation_activities
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       MAX(conversation_life.updated_at) AS last_life_at,
+       CAST(EXISTS (
+           SELECT 1 FROM conversation_activities AS running_act
+           JOIN conversations AS conv ON conv.id = running_act.conversation_id
+           WHERE running_act.conversation_id = session_conversation.conversation_id
+             AND running_act.branch_id = conv.active_branch_id
+             AND running_act.status = 'running'
+             AND running_act.kind IN ('command', 'file_change', 'mcp_tool')
+             AND NOT EXISTS (
+                 SELECT 1 FROM conversation_turns AS settled_turn
+                 WHERE settled_turn.id = running_act.turn_id
+                   AND (settled_turn.rolled_back_at IS NOT NULL
+                        OR settled_turn.state IN ('cancelled', 'completed', 'failed', 'interrupted'))
+             )
+       ) AS INTEGER) AS has_running_tool
+FROM session_conversation
+LEFT JOIN conversation_life ON conversation_life.conversation_id = session_conversation.conversation_id
+WHERE session_conversation.conversation_id IS NOT NULL
+GROUP BY session_conversation.session_id;
+
 -- The session-scoped rows a session is bound to besides the given conversation:
 -- where an orchestrator's provisioning-time prompts wait for its project row.
 -- name: SelectProvisioningConversationsForSession :many

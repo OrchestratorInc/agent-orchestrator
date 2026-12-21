@@ -85,6 +85,7 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import {
+	formatQuietActivityLabel,
 	getSessionRowIndicator,
 	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
@@ -662,11 +663,13 @@ export function SessionStatusDot({ session, indicator }: {
 	session: WorkspaceSession;
 	indicator: ReturnType<typeof getSessionRowIndicator>;
 }) {
+	const { t } = useTranslation();
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
 	const working = isSessionRowWorkingIndicator(indicator);
 	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
+	const quietTitle = marker === "quiet" ? formatQuietActivityLabel(session.activity, t) : undefined;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -683,6 +686,8 @@ export function SessionStatusDot({ session, indicator }: {
 		<span
 			aria-hidden="true"
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
+			data-session-quiet={quietTitle ? "" : undefined}
+			title={quietTitle}
 		>
 			{marker ? (
 				<SessionMarkerIcon

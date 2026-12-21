@@ -1252,6 +1252,56 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 	return out, nil
 }
 
+// SelectConversationLivenessForSessions returns, for each given Chat session,
+// its newest message/activity write timestamp and whether a tool activity is
+// currently running on the active branch.
+func (s *Store) SelectConversationLivenessForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ConversationLiveness, error) {
+	out := make(map[domain.SessionID]domain.ConversationLiveness, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.SelectConversationLivenessForSessions(ctx, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("select conversation liveness: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = domain.ConversationLiveness{
+			LastLifeAt:     parseSQLiteAggregateTime(row.LastLifeAt),
+			HasRunningTool: row.HasRunningTool != 0,
+		}
+	}
+	return out, nil
+}
+
+func parseSQLiteAggregateTime(raw any) time.Time {
+	switch v := raw.(type) {
+	case time.Time:
+		return v.UTC()
+	case string:
+		for _, layout := range []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02 15:04:05.999999999 -0700 MST",
+			"2006-01-02 15:04:05 -0700 MST",
+			"2006-01-02 15:04:05.999999999-07:00",
+			"2006-01-02 15:04:05.999999999Z07:00",
+			"2006-01-02 15:04:05.999999999",
+			"2006-01-02 15:04:05",
+		} {
+			if t, err := time.Parse(layout, v); err == nil {
+				return t.UTC()
+			}
+		}
+	case []byte:
+		return parseSQLiteAggregateTime(string(v))
+	}
+	return time.Time{}
+}
+
 // ConversationForReview looks up the durable conversation owned by a reviewer
 // row rather than by its parent worker session.
 func (s *Store) ConversationForReview(ctx context.Context, reviewID string) (domain.ConversationRecord, error) {

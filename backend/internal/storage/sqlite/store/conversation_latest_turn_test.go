@@ -282,3 +282,55 @@ func TestConversationQueueHeldByFailedTurnFollowsTheActiveBranch(t *testing.T) {
 		t.Fatalf("failure on an inactive branch = %v, %v, want it ignored", got, err)
 	}
 }
+
+func TestSelectConversationLivenessForSessionsTracksWriteAndRunningTool(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
+	liveAt := testNow.Add(3 * time.Minute)
+	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID:             "act-cmd-1",
+		ProviderItemID: "item-cmd-1",
+		TurnID:         "turn-a",
+		Kind:           domain.ActivityKindCommand,
+		Status:         domain.ActivityStatusRunning,
+		Summary:        "go test ./...",
+	}, liveAt); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SelectConversationLivenessForSessions(ctx, []domain.SessionID{session.ID, "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["missing"]; ok {
+		t.Fatal("missing session reported liveness")
+	}
+	life := got[session.ID]
+	if !life.HasRunningTool {
+		t.Fatalf("HasRunningTool = false, want true (%+v)", life)
+	}
+	if !life.LastLifeAt.Equal(liveAt) {
+		t.Fatalf("LastLifeAt = %v, want %v", life.LastLifeAt, liveAt)
+	}
+	doneAt := liveAt.Add(time.Minute)
+	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID:             "act-cmd-1",
+		ProviderItemID: "item-cmd-1",
+		TurnID:         "turn-a",
+		Kind:           domain.ActivityKindCommand,
+		Status:         domain.ActivityStatusCompleted,
+		Summary:        "go test ./...",
+	}, doneAt); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.SelectConversationLivenessForSessions(ctx, []domain.SessionID{session.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[session.ID].HasRunningTool {
+		t.Fatalf("completed tool still reported HasRunningTool = true")
+	}
+	if !got[session.ID].LastLifeAt.Equal(doneAt) {
+		t.Fatalf("LastLifeAt = %v, want %v", got[session.ID].LastLifeAt, doneAt)
+	}
+}

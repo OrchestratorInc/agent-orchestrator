@@ -29352,6 +29352,15 @@ components:
           type: string
         terminateOnPrMerge:
           type: boolean
+        turnSilentForMs:
+          description: Milliseconds the active turn has shown no output, tool activity,
+            or hook events when turnStalled is true.
+          format: int64
+          type: integer
+        turnStalled:
+          description: Whether the active turn has been quiet past the silence threshold
+            with no running tool.
+          type: boolean
         unread:
           type: boolean
         updatedAt:
@@ -36215,6 +36224,15 @@ components:
         terminalTitle:
           type: string
         terminateOnPrMerge:
+          type: boolean
+        turnSilentForMs:
+          description: Milliseconds the active turn has shown no output, tool activity,
+            or hook events when turnStalled is true.
+          format: int64
+          type: integer
+        turnStalled:
+          description: Whether the active turn has been quiet past the silence threshold
+            with no running tool.
           type: boolean
         updatedAt:
           format: date-time

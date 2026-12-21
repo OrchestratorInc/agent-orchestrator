@@ -121,7 +121,13 @@ export function toWorkspaceSession(
 	const status = statusReadiness === "ready" ? toSessionStatus(session.status, session.isTerminated) : "unknown";
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
 	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
-	const activity = statusReadiness === "ready" ? toSessionActivity(session.activity) : undefined;
+	const activity = statusReadiness === "ready" && session.activity
+		? toSessionActivity({
+			...session.activity,
+			turnStalled: session.turnStalled || undefined,
+			turnSilentForMs: session.turnSilentForMs || undefined,
+		})
+		: undefined;
 	if (statusReadiness === "ready" && status === "unknown") reportUnknownSessionField("status", session.status);
 	if (statusReadiness === "ready" && (!activity || activity.state === "unknown")) {
 		reportUnknownSessionField("activity", session.activity?.state);
@@ -241,7 +247,13 @@ export function toLocalWorkspaceSession(
 	const status = toSessionStatus(session.status, session.isTerminated);
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
 	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
-	const activity = toSessionActivity(session.activity);
+	const activity = session.activity
+		? toSessionActivity({
+			...session.activity,
+			turnStalled: session.turnStalled || undefined,
+			turnSilentForMs: session.turnSilentForMs || undefined,
+		})
+		: undefined;
 	if (status === "unknown") reportUnknownSessionField("status", session.status);
 	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
 	return {

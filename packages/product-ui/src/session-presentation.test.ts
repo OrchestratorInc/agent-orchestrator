@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	attentionZone,
+	formatQuietActivityLabel,
 	getAgentActivityView,
 	getAttentionZoneView,
 	getDisplayStatusLabel,
@@ -8,6 +9,7 @@ import {
 	getSessionTimelinePillView,
 	getKanbanColumnView,
 	toKanbanColumn,
+	isAgentActivityQuiet,
 	isAgentActivityWorking,
 	isSessionIdle,
 } from "./session-presentation";
@@ -137,9 +139,17 @@ describe("session presentation", () => {
 
 	it("keeps lifecycle predicates independent of presentation labels", () => {
 		expect(isAgentActivityWorking({ state: "active", lastActivityAt: "" })).toBe(true);
+		expect(isAgentActivityWorking({ state: "active", lastActivityAt: "", turnStalled: true, turnSilentForMs: 900_000 })).toBe(false);
+		expect(isAgentActivityQuiet({ state: "active", lastActivityAt: "", turnStalled: true, turnSilentForMs: 900_000 })).toBe(true);
 		expect(isAgentActivityWorking(undefined)).toBe(false);
 		expect(isSessionIdle({ status: "idle" })).toBe(true);
 		expect(isSessionIdle({ status: "working" })).toBe(false);
+		expect(formatQuietActivityLabel({ state: "active", lastActivityAt: "", turnStalled: true, turnSilentForMs: 900_000 })).toBe("Quiet for 15m");
+		expect(getAgentActivityView({ state: "active", lastActivityAt: "", turnStalled: true, turnSilentForMs: 900_000 })).toMatchObject({
+			breathe: false,
+			label: "Quiet for 15m",
+			indicatorClassName: "bg-status-working",
+		});
 	});
 
 	it("centralizes timeline status treatment", () => {

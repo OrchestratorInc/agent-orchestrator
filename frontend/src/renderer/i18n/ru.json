@@ -637,6 +637,7 @@
 	"activity.exited": "Завершено",
 	"activity.idle": "Бездействует",
 	"activity.unknown": "Неизвестно",
+	"activity.quietFor": "Тихо {{duration}}",
 	"activity.waiting_input": "Требуется ввод",
 	"common.maximize": "Развернуть",
 	"common.returnToPanel": "Вернуть на панель",

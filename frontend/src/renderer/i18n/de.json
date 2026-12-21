@@ -621,6 +621,7 @@
 	"activity.exited": "Beendet",
 	"activity.idle": "Inaktiv",
 	"activity.unknown": "Unbekannt",
+	"activity.quietFor": "Seit {{duration}} ruhig",
 	"activity.waiting_input": "Eingabe erforderlich",
 	"home.never": "Nie",
 	"cloudCredential.anthropicLoginDescription": "Melde dich im Browser mit deinem Claude-Konto an. Ist Claude Code auf diesem Rechner nicht angemeldet, nutzen lokale Sitzungen diese Anmeldung ebenfalls.",

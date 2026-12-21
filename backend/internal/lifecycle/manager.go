@@ -1619,6 +1619,15 @@ func isNonActivityStartOrProbe(s ports.ActivitySignal, sameState bool) bool {
 	}
 }
 
+// HasRunningTools reports whether session id currently has an in-flight tool
+// call tracked from pre-tool-use / post-tool-use hooks.
+func (m *Manager) HasRunningTools(id domain.SessionID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fl := m.flights[id]
+	return fl != nil && len(fl.inflight) > 0
+}
+
 // applyToolPrecedenceLocked folds an event-tagged activity signal through the
 // session's tool-flight state and decides whether its state write may
 // proceed. Returned signal with Valid=false means "suppressed": the tracking

@@ -663,6 +663,7 @@
 	"activity.exited": "Exited",
 	"activity.idle": "Idle",
 	"activity.unknown": "Unknown",
+	"activity.quietFor": "Quiet for {{duration}}",
 	"activity.waiting_input": "Input Needed",
 	"common.maximize": "Maximize",
 	"common.returnToPanel": "Return to panel",

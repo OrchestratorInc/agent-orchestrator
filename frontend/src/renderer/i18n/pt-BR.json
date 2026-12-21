@@ -633,6 +633,7 @@
 	"activity.exited": "Encerrado",
 	"activity.idle": "Inativo",
 	"activity.unknown": "Desconhecido",
+	"activity.quietFor": "Sem atividade há {{duration}}",
 	"activity.waiting_input": "Entrada necessária",
 	"home.never": "Nunca",
 	"cloudCredential.anthropicLoginDescription": "Entre com sua conta do Claude no navegador. Se o Claude Code não estiver conectado nesta máquina, as sessões locais também usarão este login.",

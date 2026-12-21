@@ -77,6 +77,20 @@ function formatUnit(value: number): string {
 	return value.toFixed(1).replace(/\.0$/, "");
 }
 
+export function formatElapsedCompact(ms: number): string {
+	const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+	if (totalMinutes < 1) return "<1m";
+	if (totalMinutes < 60) return `${totalMinutes}m`;
+	const totalHours = Math.floor(totalMinutes / 60);
+	const remMinutes = totalMinutes % 60;
+	if (totalHours < 24) {
+		return remMinutes > 0 ? `${totalHours}h ${remMinutes}m` : `${totalHours}h`;
+	}
+	const days = Math.floor(totalHours / 24);
+	const remHours = totalHours % 24;
+	return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
 /**
  * A session branch as people read it: the topic after the `ao/<session>/`
  * namespace, which only ties the PR to its session. A bare `root` branch has

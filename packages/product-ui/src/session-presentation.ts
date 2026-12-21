@@ -1,3 +1,4 @@
+import { formatElapsedCompact } from "./formatting";
 import { isDisplayStatus, isKanbanColumn } from "./session-models";
 import type {
 	DisplayStatus,
@@ -12,6 +13,7 @@ export type SessionPresentationMessageKey =
 	| "session.statusChecking"
 	| "session.statusUnavailable"
 	| `activity.${SessionActivityState}`
+	| "activity.quietFor"
 	| `status.${SessionStatus}`
 	| `zone.${AttentionZone}`
 	| `column.${KanbanColumn}`
@@ -32,6 +34,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"activity.blocked": "Awaiting Decision",
 	"activity.exited": "Exited",
 	"activity.unknown": "Unknown",
+	"activity.quietFor": "Quiet for {{duration}}",
 	"status.working": "Working",
 	"status.idle": "Idle",
 	"status.needs_input": "Input needed",
@@ -147,7 +150,15 @@ export function getDisplayStatusLabel(
 	return translate(displayStatusLabelKeys[displayStatus]);
 }
 
-export const defaultProductUITranslator: ProductUITranslator = (key) => englishLabels[key];
+export const defaultProductUITranslator: ProductUITranslator = (key, values) => {
+	let label = englishLabels[key];
+	if (values) {
+		for (const [name, value] of Object.entries(values)) {
+			label = label.replaceAll(`{{${name}}}`, String(value));
+		}
+	}
+	return label;
+};
 
 export type AgentActivityView = {
 	state: SessionActivityState;
@@ -214,6 +225,14 @@ export function getAgentActivityView(
 	const state = activity?.state ?? "unknown";
 	const base = agentActivityBases[state] ?? agentActivityBases.unknown;
 	const { labelKey, ...view } = base;
+	if (isAgentActivityQuiet(activity)) {
+		return {
+			...view,
+			breathe: false,
+			label: formatQuietActivityLabel(activity, translate) ?? translate(labelKey),
+			indicatorClassName: view.dotClassName,
+		};
+	}
 	return {
 		...view,
 		label: translate(labelKey),
@@ -222,7 +241,19 @@ export function getAgentActivityView(
 }
 
 export function isAgentActivityWorking(activity?: SessionActivity | null): boolean {
-	return activity?.state === "active";
+	return activity?.state === "active" && activity.turnStalled !== true;
+}
+
+export function isAgentActivityQuiet(activity?: SessionActivity | null): boolean {
+	return activity?.state === "active" && activity.turnStalled === true;
+}
+
+export function formatQuietActivityLabel(
+	activity?: SessionActivity | null,
+	translate: ProductUITranslator = defaultProductUITranslator,
+): string | undefined {
+	if (!isAgentActivityQuiet(activity)) return undefined;
+	return translate("activity.quietFor", { duration: formatElapsedCompact(activity?.turnSilentForMs ?? 0) });
 }
 
 export type SessionStatusView = {
