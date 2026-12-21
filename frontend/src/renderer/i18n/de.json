@@ -2933,6 +2933,7 @@
 	"shell.archivingNamedAria": "{{title}} wird archiviert",
 	"shell.archivingSession": "Sitzung wird archiviert",
 	"shell.newProject": "Neues Projekt",
+	"shell.newChat": "Neuer Chat",
 	"shell.newSession": "Neue Sitzung",
 	"shell.openNewAgent": "Open a new agent",
 	"shell.newTask": "Neue Aufgabe",

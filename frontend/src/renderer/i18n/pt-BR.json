@@ -2991,6 +2991,7 @@
 	"shell.archivingNamedAria": "Arquivando {{title}}",
 	"shell.archivingSession": "Arquivando sessão",
 	"shell.newProject": "Novo projeto",
+	"shell.newChat": "Novo chat",
 	"shell.newSession": "Nova sessão",
 	"shell.openNewAgent": "Open a new agent",
 	"shell.newTask": "Nova tarefa",

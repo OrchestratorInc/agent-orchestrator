@@ -2917,6 +2917,7 @@
 	"shell.archivingNamedAria": "正在归档 {{title}}",
 	"shell.archivingSession": "正在归档会话",
 	"shell.newProject": "新建项目",
+	"shell.newChat": "新建聊天",
 	"shell.newSession": "新建会话",
 	"shell.openNewAgent": "Open a new agent",
 	"shell.newTask": "新建任务",

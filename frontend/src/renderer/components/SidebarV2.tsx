@@ -961,6 +961,16 @@ export const SidebarV2 = memo(function SidebarV2({
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
 		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
 	}, [orderedWorkspaces]);
+	const router = useRouter({ warn: false });
+	const openNewChat = () => {
+		const eligible = projectWorkspaces.filter((project) => !project.shared && !project.standaloneAgent);
+		openNewTask({
+			projectId: lastProjectId(eligible) ?? STANDALONE_WORKSPACE_ID,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			localWorkspaces: projectWorkspaces,
+			navigate: remoteNavigate,
+		});
+	};
 	const orchestratorProjectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
@@ -1251,9 +1261,17 @@ export const SidebarV2 = memo(function SidebarV2({
 										<MessagesSquare aria-hidden="true" />
 									</SidebarStripButton>
 								) : null}
+								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
+									<Gauge aria-hidden="true" />
+								</SidebarStripButton>
 							</>
 						) : null}
 						<span className="flex-1" />
+						{!settingsPage ? (
+							<SidebarStripButton data-telemetry-id="sidebar.new_session" label={t("shell.newChat")} onClick={openNewChat} shortcut="new-session">
+								<Plus aria-hidden="true" />
+							</SidebarStripButton>
+						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -1305,6 +1323,15 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
 					<SidebarGroupContent>
 						<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
+							<SidebarMenuItem>
+								<SidebarTopNavRow
+									data-telemetry-id="sidebar.new_session"
+									icon={<Plus aria-hidden="true" />}
+									label={t("shell.newChat")}
+									onClick={openNewChat}
+									tooltip={t("shell.newChat")}
+								/>
+							</SidebarMenuItem>
 							<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
 						</SidebarMenu>
 					</SidebarGroupContent>
@@ -1432,7 +1459,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 							) : null}
 						>
-							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
+							{!isIconRail ? <SessionsSectionHeader onMarkAllRead={markAllRead} onNewChat={openNewChat} remoteProjects={remoteProjects} /> : null}
 							{workspaceError ? (
 								<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 									<p className="text-sm text-foreground">{t("shell.couldNotLoadOrchestrators")}</p>
@@ -1610,7 +1637,6 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenSettings={() => selection.goGlobalSettings()}
 								onOpenUsage={selection.goUsage}
 								tabIndex={isCollapsed ? -1 : 0}
-								usageActive={selection.isUsage}
 							/>
 							<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
 							{footerBell}
@@ -2875,18 +2901,15 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 
 /** The Sessions header: a new session, and the ⋯ menu of grouping, density and the archive. */
 function SessionsSectionHeader({
-	projects,
+	onNewChat,
 	remoteProjects,
 	onMarkAllRead,
 }: {
-	projects: readonly WorkspaceSummary[];
+	onNewChat: () => void;
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	onMarkAllRead: () => void;
 }) {
 	const { t } = useTranslation();
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
-	const navigate = useNavigate();
-	const router = useRouter({ warn: false });
 	// The list holds every project's sessions, so its archive is the shell's
 	// archive modal with no project chosen: every project and the projectless ones.
 	const onOpenArchive = (hostId?: string) => useUiStore.getState().openArchive({ hostId, returnFocus: menuFocusReturnTarget() });
@@ -2898,9 +2921,6 @@ function SessionsSectionHeader({
 		}
 		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
 	}, [remoteProjects]);
-	// A project shared with this person belongs to its organization, and a Cloud
-	// standalone agent is one session, so neither takes a new one.
-	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	return (
 		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
 			{/* A new chat in the project last worked in (Projectless when there is
@@ -2911,15 +2931,7 @@ function SessionsSectionHeader({
 						aria-label={t("shell.newSession")}
 						className={SECTION_HEADER_BUTTON_CLASS}
 						data-telemetry-id="sidebar.new_session"
-						onClick={() =>
-							openNewTask({
-								projectId: lastProjectId(projects.filter(takesNewSession)) ?? STANDALONE_WORKSPACE_ID,
-								isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
-								localWorkspaces: projects,
-								navigate,
-								requestNewTask,
-							})
-						}
+						onClick={onNewChat}
 						size="none"
 						type="button"
 						variant="quiet"
@@ -4773,12 +4785,10 @@ function FooterAppMenu({
 	onOpenSettings,
 	onOpenUsage,
 	tabIndex,
-	usageActive,
 }: {
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
 	tabIndex: number;
-	usageActive: boolean;
 }) {
 	const { t } = useTranslation();
 	const { configured, session, status, signIn } = useCloudSession();
@@ -4799,7 +4809,6 @@ function FooterAppMenu({
 						<Button
 							aria-label={label}
 							className="relative w-full min-w-0 justify-start [&_svg]:size-icon-md"
-							data-active={usageActive ? "true" : undefined}
 							data-testid="footer-app-menu"
 							size="sm"
 							tabIndex={tabIndex}

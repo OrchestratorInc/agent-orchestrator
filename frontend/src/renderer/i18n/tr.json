@@ -3428,6 +3428,7 @@
 	"shell.archivingNamedAria": "{{title}} arşivleniyor",
 	"shell.archivingSession": "Oturum arşivleniyor",
 	"shell.newProject": "Yeni proje",
+	"shell.newChat": "Yeni sohbet",
 	"shell.newSession": "Yeni oturum",
 	"shell.openNewAgent": "Yeni aracı aç",
 	"shell.newTask": "Yeni görev",

@@ -2933,6 +2933,7 @@
 	"shell.archivingNamedAria": "{{title}} 보관하는 중",
 	"shell.archivingSession": "세션 보관하는 중",
 	"shell.newProject": "새 프로젝트",
+	"shell.newChat": "새 채팅",
 	"shell.newSession": "새 세션",
 	"shell.openNewAgent": "Open a new agent",
 	"shell.newTask": "새 작업",

@@ -2933,6 +2933,7 @@
 	"shell.archivingNamedAria": "{{title}} をアーカイブ中",
 	"shell.archivingSession": "セッションをアーカイブ中",
 	"shell.newProject": "新しいプロジェクト",
+	"shell.newChat": "新しいチャット",
 	"shell.newSession": "新しいセッション",
 	"shell.openNewAgent": "Open a new agent",
 	"shell.newTask": "新しいタスク",

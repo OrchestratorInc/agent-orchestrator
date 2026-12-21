@@ -3471,6 +3471,7 @@
 	"shell.archivingNamedAria": "Архивация {{title}}",
 	"shell.archivingSession": "Архивация сессии",
 	"shell.newProject": "Новый проект",
+	"shell.newChat": "Новый чат",
 	"shell.newSession": "Новая сессия",
 	"shell.openNewAgent": "Открыть нового агента",
 	"shell.newTask": "Новая задача",
