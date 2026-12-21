@@ -64,6 +64,16 @@ for (const width of [1000, 720]) {
 			await iframe.evaluate((node) => node.parentElement!.clientWidth),
 		);
 
+		const activity = page.locator('[data-chat-activity-id="render-1"]');
+		const toolbar = activity.locator(":scope > header");
+		const card = activity.locator(":scope > [data-render-frame]");
+		await expect(toolbar.getByText(title)).toBeVisible();
+		await expect(toolbar.getByRole("button")).toHaveCount(3);
+		await expect(card.locator("iframe")).toBeVisible();
+		await expect(card.getByRole("button")).toHaveCount(0);
+		const toolbarBox = (await toolbar.boundingBox())!;
+		expect(toolbarBox.y + toolbarBox.height).toBeLessThan((await card.boundingBox())!.y);
+
 		await expand.hover();
 		for (const option of ["First", "Second"]) {
 			await content.getByRole("button", { name: option }).click({ timeout: 3000 });
@@ -84,6 +94,18 @@ for (const width of [1000, 720]) {
 		await page.keyboard.press("Tab");
 		await expect(expand).toBeFocused();
 		await page.keyboard.press("Enter");
-		await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+		const dialog = page.getByRole("dialog", { name: title });
+		await expect(dialog).toBeVisible();
+		const expandedFrame = dialog.locator("iframe");
+		const expandedWrap = dialog.getByRole("button", { name: "Wrap content" });
+		await expect(expandedFrame).toBeVisible();
+		const wrapBox = (await expandedWrap.boundingBox())!;
+		const frameBox = (await expandedFrame.boundingBox())!;
+		expect(wrapBox.y + wrapBox.height).toBeLessThan(frameBox.y);
+		await expandedWrap.click();
+		await expect(expandedWrap).toHaveAttribute("aria-pressed", "true");
+		const expandedContent = expandedFrame.contentFrame();
+		await expandedContent.getByRole("button", { name: "Second" }).click();
+		await expect(expandedContent.getByRole("status")).toHaveText("Second selected");
 	});
 }

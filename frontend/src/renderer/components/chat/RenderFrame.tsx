@@ -539,9 +539,9 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 		</RenderAction>
 	) : null;
 	return (
-		<div className="min-w-0">
-			{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
-			<div className="flex flex-wrap justify-end gap-1 px-1 pb-1">
+		<>
+			<header className="mb-1 flex min-w-0 flex-wrap items-center gap-1 rounded-md bg-secondary ps-2 pe-1">
+				<span className="min-w-0 flex-1 truncate text-label font-medium text-muted-foreground">{page.title}</span>
 				{wrapAction}
 				{browserPanelAction}
 				<RenderAction
@@ -564,8 +564,10 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 				>
 					<Maximize2 className="size-icon-sm" />
 				</RenderAction>
+			</header>
+			<div data-render-frame="" className="min-w-0 ring-1 ring-border">
+				<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			</div>
-			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} keepLoadedSrc={cloudRender !== undefined} />
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
 					aria-describedby={undefined}
@@ -620,6 +622,6 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 				</DialogContent>
 			</Dialog>
 			{image ? <ChatImageDialog open={imageOpen} onOpenChange={setImageOpen} url={image.src} label={image.alt} /> : null}
-		</div>
+		</>
 	);
 }
