@@ -814,18 +814,84 @@ func TestDefaultSignInFollowsTheAccountNewSessionsStartOn(t *testing.T) {
 		return start.OperationID
 	}
 	b, c := add("b@example.com"), add("c@example.com")
+	revBeforeDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
 	if err := svc.SetDefault(ctx, b); err != nil {
 		t.Fatal(err)
+	}
+	revAfterDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAfterDefault <= revBeforeDefault {
+		t.Fatalf("DefaultAccountRevision after SetDefault = %d, want > %d", revAfterDefault, revBeforeDefault)
 	}
 	delete(claude.signedInAs, filepath.Join(root, "claude", b))
 	if _, err := svc.List(ctx, true); err != nil {
 		t.Fatal(err)
+	}
+	if revAfterProbe := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAfterProbe <= revAfterDefault {
+		t.Fatalf("DefaultAccountRevision after sign-out probe = %d, want > %d", revAfterProbe, revAfterDefault)
 	}
 	if identity, handled := svc.DefaultSignIn(ctx, domain.HarnessClaudeCode); !handled || !identity.SignedIn || identity.Email != "c@example.com" {
 		t.Fatalf("readiness on a signed-out default = %+v handled %v, want c@example.com signed in", identity, handled)
 	}
 	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s1"] != c {
 		t.Fatalf("new task = %q %v, want %q", store.bindings["s1"], err, c)
+	}
+	now := time.Now()
+	svc.now = func() time.Time { return now }
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 while unusable default reading is still fresh")
+	}
+	now = now.Add(freshFor + time.Second)
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev != 0 {
+		t.Fatalf("DefaultAccountRevision = %d after unusable default reading expired, want 0", rev)
+	}
+	claude.signedInAs[filepath.Join(root, "claude", b)] = "b@example.com"
+	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s2"] != b {
+		t.Fatalf("new task after default re-sign-in = %q %v, want %q", store.bindings["s2"], err, b)
+	}
+	if rev := svc.DefaultAccountRevision(domain.HarnessClaudeCode); rev == 0 {
+		t.Fatal("DefaultAccountRevision = 0 after expired default re-signed in")
+	}
+}
+
+func TestDefaultAccountRevisionTracksEndpointPolicyChanges(t *testing.T) {
+	svc := New(&memStore{defaults: map[domain.AgentAccountProvider]string{}, bindings: map[domain.SessionID]string{}}, nil, t.TempDir(), fakeTerminals{}, nil)
+	var customEnabled atomic.Bool
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool {
+		return p == domain.AgentAccountProviderClaude && customEnabled.Load()
+	})
+
+	rev0 := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAgain := svc.DefaultAccountRevision(domain.HarnessClaudeCode); revAgain != rev0 {
+		t.Fatalf("unchanged revision = %d, want %d", revAgain, rev0)
+	}
+
+	customEnabled.Store(true)
+	revEnabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEnabled <= rev0 {
+		t.Fatalf("revision after enabling custom endpoint = %d, want > %d", revEnabled, rev0)
+	}
+
+	svc.NotifyCustomEndpointChanged()
+	revEdited := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revEdited <= revEnabled {
+		t.Fatalf("revision after NotifyCustomEndpointChanged = %d, want > %d", revEdited, revEnabled)
+	}
+
+	customEnabled.Store(false)
+	revDisabled := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revDisabled <= revEdited {
+		t.Fatalf("revision after disabling custom endpoint = %d, want > %d", revDisabled, revEdited)
+	}
+
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	revCodex0 := svc.DefaultAccountRevision(domain.HarnessCodex)
+	cfg := "model_provider = \"proxy\"\n[model_providers.proxy]\nenv_key = \"PROXY_KEY\"\nrequires_openai_auth = false\n"
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if revCodex1 := svc.DefaultAccountRevision(domain.HarnessCodex); revCodex1 <= revCodex0 {
+		t.Fatalf("codex revision after custom model_provider = %d, want > %d", revCodex1, revCodex0)
 	}
 }
 

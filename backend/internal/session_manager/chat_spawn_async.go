@@ -155,7 +155,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	var taskName func() generatedTaskName
 	cancelNaming := context.CancelFunc(func() {})
 	if taskNamingApplies(in.cfg) {
-		if m.setBranchNaming(id, true) {
+		if !in.record.BranchNaming && m.setBranchNaming(id, true) {
 			in.record.BranchNaming = true
 		}
 		// Until naming starts, a failed start settles the flag itself.
