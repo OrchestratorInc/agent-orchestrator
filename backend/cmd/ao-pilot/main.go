@@ -111,8 +111,9 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 		digest := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
 		execute := home.Worker(peer, hex.EncodeToString(digest[:]))
+		label := r.URL.Query().Get("label")
 		if provider := r.PathValue("provider"); provider != "" {
-			execute = home.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"))
+			execute = home.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
 		}
 		if execute == nil {
 			envelope.WriteAPIError(w, r, 403, "forbidden", "TASK_FORBIDDEN", "Worker enrollment denied", nil)
@@ -126,7 +127,7 @@ func homeHandler(project string, home *team.PilotHome) http.Handler {
 			}
 			execute = current.Worker(peer, hex.EncodeToString(digest[:]))
 			if provider := r.PathValue("provider"); provider != "" {
-				execute = current.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"))
+				execute = current.NativeWorker(peer, hex.EncodeToString(digest[:]), provider, r.PathValue("session"), label)
 			}
 		}
 		select {

@@ -510,6 +510,8 @@ if (typeof window !== "undefined") {
 			taskTree: async () => ({ actor: "pc-worker", tasks: [], progress: { done: 0, total: 0 } }),
 			taskDetails: async () => { throw new Error("Mock taskDetails"); },
 			changePlan: async () => { throw new Error("Mock changePlan"); },
+			queueRoles: async () => ({ actor: "principal", agents: [], requests: [], presets: [] }),
+			changeRole: async () => { throw new Error("Mock changeRole"); },
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
 			linkAccountHost: async () => undefined,

@@ -80,6 +80,15 @@
 .pilot-agent-row select { width: 42px; flex-shrink: 0; }
 .pilot-agent-row select, .pilot-group-form input { color: var(--foreground); background: var(--sidebar); border: 1px solid var(--border); border-radius: 5px; padding: 4px; }
 .pilot-group-heading { font-size: 11px; color: var(--muted-foreground); padding: 5px 8px; }
+.pilot-agent-row { flex-wrap: wrap; }
+.pilot-rail nav .pilot-agent-row > button.pilot-role-menu { flex: none; width: auto; flex-direction: row; align-items: center; padding: 4px; }
+.pilot-role-error { flex-basis: 100%; padding: 0 8px 4px; color: var(--destructive); overflow-wrap: anywhere; }
+.pilot-role-requests { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.pilot-role-requests > small { font-size: 11px; color: var(--muted-foreground); padding: 0 8px; }
+.pilot-role-request { display: grid; gap: 2px; padding: 4px 8px; min-width: 0; }
+.pilot-role-request > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pilot-role-request > small { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pilot-role-request > div { display: flex; gap: 4px; margin-top: 2px; }
 .pilot-group-form { padding: 5px; }
 .pilot-group-form label { display: grid; gap: 4px; }
 .pilot-group-form input { width: 100%; min-width: 0; }

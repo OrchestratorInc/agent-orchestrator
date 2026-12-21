@@ -17,7 +17,7 @@ from .store import NOTICE, NOTICE_KEY, Store, now
 from .workflow import Workflow
 from .planning import Planning
 from . import threads as thread_module
-from .queue import TaskQueue, QueueError
+from .queue import TaskQueue, QueueError, apply_preset, initialize as initialize_queue, session_label
 
 
 EXTRA_SCHEMA = """
@@ -437,6 +437,9 @@ class Team:
             db.execute("""CREATE TABLE IF NOT EXISTS pilot_sessions (
                        host TEXT REFERENCES pilot_hosts(id), agent TEXT NOT NULL UNIQUE REFERENCES agents(id),
                        session TEXT NOT NULL UNIQUE, PRIMARY KEY(host,session))""")
+            # The AO session ID of a chat lets the Principal's desktop find its queue role.
+            if "label" not in {row[1] for row in db.execute("PRAGMA table_info(pilot_sessions)")}:
+                db.execute("ALTER TABLE pilot_sessions ADD COLUMN label TEXT")
             for worker in self.request["workers"]:
                 host = identifier(worker["host"])
                 agent = identifier(worker["agent"])
@@ -463,6 +466,11 @@ class Team:
         digest = hashlib.sha256(identity.encode()).hexdigest()
         session = "chat-" + digest
         actor = provider + "-" + digest[:16]
+        # The label is a display key from the enrolled daemon. It never selects the identity.
+        label = self.request.get("desktop_label")
+        label = session_label(label) if label else None
+        with self.store.connect() as db:
+            initialize_queue(db)
         with self.store.connect(True) as db:
             if not db.execute("SELECT 1 FROM pilot_hosts WHERE id=? AND session=?",
                               (host, self.request["session_id"])).fetchone():
@@ -473,7 +481,10 @@ class Team:
                            (actor, provider))
                 db.execute("INSERT INTO native_agents(agent,session_id,request_id,mode) VALUES (?,?,?,'chat')",
                            (actor, session, session))
-                db.execute("INSERT INTO pilot_sessions(host,agent,session) VALUES (?,?,?)", (host, actor, session))
+                db.execute("INSERT INTO pilot_sessions(host,agent,session,label) VALUES (?,?,?,?)", (host, actor, session, label))
+            elif label:
+                db.execute("UPDATE pilot_sessions SET label=? WHERE agent=? AND label IS NULL", (label, actor))
+            apply_preset(self.store, db, host, label, actor)
         return actor, session
 
     def execute(self):

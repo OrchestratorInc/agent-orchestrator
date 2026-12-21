@@ -68,6 +68,12 @@ func TestTaskAgentCommands(t *testing.T) {
 		{"thread T-1 --root M-1", `{"action":"thread","task":"T-1","root":"M-1"}`},
 		{"inbox --unread", `{"action":"inbox","unread":true}`},
 		{"ack M-1", `{"action":"ack","message":"M-1"}`},
+		{"role list", `{"action":"roles"}`},
+		{"role request codex-1 planner --reason plans --request-id r1", `{"action":"role_request","agent":"codex-1","role":"planner","reason":"plans","request_id":"r1"}`},
+		{"role set orchestrator --agent codex-1", `{"action":"role_set","role":"orchestrator","agent":"codex-1"}`},
+		{"role set planner --host pc --session ao-7", `{"action":"role_set","role":"planner","host":"pc","session":"ao-7"}`},
+		{"role approve R-1", `{"action":"role_approve","request":"R-1"}`},
+		{"role deny R-1 --reason later", `{"action":"role_deny","request":"R-1","reason":"later"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {
@@ -97,7 +103,7 @@ func TestTaskAgentCommands(t *testing.T) {
 func TestTaskRejectsInvalidArguments(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "agent-1")
-	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task claim T-1 --host fake", "team act queue"} {
+	for _, args := range []string{"task claim", "task submit T-1 --rev 1", "task deps add T-1", "task move T-1 --rev 0", "task review T-1 --rev 1 --return --approve --body no", "task edit T-1 --rev 1", "task claim T-1 --host fake", "team act queue", "task role request codex-1 planner", "task role request codex-1", "task role approve"} {
 		_, _, err := executeCLI(t, Deps{}, strings.Fields(args)...)
 		var misuse usageError
 		if !errors.As(err, &misuse) {

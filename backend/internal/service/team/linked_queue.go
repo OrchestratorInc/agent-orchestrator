@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -48,6 +49,12 @@ Read feedback on each claim. Use ao task show TASK to see earlier submissions an
 Apply all requested changes. Give new evidence for each change. Identify the exact artifact revision.
 Use ao task submit TASK --rev N --result RESULT --evidence REF when verified.
 Use ao task inbox --unread --json for messages and ao task post TASK --to AGENT --body BODY.
+Each agent has a queue role: worker, planner or orchestrator. Run ao task role list --json
+to see the roles. A planner can edit, move and change dependencies of all open tasks.
+Other agents can change only open tasks that they created. Only the principal can archive,
+cancel or review a task, or change a role. To ask for a role change for yourself or another
+agent, run ao task role request AGENT ROLE --reason TEXT. The role changes only after
+the principal approves the request.
 The JSON actor is your queue ID. Never expose credentials. The queue is shared across hosts,
 but files live in your own worktree. Ask before sharing changes externally.`
 
@@ -118,7 +125,9 @@ func (s *Service) forwardQueue(ctx context.Context, project domain.ProjectID, r 
 		return nil, apierr.Forbidden("TASK_FORBIDDEN", "Only Claude Code, Codex, Muse and Agy chats in the linked project can use this queue")
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", record.ProjectID, record.ID, record.CreatedAt.UnixNano())))
-	url := fmt.Sprintf("%s%s/sessions/%s/%x/queue", s.linked.base, project, record.Harness, sum[:16])
+	// The label lets the Principal's desktop find the queue role of this chat.
+	// The home never uses it to select the queue identity.
+	url := fmt.Sprintf("%s%s/sessions/%s/%x/queue?label=%s", s.linked.base, project, record.Harness, sum[:16], neturl.QueryEscape(string(record.ID)))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(r.Arguments))
 	if err != nil {
 		return nil, err

@@ -314,3 +314,146 @@ class QueueTests(unittest.TestCase):
         self.assertEqual((reply["task"], reply["root"], reply["recipient"]), (task, mid, "alice"))
         with self.assertRaises(ContractError):
             self.run_action("thread", task=other, root=mid)
+
+
+class PilotRoleTests(unittest.TestCase):
+    """Queue roles in a shared pilot project. Only the Principal's desktop can change a role."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = dict(project_path=tmp.name, state_path=str(Path(tmp.name) / "state"), project_id="demo")
+        Team(self.base | dict(operation="pilot-init", workers=[
+            dict(host="pc", agent="pc-worker", session="pc-session"),
+            dict(host="the-closet", agent="closet-worker", session="closet-session")])).execute()
+        self.store = Team(self.base).open()
+
+    def chat(self, name, action, host="pc", **args):
+        """Run a queue action as the native chat name on host. Return the response."""
+        request = self.base | dict(operation="queue", execution_host=host, enrolled_hosts=["pc", "the-closet"],
+                                   session_id=("pc" if host == "pc" else "closet") + "-session",
+                                   desktop_session=name.encode().hex().ljust(32, "0")[:32],
+                                   desktop_provider="codex", desktop_label="ao-" + name,
+                                   arguments=dict(action=action, **args))
+        return Team(request).execute()
+
+    def desk(self, action, **args):
+        """Run a queue action as the Principal through the desktop planner certificate."""
+        request = self.base | dict(operation="queue", execution_host="pc", enrolled_hosts=["pc", "the-closet"],
+                                   pilot_planner=True, arguments=dict(action=action, **args))
+        return Team(request).execute()
+
+    def agent(self, name):
+        return self.chat(name, "list")["actor"]
+
+    def tier(self, agent):
+        return {row["id"]: row["tier"] for row in self.desk("roles")["agents"]}[agent]
+
+    def events(self, kind):
+        with self.store.connect() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM events WHERE kind=? ORDER BY seq", (kind,))]
+
+    def test_new_and_existing_agents_keep_the_worker_role(self):
+        alice = self.agent("alice")
+        roles = self.desk("roles")
+        row = next(item for item in roles["agents"] if item["id"] == alice)
+        self.assertEqual((row["tier"], row["role"], row["host"], row["session"]), ("worker", "worker", "pc", "ao-alice"))
+        self.assertEqual(self.tier("pc-worker"), "worker")
+        self.assertEqual(roles["requests"], [])
+
+    def test_agent_request_changes_nothing_until_the_principal_approves(self):
+        alice, bob = self.agent("alice"), self.agent("bob")
+        task = self.desk("create", title="Plan", definition=EXECUTION)["task"]["id"]
+        request = self.chat("alice", "role_request", agent=alice, role="planner", reason="I plan the release.")["request"]
+        self.assertEqual((request["state"], request["requester"]), ("pending", alice))
+        self.assertEqual(self.tier(alice), "worker")
+        with self.assertRaises(QueueError):
+            self.chat("alice", "edit", task=task, revision=1, priority="P0")
+        # No agent can apply, approve or deny a role change, for itself or for another agent.
+        for name, action, args in (("alice", "role_approve", dict(request=request["id"])),
+                                   ("bob", "role_approve", dict(request=request["id"])),
+                                   ("alice", "role_deny", dict(request=request["id"])),
+                                   ("alice", "role_set", dict(agent=alice, role="planner")),
+                                   ("bob", "role_set", dict(agent=alice, role="orchestrator")),
+                                   ("alice", "role_set", dict(host="pc", session="ao-alice", role="planner"))):
+            with self.assertRaises(QueueError) as error:
+                self.chat(name, action, **args)
+            self.assertEqual(error.exception.code, "TASK_FORBIDDEN")
+        with self.assertRaises(QueueError) as error:
+            self.chat("bob", "role_request", agent=alice, role="orchestrator", reason="Alice leads.")
+        self.assertEqual(error.exception.code, "ROLE_PENDING")
+        with self.assertRaises(ContractError):
+            self.desk("role_request", agent=alice, role="planner", reason="Not a request.")
+        self.assertEqual(self.tier(alice), "worker")
+        approved = self.desk("role_approve", request=request["id"])
+        self.assertEqual((approved["request"]["state"], approved["agent"]["tier"]), ("approved", "planner"))
+        self.assertEqual(self.tier(alice), "planner")
+        self.assertEqual(self.tier(bob), "worker")
+        with self.assertRaises(QueueError) as error:
+            self.desk("role_deny", request=request["id"])
+        self.assertEqual(error.exception.code, "ROLE_DECIDED")
+        requested, decided = self.events("queue.role_requested")[0], self.events("queue.role_approved")[0]
+        self.assertEqual((requested["actor"], decided["actor"]), (alice, "principal"))
+        self.assertTrue(requested["at"] and decided["at"])
+        self.assertIn('"authority": "principal"', decided["payload"])
+
+    def test_deny_and_direct_change_are_recorded(self):
+        alice, bob = self.agent("alice"), self.agent("bob")
+        first = self.chat("bob", "role_request", agent=alice, role="orchestrator", reason="Alice leads.")["request"]
+        denied = self.desk("role_deny", request=first["id"], reason="Not now.")["request"]
+        self.assertEqual((denied["state"], denied["note"], denied["decided_by"]), ("denied", "Not now.", "principal"))
+        self.assertEqual(self.tier(alice), "worker")
+        second = self.chat("bob", "role_request", agent=bob, role="planner", reason="I plan.")["request"]
+        self.assertEqual(self.desk("role_set", agent=bob, role="orchestrator")["agent"]["tier"], "orchestrator")
+        states = {row["id"]: row["state"] for row in self.desk("roles")["requests"]}
+        self.assertEqual(states, {first["id"]: "denied", second["id"]: "superseded"})
+        with self.assertRaises(ContractError):
+            self.desk("role_set", agent=bob, role="orchestrator")
+        with self.assertRaises(ContractError):
+            self.desk("role_set", agent=bob, role="chief")
+        for kind in ("queue.role_denied", "queue.role_set", "queue.role_superseded"):
+            self.assertEqual([event["actor"] for event in self.events(kind)], ["principal"])
+
+    def test_role_chosen_before_the_chat_registers(self):
+        preset = self.desk("role_set", host="the-closet", session="ao-carol", role="planner")
+        self.assertEqual(preset["preset"], {"host": "the-closet", "session": "ao-carol", "role": "planner"})
+        self.assertEqual(self.desk("roles")["presets"][0]["role"], "planner")
+        # The same AO session ID on another host is a different chat.
+        self.assertEqual(self.tier(self.agent("carol")), "worker")
+        carol = self.chat("carol", "list", host="the-closet")["actor"]
+        self.assertEqual(self.tier(carol), "planner")
+        self.assertEqual(self.desk("roles")["presets"], [])
+        self.assertEqual(self.events("queue.role_applied")[0]["actor"], "system")
+        # A preset for a chat that already registered changes it at once.
+        self.assertEqual(self.desk("role_set", host="pc", session="ao-carol", role="orchestrator")["agent"]["tier"],
+                         "orchestrator")
+
+    def test_planner_plans_principal_tasks_but_cannot_archive_cancel_or_review(self):
+        alice, bob, carol = self.agent("alice"), self.agent("bob"), self.agent("carol")
+        self.desk("role_set", agent=alice, role="planner")
+        task = self.desk("create", title="Build", definition=EXECUTION)["task"]["id"]
+        other = self.desk("create", title="Check", definition=EXECUTION)["task"]["id"]
+        group = self.desk("create", title="Group", summary=True)["task"]["id"]
+        reviewed = self.desk("create", title="Review", definition=EXECUTION, review="principal")["task"]["id"]
+        with self.assertRaises(QueueError):
+            self.chat("carol", "edit", task=task, revision=1, priority="P0")
+        self.assertEqual(self.chat("alice", "edit", task=task, revision=1, priority="P0")["task"]["priority"], "P0")
+        self.chat("alice", "edit", task=task, revision=2, title="Build the app", definition=DISCOVERY, ste_reviewed=True)
+        self.chat("alice", "move", task=task, revision=3, parent=group)
+        self.chat("alice", "dep_add", task=task, revision=4, prerequisite=other)
+        self.assertEqual(self.desk("show", task=task)["dependencies"], [other])
+        self.chat("alice", "dep_remove", task=task, revision=5, prerequisite=other)
+        self.assertEqual(self.events("queue.edited")[-1]["payload"].count('"authority": "planner"'), 1)
+        with self.assertRaises(QueueError):
+            self.chat("alice", "cancel", task=task, revision=6, reason="Not needed.")
+        done = self.chat("bob", "claim", task=other)["task"]
+        done = self.chat("bob", "submit", task=other, revision=done["revision"], result="ok", evidence="log")["task"]
+        with self.assertRaises(QueueError):
+            self.chat("alice", "archive", task=other, revision=done["revision"])
+        row = self.chat("carol", "claim", task=reviewed)["task"]
+        row = self.chat("carol", "submit", task=reviewed, revision=row["revision"], result="ok", evidence="log")["task"]
+        with self.assertRaises(QueueError):
+            self.chat("alice", "review", task=reviewed, revision=row["revision"], approve=True, body="OK")
+        # A planner cannot change a task after an agent claims it.
+        with self.assertRaises(QueueError):
+            self.chat("alice", "edit", task=reviewed, revision=row["revision"], priority="P0")

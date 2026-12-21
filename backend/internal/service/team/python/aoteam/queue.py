@@ -54,15 +54,34 @@ CREATE TABLE IF NOT EXISTS queue_history (
  actor TEXT NOT NULL, created_at TEXT NOT NULL, action TEXT NOT NULL, snapshot TEXT NOT NULL,
  PRIMARY KEY(task,revision)
 );
+CREATE TABLE IF NOT EXISTS queue_role_requests (
+ seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, agent TEXT NOT NULL REFERENCES agents(id),
+ role TEXT NOT NULL CHECK(role IN ('worker','planner','orchestrator')),
+ requester TEXT NOT NULL REFERENCES agents(id), reason TEXT NOT NULL, created_at TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','approved','denied','superseded')),
+ decided_by TEXT, decided_at TEXT, note TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS queue_role_pending ON queue_role_requests(agent) WHERE state='pending';
+CREATE TABLE IF NOT EXISTS queue_role_presets (
+ host TEXT NOT NULL, label TEXT NOT NULL,
+ role TEXT NOT NULL CHECK(role IN ('worker','planner','orchestrator')),
+ created_at TEXT NOT NULL, PRIMARY KEY(host,label)
+);
 CREATE TABLE IF NOT EXISTS queue_receipts (
  actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, response TEXT NOT NULL,
  PRIMARY KEY(actor,request_id)
 );
 """
 
-READS = {"list", "show", "tree", "ready", "why", "deps", "thread"}
+READS = {"list", "show", "tree", "ready", "why", "deps", "thread", "roles"}
 WRITES = {"create", "batch", "edit", "move", "dep_add", "dep_remove", "claim", "next",
-          "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack"}
+          "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack",
+          "role_request", "role_set", "role_approve", "role_deny"}
+# Queue roles of pilot agents. Each role is also the agent's authority tier.
+QUEUE_ROLES = ("worker", "planner", "orchestrator")
+# Actions that the Principal's desktop can take through its planner certificate.
+DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove",
+                   "review", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
 FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
 
@@ -240,6 +259,65 @@ def add_edge(db, task, prerequisite):
     db.execute("INSERT INTO queue_deps VALUES (?,?)", (task, prerequisite))
 
 
+def pilot_tables(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pilot_sessions'").fetchone())
+
+
+def session_label(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", value) or len(value) > 200:
+        raise ContractError("Expected an AO session ID")
+    return value
+
+
+def role_request(db, request):
+    row = db.execute("SELECT * FROM queue_role_requests WHERE id=?", (request,)).fetchone()
+    if not row:
+        raise QueueError("ROLE_REQUEST_NOT_FOUND", f"Unknown role request {request}")
+    return dict(row)
+
+
+def role_agent(db, agent):
+    row = db.execute("SELECT id,tier,role,provider,revision FROM agents WHERE id=?", (agent,)).fetchone()
+    return dict(row)
+
+
+def role_target(store, db, agent, role, same=False):
+    """The pilot agent whose queue role can change to role."""
+    if role not in QUEUE_ROLES:
+        raise ContractError("Role must be worker, planner or orchestrator")
+    if not isinstance(agent, str):
+        raise ContractError("Name the agent")
+    target = store.get(db, "agents", agent)
+    if not pilot_tables(db) or not db.execute(
+            "SELECT 1 FROM pilot_sessions WHERE agent=?1 UNION ALL SELECT 1 FROM pilot_hosts WHERE agent=?1", (agent,)).fetchone():
+        raise ContractError("Queue roles apply only to agents of a shared pilot project")
+    if target["cancelled"] or target["tier"] not in QUEUE_ROLES:
+        raise ContractError(f"Agent {agent} cannot change its queue role")
+    if target["tier"] == role and not same:
+        raise ContractError(f"Agent {agent} already has the role {role}")
+    return target
+
+
+def change_role(store, db, decision, target, role, kind, **extra):
+    db.execute("UPDATE agents SET tier=?,role=?,revision=revision+1 WHERE id=?", (role, role, target["id"]))
+    store.record(db, decision, kind, {"agent": target["id"], "role": role, "from": target["tier"], **extra})
+
+
+def apply_preset(store, db, host, label, agent):
+    """Give a newly attached chat the role that the Principal chose before it registered."""
+    if not label:
+        return
+    row = db.execute("SELECT role FROM queue_role_presets WHERE host=? AND label=?", (host, label)).fetchone()
+    if not row:
+        return
+    db.execute("DELETE FROM queue_role_presets WHERE host=? AND label=?", (host, label))
+    target = store.get(db, "agents", agent)
+    if target["tier"] in QUEUE_ROLES and target["tier"] != row[0]:
+        db.execute("UPDATE agents SET tier=?,role=?,revision=revision+1 WHERE id=?", (row[0], row[0], agent))
+    store.event(db, "system", "queue.role_applied",
+                {"agent": agent, "role": row[0], "from": target["tier"], "host": host, "session": label})
+
+
 class TaskQueue:
     def __init__(self, store, actor, host, session, hosts=None, *, planner=False):
         self.store = store
@@ -285,8 +363,7 @@ class TaskQueue:
                 if not self.hosts or self.host not in self.hosts:
                     raise QueueError("TASK_FORBIDDEN", "Unregistered host")
                 if self.planner:
-                    if self.actor != PRINCIPAL or self.session or action not in {
-                            "list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove", "review", "archive", "restore"}:
+                    if self.actor != PRINCIPAL or self.session or action not in DESKTOP_ACTIONS:
                         raise QueueError("TASK_FORBIDDEN", "Desktop access permits planning and principal review only")
                 elif not db.execute(
                         """SELECT 1 FROM pilot_hosts WHERE id=?1 AND agent=?2 AND session=?3
@@ -676,6 +753,87 @@ class TaskQueue:
         _, decision = self.transition(db, task, revision, "cancel", ("open",))
         db.execute("UPDATE queue_tasks SET state='cancelled',owner=NULL,revision=revision+1 WHERE id=?", (task,))
         return self.record(db, decision, "cancelled", task, reason=text(reason, "reason"))
+
+    def roles(self, db):
+        """Queue roles of pilot agents, role requests, and roles set before an agent registered."""
+        sessions = pilot_tables(db)
+        rows = db.execute(f"""SELECT a.id,a.tier,a.role,a.provider,a.revision,
+            {"COALESCE(s.host,h.id)" if sessions else "NULL"} AS host,
+            {"s.label" if sessions else "NULL"} AS session
+            FROM agents a {"LEFT JOIN pilot_sessions s ON s.agent=a.id LEFT JOIN pilot_hosts h ON h.agent=a.id" if sessions else ""}
+            WHERE a.cancelled=0 AND a.tier IN ('worker','planner','orchestrator') ORDER BY a.id""")
+        requests = db.execute("""SELECT * FROM queue_role_requests
+            WHERE state='pending' OR seq > (SELECT COALESCE(MAX(seq),0)-50 FROM queue_role_requests) ORDER BY seq""")
+        presets = db.execute("SELECT host,label AS session,role,created_at FROM queue_role_presets ORDER BY host,label")
+        return {"agents": [dict(row) for row in rows], "requests": [dict(row) for row in requests],
+                "presets": [dict(row) for row in presets]}
+
+    def role_request(self, db, agent, role, reason):
+        decision = self.permit(db, "role_request")
+        target = role_target(self.store, db, agent, role)
+        reason = text(reason, "reason", 2000).strip()
+        if not reason:
+            raise ContractError("Give a reason for the role change")
+        pending = db.execute("SELECT id FROM queue_role_requests WHERE agent=? AND state='pending'", (agent,)).fetchone()
+        if pending:
+            raise QueueError("ROLE_PENDING", f"Agent {agent} already has a pending role request {pending[0]}",
+                             request=pending[0])
+        seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_role_requests").fetchone()[0]
+        request = f"R-{seq}"
+        db.execute("""INSERT INTO queue_role_requests(seq,id,agent,role,requester,reason,created_at,state)
+                   VALUES (?,?,?,?,?,?,?,'pending')""", (seq, request, agent, role, self.actor, reason, now()))
+        # The request is only a record. The role stays the same until the Principal approves it.
+        self.store.record(db, decision, "queue.role_requested",
+                          {"id": request, "agent": agent, "role": role, "from": target["tier"], "reason": reason})
+        return {"request": role_request(db, request)}
+
+    def role_set(self, db, role, agent=None, host=None, session=None):
+        decision = self.permit(db, "role_set")
+        if (agent is None) != (host is not None and session is not None) or (agent is not None and (host or session)):
+            raise ContractError("Name an agent, or a host and an AO session")
+        if agent is None:
+            host = text(host, "host", 253).lower()
+            session = session_label(session)
+            if role not in QUEUE_ROLES:
+                raise ContractError("Role must be worker, planner or orchestrator")
+            row = pilot_tables(db) and db.execute(
+                "SELECT agent FROM pilot_sessions WHERE host=? AND label=? ORDER BY rowid DESC", (host, session)).fetchone()
+            if not row:
+                # The chat has not used the queue yet. Apply the role when it registers.
+                db.execute("INSERT OR REPLACE INTO queue_role_presets VALUES (?,?,?,?)", (host, session, role, now()))
+                self.store.record(db, decision, "queue.role_preset", {"host": host, "session": session, "role": role})
+                return {"preset": {"host": host, "session": session, "role": role}}
+            agent = row[0]
+        target = role_target(self.store, db, agent, role)
+        change_role(self.store, db, decision, target, role, "queue.role_set")
+        for (request,) in db.execute("SELECT id FROM queue_role_requests WHERE agent=? AND state='pending'", (agent,)).fetchall():
+            db.execute("UPDATE queue_role_requests SET state='superseded',decided_by=?,decided_at=? WHERE id=?",
+                       (self.actor, now(), request))
+            self.store.record(db, decision, "queue.role_superseded", {"id": request, "agent": agent})
+        return {"agent": role_agent(db, agent)}
+
+    def role_approve(self, db, request):
+        return self.decide_role(db, request, True, None)
+
+    def role_deny(self, db, request, reason=None):
+        return self.decide_role(db, request, False, reason)
+
+    def decide_role(self, db, request, approve, note):
+        decision = self.permit(db, "role_set")
+        item = role_request(db, request)
+        if item["state"] != "pending":
+            raise QueueError("ROLE_DECIDED", f"Role request {request} is already {item['state']}", state=item["state"])
+        if note is not None:
+            note = text(note, "reason", 2000).strip() or None
+        if approve:
+            target = role_target(self.store, db, item["agent"], item["role"], same=True)
+            change_role(self.store, db, decision, target, item["role"], "queue.role_approved", request=request)
+        else:
+            self.store.record(db, decision, "queue.role_denied",
+                              {"id": request, "agent": item["agent"], "role": item["role"], "note": note})
+        db.execute("UPDATE queue_role_requests SET state=?,decided_by=?,decided_at=?,note=? WHERE id=?",
+                   ("approved" if approve else "denied", self.actor, now(), note, request))
+        return {"request": role_request(db, request), "agent": role_agent(db, item["agent"])}
 
     @staticmethod
     def message(db, message):

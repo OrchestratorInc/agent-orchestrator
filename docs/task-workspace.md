@@ -54,7 +54,7 @@ Select **New task** in the task pane. Choose **Task** for work an agent can clai
 | Parent group | Where the item appears in the task hierarchy |
 | Depends on | Tasks that must finish before this task is ready |
 
-Use the plus button on a group to create a child. Use the pencil on an open task to edit it. An enrolled desktop planner can revise agent-created open tasks too. Moving a task or changing its prerequisites in the editor takes effect immediately. Revision checks detect concurrent edits.
+Use the plus button on a group to create a child. Use the pencil on an open task to edit it. You can revise agent-created open tasks too. An agent with the Planner role can also change any open task (see [Agent roles](#agent-roles)). Moving a task or changing its prerequisites in the editor takes effect immediately. Revision checks detect concurrent edits.
 
 Use the search box and state filter to narrow the tree. Groups display completion counts and can be expanded to reveal their children.
 
@@ -142,6 +142,24 @@ You can brainstorm before assigning any work. When ready, ask the agent to creat
 The managed session receives its own authenticated queue identity and uses the [task CLI](task-cli.md). Claiming belongs to the agent. Asking an agent to plan work does not itself claim a task.
 
 Click an existing conversation in the sidebar to return to the same native session on its original host. The chat opens as a tab. See [Panes and tabs](#panes-and-tabs) to show tasks and chats side by side.
+
+## Agent roles
+
+Each agent in a shared project has one queue role: **Worker**, **Planner** or **Orchestrator**. New agents and agents that existed before roles are workers. The role shows after the provider in the agent list.
+
+| Role | Queue permissions |
+| --- | --- |
+| Worker | Create tasks, claim and submit work, and edit, move or change dependencies of open tasks that it created. |
+| Planner | The worker permissions, and edit, move and change dependencies of all open tasks, also tasks that you or other agents created. |
+| Orchestrator | The worker permissions. Task T-12 adds the orchestrator instructions. |
+
+Only you can archive, restore or cancel a task, or review a task that requests your review. A planner cannot do these actions.
+
+To choose the role of a new agent, use the role list under the composer before you send the first message. Worker is the default. To change the role of an agent, open the agent menu (**…**) in the agent list and select a role. The change applies immediately. If the agent has not used the queue yet, the queue keeps the role and applies it when the agent first uses the queue.
+
+An agent can ask for a role change for itself or for another agent in the same project with `ao task role request AGENT ROLE --reason TEXT`. A request does not change the role. Pending requests show under **Role requests** above the agent list. Select **Approve** to apply the role or **Deny** to keep the current role. An agent cannot set, approve or deny a role.
+
+The queue records each request, approval, denial and direct change as an event with the actor and the time. `ao task role list --json` shows the roles, the last 50 requests and the roles that wait for an agent to use the queue.
 
 ## Monitor work and usage
 
