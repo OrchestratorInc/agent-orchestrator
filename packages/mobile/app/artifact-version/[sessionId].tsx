@@ -5,7 +5,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, V
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { artifactFormatLabel, artifactLanguage, artifactViewKind, shownText } from "../../lib/artifacts";
-import { holdFolder, localArtifactPage, localPageFile } from "../../lib/artifactPageFolder";
+import { localArtifactPage, localPageFile } from "../../lib/artifactPageFolder";
 import { formatVersionTime, noteArtifactRestore, versionCompareChoices, versionPageHtml, type ArtifactVersion, type ArtifactVersionSummary } from "../../lib/artifactVersions";
 import { backOr } from "../../lib/backNavigation";
 import { ChatMarkdown } from "../../lib/chat/ChatMarkdown";
@@ -230,14 +230,17 @@ function VersionPage({ backend, sessionId, path, version }: { backend: Artifacts
 	const [built, setBuilt] = useState<{ from: string; file?: string; folder?: string }>();
 	useEffect(() => {
 		let live = true;
+		let release: (() => void) | undefined;
 		localArtifactPage({ backend, sessionId, path, versionOf: noVersion, html: async () => themed })
-			.then((page) => { if (live) setBuilt({ from: themed, file: localPageFile(page, page.html), folder: page.folder }); })
+			.then((page) => {
+				if (!live) return page.release();
+				// Held while shown: the live viewer behind this screen may build the same page again.
+				release = page.release;
+				setBuilt({ from: themed, file: localPageFile(page, page.html), folder: page.folder });
+			})
 			.catch(() => { if (live) setBuilt({ from: themed }); });
-		return () => { live = false; };
+		return () => { live = false; release?.(); };
 	}, [backend, path, sessionId, themed]);
-	// Kept through eviction while shown: the live viewer behind this screen may build the same page again.
-	const shownFolder = built?.from === themed && built.file ? built.folder : undefined;
-	useEffect(() => shownFolder ? holdFolder(shownFolder) : undefined, [shownFolder]);
 	if (built?.from !== themed) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 	const folder = built.file ? built.folder : undefined;
 	return (

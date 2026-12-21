@@ -23,6 +23,8 @@ import type { ArtifactsBackend } from "./artifactsBackend";
 
 /** A kept page: its folder, and the page with its links pointed at the copies there. */
 export type LocalPage = { folder: string; html: string };
+/** A kept page held for whoever asked for it: eviction leaves its folder until `release`. */
+export type HeldPage = LocalPage & { release: () => void };
 
 const building = new Map<string, Promise<LocalPage>>();
 /** Folders a mounted viewer page is showing, which eviction leaves alone. */
@@ -49,15 +51,27 @@ export function localArtifactPage({ backend, sessionId, path, version, versionOf
 	versionOf: (path: string) => string | undefined;
 	/** The page's text, when it is not the file as it is now (a saved version). */
 	html?: () => Promise<string>;
-}): Promise<LocalPage> {
+}): Promise<HeldPage> {
 	const fresh = !version;
 	const entry = pageFolderEntry(backend.key, sessionId, path, version || `fresh-${Date.now()}-${Math.random()}`);
 	if (!fresh) {
 		const kept = keptPage(entry.name, versionOf);
-		if (kept) return Promise.resolve(kept);
+		// Held before it is handed back, so no other build's trim takes it in between.
+		if (kept) return Promise.resolve({ ...kept, release: holdFolder(kept.folder) });
 	}
-	const inFlight = building.get(entry.name);
-	if (inFlight) return inFlight;
+	const task = building.get(entry.name) ?? buildPage({ backend, sessionId, path, versionOf, html, entry });
+	return task.then((page) => ({ ...page, release: holdFolder(page.folder) }));
+}
+
+/** Builds a page into its folder (see localArtifactPage); one build per folder name at a time. */
+function buildPage({ backend, sessionId, path, versionOf, html, entry }: {
+	backend: ArtifactsBackend;
+	sessionId: string;
+	path: string;
+	versionOf: (path: string) => string | undefined;
+	html?: () => Promise<string>;
+	entry: { prefix: string; name: string };
+}): Promise<LocalPage> {
 	const task = (async () => {
 		const parent = root();
 		const partial = new Directory(parent, `${entry.name}.part`);
@@ -77,11 +91,18 @@ export function localArtifactPage({ backend, sessionId, path, version, versionOf
 				new File(partial, PAGE_MANIFEST).writeSync(JSON.stringify(manifest));
 			}
 			// Renamed into place once whole: an interrupted build never leaves a page
-			// that names files it does not have.
-			const target = new Directory(parent, entry.name);
-			if (target.exists && !shown.has(entry.name)) target.delete();
-			if (!target.exists) partial.rename(entry.name);
-			else partial.delete();
+			// that names files it does not have. A viewer showing this page as it was
+			// keeps its folder; the new build goes beside it (another version of the
+			// same page, trimmed once neither is shown), so each page only names
+			// files in its own folder.
+			let target = new Directory(parent, entry.name);
+			if (target.exists && shown.has(entry.name)) target = new Directory(parent, `${entry.name}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+			else if (target.exists) target.delete();
+			partial.rename(target.name);
+			// Held through the trim and until every caller waiting on this build has
+			// taken its own hold: those run as promise reactions, before any timer.
+			const buildHold = holdFolder(target.uri);
+			setTimeout(buildHold, 0);
 			prune(parent, entry);
 			return { folder: target.uri, html: result.html };
 		} catch (cause) {
@@ -116,11 +137,23 @@ type FolderBuild = {
 	incomplete: boolean;
 };
 
-/** Whether a failed read is the machine's answer about the file (missing, refused), not a failure to reach it. */
-function settledFailure(cause: unknown): boolean {
-	// An HTTP status on the error (ApiError, Cloud's errors): 4xx is the file's answer, 5xx a passing failure.
-	const status = (cause as { status?: unknown } | null)?.status;
-	return typeof status === "number" && status >= 400 && status < 500;
+/** Cloud's answers that a file is gone, refused or not a file it can open. */
+const SETTLED_CLOUD_CODES = new Set(["CLOUD_ARTIFACT_GONE", "CLOUD_ARTIFACT_REFUSED", "CLOUD_ARTIFACT_PATH_INVALID"]);
+
+/**
+ * Whether a failed read is the machine's answer about the file (missing,
+ * refused), not a failure to reach it. The status is on the error (ApiError,
+ * CloudError), in Cloud's code, or only in the text of a native download's
+ * error: "HTTP 404" or "response has status: 404" on Android, "server returned
+ * HTTP 404" or "response has status 404" on iOS. A timeout (408) or a "slow
+ * down" (429) passes.
+ */
+export function settledFailure(cause: unknown): boolean {
+	const error = cause as { status?: unknown; code?: unknown; message?: unknown } | null;
+	if (typeof error?.code === "string" && SETTLED_CLOUD_CODES.has(error.code)) return true;
+	const status = typeof error?.status === "number" ? error.status
+		: typeof error?.message === "string" ? Number(/(?:\bHTTP|\bstatus:?)\s+(\d{3})\b/.exec(error.message)?.[1]) : NaN;
+	return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /**
@@ -132,12 +165,12 @@ function settledFailure(cause: unknown): boolean {
  * again when any of them changes.
  */
 function folderLoader(backend: ArtifactsBackend, sessionId: string, folder: Directory, versionOf: (path: string) => string | undefined, build: FolderBuild): ArtifactAssetLoader {
-	const loader = backend.assetLoader(sessionId);
 	return {
+		// The backend's own read, not its page loader's, which hides why a read failed.
 		text: async (path) => {
 			try {
-				const body = await loader.text(path);
-				if (body !== undefined) build.files[path] = versionOf(path) ?? "";
+				const body = await backend.text(sessionId, path);
+				build.files[path] = versionOf(path) ?? "";
 				return body;
 			} catch (cause) {
 				if (!settledFailure(cause)) build.incomplete = true;
@@ -226,7 +259,11 @@ export function localPageFile(page: LocalPage, html: string): string | undefined
 export function holdFolder(folder: string): () => void {
 	const name = new Directory(folder).name;
 	shown.set(name, (shown.get(name) ?? 0) + 1);
+	let released = false;
 	return () => {
+		// Once only: a second call must not drop another viewer's hold.
+		if (released) return;
+		released = true;
 		const count = (shown.get(name) ?? 1) - 1;
 		if (count > 0) shown.set(name, count);
 		else shown.delete(name);
@@ -253,15 +290,19 @@ export function useLocalArtifactPage({ enabled, backend, sessionId, path, versio
 	useEffect(() => {
 		if (!active || !backend) return;
 		let live = true;
+		let release: (() => void) | undefined;
 		localArtifactPage({ backend, sessionId, path, version, versionOf })
-			.then((page) => { if (live) setState({ key, page, failed: false }); })
+			.then((page) => {
+				if (!live) return page.release();
+				release = page.release;
+				setState({ key, page: { folder: page.folder, html: page.html }, failed: false });
+			})
 			.catch(() => { if (live) setState({ key, failed: true }); });
-		return () => { live = false; };
+		// The folder is held from the build until this page changes or closes.
+		return () => { live = false; release?.(); };
 		// versionOf changes with every artifact list; a file's change reaches `version` or the next open.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, backend, key, path, sessionId, version]);
-	const folder = active && state.key === key ? state.page?.folder : undefined;
-	useEffect(() => folder ? holdFolder(folder) : undefined, [folder]);
 	if (!active || state.key !== key) return { failed: false };
 	return { page: state.page, failed: state.failed };
 }

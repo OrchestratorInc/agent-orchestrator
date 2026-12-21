@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { holdFolder, localArtifactPage } from "./artifactPageFolder";
+import { localArtifactPage, settledFailure, type HeldPage } from "./artifactPageFolder";
 import { PAGE_MANIFEST, parsePageManifest } from "./artifactPageFolderModel";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
@@ -65,7 +65,10 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "cache" } } };
 });
 
-type Fake = { page: string; texts?: Record<string, string>; sizes?: Record<string, number | Error> };
+type Fake = { page: string; texts?: Record<string, string | Error>; sizes?: Record<string, number | Error> };
+
+/** An error as the machine answers for a file it does not have. */
+const missing = () => Object.assign(new Error("Not found"), { status: 404 });
 
 function backend({ page, texts = {}, sizes = {} }: Fake): ArtifactsBackend & { pages: number } {
 	const fake = {
@@ -78,10 +81,12 @@ function backend({ page, texts = {}, sizes = {} }: Fake): ArtifactsBackend & { p
 			return size;
 		},
 		streamSource: (_sessionId: string, path: string) => ({ uri: `http://machine/${path}` }),
-		assetLoader: () => ({
-			text: async (path: string) => texts[path],
-			asset: async () => undefined,
-		}),
+		text: async (_sessionId: string, path: string) => {
+			const body = texts[path];
+			if (body instanceof Error) throw body;
+			if (body === undefined) throw missing();
+			return body;
+		},
 	};
 	return fake as unknown as ArtifactsBackend & { pages: number };
 }
@@ -92,13 +97,25 @@ function manifestOf(folder: string) {
 	return body?.text === undefined ? undefined : parsePageManifest(body.text);
 }
 
+/** Lets the build's own hold on its folder lapse (it is released on a timer). */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Every page a test was handed, released after it. */
+const handed: HeldPage[] = [];
+function held(page: HeldPage): HeldPage {
+	handed.push(page);
+	return page;
+}
+
 /** The downloaded copies in a folder. */
 function copiesIn(folder: string): string[] {
 	return [...fs.files.keys()].filter((uri) => uri.startsWith(`${folder}/f-`));
 }
 
 describe("localArtifactPage", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
+		for (const page of handed.splice(0)) page.release();
+		await settle();
 		fs.files.clear();
 		fs.dirs.clear();
 		fs.downloads.clear();
@@ -109,24 +126,24 @@ describe("localArtifactPage", () => {
 		fs.downloads.set("http://machine/b.png", new Error("The connection was cut off."));
 		const fake = backend({ page: '<img src="a.png"><img src="b.png">' });
 		const versionOf = () => "1";
-		const first = await localArtifactPage({ backend: fake, sessionId: "s", path: "cut.html", version: "1", versionOf });
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "cut.html", version: "1", versionOf }));
 		expect(first.html).toContain('src="b.png"');
 		expect(manifestOf(first.folder)).toBeUndefined();
 
 		fs.downloads.delete("http://machine/b.png");
-		const second = await localArtifactPage({ backend: fake, sessionId: "s", path: "cut.html", version: "1", versionOf });
+		const second = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "cut.html", version: "1", versionOf }));
 		expect(fake.pages).toBe(2);
 		expect(second.html).not.toContain('src="b.png"');
 		expect(manifestOf(second.folder)).toBeDefined();
 	});
 
 	it("keeps a page whose file the machine says is missing", async () => {
-		const fake = backend({ page: '<img src="a.png"><img src="gone.png">', sizes: { "gone.png": Object.assign(new Error("Not found"), { status: 404 }) } });
+		const fake = backend({ page: '<img src="a.png"><img src="gone.png">', sizes: { "gone.png": missing() } });
 		const versionOf = () => "1";
-		const first = await localArtifactPage({ backend: fake, sessionId: "s", path: "missing.html", version: "1", versionOf });
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "missing.html", version: "1", versionOf }));
 		expect(manifestOf(first.folder)).toBeDefined();
 
-		await localArtifactPage({ backend: fake, sessionId: "s", path: "missing.html", version: "1", versionOf });
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "missing.html", version: "1", versionOf }));
 		expect(fake.pages).toBe(1);
 	});
 
@@ -134,13 +151,13 @@ describe("localArtifactPage", () => {
 		const fake = backend({ page: '<link rel="stylesheet" href="site.css"><p>x</p>', texts: { "site.css": "p{color:red}" } });
 		let css = "1";
 		const versionOf = (path: string) => path === "site.css" ? css : "1";
-		const first = await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf });
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf }));
 		expect(manifestOf(first.folder)?.files).toEqual({ "site.css": "1" });
 
-		await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf });
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf }));
 		expect(fake.pages).toBe(1);
 		css = "2";
-		await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf });
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "styled.html", version: "1", versionOf }));
 		expect(fake.pages).toBe(2);
 	});
 
@@ -149,7 +166,7 @@ describe("localArtifactPage", () => {
 		fs.downloads.set("http://machine/a.png", 80 << 20);
 		fs.downloads.set("http://machine/b.png", 80 << 20);
 		const fake = backend({ page: '<img src="a.png"><img src="b.png">' });
-		const page = await localArtifactPage({ backend: fake, sessionId: "s", path: "big.html", version: "1", versionOf: () => "1" });
+		const page = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "big.html", version: "1", versionOf: () => "1" }));
 		expect(fs.downloaded).toHaveLength(2);
 		const copies = copiesIn(page.folder);
 		expect(copies).toHaveLength(1);
@@ -157,15 +174,90 @@ describe("localArtifactPage", () => {
 		expect(Object.keys(manifestOf(page.folder)?.files ?? {})).toHaveLength(1);
 	});
 
-	it("leaves a shown page's folder through another build of the same page", async () => {
+	it("holds the page it hands back until it is released", async () => {
 		const fake = backend({ page: '<img src="a.png">' });
-		const saved = await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", versionOf: () => undefined, html: async () => '<img src="a.png">' });
-		const release = holdFolder(saved.folder);
-		await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", version: "2", versionOf: () => "2" });
+		const saved = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", versionOf: () => undefined, html: async () => '<img src="a.png">' }));
+		await settle();
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", version: "2", versionOf: () => "2" }));
 		expect(fs.dirs.has(saved.folder)).toBe(true);
 
-		release();
-		await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", version: "3", versionOf: () => "3" });
+		saved.release();
+		await settle();
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "held.html", version: "3", versionOf: () => "3" }));
 		expect(fs.dirs.has(saved.folder)).toBe(false);
+	});
+
+	it("holds a kept page from the moment it is found", async () => {
+		const fake = backend({ page: '<img src="a.png">' });
+		(await localArtifactPage({ backend: fake, sessionId: "s", path: "found.html", version: "1", versionOf: () => "1" })).release();
+		await settle();
+		const found = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "found.html", version: "1", versionOf: () => "1" }));
+		expect(fake.pages).toBe(1);
+		held(await localArtifactPage({ backend: fake, sessionId: "s", path: "found.html", version: "2", versionOf: () => "2" }));
+		expect(fs.dirs.has(found.folder)).toBe(true);
+	});
+
+	it("builds a shown page again beside it, each naming only the files in its own folder", async () => {
+		const css: Record<string, string> = { "site.css": "p{background:url(a.png)}" };
+		const fake = backend({ page: '<link rel="stylesheet" href="site.css"><p>x</p>', texts: css });
+		let cssVersion = "1";
+		const versionOf = (path: string) => path === "site.css" ? cssVersion : "1";
+		const shown = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "beside.html", version: "1", versionOf }));
+		css["site.css"] = "p{background:url(b.png)}";
+		cssVersion = "2";
+		const rebuilt = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "beside.html", version: "1", versionOf }));
+
+		expect(rebuilt.folder).not.toBe(shown.folder);
+		for (const page of [shown, rebuilt]) {
+			const named = [...page.html.matchAll(/f-[0-9a-f]+\.png/g)].map((match) => `${page.folder}/${match[0]}`);
+			expect(named).toHaveLength(1);
+			expect(copiesIn(page.folder)).toEqual(named);
+		}
+	});
+
+	it("builds a page again when a stylesheet could not be read just now", async () => {
+		const css: Record<string, string | Error> = { "site.css": Object.assign(new Error("Server error"), { status: 503 }) };
+		const fake = backend({ page: '<link rel="stylesheet" href="site.css"><p>x</p>', texts: css });
+		const first = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "css-cut.html", version: "1", versionOf: () => "1" }));
+		expect(manifestOf(first.folder)).toBeUndefined();
+
+		css["site.css"] = "p{color:red}";
+		const second = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "css-cut.html", version: "1", versionOf: () => "1" }));
+		expect(second.html).toContain("p{color:red}");
+		expect(manifestOf(second.folder)).toBeDefined();
+	});
+
+	it("keeps a page whose stylesheet the machine says is missing", async () => {
+		const fake = backend({ page: '<link rel="stylesheet" href="gone.css"><p>x</p>' });
+		const page = held(await localArtifactPage({ backend: fake, sessionId: "s", path: "css-gone.html", version: "1", versionOf: () => "1" }));
+		expect(manifestOf(page.folder)).toBeDefined();
+	});
+
+});
+
+describe("settledFailure", () => {
+	it("settles the machine's answers about a file", () => {
+		expect(settledFailure(Object.assign(new Error("x"), { status: 404 }))).toBe(true);
+		expect(settledFailure(Object.assign(new Error("x"), { status: 403 }))).toBe(true);
+		expect(settledFailure(Object.assign(new Error("gone"), { code: "CLOUD_ARTIFACT_GONE" }))).toBe(true);
+		expect(settledFailure(Object.assign(new Error("refused"), { code: "CLOUD_ARTIFACT_REFUSED" }))).toBe(true);
+	});
+
+	it("reads the status from a native download's error, as each platform words it", () => {
+		expect(settledFailure(new Error("HTTP 404"))).toBe(true);
+		expect(settledFailure(new Error("response has status: 404"))).toBe(true);
+		expect(settledFailure(new Error("server returned HTTP 410"))).toBe(true);
+		expect(settledFailure(new Error("response has status 404"))).toBe(true);
+		expect(settledFailure(new Error("Unable to download a file: HTTP 404"))).toBe(true);
+	});
+
+	it("passes failures to reach the file, server errors, timeouts and slow-downs", () => {
+		expect(settledFailure(new Error("The Internet connection appears to be offline."))).toBe(false);
+		expect(settledFailure(new Error("HTTP 503"))).toBe(false);
+		expect(settledFailure(new Error("response has status: 429"))).toBe(false);
+		expect(settledFailure(Object.assign(new Error("x"), { status: 408 }))).toBe(false);
+		expect(settledFailure(Object.assign(new Error("x"), { status: 0 }))).toBe(false);
+		expect(settledFailure(Object.assign(new Error("x"), { code: "CLOUD_ARTIFACT_SEND_FAILED" }))).toBe(false);
+		expect(settledFailure(undefined)).toBe(false);
 	});
 });
