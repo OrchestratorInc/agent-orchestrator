@@ -36,6 +36,7 @@ import {
 	TextNode,
 	type BaseSelection,
 	type EditorConfig,
+	type EditorState,
 	type LexicalEditor,
 	type LexicalNode,
 	type NodeKey,
@@ -47,6 +48,7 @@ import {
 import {
 	createContext,
 	forwardRef,
+	memo,
 	useCallback,
 	useContext,
 	useEffect,
@@ -66,6 +68,7 @@ import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { markComposerTyping } from "./chat-entrance";
 import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
@@ -156,6 +159,7 @@ export type ComposerEditorHandle = {
 	 */
 	pruneImages(attached: string[]): void;
 	getSnapshot(): ComposerEditorSnapshot;
+	flushPendingSnapshot(): void;
 	/** The skill and file chips in the text, so the sent message can draw them again. */
 	getTokens(): ComposerSentToken[];
 };
@@ -252,6 +256,8 @@ export type ComposerTokenValue = string | ComposerMention | ComposerReference | 
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
+const IMMEDIATE_SNAPSHOT_TAG = "ao:composer-immediate-snapshot";
+const FLUSH_BEFORE_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
 type SerializedComposerTokenNode = Spread<
 	{
@@ -263,7 +269,6 @@ type SerializedComposerTokenNode = Spread<
 	SerializedLexicalNode
 >;
 
-const COMPOSER_TEXT = "px-[7px] py-1 text-body! leading-6";
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
 
@@ -513,6 +518,21 @@ function $serializeComposer(): string {
 		.join("\n");
 }
 
+function $isComposerEmpty(): boolean {
+	const root = $getRoot();
+	const count = root.getChildrenSize();
+	if (count === 0) return true;
+	if (count > 1) return false;
+	const first = root.getFirstChild();
+	if (!first) return true;
+	if ($isElementNode(first)) {
+		const child = first.getFirstChild();
+		if (!child) return true;
+		if (child === first.getLastChild() && $isTextNode(child)) return child.getTextContentSize() === 0;
+	}
+	return first.getTextContent().length === 0;
+}
+
 function $composerTokens(): ComposerSentToken[] {
 	return $getRoot()
 		.getChildren()
@@ -693,6 +713,19 @@ function $selectionLineContext(selection: RangeSelection): { beforeInLine: strin
 	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
 }
 
+function $afterSelectionStartsWithSpace(selection: RangeSelection): boolean {
+	const end = selection.isBackward() ? selection.anchor : selection.focus;
+	const node = end.getNode();
+	let nextText = "";
+	if (end.type === "text" && $isTextNode(node)) {
+		nextText = node.getTextContent().slice(end.offset);
+		if (!nextText) nextText = node.getNextSibling()?.getTextContent() ?? "";
+	} else if ($isElementNode(node)) {
+		nextText = node.getChildAtIndex(end.offset)?.getTextContent() ?? "";
+	}
+	return /^[ \t]/.test(nextText);
+}
+
 function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
@@ -789,6 +822,14 @@ function $reserveImages(): string | undefined {
 	if (!$isRangeSelection(selection)) {
 		// A drop or the file picker can leave no selection; the end is the natural place.
 		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return undefined;
+	if (!selection.isCollapsed()) {
+		const { focus } = selection;
+		const node = focus.getNode();
+		if ($isTextNode(node) || $isElementNode(node)) node.select(focus.offset, focus.offset);
+		else $getRoot().selectEnd();
 		selection = $getSelection();
 	}
 	if (!$isRangeSelection(selection)) return undefined;
@@ -912,26 +953,64 @@ function $applyLinePrefixEdit(node: TextNode, column: number, edit: LinePrefixEd
 }
 
 function editorSnapshot(): ComposerEditorSnapshot {
-	const text = $serializeComposer();
-	const caret = $caretOffset();
-	const mentionChips = $mentionChips();
-	const mentions = uniqueMentions(mentionChips);
 	const selection = $getSelection();
+	const focusPoint = $isRangeSelection(selection) ? selection.focus : undefined;
+	const focusNode = focusPoint?.getNode();
+	const paragraphs = $getRoot().getChildren();
+	let text = "";
+	let caret: number | undefined;
+	let offset = 0;
+	for (let i = 0; i < paragraphs.length; i++) {
+		const paragraph = paragraphs[i]!;
+		if (i > 0) {
+			text += "\n";
+			offset += 1;
+		}
+		if (
+			caret === undefined &&
+			focusPoint &&
+			focusNode &&
+			focusPoint.type === "text" &&
+			focusNode.getParent()?.is(paragraph) &&
+			focusNode.getPreviousSibling() === null
+		) {
+			caret = offset + focusPoint.offset;
+			const paraText = focusNode.getNextSibling() === null ? focusNode.getTextContent() : paragraph.getTextContent();
+			text += paraText;
+			offset += paraText.length;
+			continue;
+		}
+		if (caret === undefined && focusPoint && focusNode) {
+			const isParagraph = paragraph.is(focusNode);
+			if (isParagraph || ($isElementNode(paragraph) && paragraph.isParentOf(focusNode))) {
+				const within = focusPoint.type === "element" && $isElementNode(focusNode)
+					? focusNode.getChildren().slice(0, focusPoint.offset).reduce((sum, child) => sum + child.getTextContent().length, 0)
+					: focusPoint.offset;
+				caret = offset + (isParagraph ? 0 : $textBefore(paragraph, focusNode)) + within;
+			}
+		}
+		const paraText = paragraph.getTextContent();
+		text += paraText;
+		offset += paraText.length;
+	}
+	const mentionChips = text.includes("@") ? $mentionChips() : [];
+	const mentions = mentionChips.length > 0 ? uniqueMentions(mentionChips) : mentionChips;
+	const hasText = text.trim().length > 0;
 	if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
-		return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
+		return { text, hasText, caret, mentions, mentionChips };
 	}
 
 	const anchor = selection.anchor;
 	const node = anchor.getNode();
 	if (!$isTextNode(node) || anchor.type !== "text") {
-		return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
+		return { text, hasText, caret, mentions, mentionChips };
 	}
 
 	const active = findActiveTrigger(node.getTextContent(), anchor.offset);
-	if (!active) return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
+	if (!active) return { text, hasText, caret, mentions, mentionChips };
 	return {
 		text,
-		hasText: text.trim().length > 0,
+		hasText,
 		caret,
 		mentions,
 		mentionChips,
@@ -972,15 +1051,20 @@ const EditorBridge = forwardRef<
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
+		trackCaret?: boolean;
+		flushPendingHandleRef: { current: () => void };
 		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
->(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
+>(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
 	/** The dictated letters, after an empty anchor node. */
 	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; original: ReturnType<typeof editor.getEditorState> } | null>(null);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
+	const trackCaretRef = useRef(Boolean(trackCaret));
+	trackCaretRef.current = Boolean(trackCaret);
+	const lastTriggerRef = useRef(false);
 
 	useEffect(() => editor.setEditable(!disabled), [disabled, editor]);
 
@@ -991,36 +1075,37 @@ const EditorBridge = forwardRef<
 	// user can keep editing the URL, and any completed web URL not touching the
 	// active caret turns into a clickable link chip matching the sent message.
 	useEffect(() => editor.registerNodeTransform(TextNode, (node) => {
-		for (const side of [node.getPreviousSibling(), node.getNextSibling()]) {
-			if (side instanceof ComposerTokenNode && readMention(side) && !$chipStandsAlone(side)) $unchip(side);
-		}
+		const prev = node.getPreviousSibling();
+		const next = node.getNextSibling();
+		if (prev instanceof ComposerTokenNode && readMention(prev) && !$chipStandsAlone(prev)) $unchip(prev);
+		if (next instanceof ComposerTokenNode && readMention(next) && !$chipStandsAlone(next)) $unchip(next);
 		if (node.getType() !== "text") return;
+
+		const text = node.getTextContent();
+		const prevLink = prev instanceof ComposerTokenNode && prev.__kind === "link" && continuesComposerUrl(text);
+		const nextLink = !prevLink && next instanceof ComposerTokenNode && next.__kind === "link" && precedesComposerUrlInvalidly(text);
+		if (!prevLink && !nextLink && !mayContainComposerUrl(text)) {
+			if (pendingLinkNodes.current.size > 0) pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
 
 		const selection = $getSelection();
 		const selectionInNode = $selectionRangeInTextNode(selection, node);
 		const caretInNode =
 			selectionInNode && selectionInNode[0] === selectionInNode[1] ? selectionInNode[0] : undefined;
 
-		const prev = node.getPreviousSibling();
-		if (prev instanceof ComposerTokenNode && prev.__kind === "link" && continuesComposerUrl(node.getTextContent())) {
-			const merged = $createTextNode(prev.__wire + node.getTextContent());
+		if (prevLink) {
+			const merged = $createTextNode(prev.__wire + text);
 			prev.remove();
 			node.replace(merged);
 			if (caretInNode !== undefined) merged.select(prev.__wire.length + caretInNode, prev.__wire.length + caretInNode);
 			return;
 		}
-		const next = node.getNextSibling();
-		if (next instanceof ComposerTokenNode && next.__kind === "link" && precedesComposerUrlInvalidly(node.getTextContent())) {
-			const merged = $createTextNode(node.getTextContent() + next.__wire);
+		if (nextLink) {
+			const merged = $createTextNode(text + next.__wire);
 			next.remove();
 			node.replace(merged);
 			if (caretInNode !== undefined) merged.select(caretInNode, caretInNode);
-			return;
-		}
-
-		const text = node.getTextContent();
-		if (!mayContainComposerUrl(text)) {
-			pendingLinkNodes.current.delete(node.getKey());
 			return;
 		}
 		const beforeInLine = $textBeforeInLine(node);
@@ -1116,9 +1201,18 @@ const EditorBridge = forwardRef<
 		}
 		if (!hasLink) return false;
 
+		const lastNode = nodes[nodes.length - 1];
+		const trailingChip = lastNode instanceof ComposerTokenNode ? lastNode : undefined;
+		const spaceAfter = Boolean(trailingChip && $afterSelectionStartsWithSpace(selection));
+		if (trailingChip && !spaceAfter) nodes.push($createTextNode(" "));
+
 		event.preventDefault();
 		$addUpdateTag(HISTORY_PUSH_TAG);
 		selection.insertNodes(nodes);
+		if (trailingChip && spaceAfter) {
+			const next = trailingChip.getNextSibling();
+			if ($isTextNode(next) && /^[ \t]/.test(next.getTextContent())) next.select(1, 1);
+		}
 		return true;
 	}, COMMAND_PRIORITY_LOW), [editor]);
 
@@ -1245,14 +1339,39 @@ const EditorBridge = forwardRef<
 		};
 	}, [editor]);
 
+	const faviconWarmerRef = useRef<ReturnType<typeof createDraftFaviconWarmer> | null>(null);
+	const faviconWarmerHadUrlRef = useRef(false);
+	const lastWarmTextRef = useRef<string | undefined>(undefined);
+	const lastEmptyRef = useRef<boolean | undefined>(undefined);
+	const pendingSnapshotRef = useRef<{ editorState: EditorState; selectionOnly: boolean } | null>(null);
+	const pendingFrameRef = useRef<number | undefined>(undefined);
+	const pendingTimerRef = useRef<number | undefined>(undefined);
+	const flushPendingRef = useRef<() => void>(() => {});
+	const cancelPendingSnapshot = useCallback(() => {
+		if (pendingFrameRef.current !== undefined) window.cancelAnimationFrame(pendingFrameRef.current);
+		if (pendingTimerRef.current !== undefined) window.clearTimeout(pendingTimerRef.current);
+		pendingFrameRef.current = undefined;
+		pendingTimerRef.current = undefined;
+		pendingSnapshotRef.current = null;
+	}, []);
+	flushPendingHandleRef.current = () => flushPendingRef.current();
+
 	// Links typed or pasted here load their site icons before they are sent.
 	useEffect(() => {
 		const warmer = createDraftFaviconWarmer();
-		warmer.update(editor.getEditorState().read(() => $getRoot().getTextContent()));
-		const unregister = editor.registerTextContentListener((text) => warmer.update(text));
+		faviconWarmerRef.current = warmer;
+		const initialText = editor.getEditorState().read($serializeComposer);
+		lastWarmTextRef.current = initialText;
+		if (mayContainComposerUrl(initialText)) {
+			faviconWarmerHadUrlRef.current = true;
+			warmer.update(initialText);
+		} else {
+			faviconWarmerHadUrlRef.current = false;
+		}
 		return () => {
-			unregister();
 			warmer.dispose();
+			if (faviconWarmerRef.current === warmer) faviconWarmerRef.current = null;
+			faviconWarmerHadUrlRef.current = false;
 		};
 	}, [editor]);
 
@@ -1280,9 +1399,15 @@ const EditorBridge = forwardRef<
 				});
 			},
 			insertToken: (trigger, value) => {
+				flushPendingRef.current();
 				editor.update(() => {
-					$insertComposerToken(trigger, value);
-				}, { discrete: true });
+					const liveTrigger = editorSnapshot().trigger;
+					const resolved = liveTrigger && liveTrigger.key === trigger.key && liveTrigger.kind === trigger.kind
+						? liveTrigger
+						: trigger;
+					$insertComposerToken(resolved, value);
+				}, { discrete: true, tag: IMMEDIATE_SNAPSHOT_TAG });
+				flushPendingRef.current();
 			},
 			appendText: (text) => {
 				editor.update(() => {
@@ -1290,11 +1415,18 @@ const EditorBridge = forwardRef<
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);
 				}, { discrete: true });
+				flushPendingRef.current();
 			},
 			removeTrigger: (trigger) => {
+				flushPendingRef.current();
 				editor.update(() => {
-					$removeComposerTrigger(trigger);
-				}, { discrete: true });
+					const liveTrigger = editorSnapshot().trigger;
+					const resolved = liveTrigger && liveTrigger.key === trigger.key && liveTrigger.kind === trigger.kind
+						? liveTrigger
+						: trigger;
+					$removeComposerTrigger(resolved);
+				}, { discrete: true, tag: IMMEDIATE_SNAPSHOT_TAG });
+				flushPendingRef.current();
 			},
 			dictate: (text) => {
 				const continuing = dictation.current !== null;
@@ -1345,7 +1477,7 @@ const EditorBridge = forwardRef<
 				const editable = editor.isEditable();
 				// Reconcile the DOM caret too; read-only updates leave its old position behind.
 				editor.setEditable(true);
-				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); return; }
+				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); flushPendingRef.current(); return; }
 				editor.update(() => {
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
@@ -1358,16 +1490,19 @@ const EditorBridge = forwardRef<
 					for (const node of [anchor, ...letters]) node?.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
 				editor.setEditable(editable);
+				flushPendingRef.current();
 			},
 			insertReference: (path, display, wire) => {
 				editor.update(() => {
 					$insertComposerReference(path, display, wire);
 				}, { discrete: true });
+				flushPendingRef.current();
 			},
 			insertChip: (reference) => {
 				editor.update(() => {
 					$insertComposerChip(reference);
 				}, { discrete: true });
+				flushPendingRef.current();
 			},
 			insertText: (text) => {
 				editor.update(() => {
@@ -1378,6 +1513,7 @@ const EditorBridge = forwardRef<
 					}
 					if ($isRangeSelection(selection)) selection.insertText(text);
 				}, { discrete: true });
+				flushPendingRef.current();
 			},
 			reserveImages: () => {
 				let reservation: string | undefined;
@@ -1388,14 +1524,18 @@ const EditorBridge = forwardRef<
 			},
 			fillImages: (reservation, paths) => {
 				editor.update(() => $fillImages(reservation, paths), { discrete: true });
+				flushPendingRef.current();
 			},
 			removeImage: (path) => {
 				editor.update(() => $removeImageTokens((candidate) => candidate === path), { discrete: true });
+				flushPendingRef.current();
 			},
 			pruneImages: (attached) => {
 				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
+				flushPendingRef.current();
 			},
 			getSnapshot: () => editor.getEditorState().read(editorSnapshot),
+			flushPendingSnapshot: () => flushPendingRef.current(),
 			getTokens: () => editor.getEditorState().read($composerTokens),
 			caretBoundary: () => editor.read(() => $caretBoundary(editor)),
 		}),
@@ -1403,15 +1543,91 @@ const EditorBridge = forwardRef<
 	);
 
 	useLayoutEffect(() => {
-		// Draft edits and Tab acceptance only hide the hint; Escape dismisses it.
-		const updateEmpty = () => onEmptyChange($serializeComposer().length === 0);
-		editor.getEditorState().read(updateEmpty);
-		return editor.registerUpdateListener(({ editorState, tags }) => {
-			editorState.read(updateEmpty);
-			if (tags.has(PROGRAMMATIC_TEXT_UPDATE_TAG)) return;
-			editorState.read(() => onChange(editorSnapshot()));
+		const syncEmpty = (empty: boolean) => {
+			if (lastEmptyRef.current === empty) return;
+			lastEmptyRef.current = empty;
+			onEmptyChange(empty);
+		};
+		const syncWarmer = (text: string) => {
+			if (text === lastWarmTextRef.current) return;
+			lastWarmTextRef.current = text;
+			const hasUrl = mayContainComposerUrl(text);
+			if (hasUrl || faviconWarmerHadUrlRef.current) {
+				faviconWarmerHadUrlRef.current = hasUrl;
+				faviconWarmerRef.current?.update(text);
+			}
+		};
+		const canSkipSelectionOnly = () => {
+			const text = lastWarmTextRef.current;
+			return !lastTriggerRef.current && !trackCaretRef.current && (!text || (!text.includes("@") && !text.includes("/")));
+		};
+		const publishSnapshot = (editorState: EditorState) => {
+			const snapshot = editorState.read(editorSnapshot);
+			lastTriggerRef.current = Boolean(snapshot.trigger);
+			syncEmpty(snapshot.text.length === 0);
+			syncWarmer(snapshot.text);
+			onChange(snapshot);
+		};
+		const flushPending = () => {
+			const pending = pendingSnapshotRef.current;
+			cancelPendingSnapshot();
+			if (!pending) return;
+			if (pending.selectionOnly) {
+				if (canSkipSelectionOnly()) return;
+				const snapshot = pending.editorState.read(editorSnapshot);
+				lastTriggerRef.current = Boolean(snapshot.trigger);
+				onChange(snapshot);
+				return;
+			}
+			publishSnapshot(pending.editorState);
+		};
+		flushPendingRef.current = flushPending;
+		const scheduleSnapshotPublish = (editorState: EditorState, selectionOnly: boolean) => {
+			const existing = pendingSnapshotRef.current;
+			pendingSnapshotRef.current = {
+				editorState,
+				selectionOnly: existing ? existing.selectionOnly && selectionOnly : selectionOnly,
+			};
+			if (pendingFrameRef.current !== undefined || pendingTimerRef.current !== undefined) return;
+			pendingFrameRef.current = window.requestAnimationFrame(() => {
+				pendingFrameRef.current = undefined;
+				if (!pendingSnapshotRef.current || typeof window === "undefined") return;
+				pendingTimerRef.current = window.setTimeout(() => {
+					pendingTimerRef.current = undefined;
+					flushPendingRef.current();
+				}, 0);
+			});
+		};
+		const initialText = editor.getEditorState().read($serializeComposer);
+		syncEmpty(initialText.length === 0);
+		syncWarmer(initialText);
+		const unregister = editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves, tags }) => {
+			if (tags.has(PROGRAMMATIC_TEXT_UPDATE_TAG)) {
+				cancelPendingSnapshot();
+				const text = editorState.read($serializeComposer);
+				lastTriggerRef.current = false;
+				syncEmpty(text.length === 0);
+				syncWarmer(text);
+				return;
+			}
+			if (tags.has(IMMEDIATE_SNAPSHOT_TAG)) {
+				cancelPendingSnapshot();
+				publishSnapshot(editorState);
+				return;
+			}
+			if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
+				if (!pendingSnapshotRef.current && canSkipSelectionOnly()) return;
+				scheduleSnapshotPublish(editorState, true);
+				return;
+			}
+			syncEmpty(editorState.read($isComposerEmpty));
+			scheduleSnapshotPublish(editorState, false);
 		});
-	}, [editor, onChange, onEmptyChange]);
+		return () => {
+			unregister();
+			flushPending();
+		};
+	}, [cancelPendingSnapshot, editor, onChange, onEmptyChange]);
 
 	useEffect(() => {
 		const complete = (event: globalThis.KeyboardEvent | null, key: "Enter" | "Tab") => {
@@ -1421,6 +1637,7 @@ const EditorBridge = forwardRef<
 			if (event?.defaultPrevented) return true;
 			if (event?.isComposing || event?.keyCode === 229 || event?.shiftKey || editor.isComposing()) return false;
 			if (key === "Enter" && !enterSends && !event?.metaKey && !event?.ctrlKey) return false;
+			flushPendingRef.current();
 			const snapshot = editorSnapshot();
 			if (
 				key === "Tab" && promptSuggestion && !snapshot.text &&
@@ -1429,6 +1646,7 @@ const EditorBridge = forwardRef<
 				const selection = $getSelection();
 				if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
 				$addUpdateTag(HISTORY_PUSH_TAG);
+				$addUpdateTag(IMMEDIATE_SNAPSHOT_TAG);
 				// End a generated @path or /skill with a boundary, including after draft
 				// restore. Outgoing text is trimmed; ordinary prose stays unchanged.
 				const trailingTrigger = findActiveTrigger(promptSuggestion.text, promptSuggestion.text.length);
@@ -1449,6 +1667,7 @@ const EditorBridge = forwardRef<
 			}
 			if (snapshot.trigger && value === CONSUME_TRIGGER) {
 				if (!$removeComposerTrigger(snapshot.trigger)) return false;
+				$addUpdateTag(IMMEDIATE_SNAPSHOT_TAG);
 				if (event) {
 					completionHandledEvents.add(event);
 					event.preventDefault();
@@ -1458,6 +1677,7 @@ const EditorBridge = forwardRef<
 			// A file or skill by its value, or a person, team, session or pull request.
 			if (snapshot.trigger && value && typeof value !== "symbol") {
 				if (!$insertComposerToken(snapshot.trigger, value)) return false;
+				$addUpdateTag(IMMEDIATE_SNAPSHOT_TAG);
 				if (event) {
 					completionHandledEvents.add(event);
 					event.preventDefault();
@@ -1489,6 +1709,7 @@ const EditorBridge = forwardRef<
 			COMMAND_PRIORITY_HIGH,
 		);
 		const removeEscape = editor.registerCommand(KEY_ESCAPE_COMMAND, (event) => {
+			flushPendingRef.current();
 			if (!promptSuggestion || $serializeComposer() || event.isComposing || editor.isComposing()) return false;
 			onDismissSuggestion();
 			completionHandledEvents.add(event);
@@ -1581,7 +1802,9 @@ function FadingPlaceholder({ text }: { text: string }) {
 	);
 }
 
-export const ComposerEditor = forwardRef<
+const EMPTY_COMPOSER_IMAGES: ComposerImage[] = [];
+
+export const ComposerEditor = memo(forwardRef<
 	ComposerEditorHandle,
 	{
 		disabled?: boolean;
@@ -1605,6 +1828,8 @@ export const ComposerEditor = forwardRef<
 		savedMentions?: () => readonly ComposerMention[];
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
 		compact?: boolean;
+		trackCaret?: boolean;
+		onBlur?: () => void;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
 		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
@@ -1626,9 +1851,11 @@ export const ComposerEditor = forwardRef<
 		menuOpen,
 		menuId,
 		activeIndex,
-		images = [],
+		images = EMPTY_COMPOSER_IMAGES,
 		savedMentions,
 		compact = false,
+		trackCaret,
+		onBlur,
 		onChange,
 		onComplete,
 		onEnter,
@@ -1670,12 +1897,14 @@ export const ComposerEditor = forwardRef<
 	const savedMentionsRef = useRef(savedMentions);
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
+	const flushPendingSnapshotRef = useRef<() => void>(() => {});
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
+	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
 			<div aria-hidden="true" className={cn(
-				COMPOSER_TEXT,
+				composerText,
 				"text-muted-foreground",
 				suggestion
 					? cn("whitespace-pre-wrap break-words", restingHeight)
@@ -1691,7 +1920,7 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
@@ -1716,7 +1945,18 @@ export const ComposerEditor = forwardRef<
 							aria-autocomplete={suggestion ? "both" : "list"}
 							onCompositionStart={() => onCompositionChange(true)}
 							onCompositionEnd={() => onCompositionChange(false)}
+							onBlur={() => {
+								flushPendingSnapshotRef.current();
+								onBlur?.();
+							}}
+							onKeyDownCapture={(event) => {
+								if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+								if (FLUSH_BEFORE_KEYS.has(event.key)) flushPendingSnapshotRef.current();
+							}}
 							onKeyDown={(event) => {
+								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
+									markComposerTyping();
+								}
 								if (!completionHandledEvents.has(event.nativeEvent)) onKeyDown(event);
 							}}
 							onPasteCapture={(event) => {
@@ -1726,7 +1966,7 @@ export const ComposerEditor = forwardRef<
 							className={cn(
 								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
 								restingHeight,
-								COMPOSER_TEXT,
+								composerText,
 								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								dictating && "caret-transparent",
@@ -1752,6 +1992,8 @@ export const ComposerEditor = forwardRef<
 					onEmptyChange={setEmpty}
 					attachedImages={attachedImages}
 					savedMentions={readSavedMentions}
+					trackCaret={trackCaret}
+					flushPendingHandleRef={flushPendingSnapshotRef}
 					onChange={onChange}
 					onComplete={onComplete}
 					onEnter={onEnter}
@@ -1760,4 +2002,4 @@ export const ComposerEditor = forwardRef<
 			</ComposerImages.Provider>
 		</LexicalComposer>
 	);
-});
+}));

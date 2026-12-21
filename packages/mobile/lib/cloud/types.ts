@@ -598,6 +598,29 @@ export type CloudBillingSummary = {
 	usage?: CloudBillingUsage;
 	/** The free first hour; absent when the server has no allowance configured. Read through `freeHourFromSummary`. */
 	freeCloud?: CloudFreeHour;
+	/** The organization's usage credits; absent from a control plane without them. Read through `cloudCredits`. */
+	credits?: CloudCredits;
+};
+
+/**
+ * The organization's usage credits. One credit is one hour of a running
+ * session; amounts in minutes are exact. Credits pay for sessions on the
+ * organization's own compute and, with `overflowEnabled`, for running past
+ * the plan's usage limits.
+ */
+export type CloudCredits = {
+	/** The control plane meters credits for this organization. */
+	enabled: boolean;
+	balance: number;
+	/** Negative when credits already spent were refunded: new credits pay that off first. */
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Sessions keep running, and new ones start, on credits once the plan's limit is reached. */
+	overflowEnabled: boolean;
+	/** The control plane's own call that the balance is running low. */
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
 };
 
 // ---- Notifications ----------------------------------------------------------

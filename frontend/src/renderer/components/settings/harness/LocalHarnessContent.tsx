@@ -29,6 +29,7 @@ import {
 	updateAdvisoryQueryKey,
 	upsertInstallJob,
 	useHarnessUpdates,
+	trackInstallRequest,
 	useStartHarnessUpdate,
 	versionLabel,
 	type AgentUpdateAdvisory,
@@ -561,10 +562,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!result.job) return false;
 				data = result.job;
 			} else {
-				const response = await client.POST("/api/v1/agents/{agent}/install", {
+				const response = await trackInstallRequest(client.POST("/api/v1/agents/{agent}/install", {
 					params: { path: { agent: agentId } },
 					body: { method, operation },
-				});
+				}));
 				if (response.error || !response.data) return fail(apiErrorMessage(response.error, t("settings.harness.startFailed")));
 				data = response.data;
 			}

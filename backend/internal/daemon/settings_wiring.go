@@ -29,21 +29,21 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		return settingssvc.Snapshot{}, err
 	}
 	return settingssvc.Snapshot{
-		DefaultSessionMode:   row.DefaultSessionMode,
-		HarnessDefaults:      row.HarnessDefaults,
-		VersionRefresh:       row.VersionRefresh,
-		ComputerUse:          row.ComputerUse,
-		ClaudeInChrome:       row.ClaudeInChrome,
-		CommitAttribution:    row.CommitAttribution,
-		SkillSharing:         row.SkillSharing,
-		Canvas:               row.Canvas,
-		BotsExperience:       row.BotsExperience,
-		NotificationsRevamp:  row.NotificationsRevamp,
-		OrchestratorMode:     row.OrchestratorMode,
-		SessionRetentionDays: row.SessionRetentionDays,
-		AccountHandoff:       row.AccountHandoff,
-		ArchiveOnMerge:       row.ArchiveOnMerge,
-		UpdatedAt:            row.UpdatedAt,
+		DefaultSessionMode:        row.DefaultSessionMode,
+		HarnessDefaults:           row.HarnessDefaults,
+		VersionRefresh:            row.VersionRefresh,
+		ComputerUse:               row.ComputerUse,
+		ClaudeInChrome:            row.ClaudeInChrome,
+		CommitAttribution:         row.CommitAttribution,
+		SkillSharing:              row.SkillSharing,
+		Canvas:                    row.Canvas,
+		NotificationsRevamp:       row.NotificationsRevamp,
+		OrchestratorMode:          row.OrchestratorMode,
+		OrchestratorNotifications: row.OrchestratorNotifications,
+		SessionRetentionDays:      row.SessionRetentionDays,
+		AccountHandoff:            row.AccountHandoff,
+		ArchiveOnMerge:            row.ArchiveOnMerge,
+		UpdatedAt:                 row.UpdatedAt,
 	}, nil
 }
 
@@ -87,12 +87,12 @@ func (s settingsStore) SetNotificationsRevamp(ctx context.Context, enabled bool,
 	return s.store.SetNotificationsRevamp(ctx, enabled, now)
 }
 
-func (s settingsStore) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetBotsExperience(ctx, enabled, now)
-}
-
 func (s settingsStore) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode, now time.Time) error {
 	return s.store.SetOrchestratorMode(ctx, mode, now)
+}
+
+func (s settingsStore) SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate, now time.Time) error {
+	return s.store.SetOrchestratorNotifications(ctx, update, now)
 }
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {

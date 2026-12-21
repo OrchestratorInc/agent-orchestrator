@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
@@ -55,8 +56,9 @@ const (
 var commandInterruptSupported = runtime.GOOS != "windows"
 
 type commandSpec struct {
-	args   []string
-	parser func([]byte) ([]ports.AgentModelInfo, error)
+	args       []string
+	argsForEnv func(map[string]string) []string
+	parser     func([]byte) ([]ports.AgentModelInfo, error)
 	// signIn is set for CLIs whose model-list command opens an interactive
 	// browser sign-in when signed out. Discovery only runs once it confirms a
 	// login, so background refreshes never open that sign-in page.
@@ -80,7 +82,11 @@ func (s commandSpec) command(ctx context.Context, binary, workingDir string, env
 	merged := make(map[string]string, len(env)+len(s.env))
 	maps.Copy(merged, env)
 	agentbase.ApplyEnvOverrides(merged, s.env, runtime.GOOS == "windows")
-	cmd := modelCommand(ctx, binary, s.args, workingDir, merged)
+	args := s.args
+	if s.argsForEnv != nil {
+		args = s.argsForEnv(merged)
+	}
+	cmd := modelCommand(ctx, binary, args, workingDir, merged)
 	if s.killTree {
 		aoprocess.ConfigureTreeCancellation(cmd)
 	}
@@ -157,7 +163,7 @@ var commandSpecs = map[string]commandSpec{
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
 	"grok":        {args: []string{"models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
-	"agy":         {args: []string{"models"}, parser: parseAgyModels},
+	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
 	"kilocode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"pi":          {args: []string{"--list-models"}, parser: parsePiModels},
 	"tau":         {args: []string{"providers"}, parser: parseTauModels},
@@ -214,12 +220,6 @@ func Base(agentID string) ports.AgentModelCatalog {
 	switch agentID {
 	case "docker-agent":
 		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-	case "muse":
-		return catalog(agentID, "official-catalog", entryMode, now,
-			model("muse-spark", "Muse Spark", true),
-			model("muse-spark-1.1", "Muse Spark 1.1", false),
-			model("muse-spark-1.2", "Muse Spark 1.2", false),
-		)
 	case "memcode":
 		// Memcode v0.38.1 embeds these pinnable labels in models.json. The
 		// interactive /model picker accepts the labels, not the provider IDs.
@@ -345,7 +345,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
-	if request.AgentID == "muse" || request.AgentID == "memcode" {
+	if request.AgentID == "memcode" {
 		return Base(request.AgentID), nil
 	}
 	if request.AgentID == "codex" {
@@ -919,8 +919,9 @@ func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for Cline, DeepSeek Harness, Devin, and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent":
+	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
+	// and Muse.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1079,6 +1080,10 @@ var catalogSchemaVersions = map[string]string{
 	"mimo-code":   "path-labels-v1",
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
+	"agy":         "gemini-dir-v1",
+	// Catalogs cached before Muse discovery used `muse acp` hold the old
+	// hardcoded list.
+	"muse": "acp-model-options-v1",
 }
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
@@ -1154,8 +1159,18 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 			return endpoint
 		}
 	}
+	if agentID == "agy" {
+		if home := agyConfiguredGeminiHome(env); home != "" {
+			return "gemini_dir=" + filepath.Clean(home)
+		}
+		return ""
+	}
 	if agentID == "docker-agent" {
 		return "config=" + dockerAgentDiscoveryFingerprint(env)
+	}
+	if agentID == "muse" {
+		// `muse acp` lists the signed-in account's models.
+		return "auth=" + museAuthFingerprint(env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the
@@ -1182,6 +1197,20 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 		return "default=" + configured
 	}
 	return ""
+}
+
+func agyConfiguredGeminiHome(env map[string]string) string {
+	if dir, ok := env[agy.GeminiHomeEnv]; ok {
+		return strings.TrimSpace(dir)
+	}
+	return strings.TrimSpace(os.Getenv(agy.GeminiHomeEnv))
+}
+
+func agyModelArgs(env map[string]string) []string {
+	if home := agyConfiguredGeminiHome(env); home != "" {
+		return []string{agy.GeminiDirFlag(home), "models"}
+	}
+	return []string{"models"}
 }
 
 // dockerAgentDiscoveryFingerprint covers what selects Docker Agent's models:

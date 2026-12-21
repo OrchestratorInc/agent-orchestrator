@@ -3773,238 +3773,9 @@ paths:
       summary: Manage desktop Stay Awake
       tags:
       - settings
-  /api/v1/awake/downloads:
-    post:
-      operationId: awakeDownloads
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AwakeDownloadsRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/history:
-    delete:
-      operationId: clearAwakeHistory
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/low-power/authorize:
-    post:
-      operationId: authorizeAwakeLowPower
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/low-power/revoke:
-    post:
-      operationId: revokeAwakeLowPower
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/observations:
-    get:
-      operationId: observeAwake
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/recover:
-    post:
-      operationId: recoverAwake
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
   /api/v1/awake/resume:
     post:
       operationId: resumeAwake
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/rules:
-    put:
-      operationId: setAwakeRules
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AwakeRulesRequest'
-        required: true
       responses:
         "200":
           content:
@@ -4070,123 +3841,6 @@ paths:
       summary: Manage desktop Stay Awake
       tags:
       - settings
-  /api/v1/awake/sessions/{awakeId}/end:
-    post:
-      operationId: endAwake
-      parameters:
-      - in: path
-        name: awakeId
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/sessions/{awakeId}/extend:
-    post:
-      operationId: extendAwake
-      parameters:
-      - in: path
-        name: awakeId
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ExtendAwakeRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
-  /api/v1/awake/settings:
-    put:
-      operationId: setAwakeSettings
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AwakeSettings'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwakeState'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Manage desktop Stay Awake
-      tags:
-      - settings
   /api/v1/awake/stop:
     post:
       operationId: stopAwake
@@ -4218,711 +3872,6 @@ paths:
       summary: Manage desktop Stay Awake
       tags:
       - settings
-  /api/v1/bots:
-    get:
-      operationId: listBots
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListBotsResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List bots with their repos
-      tags:
-      - bots
-    post:
-      operationId: createBot
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateBotRequest'
-        required: true
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotEnvelope'
-          description: Created
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Create a bot with its repos and start its home session
-      tags:
-      - bots
-  /api/v1/bots/{botId}:
-    delete:
-      operationId: deleteBot
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      responses:
-        "204":
-          description: No Content
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Delete a bot. Returns at once; the bot's sessions are stopped, its
-        folder removed (keeping session folders with uncommitted changes) and the
-        bot deleted in the background
-      tags:
-      - bots
-    get:
-      operationId: getBot
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Get a bot with its settings and repos. A bot being deleted answers
-        409 BOT_DELETING until the delete ends
-      tags:
-      - bots
-    patch:
-      operationId: updateBot
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateBotRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Change a bot's name, color or settings
-      tags:
-      - bots
-  /api/v1/bots/{botId}/objective:
-    put:
-      operationId: setBotObjective
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetBotObjectiveRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Replace a bot's objective. Rewrites the home session's OBJECTIVE.md.
-        An agent may call it only when the user lets the bot change its objective
-      tags:
-      - bots
-  /api/v1/bots/{botId}/repos:
-    put:
-      operationId: replaceBotRepos
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReplaceBotReposRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Replace a bot's repos. Rewrites the home session's REPOS.md
-      tags:
-      - bots
-  /api/v1/bots/folders/init:
-    post:
-      operationId: initBotFolder
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/InitBotFolderRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotFolderEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Make an empty or non-git folder a repo with main and an initial commit;
-        a folder with files needs confirm
-      tags:
-      - bots
-  /api/v1/bots/folders/inspect:
-    post:
-      operationId: inspectBotFolder
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BotFolderPathRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotFolderEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Say what a picked folder is and what adding it to a bot takes; changes
-        nothing
-      tags:
-      - bots
-  /api/v1/bots/folders/remote:
-    post:
-      operationId: setBotFolderRemote
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetBotFolderRemoteRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotFolderEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Give a repo an origin remote, by URL or a new GitHub repository; optional
-      tags:
-      - bots
-  /api/v1/bots/repos/apply:
-    post:
-      operationId: applyBotRepoSetup
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReposetupRepoSetupInput'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotRepoSetupEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Run a setup option for a folder (Git, first commit, GitHub repository,
-        push), then check it again
-      tags:
-      - bots
-  /api/v1/bots/repos/apply/stream:
-    post:
-      operationId: applyBotRepoSetupStream
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReposetupRepoSetupInput'
-        required: true
-      responses:
-        "200":
-          content:
-            text/event-stream:
-              schema:
-                $ref: '#/components/schemas/BotRepoSetupStreamEvent'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Run a setup option for a folder, streaming each step as a server-sent
-        event; the last event carries the result or the error
-      tags:
-      - bots
-  /api/v1/bots/repos/check:
-    post:
-      operationId: checkBotRepo
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BotFolderPathRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotRepoCheckEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Say whether a picked folder can be added to a bot, and if not what
-        it lacks and how to fix it
-      tags:
-      - bots
-  /api/v1/bots/repos/plan:
-    post:
-      operationId: planBotRepoSetup
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReposetupRepoSetupInput'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BotRepoPlanEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'Preview a setup option for a folder: the repository and the first
-        commit; changes nothing'
-      tags:
-      - bots
   /api/v1/browser/chrome:
     delete:
       operationId: removeBrowserChrome
@@ -5752,6 +4701,15 @@ paths:
   /api/v1/computer-use/status:
     get:
       operationId: getComputerUseStatus
+      parameters:
+      - description: When true, skip cua-driver CLI probes and return in-memory platform
+          and remote routing status only.
+        in: query
+        name: summary
+        schema:
+          description: When true, skip cua-driver CLI probes and return in-memory
+            platform and remote routing status only.
+          type: boolean
       responses:
         "200":
           content:
@@ -10343,6 +9301,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
         "500":
           content:
             application/json:
@@ -11763,12 +10733,6 @@ paths:
           - draft
           - merged
           - closed
-          type: string
-      - description: Keep the sessions of this bot, its home session included.
-        in: query
-        name: botId
-        schema:
-          description: Keep the sessions of this bot, its home session included.
           type: string
       - description: Keep the sessions this session started.
         in: query
@@ -21341,58 +20305,6 @@ paths:
         conversation for another machine
       tags:
       - sessions
-  /api/v1/sessions/{sessionId}/wake/done:
-    post:
-      operationId: wakeDone
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/WakeDoneRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WakeDoneResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'End the orchestrator''s current wake with one outcome: silent, digest,
-        tell or act (V2)'
-      tags:
-      - reports
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -22901,43 +21813,6 @@ paths:
         merge
       tags:
       - settings
-  /api/v1/settings/bots-experience:
-    patch:
-      operationId: updateBotsExperience
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateBotsExperienceRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Show or hide bots in the app
-      tags:
-      - settings
   /api/v1/settings/canvas:
     patch:
       operationId: updateCanvas
@@ -23396,6 +22271,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
+      tags:
+      - settings
+  /api/v1/settings/orchestrator-notifications:
+    patch:
+      operationId: updateOrchestratorNotifications
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrchestratorNotificationsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Choose which V2 orchestrator messages notify the user
       tags:
       - settings
   /api/v1/settings/session-interface:
@@ -26290,6 +25202,7 @@ components:
           - limit
           - svg_use
           - video
+          - script_path
           type: string
         reference:
           description: The reference as the page writes it.
@@ -26714,22 +25627,6 @@ components:
       - status
       - scheduledFor
       type: object
-    AwakeApplication:
-      properties:
-        id:
-          type: string
-        identity:
-          type: string
-        name:
-          type: string
-        protected:
-          type: boolean
-      required:
-      - protected
-      - id
-      - name
-      - identity
-      type: object
     AwakeCapability:
       properties:
         available:
@@ -26743,98 +25640,12 @@ components:
       - available
       - reason
       type: object
-    AwakeCondition:
-      properties:
-        end:
-          type: string
-        kind:
-          enum:
-          - agent_activity
-          - schedule
-          - power
-          - battery
-          - network
-          - device
-          - display
-          - app
-          - uptime
-          - download
-          type: string
-        start:
-          type: string
-        threshold:
-          type: integer
-        timezone:
-          type: string
-        value:
-          type: string
-      required:
-      - kind
-      - value
-      - threshold
-      - start
-      - end
-      - timezone
-      type: object
-    AwakeDownloadsRequest:
-      properties:
-        activeIds:
-          items:
-            type: string
-          type: array
-      required:
-      - activeIds
-      type: object
     AwakeObservation:
       properties:
-        agentActive:
-          type:
-          - "null"
-          - boolean
-        appPause:
-          type: boolean
-        applications:
-          items:
-            $ref: '#/components/schemas/AwakeApplication'
-          type: array
-        audioControl:
-          type: boolean
         batteryPercent:
           type:
           - "null"
           - integer
-        browsers:
-          items:
-            $ref: '#/components/schemas/AwakeApplication'
-          type: array
-        devices:
-          items:
-            type: string
-          type: array
-        displayControl:
-          type: boolean
-        externalDisplays:
-          type: integer
-        keyboardControl:
-          type: boolean
-        knownNetworks:
-          items:
-            type: string
-          type: array
-        lowPowerAuthorized:
-          type: boolean
-        lowPowerControl:
-          type: boolean
-        lowPowerMode:
-          type: boolean
-        networkAddresses:
-          items:
-            type: string
-          type: array
-        networkConnected:
-          type:
-          - "null"
-          - boolean
         observedAt:
           format: date-time
           type: string
@@ -26844,80 +25655,15 @@ components:
           - boolean
         thermal:
           type: string
-        uptimeSeconds:
-          format: double
-          type: number
       required:
-      - displayControl
-      - keyboardControl
       - observedAt
       - thermal
-      - uptimeSeconds
-      - externalDisplays
-      - networkAddresses
-      - devices
-      - lowPowerControl
-      - lowPowerAuthorized
-      - lowPowerMode
-      - applications
-      - audioControl
-      - appPause
-      - browsers
-      - knownNetworks
-      type: object
-    AwakeRule:
-      properties:
-        conditions:
-          items:
-            $ref: '#/components/schemas/AwakeCondition'
-          type: array
-        enabled:
-          type: boolean
-        id:
-          type: string
-        lidClosed:
-          type: boolean
-        match:
-          enum:
-          - all
-          - any
-          type: string
-        name:
-          type: string
-        suppressed:
-          type: boolean
-      required:
-      - id
-      - name
-      - enabled
-      - match
-      - conditions
-      - lidClosed
-      - suppressed
-      type: object
-    AwakeRulesRequest:
-      properties:
-        rules:
-          items:
-            $ref: '#/components/schemas/AwakeRule'
-          type: array
-      required:
-      - rules
       type: object
     AwakeSession:
       properties:
-        boundId:
-          type: string
-        boundIdentity:
-          type: string
         createdAt:
           format: date-time
           type: string
-        deadline:
-          format: date-time
-          type:
-          - "null"
-          - string
         endReason:
           type: string
         endedAt:
@@ -26944,93 +25690,38 @@ components:
           - ao
           - session
           type: string
-        sessionId:
-          type: string
       required:
       - id
       - scope
-      - sessionId
       - label
       - mode
       - createdAt
-      - boundId
-      - boundIdentity
       - endReason
       - lidClosed
       type: object
     AwakeSettings:
       properties:
-        agentReconnect:
-          type: boolean
-        browserActions:
-          type: boolean
-        darkenKeyboard:
-          type: boolean
-        displayAwake:
-          type: boolean
-        hotspotName:
-          type: string
-        hotspotRecovery:
-          type: boolean
-        lidClosed:
-          type: boolean
-        lowPowerBatteryPercent:
-          type: integer
-        lowPowerOnSeriousHeat:
-          type: boolean
-        muteAudio:
-          type: boolean
-        pauseApps:
-          items:
-            type: string
-          type: array
-        restoreDisplay:
-          type: boolean
         stopBatteryPercent:
           type: integer
       required:
-      - lidClosed
-      - displayAwake
       - stopBatteryPercent
-      - lowPowerBatteryPercent
-      - lowPowerOnSeriousHeat
-      - muteAudio
-      - darkenKeyboard
-      - restoreDisplay
-      - pauseApps
-      - hotspotName
-      - hotspotRecovery
-      - agentReconnect
-      - browserActions
       type: object
     AwakeState:
       properties:
         active:
           type: boolean
-        activeRules:
-          items:
-            type: string
-          type: array
-        agentOutcome:
-          type: string
         capabilities:
           items:
             $ref: '#/components/schemas/AwakeCapability'
           type: array
         lidActive:
           type: boolean
-        networkOutcome:
-          type: string
         observation:
           $ref: '#/components/schemas/AwakeObservation'
         paused:
           type: boolean
         reason:
           type: string
-        rules:
-          items:
-            $ref: '#/components/schemas/AwakeRule'
-          type: array
         sessions:
           items:
             $ref: '#/components/schemas/AwakeSession'
@@ -27043,18 +25734,14 @@ components:
           - "null"
           - string
       required:
-      - agentOutcome
       - settings
       - sessions
-      - rules
-      - activeRules
       - capabilities
       - observation
       - active
       - lidActive
       - reason
       - paused
-      - networkOutcome
       type: object
     BackgroundTaskOutputResponse:
       properties:
@@ -27177,246 +25864,6 @@ components:
       - controllerGeneration
       - availability
       - tasks
-      type: object
-    BotEnvelope:
-      properties:
-        bot:
-          $ref: '#/components/schemas/BotResponse'
-      required:
-      - bot
-      type: object
-    BotFolderEnvelope:
-      properties:
-        folder:
-          $ref: '#/components/schemas/BotFolderResponse'
-      required:
-      - folder
-      type: object
-    BotFolderGitHubRemote:
-      properties:
-        name:
-          type: string
-        owner:
-          type: string
-        private:
-          type:
-          - "null"
-          - boolean
-      required:
-      - owner
-      - name
-      type: object
-    BotFolderPathRequest:
-      properties:
-        path:
-          type: string
-      required:
-      - path
-      type: object
-    BotFolderResponse:
-      properties:
-        hasGitignore:
-          type: boolean
-        kind:
-          enum:
-          - repo
-          - empty
-          - files
-          - unborn
-          - inside_repo
-          - unsupported
-          type: string
-        needsConfirm:
-          type: boolean
-        nestedRepos:
-          items:
-            type: string
-          type: array
-        originUrl:
-          type: string
-        path:
-          type: string
-        repoRoot:
-          type: string
-        suggestedGitignore:
-          type: string
-      required:
-      - path
-      - kind
-      - needsConfirm
-      - hasGitignore
-      type: object
-    BotRepoCheckEnvelope:
-      properties:
-        check:
-          $ref: '#/components/schemas/ReposetupRepoCheck'
-      required:
-      - check
-      type: object
-    BotRepoPlanEnvelope:
-      properties:
-        plan:
-          $ref: '#/components/schemas/ReposetupRepoPlan'
-      required:
-      - plan
-      type: object
-    BotRepoRequest:
-      properties:
-        name:
-          description: The repo's folder name in each of the bot's sessions, and how
-            REPOS.md names it. Empty derives it from the folder name.
-          maxLength: 64
-          type: string
-        path:
-          description: Absolute path of a local git repository.
-          maxLength: 4096
-          type: string
-        setup:
-          $ref: '#/components/schemas/BotRepoSetup'
-      required:
-      - path
-      type: object
-    BotRepoResponse:
-      properties:
-        addedAt:
-          format: date-time
-          type: string
-        defaultBranch:
-          type: string
-        id:
-          type: string
-        name:
-          type: string
-        originUrl:
-          type: string
-        path:
-          type: string
-        setup:
-          $ref: '#/components/schemas/BotRepoSetup'
-      required:
-      - id
-      - name
-      - path
-      - setup
-      - addedAt
-      type: object
-    BotRepoSetup:
-      properties:
-        env:
-          additionalProperties:
-            type: string
-          type: object
-        postCreate:
-          items:
-            type: string
-          type: array
-        preRemove:
-          items:
-            type: string
-          type: array
-        symlinks:
-          items:
-            type: string
-          type: array
-      type: object
-    BotRepoSetupEnvelope:
-      properties:
-        result:
-          $ref: '#/components/schemas/ReposetupRepoSetupResult'
-      required:
-      - result
-      type: object
-    BotRepoSetupStreamEvent:
-      properties:
-        error:
-          $ref: '#/components/schemas/APIError'
-        progress:
-          $ref: '#/components/schemas/ReposetupRepoSetupProgress'
-        result:
-          $ref: '#/components/schemas/ReposetupRepoSetupResult'
-      type: object
-    BotResponse:
-      properties:
-        color:
-          type: string
-        createdAt:
-          format: date-time
-          type: string
-        homeSessionId:
-          type: string
-        id:
-          type: string
-        name:
-          type: string
-        objective:
-          description: 'The objective the bot works toward: settings.objective, or
-            the default objective when that is empty.'
-          type: string
-        repos:
-          items:
-            $ref: '#/components/schemas/BotRepoResponse'
-          type: array
-        runtime:
-          type: string
-        settings:
-          $ref: '#/components/schemas/BotSettings'
-        updatedAt:
-          format: date-time
-          type: string
-      required:
-      - id
-      - name
-      - color
-      - settings
-      - objective
-      - runtime
-      - repos
-      - createdAt
-      - updatedAt
-      type: object
-    BotSettings:
-      properties:
-        askBeforeSessions:
-          type: integer
-        autoInjectCI:
-          type:
-          - "null"
-          - boolean
-        autoInjectReview:
-          type:
-          - "null"
-          - boolean
-        autoReview:
-          type: boolean
-        objective:
-          description: What the bot works toward, at most 8000 bytes of UTF-8 (not
-            characters). Empty means the default objective.
-          maxLength: 8000
-          type: string
-        objectiveEditable:
-          type: boolean
-        orchestrator:
-          $ref: '#/components/schemas/RoleOverride'
-        reviewers:
-          items:
-            $ref: '#/components/schemas/DomainReviewerConfig'
-          type: array
-        role:
-          enum:
-          - orchestrator
-          type: string
-        terminateOnPrMerge:
-          type:
-          - "null"
-          - boolean
-        version:
-          type: integer
-        worker:
-          $ref: '#/components/schemas/RoleOverride'
-        workersRequestReview:
-          type: boolean
-      required:
-      - version
       type: object
     BrowserCommandRequest:
       properties:
@@ -30604,8 +29051,6 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
-        botId:
-          type: string
         branch:
           type: string
         branchNaming:
@@ -32159,25 +30604,6 @@ components:
       - prompt
       - kind
       type: object
-    CreateBotRequest:
-      properties:
-        color:
-          description: Palette token, such as violet. Defaults to blue.
-          maxLength: 32
-          type: string
-        name:
-          maxLength: 64
-          type: string
-        repos:
-          items:
-            $ref: '#/components/schemas/BotRepoRequest'
-          maxItems: 64
-          type: array
-        settings:
-          $ref: '#/components/schemas/BotSettings'
-      required:
-      - name
-      type: object
     CreateConversationSideChatRequest:
       properties:
         forceNew:
@@ -33186,13 +31612,6 @@ components:
       - path
       - absPath
       type: object
-    ExtendAwakeRequest:
-      properties:
-        durationSeconds:
-          type: integer
-      required:
-      - durationSeconds
-      type: object
     FSEntry:
       properties:
         gitRepo:
@@ -33670,19 +32089,6 @@ components:
       required:
       - owners
       type: object
-    InitBotFolderRequest:
-      properties:
-        confirm:
-          type: boolean
-        gitignore:
-          type:
-          - "null"
-          - string
-        path:
-          type: string
-      required:
-      - path
-      type: object
     InitializeRepositoryInput:
       properties:
         create:
@@ -34060,15 +32466,6 @@ components:
           type: array
       required:
       - sessions
-      type: object
-    ListBotsResponse:
-      properties:
-        bots:
-          items:
-            $ref: '#/components/schemas/BotResponse'
-          type: array
-      required:
-      - bots
       type: object
     ListCatalogModelsResponse:
       properties:
@@ -35216,6 +33613,20 @@ components:
       - color
       - setUp
       - nameSet
+      type: object
+    OrchestratorNotificationSettings:
+      properties:
+        needsYou:
+          description: Notify when an orchestrator asks something or waits for the
+            user. On by default.
+          type: boolean
+        routines:
+          description: Notify when an orchestrator passes on a routine's result. Off
+            by default.
+          type: boolean
+      required:
+      - needsYou
+      - routines
       type: object
     OrchestratorResponse:
       properties:
@@ -36564,16 +34975,6 @@ components:
       required:
       - turnIds
       type: object
-    ReplaceBotReposRequest:
-      properties:
-        repos:
-          items:
-            $ref: '#/components/schemas/BotRepoRequest'
-          maxItems: 64
-          type: array
-      required:
-      - repos
-      type: object
     RepoGitStatus:
       properties:
         blockingErrors:
@@ -37502,8 +35903,6 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
-        botId:
-          type: string
         branchNaming:
           type: boolean
         branchState:
@@ -39231,27 +37630,6 @@ components:
       - name
       - enabled
       type: object
-    SetBotFolderRemoteRequest:
-      properties:
-        github:
-          $ref: '#/components/schemas/BotFolderGitHubRemote'
-        path:
-          type: string
-        url:
-          type: string
-      required:
-      - path
-      type: object
-    SetBotObjectiveRequest:
-      properties:
-        objective:
-          description: The bot's whole new objective, at most 8000 bytes of UTF-8
-            (not characters). Required; an empty string goes back to the default objective.
-          maxLength: 8000
-          type: string
-      required:
-      - objective
-      type: object
     SetBrowserRemoteAccessRequest:
       properties:
         enabled:
@@ -39555,11 +37933,6 @@ components:
             Off keeps sessions open after merge. Applies to open and future worker
             sessions.
           type: boolean
-        botsExperience:
-          description: 'The app shows bots: creating them, their chats and their sessions.
-            Off by default. The bot API and CLI work either way, and bots are kept
-            while it is off.'
-          type: boolean
         canvas:
           description: 'Developer mode: new chat sessions get the design canvas tools
             and the app shows the Canvas tab.'
@@ -39619,6 +37992,10 @@ components:
           - v1
           - v2
           type: string
+        orchestratorNotifications:
+          $ref: '#/components/schemas/OrchestratorNotificationSettings'
+          description: Which of a V2 orchestrator's messages notify the user. Every
+            message reaches the chat either way.
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -39647,9 +38024,9 @@ components:
       - commitAttribution
       - skillSharing
       - canvas
-      - botsExperience
       - notificationsRevamp
       - orchestratorMode
+      - orchestratorNotifications
       - archiveOnMerge
       - sessionRetentionDays
       - cloudEnabled
@@ -40356,7 +38733,6 @@ components:
         requestedOutput:
           enum:
           - artifact
-          - onboarding
           type: string
         senderSessionId:
           type: string
@@ -40511,8 +38887,6 @@ components:
       properties:
         boundId:
           type: string
-        boundIdentity:
-          type: string
         durationSeconds:
           type: integer
         lidClosed:
@@ -40520,29 +38894,16 @@ components:
         mode:
           enum:
           - indefinite
-          - duration
-          - until
-          - app
-          - download
           type: string
         scope:
           enum:
           - ao
-          - session
           type: string
         sessionId:
           type: string
-        until:
-          format: date-time
-          type:
-          - "null"
-          - string
       required:
       - scope
-      - sessionId
       - mode
-      - durationSeconds
-      - boundId
       - lidClosed
       type: object
     StartCodexAccountSwitchRequest:
@@ -41316,30 +39677,6 @@ components:
           - "null"
           - string
       type: object
-    UpdateBotRequest:
-      properties:
-        color:
-          maxLength: 32
-          type:
-          - "null"
-          - string
-        name:
-          maxLength: 64
-          type:
-          - "null"
-          - string
-        settings:
-          $ref: '#/components/schemas/BotSettings'
-      type: object
-    UpdateBotsExperienceRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-      required:
-      - enabled
-      type: object
     UpdateCanvasRequest:
       properties:
         enabled:
@@ -41439,6 +39776,17 @@ components:
           type: string
       required:
       - mode
+      type: object
+    UpdateOrchestratorNotificationsRequest:
+      properties:
+        needsYou:
+          type:
+          - "null"
+          - boolean
+        routines:
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateProjectRepoInput:
       properties:
@@ -41922,66 +40270,6 @@ components:
           type: string
       required:
       - status
-      type: object
-    WakeDoneRequest:
-      properties:
-        message:
-          description: Required for digest and tell; for act, one line saying what
-            you did.
-          maxLength: 4000
-          type: string
-        outcome:
-          description: 'silent: nothing for the user; digest: a line for the next
-            While you were away message; tell: message the user now; act: you already
-            did the work.'
-          enum:
-          - silent
-          - digest
-          - tell
-          - act
-          type: string
-        reason:
-          description: A few words on why this outcome.
-          maxLength: 1000
-          type: string
-        wakeKey:
-          description: The wake to end; defaults to the oldest wake without an outcome.
-          type: string
-      required:
-      - outcome
-      - reason
-      type: object
-    WakeDoneResponse:
-      properties:
-        digestItemId:
-          type: string
-        downgradedBy:
-          enum:
-          - none
-          - quiet_window
-          - paused
-          type: string
-        held:
-          description: The tell waits until the user stops writing.
-          type: boolean
-        notificationId:
-          type: string
-        outcome:
-          enum:
-          - silent
-          - digest
-          - tell
-          - act
-          type: string
-        undelivered:
-          description: 'The message reaches no one: it went to the user''s digest,
-            which is off.'
-          type: boolean
-        wakeKey:
-          type: string
-      required:
-      - wakeKey
-      - outcome
       type: object
     WebhookResponse:
       properties:

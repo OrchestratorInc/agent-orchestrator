@@ -11,6 +11,7 @@ import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } f
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
+import { harnessAutoUpdateStorageKey, useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 
@@ -501,6 +502,30 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).queryByRole("button", { name: "Log out" })).toBeNull();
 		await userEvent.click(within(page).getByRole("button", { name: "Login" }));
 		expect(await within(page).findByRole("region", { name: "Sign in to Codex" })).toBeVisible();
+	});
+
+	it("turns automatic agent updates on and off from the toolbar, and remembers the choice", async () => {
+		useHarnessAutoUpdateStore.setState({ enabled: false });
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Update agents automatically" });
+		expect(toggle.closest("label")?.parentElement).toContainElement(screen.getByRole("textbox", { name: "Search agents" }));
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(toggle).toBeChecked();
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		expect(localStorage.getItem(harnessAutoUpdateStorageKey)).toBe("true");
+		await userEvent.click(toggle);
+		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+	});
+
+	it("updates agents automatically until the user turns it off", async () => {
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(true);
+		localStorage.setItem(harnessAutoUpdateStorageKey, "false");
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+		localStorage.removeItem(harnessAutoUpdateStorageKey);
 	});
 
 	it("lists names with a status and update mark, then opens one harness page with its actions", async () => {
