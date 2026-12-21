@@ -221,6 +221,7 @@ const agentActivityBases: Record<SessionActivityState, AgentActivityBase> = {
 export function getAgentActivityView(
 	activity?: SessionActivity | null,
 	translate: ProductUITranslator = defaultProductUITranslator,
+	locale?: string,
 ): AgentActivityView {
 	const state = activity?.state ?? "unknown";
 	const base = agentActivityBases[state] ?? agentActivityBases.unknown;
@@ -229,7 +230,7 @@ export function getAgentActivityView(
 		return {
 			...view,
 			breathe: false,
-			label: formatQuietActivityLabel(activity, translate) ?? translate(labelKey),
+			label: formatQuietActivityLabel(activity, translate, locale) ?? translate(labelKey),
 			indicatorClassName: view.dotClassName,
 		};
 	}
@@ -251,9 +252,10 @@ export function isAgentActivityQuiet(activity?: SessionActivity | null): boolean
 export function formatQuietActivityLabel(
 	activity?: SessionActivity | null,
 	translate: ProductUITranslator = defaultProductUITranslator,
+	locale?: string,
 ): string | undefined {
 	if (!isAgentActivityQuiet(activity)) return undefined;
-	return translate("activity.quietFor", { duration: formatElapsedCompact(activity?.turnSilentForMs ?? 0) });
+	return translate("activity.quietFor", { duration: formatElapsedCompact(activity?.turnSilentForMs ?? 0, locale) });
 }
 
 export type SessionStatusView = {

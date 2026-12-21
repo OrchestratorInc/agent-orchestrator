@@ -60,23 +60,19 @@ func hookFactLiveness(rec domain.SessionRecord) (newest time.Time, hasRunningChi
 }
 
 // deriveTurnStall reports whether an active turn has been quiet for at least
-// threshold with no running tool or subagent. Read-time only: never mutates
-// activity state or terminates the worker.
+// DefaultTurnStallAfter with no running tool or subagent. Read-time only:
+// never mutates activity state or terminates the worker.
 func deriveTurnStall(
 	rec domain.SessionRecord,
 	convLife domain.ConversationLiveness,
-	hasRunningTerminalTool bool,
+	hasRunningToolOrSubagent bool,
 	now time.Time,
-	threshold time.Duration,
 ) (bool, int64) {
 	if rec.IsTerminated || rec.Activity.State != domain.ActivityActive || rec.Activity.LastActivityAt.IsZero() {
 		return false, 0
 	}
-	if hasRunningTerminalTool || convLife.HasRunningTool {
+	if hasRunningToolOrSubagent || convLife.HasRunningTool {
 		return false, 0
-	}
-	if threshold <= 0 {
-		threshold = DefaultTurnStallAfter
 	}
 	newest := rec.Activity.LastActivityAt
 	if convLife.LastLifeAt.After(newest) {
@@ -90,7 +86,7 @@ func deriveTurnStall(
 		newest = hookAt
 	}
 	silent := now.Sub(newest)
-	if silent < threshold {
+	if silent < DefaultTurnStallAfter {
 		return false, 0
 	}
 	return true, silent.Milliseconds()

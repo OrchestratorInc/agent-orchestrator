@@ -36,7 +36,7 @@ export function getAgentActivityView(
 	activity?: SessionActivity | null,
 	t: TFunction = appI18n.t,
 ): AgentActivityView {
-	return getPortableAgentActivityView(activity, translator(t));
+	return getPortableAgentActivityView(activity, translator(t), appI18n.resolvedLanguage ?? appI18n.language);
 }
 
 export function getSessionStatusView(
@@ -273,7 +273,7 @@ export function formatQuietActivityLabel(
 	activity?: SessionActivity | null,
 	t: TFunction = appI18n.t,
 ): string | undefined {
-	return formatPortableQuietActivityLabel(activity, translator(t));
+	return formatPortableQuietActivityLabel(activity, translator(t), appI18n.resolvedLanguage ?? appI18n.language);
 }
 
 export {
