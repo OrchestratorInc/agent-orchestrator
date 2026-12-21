@@ -178,7 +178,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	// (Esc, the ✕, Customize, or the shortcut pressed again).
 	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const overrides = useKeybindingsStore((state) => state.overrides);
-	const dictation = useUiStore((state) => state.developerMode && state.dictation);
+	const dictation = useUiStore((state) => state.dictation);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const splitPanes = useSplitPanesEnabled();

@@ -492,6 +492,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionTransferStateResponse":             "SessionTransferStateResponse",
 	"DomainSessionTransfer":                               "SessionTransfer",
 	"DomainSessionTransferSource":                         "SessionTransferSource",
+	"DomainArtifactTotals":                                "ArtifactTotals",
 	"DomainSessionTransferNative":                         "SessionTransferNative",
 	"DomainSessionTransferDestination":                    "SessionTransferDestination",
 	"DomainSessionMovedTo":                                "SessionMovedTo",
@@ -2044,6 +2045,10 @@ type lentComputerUseQuery struct {
 
 type terminalShellCheckQuery struct {
 	Path string `query:"path" description:"Custom shell: an absolute path, a ~/ path, or a command on PATH."`
+}
+
+type dictationStreamQuery struct {
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection."`
 }
 
 type renderSourceQuery struct {
@@ -6588,6 +6593,6 @@ func dictationOperations() []operation {
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/dictation", id: "getDictation", tag: "dictation", summary: "List local dictation models and installation progress", resps: getResponses},
 		{method: http.MethodPost, path: "/api/v1/dictation", id: "changeDictation", tag: "dictation", summary: "Install, select or delete a local speech model", reqBody: controllers.DictationRequest{}, resps: changeResponses},
-		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
+		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", pathParams: []any{dictationStreamQuery{}}, resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
 	}
 }

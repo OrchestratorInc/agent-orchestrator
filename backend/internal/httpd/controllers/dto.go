@@ -1780,6 +1780,7 @@ type DelegateTaskResponse struct {
 	OK             bool             `json:"ok"`
 	WorkerID       domain.SessionID `json:"workerId"`
 	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	Session        *SessionView     `json:"session,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
@@ -2541,15 +2542,6 @@ type CodexAccountSwitchResponse struct {
 	CompletedAt            *time.Time              `json:"completedAt,omitempty"`
 }
 
-// AgentReadinessSnapshot is one normalized harness readiness view.
-type AgentReadinessSnapshot = domain.AgentReadinessSnapshot
-
-// AgentInstallationObservation is the normalized binary-presence observation.
-type AgentInstallationObservation = domain.AgentInstallationObservation
-
-// AgentAuthenticationObservation is the normalized authentication observation.
-type AgentAuthenticationObservation = domain.AgentAuthenticationObservation
-
 // AgentModelsQuery reads a model catalog. Catalogs are device-wide: a project
 // ID is accepted for compatibility and ignored; only a cloud credential scope
 // caches separately.
@@ -2574,12 +2566,6 @@ type AgentModelsRefreshQuery struct {
 
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
-
-// AgentModelInfo is one selectable model or agent-owned mode.
-type AgentModelInfo = ports.AgentModelInfo
-
-// AgentInfo is one supported or installed agent entry.
-type AgentInfo = agentsvc.Info
 
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.
@@ -5743,9 +5729,9 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model or cancels its installation.
+// DictationRequest changes a catalog model, releases it, or cancels its installation.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
 	Model  string `json:"model,omitempty"`
 }
 
@@ -5940,6 +5926,8 @@ type MovePreviewResponse struct {
 	Changes       []MoveChange       `json:"changes"`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
+	// Artifacts are outside the worktree, so a move carries none of them.
+	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5985,6 +5973,7 @@ type MoveExportResponse struct {
 	HandoffNote string                  `json:"handoffNote"`
 	Changes     int                     `json:"changes"`
 	Submodules  []string                `json:"submodules,omitempty"`
+	Artifacts   *domain.ArtifactTotals  `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveImportRequest starts a session AO Cloud pushed in one of this machine's

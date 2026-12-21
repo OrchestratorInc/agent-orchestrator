@@ -141,6 +141,12 @@ const (
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
 
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
 	// ID is the artifact's identity, kept across renames. It is empty for a
