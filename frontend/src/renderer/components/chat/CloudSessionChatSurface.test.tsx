@@ -40,6 +40,7 @@ const cloudMocks = vi.hoisted(() => ({
 	decideChatApproval: vi.fn(),
 	resolveChatInput: vi.fn(),
 	listChatModels: vi.fn(),
+	listChatSkills: vi.fn(),
 	getWorkspaceReviewTree: vi.fn(),
 	searchWorkspaceReview: vi.fn(),
 	listUserAgentModels: vi.fn(),
@@ -523,6 +524,43 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(2), { timeout: 3_000 });
 			await waitFor(() => expect(queryClient.getQueryState(["cloud-chat-models", "org-1", session.id, "codex", ""])?.status).toBe("success"));
 		});
+	});
+
+	describe("the session's skills for /", () => {
+		const cloudSession = { ...session, cloud: { orgId: "org-1" } };
+		const skillProps = () => cloudMocks.chatProps.mock.lastCall?.[0] as { skills?: { name: string }[]; skillsLoading?: boolean; skillsFailed?: boolean; skillsError?: string };
+		beforeEach(() => {
+			resetCloudWorkerStartingForTests();
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0, hasOlder: false, nextBefore: CLOUD_CHAT_NEWEST });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.chatProps.mockClear();
+		});
+
+		it("keeps saying the skills are loading while a busy worker is asked again", async () => {
+			cloudMocks.listChatSkills.mockReset()
+				.mockRejectedValueOnce(new CloudCpError("The worker did not complete the request in time.", { status: 504, code: "WORKER_TIMEOUT" }))
+				.mockResolvedValue({ skills: [{ name: "review", description: "Review the diff", source: "repo" }] });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.listChatSkills).toHaveBeenCalledTimes(1));
+			await waitFor(() => expect(skillProps().skillsLoading).toBe(true));
+			expect(skillProps().skillsFailed).toBe(false);
+			await waitFor(() => expect(skillProps().skills).toContainEqual(expect.objectContaining({ name: "review" })), { timeout: 3_000 });
+			expect(skillProps().skillsLoading).toBe(false);
+			expect(skillProps().skillsFailed).toBe(false);
+		});
+
+		it("says why the skills failed, and drops the note once the worker is gone", async () => {
+			cloudMocks.listChatSkills.mockReset().mockRejectedValue(
+				new CloudCpError("The request violates a resource constraint.", { status: 422, code: "validation_error" }));
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(skillProps().skillsFailed).toBe(true), { timeout: 12_000 });
+			expect(skillProps().skillsError).toBe("The request violates a resource constraint.");
+			view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, runtimeConnected: false }} /></QueryClientProvider>);
+			await waitFor(() => expect(skillProps().skillsFailed).toBe(false));
+			expect(skillProps().skillsError).toBeUndefined();
+		}, 20_000);
 	});
 
 	it("holds a chat it hasn't read yet as one with history, and reopens a closed chat from its cache", async () => {

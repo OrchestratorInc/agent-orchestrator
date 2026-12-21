@@ -2581,8 +2581,9 @@ describe("slash commands", () => {
 		await typeInComposer(field, "/");
 		const note = screen.getByRole("status");
 		expect(note).toHaveTextContent("Couldn't load this session's skills. The session is busy or still starting.");
-		expect(note.querySelector(".animate-spin")).toBeNull();
-		await userEvent.click(within(note).getByRole("button", { name: "Retry" }));
+		expect(within(note).queryByRole("button")).toBeNull();
+		expect(note.parentElement?.querySelector(".animate-spin")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(onRetrySkills).toHaveBeenCalledTimes(1);
 	});
 
