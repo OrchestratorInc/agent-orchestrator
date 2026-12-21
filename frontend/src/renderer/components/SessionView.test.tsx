@@ -13,6 +13,7 @@ import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/p
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
+import { aoBridge } from "../lib/bridge";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
@@ -1615,6 +1616,7 @@ describe("SessionView", () => {
 		["leaves an ended Cloud worker's links to the system browser, as a local one's", true, false],
 	] as const)("%s", (_name, isTerminated, inApp) => {
 		browserOpenLink.mockClear();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
 		workspaceQueryState.data = [
 			...workspaces,
@@ -1623,7 +1625,10 @@ describe("SessionView", () => {
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
 		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("link", { name: "open pr on github" }));
-		expect(browserOpenLink.mock.calls).toEqual(inApp ? [["https://github.com/acme/app/pull/7"]] : []);
+		const url = "https://github.com/acme/app/pull/7";
+		expect(browserOpenLink.mock.calls).toEqual(inApp ? [[url]] : []);
+		expect(openExternal.mock.calls).toEqual(inApp ? [] : [[url]]);
+		openExternal.mockRestore();
 	});
 
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
