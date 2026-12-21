@@ -201,7 +201,11 @@ func newSubagentListCommand(ctx *commandContext) *cobra.Command {
 			if len(args) == 1 {
 				scope = strings.TrimSpace(args[0])
 			}
-			sessions, err := ctx.fetchSubagents(cmd.Context(), url.Values{"project": {project}})
+			filter := url.Values{"project": {project}}
+			if ctx.onCloud() && scope != "" {
+				filter.Set("session", scope)
+			}
+			sessions, err := ctx.fetchSubagents(cmd.Context(), filter)
 			if err != nil {
 				return err
 			}
@@ -232,9 +236,6 @@ func newSubagentListCommand(ctx *commandContext) *cobra.Command {
 }
 
 func (c *commandContext) fetchSubagents(ctx context.Context, filter url.Values) ([]sessionDTO, error) {
-	if c.onCloud() {
-		return nil, errors.New("subagents are not available on Orchestrator Cloud yet")
-	}
 	var res sessionListResponse
 	filter.Set("kind", "subagent")
 	err := c.getJSON(ctx, apiPath("sessions", filter), &res)

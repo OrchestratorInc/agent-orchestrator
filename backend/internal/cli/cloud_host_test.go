@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -837,6 +838,10 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	if _, err := f.run(t, "session", "interrupt", "s1"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions/s1/stop-turn)") {
 		t.Fatalf("interrupt: %v", err)
 	}
+	if n := len(f.requests); n == 0 || n > 2 || f.requests[n-1].path != "/orgs/org_team/subagents/s1" {
+		t.Fatalf("interrupt looks up a subagent only: %+v", f.requests)
+	}
+	f.requests = nil
 	if _, err := f.run(t, "session", "ls", "--dry-run"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--dry-run is not available on Orchestrator Cloud") {
 		t.Fatalf("dry run: %v", err)
 	}
@@ -977,5 +982,101 @@ func TestArtifactLsAndGetOnThisMachine(t *testing.T) {
 	}
 	if data, _ := os.ReadFile("late.html"); string(data) != "mine" {
 		t.Fatalf("-o did not replace late.html: %q", data)
+	}
+}
+
+func TestCloudSubagents(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	subagents := map[string]map[string]any{}
+	subagent := func(id, parent, state, result string) map[string]any {
+		s := map[string]any{"id": id, "sessionId": "s1", "name": "Review " + id, "agent": "claude-code", "state": state, "result": result,
+			"startedByAgent": false, "createdAt": "2026-12-05T10:00:00Z", "updatedAt": "2026-12-05T10:00:0" + strconv.Itoa(len(subagents)) + "Z"}
+		if parent != "" {
+			s["parentId"] = parent
+		}
+		subagents[id] = s
+		return s
+	}
+	f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+		write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+		parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/orgs/org_team"), "/"), "/")
+		switch {
+		case len(parts) == 2 && parts[0] == "subagents":
+			if s, ok := subagents[parts[1]]; ok {
+				write(map[string]any{"subagent": s})
+				return true
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"SUBAGENT_NOT_FOUND","message":"no such subagent"}`)
+		case len(parts) == 3 && parts[0] == "sessions" && parts[2] == "subagents" && r.Method == http.MethodPost:
+			if parts[1] != "s1" {
+				w.WriteHeader(http.StatusNotFound)
+				return true
+			}
+			parent, _ := body["parentId"].(string)
+			write(map[string]any{"subagent": subagent("sa"+strconv.Itoa(len(subagents)+1), parent, "working", "")})
+		case len(parts) == 3 && parts[0] == "sessions" && parts[2] == "subagents":
+			list := []map[string]any{}
+			for _, id := range slices.Sorted(maps.Keys(subagents)) {
+				list = append(list, subagents[id])
+			}
+			write(map[string]any{"subagents": list})
+		case len(parts) >= 2 && parts[0] == "sessions" && subagents[parts[1]] != nil:
+			w.WriteHeader(http.StatusNotFound)
+		case len(parts) == 5 && parts[2] == "side-chats" && parts[4] == "events":
+			write(map[string]any{"hasMore": false, "nextAfter": 3, "events": []cloudFakeEvent{
+				{1, "side_chat.user_message", map[string]any{"sideTurnId": "t1", "text": "Review auth"}, "2026-12-05T10:00:01Z"},
+				{2, "side_chat.assistant_delta", map[string]any{"sideTurnId": "t1", "itemId": "i1", "text": "No bugs."}, "2026-12-05T10:00:02Z"},
+				{3, "side_chat.turn_completed", map[string]any{"sideTurnId": "t1"}, "2026-12-05T10:00:03Z"},
+			}})
+		case len(parts) >= 4 && parts[2] == "side-chats":
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			return false
+		}
+		return true
+	}
+
+	out, err := f.run(t, "subagent", "start", "Review auth", "--session", "s1", "--agent", "claude-code", "--permission", "auto", "--json")
+	var started subagentResult
+	if err != nil || json.Unmarshal([]byte(out), &started) != nil || started.SessionID != "sa1" || started.ParentSessionID != "s1" {
+		t.Fatalf("start: %v %q", err, out)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/subagents"); len(sent) != 1 || sent[0].body["brief"] != "Review auth" ||
+		sent[0].body["mode"] != "trusted" || sent[0].body["agent"] != "claude-code" {
+		t.Fatalf("start request %+v", sent)
+	}
+	if out, err = f.run(t, "subagent", "start", "Dig deeper", "--session", "sa1", "--json"); err != nil || !strings.Contains(out, `"parentSessionId": "sa1"`) {
+		t.Fatalf("nested start: %v %q", err, out)
+	}
+	if _, err := f.run(t, "subagent", "start", "x", "--session", "s1", "--worktree"); err == nil || !strings.Contains(err.Error(), "only to an agent in the session's sandbox") {
+		t.Fatalf("--worktree: %v", err)
+	}
+	if out, err = f.run(t, "subagent", "ls", "s1"); err != nil || !strings.Contains(out, "sa1") || !strings.Contains(out, "  sa2") || !strings.Contains(out, "working") {
+		t.Fatalf("ls: %v %q", err, out)
+	}
+	subagents["sa1"]["state"], subagents["sa1"]["result"] = "done", "No bugs."
+	if out, err = f.run(t, "subagent", "wait", "sa1"); err != nil || out != "No bugs.\n" {
+		t.Fatalf("wait: %v %q", err, out)
+	}
+	if out, err = f.run(t, "session", "history", "sa1"); err != nil || !strings.Contains(out, "Review auth") || !strings.Contains(out, "No bugs.") {
+		t.Fatalf("history: %v %q", err, out)
+	}
+	if _, err := f.run(t, "send", "--session", "sa1", "--message", "and tests?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "session", "interrupt", "sa1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run(t, "session", "kill", "sa1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []cloudFakeRequest{{method: http.MethodPost, path: "/orgs/org_team/sessions/s1/side-chats/sa1/messages"},
+		{method: http.MethodPost, path: "/orgs/org_team/sessions/s1/side-chats/sa1/interrupt"},
+		{method: http.MethodDelete, path: "/orgs/org_team/sessions/s1/side-chats/sa1"}} {
+		if len(f.find(want.method, want.path)) != 1 {
+			t.Fatalf("no %s %s in %+v", want.method, want.path, f.requests)
+		}
 	}
 }

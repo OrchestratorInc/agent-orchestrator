@@ -2369,6 +2369,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. */
+        get: operations["listSubagents"];
+        put?: never;
+        /** @description Starts a subagent on the brief, in the session's sandbox. It reports to nobody: read its result with getSubagent. Refused with 409 SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents. */
+        post: operations["createSubagent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents/{subagentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSubagent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/subagents/{subagentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        /** @description A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it. */
+        get: operations["findSubagent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats": {
         parameters: {
             query?: never;
@@ -9740,6 +9801,62 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        Subagent: {
+            /**
+             * Format: uuid
+             * @description Also its side chat's id.
+             */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /**
+             * Format: uuid
+             * @description The subagent that started it; absent when the session's agent or a person did.
+             */
+            parentId?: string;
+            name: string;
+            agent: string;
+            model?: string;
+            effort?: string;
+            /**
+             * @description Its newest turn: working while it is queued or runs, needs_input while it waits for a permission answer, then done, stopped or failed. A client that does not know a state treats it as failed.
+             * @enum {string}
+             */
+            state: "working" | "needs_input" | "done" | "stopped" | "failed";
+            /** @description Its final message when done, why it stopped or failed, or what it asks. */
+            result?: string;
+            /** @description An agent started it, so its result is reported to that agent. */
+            startedByAgent: boolean;
+            /** @description It was ended; it takes no more messages. */
+            ended?: boolean;
+            /** @description Its own git worktree in the sandbox, when its starter gave it one. */
+            worktreePath?: string;
+            worktreeBranch?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SubagentCreateInput: {
+            /** @description Everything it needs to know; it knows nothing else. */
+            brief: string;
+            /** @description The agent to run; empty runs the session's own, on the session's model. */
+            agent?: string;
+            model?: string;
+            effort?: string;
+            /**
+             * @description Never looser than the session's, nor the caller's.
+             * @enum {string}
+             */
+            mode?: "read-only" | "standard" | "trusted";
+            /** @description A few words that name the task; empty names it after the brief's first line. */
+            name?: string;
+            /**
+             * Format: uuid
+             * @description A subagent of the session to start it under.
+             */
+            parentId?: string;
+        };
         SideChatCreateInput: {
             label?: string;
         };
@@ -11214,6 +11331,7 @@ export interface components {
         AutomationId: string;
         CueId: string;
         SideChatId: string;
+        SubagentId: string;
         ReviewRunId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
         RemoteHostId: string;
@@ -16049,6 +16167,115 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSubagents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's subagents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagents: components["schemas"]["Subagent"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubagentCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The subagent, working on its brief. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subagent, with its result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    findSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subagent, with its result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };

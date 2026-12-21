@@ -236,9 +236,15 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
-			err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(parts[1])+"/messages", map[string]string{"text": req.Message}, uuid.NewString(), nil)
+			err = c.cloudSend(ctx, parts[1], req.Message)
 		}
 		out = struct{}{}
+	case method == http.MethodPost && route == "sessions":
+		out, err = c.cloudStartSubagent(ctx, payload)
+	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
+		out, err = c.cloudSubagentResult(ctx, parts[1])
+	case method == http.MethodPost && session && len(parts) == 3 && (parts[2] == "stop-turn" || parts[2] == "kill"):
+		out, err = c.cloudEndSubagentTurn(ctx, parts[1], parts[2])
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":
@@ -343,6 +349,9 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 }
 
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
+	if query.Get("kind") == "subagent" {
+		return c.cloudSubagents(ctx, query)
+	}
 	out := sessionListResponse{Sessions: []sessionDTO{}}
 	if query.Get("parentSessionId") != "" {
 		return out, nil
@@ -371,6 +380,11 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	}
 	rel := "/sessions/" + url.PathEscape(id)
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
+		if cloudNotFound(err) {
+			if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+				return sessionResponse{Session: subagent.dto()}, nil
+			}
+		}
 		return sessionResponse{}, err
 	}
 	dto := res.Session.dto(c.cloud.orgID)
@@ -461,6 +475,11 @@ func (c *commandContext) cloudEvents(ctx context.Context, id string, query url.V
 	query.Set("limit", cloudEventPageLimit)
 	var page cloudEventPage
 	err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(id)+"/chat-events?"+query.Encode(), nil, "", &page)
+	if cloudNotFound(err) {
+		if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+			return c.cloudSubagentEvents(ctx, subagent, query)
+		}
+	}
 	return page, err
 }
 
