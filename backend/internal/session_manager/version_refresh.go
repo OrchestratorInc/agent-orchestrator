@@ -233,6 +233,11 @@ func (r *versionRetries) done(id domain.SessionID) {
 	delete(r.attempts, id)
 }
 
+type versionMoveRetry struct {
+	releaseHarness func()
+	expected       *domain.SessionVersionMove
+}
+
 // RetryVersionMoves resumes sessions a version move stopped but could not
 // start again. A session that came back on its own, was resumed by the user,
 // or was ended no longer needs it.
@@ -301,11 +306,11 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 		}
 		// Automatic terminal restarts must never replace missing native history
 		// with a fresh task, even when an update stop has no stale-binary mark.
-		var expected []domain.SessionVersionMove
+		retry := &versionMoveRetry{releaseHarness: releaseHarness}
 		if move, ok := moves[id]; ok {
-			expected = []domain.SessionVersionMove{move}
+			retry.expected = &move
 		}
-		if _, err := m.resumeAgentWithMode(ctx, id, true, releaseHarness, expected...); err != nil {
+		if _, err := m.resumeAgentWithMode(ctx, id, true, retry); err != nil {
 			release()
 			if !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrResumeInProgress) {
 				errs = append(errs, errors.Errorf("resume %s after a failed version move: %w", id, err))

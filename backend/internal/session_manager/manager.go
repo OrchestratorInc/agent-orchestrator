@@ -4504,7 +4504,11 @@ type ChatUsageLimitMover interface {
 
 // resumeAgentWithMode preserves strict native-history intent for automatic
 // retries, including update stops that have no stale-binary failure marker.
-func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, automaticRetry bool, releaseHarness func(), expectedMoves ...domain.SessionVersionMove) (result RestoreResult, err error) {
+func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, requireNativeHistory bool, retry *versionMoveRetry) (result RestoreResult, err error) {
+	var releaseHarness func()
+	if retry != nil {
+		releaseHarness = retry.releaseHarness
+	}
 	defer func() { m.logRelaunchFailure("resume agent", id, err) }()
 	defer func() {
 		if releaseHarness != nil {
@@ -4532,15 +4536,15 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if !ok {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrNotFound)
 	}
-	if len(expectedMoves) > 0 {
-		current, expected := domain.NewSessionVersionMove(rec), expectedMoves[0]
+	if retry != nil && retry.expected != nil {
+		current, expected := domain.NewSessionVersionMove(rec), *retry.expected
 		if current.Mode != expected.Mode || current.Harness != expected.Harness ||
 			current.NativeID != expected.NativeID || current.SourceLaunch != expected.SourceLaunch {
 			return RestoreResult{}, errors.Errorf("resume agent %s: version move owner changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	if automaticRetry {
-		allowed, err := m.attemptVersionMove(ctx, id, len(expectedMoves) > 0)
+	if retry != nil {
+		allowed, err := m.attemptVersionMove(ctx, id, retry.expected != nil)
 		if err != nil {
 			return RestoreResult{}, err
 		}
@@ -4674,7 +4678,7 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec,
-		automaticRetry || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
+		requireNativeHistory || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
 	if err == nil && m.chat != nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 		rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil {
 		// A failed move to a new release kept the user's queued messages for
