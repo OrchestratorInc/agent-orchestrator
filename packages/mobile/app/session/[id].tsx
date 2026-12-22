@@ -22,7 +22,7 @@ import {
 	type KeyedSessionLookup,
 } from "../../lib/session/sessionRoute";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
-import { useSessionSurface } from "../../lib/telemetry/useSessionSurface";
+import { useSessionLoading, useSessionSurface } from "../../lib/telemetry/useSessionSurface";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import type { Theme } from "../../lib/theme";
 import { Button, EmptyState } from "../../lib/ui";
@@ -176,7 +176,10 @@ function SessionRouteContent() {
 	useFocusEffect(useCallback(() => { rememberLastProject(currentHostId, rememberedProjectId); }, [currentHostId, rememberedProjectId]));
 	// A listed orchestrator is a link, which has no `kind` and names its project.
 	const orchestrator = view.kind === "screen" && ("projectName" in view.session || view.session.kind === "orchestrator");
-	useSessionSurface(view.kind === "screen" ? view.session.mode : null, `${routeHostId ?? currentHostId ?? ""}|${id}`, orchestrator ? "orchestrator" : "worker");
+	const surfaceHostId = routeHostId ?? currentHostId;
+	const surfaceKey = `${surfaceHostId ?? ""}|${id}`;
+	useSessionSurface(view.kind === "screen" ? view.session.mode : null, surfaceKey, orchestrator ? "orchestrator" : "worker");
+	useSessionLoading(view.kind !== "screen" && surfaceHostId ? surfaceKey : null);
 
 	switch (view.kind) {
 		case "screen":

@@ -150,6 +150,8 @@ export type UiUsageTracker = {
 	sessionOpened(key: string, kind?: SessionKind): void;
 	/** The session screen showing `key` is in front again, or its kind is now known; not a new opening. */
 	sessionReturned(key: string, kind?: SessionKind): void;
+	/** A session screen is in front for `key`, which has not loaded. Only a journey takes note. */
+	sessionLoading(key: string): void;
 	/**
 	 * The session screen in front shows its content: a chat's messages or a
 	 * terminal's first output. Ends the timing of the session's opening.
@@ -313,13 +315,13 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 	let lastOutsideSession: Surface | null = null;
 	// The session counted since the app last left the session screens.
 	let countedSession: string | null = null;
-	// A counted opening whose session's kind is not known yet.
-	let kindPending: { key: string; entry: SessionEntryPoint } | null = null;
+	// This window's openings whose session's kind is not known yet.
+	let kindsPending: Array<{ key: string; entry: SessionEntryPoint }> = [];
 	const countKind = (key: string, kind: SessionKind | undefined) => {
-		if (!kind || kindPending?.key !== key) return;
+		if (!kind || !kindsPending.some((opening) => opening.key === key)) return;
 		const byEntry = window.sessionOpensByKind[kind] ??= {};
-		byEntry[kindPending.entry] = (byEntry[kindPending.entry] ?? 0) + 1;
-		kindPending = null;
+		for (const opening of kindsPending) if (opening.key === key) byEntry[opening.entry] = (byEntry[opening.entry] ?? 0) + 1;
+		kindsPending = kindsPending.filter((opening) => opening.key !== key);
 	};
 	const journeys = createJourneys({
 		now: deps.now,
@@ -449,6 +451,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		if (now - window.startedAt < UI_WINDOW_MS) return;
 		for (const [event, properties] of windowEvents(window, now, reason)) deps.capture(event, properties);
 		window = emptyWindow(now);
+		kindsPending = [];
 		if (foreground) activeSince = now;
 		save(now);
 	};
@@ -509,7 +512,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 					: lastOutsideSession ? SOURCE_BY_SURFACE[lastOutsideSession] ?? "other" : "other";
 			if (marked) pendingSource = null;
 			window.sessionOpens[source] = (window.sessionOpens[source] ?? 0) + 1;
-			kindPending = { key, entry: source === "project" && lastOutsideSession === "projects" ? "projects" : source };
+			kindsPending.push({ key, entry: source === "project" && lastOutsideSession === "projects" ? "projects" : source });
 			countKind(key, kind);
 			// Only an opening from outside the session screens is timed, not a
 			// switch; switching away from one still loading drops it.
@@ -521,6 +524,9 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 				openWaiting = { at: sessionRouteAt };
 				sessionRouteAt = null;
 			}
+		},
+		sessionLoading(key) {
+			if (enabled) journeys.show("session", key);
 		},
 		sessionReturned(key, kind) {
 			if (!enabled) return;
@@ -582,7 +588,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			viewed.clear();
 			lastErrorAt.clear();
 			pendingSource = null;
-			kindPending = null;
+			kindsPending = [];
 			journeys.reset();
 			sessionRouteAt = null;
 			contentShownAt = null;

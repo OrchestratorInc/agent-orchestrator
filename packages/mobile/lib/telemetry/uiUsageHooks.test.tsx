@@ -18,7 +18,7 @@ import { useToast } from "../useToast";
 import type { UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { useErrorShown } from "./useErrorShown";
-import { useSessionContentShown, useSessionSurface } from "./useSessionSurface";
+import { useSessionContentShown, useSessionLoading, useSessionSurface } from "./useSessionSurface";
 
 let renderer: ReactTestRenderer | undefined;
 let tracker: { [K in keyof UiUsageTracker]: ReturnType<typeof vi.fn> };
@@ -26,7 +26,7 @@ let tracker: { [K in keyof UiUsageTracker]: ReturnType<typeof vi.fn> };
 beforeEach(() => {
 	focus.focused = true;
 	tracker = {
-		setRoute: vi.fn(), setVariant: vi.fn(), setForeground: vi.fn(), sessionOpened: vi.fn(), sessionReturned: vi.fn(), openedBy: vi.fn(),
+		setRoute: vi.fn(), setVariant: vi.fn(), setForeground: vi.fn(), sessionOpened: vi.fn(), sessionReturned: vi.fn(), sessionLoading: vi.fn(), openedBy: vi.fn(),
 		errorShown: vi.fn(), restore: vi.fn(), setEnabled: vi.fn(), current: vi.fn(),
 		requestTimed: vi.fn(), stalled: vi.fn(), longTask: vi.fn(), resumed: vi.fn(), dataRefreshed: vi.fn(),
 		sessionContentShown: vi.fn(), isEnabled: vi.fn(() => true), onEnabledChange: vi.fn(() => () => {}),
@@ -106,6 +106,24 @@ describe("useSessionSurface kind", () => {
 		act(() => renderer!.update(<Probe kind="orchestrator" />));
 		expect(tracker.sessionOpened.mock.calls).toEqual([["cloud|s1", undefined]]);
 		expect(tracker.sessionReturned.mock.calls).toEqual([["cloud|s1", "orchestrator"]]);
+	});
+});
+
+describe("useSessionLoading", () => {
+	function Probe({ loading }: { loading: string | null }) {
+		useSessionLoading(loading);
+		return null;
+	}
+
+	it("names a loading session only while it is in front, and opens nothing", () => {
+		focus.focused = false;
+		act(() => { renderer = create(<Probe loading="h|s1" />); });
+		expect(tracker.sessionLoading).not.toHaveBeenCalled();
+		focus.focused = true;
+		act(() => renderer!.update(<Probe loading="h|s1" />));
+		act(() => renderer!.update(<Probe loading={null} />));
+		expect(tracker.sessionLoading.mock.calls).toEqual([["h|s1"]]);
+		expect(tracker.sessionOpened).not.toHaveBeenCalled();
 	});
 });
 

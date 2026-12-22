@@ -6,14 +6,14 @@ const T0 = Date.UTC(2026, 10, 25, 10, 0, 0);
 
 function setup(options: { accept?: (event: string) => boolean } = {}) {
 	let now = T0;
-	const captures: Array<{ event: string; props: Record<string, unknown> }> = [];
+	const captures: Array<{ event: string; props: Record<string, unknown>; at?: number }> = [];
 	const saved: PersistedUiUsage[] = [];
 	let cleared = 0;
 	const tracker = createUiUsageTracker({
 		now: () => now,
-		capture: (event, props) => {
+		capture: (event, props, at) => {
 			if (options.accept && !options.accept(event)) return false;
-			captures.push({ event, props });
+			captures.push({ event, props, at });
 			return true;
 		},
 		save: (state) => saved.push(JSON.parse(JSON.stringify(state))),
@@ -591,6 +591,38 @@ describe("orchestrator and worker openings", () => {
 		expect(props).not.toHaveProperty("worker_open_count");
 	});
 
+	it("keeps an unknown kind while other sessions open, for each of its openings", () => {
+		const props = summaryAfter((t) => {
+			open(t, "board", "cloud|a");
+			t.tracker.sessionOpened("h|b", "worker");
+			t.advance(2_000);
+			open(t, "projects", "cloud|a");
+			t.tracker.sessionReturned("cloud|a", "orchestrator");
+		});
+		expect(props).toMatchObject({
+			session_open_count: 3,
+			orchestrator_open_count: 2,
+			orchestrator_open_from_board_count: 1,
+			orchestrator_open_from_projects_count: 1,
+			worker_open_count: 1,
+		});
+	});
+
+	it("never counts a kind in a later summary than its opening", () => {
+		const t = setup();
+		open(t, "board", "cloud|a");
+		t.advance(UI_WINDOW_MS);
+		t.tracker.setForeground(false);
+		t.tracker.setForeground(true);
+		t.tracker.sessionReturned("cloud|a", "orchestrator");
+		t.advance(UI_WINDOW_MS);
+		t.tracker.setForeground(false);
+		const [first, second] = t.of(UI_EVENTS.summary).map((c) => c.props);
+		expect(first).toMatchObject({ session_open_count: 1 });
+		expect(second).toBeDefined();
+		expect(second).not.toHaveProperty("orchestrator_open_count");
+	});
+
 	it("carries the counts across a relaunch, and takes a window saved before they existed", () => {
 		const first = setup();
 		open(first, "board", "h|o1", "orchestrator");
@@ -635,6 +667,24 @@ describe("journey steps", () => {
 		const steps = t.of(UI_EVENTS.journeyStep).map((c) => c.props);
 		expect(steps.map((step) => [step.step_number, step.screen])).toEqual([[1, "board"], [2, "orchestrator"], [3, "worker"], [4, "files"], [5, "worker"], [1, "worker"]]);
 		for (const step of steps) expect(sanitizeMobileProperties(UI_EVENTS.journeyStep, step)).toEqual(step);
+	});
+
+	it("gives a session its own step from when it came up, loaded or not", () => {
+		const t = setup();
+		t.tracker.setRoute("session");
+		t.tracker.sessionOpened("h|o1", "orchestrator");
+		t.advance(3_000);
+		t.tracker.sessionLoading("h|w1");
+		t.advance(4_000);
+		t.tracker.sessionOpened("h|w1", "worker");
+		t.advance(2_000);
+		t.tracker.sessionLoading("h|w2");
+		t.advance(5_000);
+		t.tracker.setForeground(false);
+		const steps = t.of(UI_EVENTS.journeyStep);
+		expect(steps.map((c) => c.props.screen)).toEqual(["orchestrator", "worker", "session"]);
+		expect(steps[1].at! - steps[0].at!).toBe(3_000);
+		expect(steps[2].at! - steps[1].at!).toBe(6_000);
 	});
 
 	it("sends nothing while telemetry is off, and starts afresh after", () => {

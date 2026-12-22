@@ -40,6 +40,16 @@ export function useSessionSurface(form: keyof typeof VARIANT | null | undefined,
 }
 
 /**
+ * The session screen in front has not loaded its session, so a journey can tell
+ * it from the one before it. `key` as above, or null once it has loaded.
+ */
+export function useSessionLoading(key: string | null): void {
+	useFocusEffect(useCallback(() => {
+		if (key !== null) uiUsage()?.sessionLoading(key);
+	}, [key]));
+}
+
+/**
  * The session screen shows its content: a chat's messages are drawn, or a
  * terminal's first output. Ends the timing of the session's opening. Reported
  * only while the screen is in front, so a session loading out of sight under
