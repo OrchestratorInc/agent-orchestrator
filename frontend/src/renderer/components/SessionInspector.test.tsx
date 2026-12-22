@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { aoBridge } from "../lib/bridge";
 import type { ComponentProps, ReactNode } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +21,6 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
-import { aoBridge } from "../lib/bridge";
 import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -7557,6 +7557,40 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
     await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+  });
+});
+
+// Cloud Desktop shows only while the control plane offers it
+// (offering.features cloud-desktop, which SessionView passes down): off, a
+// Cloud session has no Desktop tab and nothing asks for the desktop.
+describe("SessionInspector Cloud Desktop flag", () => {
+  beforeEach(() => {
+    cloudCpMockState.enabled = true;
+    cloudCpMock.listChatEvents.mockReset();
+    cloudCpMock.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+  });
+  afterEach(() => {
+    cloudCpMockState.enabled = false;
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { offered: false, shown: false },
+    { offered: true, shown: true },
+  ])("shows the Desktop tab and polls the desktop only when offered ($offered)", async ({ offered, shown }) => {
+    const endpoint = vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue(null);
+    renderWithQuery(<SessionInspector cloudDesktopOffered={offered} session={session([], { cloud: { orgId: "org-1" } })} />);
+    await screen.findByRole("tab", { name: "Summary" });
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    if (shown) {
+      expect(await screen.findByTestId("inspector-launcher-item-desktop")).toBeInTheDocument();
+      await waitFor(() => expect(endpoint).toHaveBeenCalled());
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByTestId("inspector-launcher-item-desktop")).not.toBeInTheDocument();
+      expect(endpoint).not.toHaveBeenCalled();
+    }
   });
 });
 
