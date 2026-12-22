@@ -565,7 +565,7 @@ export function useIndependentSideChats(
 	const retainedSnapshots = useRef(new Map<string, { snapshot: Snapshot; olderPages: Snapshot[] }>());
 	const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
 	const [older, setOlder] = useState<{ sideId?: string; pages: Snapshot[] }>({ pages: [] });
-	const olderPages = useMemo(() => older.sideId === activeId ? older.pages : [], [older, activeId]);
+	const olderPages = useMemo(() => older.sideId === activeId ? older.pages : (activeId && retainedSnapshots.current.get(activeId)?.olderPages) || [], [older, activeId]);
 	const olderPagesRef = useRef(olderPages);
 	olderPagesRef.current = olderPages;
 	const [drafts, setDraftsState] = useState<Record<string, SideChatDraft>>({});
@@ -738,7 +738,6 @@ export function useIndependentSideChats(
 		loadingOlderRef.current = false;
 	}
 	useEffect(() => {
-		setOlder({ pages: [] });
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
@@ -1056,8 +1055,13 @@ export function useIndependentSideChats(
 			}
 			if (data?.snapshot) {
 				const next = data.snapshot;
-				setSnapshot((current) => {
-					if (!current || current.side.id !== next.side.id) return next;
+				const retained = retainedSnapshots.current.get(next.side.id)?.snapshot;
+				const continues = !next.hasMore || next.turns?.some((turn) => retained?.turns?.some((held) => held.id === turn.id));
+				// Too many turns arrived while another tab was open: keeping the old pages would hide the gap.
+				if (retained && !continues && liveSnapshotRef.current?.side.id !== next.side.id) setOlder({ sideId: next.side.id, pages: [] });
+				setSnapshot((live) => {
+					const current = live?.side.id === next.side.id ? live : continues ? retained : undefined;
+					if (!current) return next;
 					// The latest page moves forward as turns arrive. Retain its
 					// previously loaded tail so it cannot leave a gap above older pages.
 					return {
@@ -1137,7 +1141,7 @@ export function useIndependentSideChats(
 				setSideError({ id: activeId, message: apiErrorMessage(requestError) });
 				return;
 			}
-			if (data?.snapshot && current()) setOlder((held) => ({ sideId: activeId, pages: [...(held.sideId === activeId ? held.pages : []), data.snapshot] }));
+			if (data?.snapshot && current()) setOlder({ sideId: activeId, pages: [...olderPages, data.snapshot] });
 		} catch (cause) {
 			if (current()) setSideError({ id: activeId, message: apiErrorMessage(cause), kind: "draft" });
 		} finally {
