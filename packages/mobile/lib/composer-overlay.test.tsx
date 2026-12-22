@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 }, keysUp: false, reduceMotion: false, keys: new Map<string, () => void>() }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 }, keysUp: false, keysAsked: true, reduceMotion: false, keys: new Map<string, () => void>() }));
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock("react-native", async () => {
@@ -47,12 +47,13 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./effort-slider-veil", () => ({ EffortSliderVeil: "EffortSliderVeil" }));
 vi.mock("./gradient-text", () => ({ GradientText: "GradientText" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
+vi.mock("./useKeysWithPickers", () => ({ keysWereAsked: () => fixtures.keysAsked }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 
 import { ComposerOverlay, overlayStages, VEIL_LEAD } from "./composer-overlay";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.reduceMotion = false; fixtures.keys.clear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.keysAsked = true; fixtures.reduceMotion = false; fixtures.keys.clear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -79,7 +80,8 @@ describe("composer overlay over the keyboard", () => {
 			act(() => renderer!.update(overlay(true)));
 		};
 		beforeEach(() => { vi.useFakeTimers(); });
-		afterEach(() => { vi.useRealTimers(); });
+		// A keyboard showing up ends the short wait a test without one left behind.
+		afterEach(() => { act(() => fixtures.keys.get("keyboardDidShow")?.()); vi.useRealTimers(); });
 
 		it("attaches on iOS only once the keys start up, or they cover it", () => {
 			open();
@@ -114,6 +116,43 @@ describe("composer overlay over the keyboard", () => {
 			open();
 			act(() => { vi.advanceTimersByTime(1000); });
 			expect(attached()).toBe(true);
+		});
+
+		it("waits only briefly the next time when no keyboard came, until one shows again", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(700); });
+			const keyboardBack = fixtures.keys.get("keyboardDidShow")!;
+			const reopenFor = (ms: number) => {
+				act(() => renderer!.unmount());
+				open();
+				act(() => { vi.advanceTimersByTime(ms); });
+				return attached();
+			};
+			expect(reopenFor(200)).toBe(true);
+			act(() => keyboardBack());
+			expect(reopenFor(200)).toBe(false);
+		});
+
+		it("attaches at once when the field could not take the focus, as during a send", () => {
+			fixtures.keysAsked = false;
+			open();
+			expect(attached()).toBe(true);
+		});
+
+		it("puts itself away when the keyboard it opened with hides, taking its window", () => {
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			act(() => fixtures.keys.get("keyboardDidHide")!());
+			expect(onDismiss).toHaveBeenCalledOnce();
+		});
+
+		it("stays up on a keyboard hide when it opened without one", () => {
+			fixtures.keysAsked = false;
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardDidHide")!());
+			expect(onDismiss).not.toHaveBeenCalled();
 		});
 
 		it("does not attach once closed again while waiting", () => {

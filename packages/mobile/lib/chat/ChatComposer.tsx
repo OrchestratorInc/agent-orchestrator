@@ -951,7 +951,8 @@ function Composer({
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
-	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
+	const fieldEditable = !stopped && !submitting && !locked;
+	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider], fieldEditable);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
 	// The PR list floats over the composer as the pickers do; each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
@@ -1379,7 +1380,7 @@ function Composer({
 								onFieldLayout(event);
 							}}
 							accessibilityLabel="Message the agent"
-							editable={!stopped && !submitting && !locked}
+							editable={fieldEditable}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
 							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}

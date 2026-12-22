@@ -40,7 +40,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { BackHandler: { addEventListener: () => ({ remove: () => {} }) }, DeviceEventEmitter: { addListener: (name: string, handler: () => void) => { fixtures.events.set(name, handler); return { remove: () => fixtures.events.delete(name) }; } }, Keyboard: { isVisible: () => true }, Platform: { get OS() { return fixtures.os; }, Version: 34 }, StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Pressable: host("Pressable"), Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
+	return { BackHandler: { addEventListener: () => ({ remove: () => {} }) }, DeviceEventEmitter: { addListener: (name: string, handler: () => void) => { fixtures.events.set(name, handler); return { remove: () => fixtures.events.delete(name) }; } }, Keyboard: { isVisible: () => true, addListener: () => ({ remove: () => {} }) }, Platform: { get OS() { return fixtures.os; }, Version: 34 }, StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Pressable: host("Pressable"), Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
 });
 // The pan's builder keeps its callbacks, so a test can play a drag through them.
 vi.mock("react-native-gesture-handler", async () => {

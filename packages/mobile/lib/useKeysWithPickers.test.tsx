@@ -7,7 +7,7 @@ const setFocusTo = vi.hoisted(() => vi.fn());
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo } }));
 
 import { createEffortSliderSwitch } from "./useEffortSlider";
-import { useKeysWithPickers } from "./useKeysWithPickers";
+import { keysWereAsked, useKeysWithPickers } from "./useKeysWithPickers";
 
 let renderer: ReactTestRenderer | undefined;
 beforeEach(() => { fixtures.keysUp = false; setFocusTo.mockClear(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
@@ -28,6 +28,22 @@ describe("keys with pickers", () => {
 		fixtures.keysUp = true;
 		act(() => model.setOpen(true));
 		expect(focus).toHaveBeenCalledOnce();
+	});
+
+	it("asks for no keys while the field can't be edited, and says so", () => {
+		const focus = vi.fn();
+		const field = { current: { focus, isFocused: () => false } } as never;
+		const effort = createEffortSliderSwitch();
+		function Harness({ editable }: { editable: boolean }) { useKeysWithPickers(field, [effort], editable); return null; }
+		act(() => { renderer = create(<Harness editable={false} />); });
+		act(() => effort.setOpen(true));
+		expect(focus).not.toHaveBeenCalled();
+		expect(keysWereAsked()).toBe(false);
+		act(() => effort.setOpen(false));
+		act(() => renderer!.update(<Harness editable />));
+		act(() => effort.setOpen(true));
+		expect(focus).toHaveBeenCalledOnce();
+		expect(keysWereAsked()).toBe(true);
 	});
 
 	// Back hides the keys and leaves the caret in the field: focus() is no
