@@ -1167,6 +1167,19 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	-webkit-app-region: no-drag;
 }
 
+/* Docked rows share the Sessions rows' edges; the scrollbar sits in their right padding. */
+.sidebar-notifications-list {
+	scrollbar-gutter: stable;
+}
+
+.sidebar-notifications-list .notification-row {
+	padding-inline: var(--space-0_75) var(--space-1);
+}
+
+.sidebar-notifications-list .notification-row-clear {
+	right: 0;
+}
+
 .sidebar-section-divider:focus-visible {
 	outline: none;
 }
@@ -1175,7 +1188,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 .sidebar-section-divider::after {
 	content: "";
 	position: absolute;
-	left: var(--space-2);
+	left: var(--space-1_5);
 	right: var(--space-2);
 	pointer-events: none;
 	opacity: 0;
