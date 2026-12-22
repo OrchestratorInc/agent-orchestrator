@@ -16187,11 +16187,11 @@ components:
           format: date-time
         lastResult:
           type: string
-          enum: [woke, skipped_unchanged, held_paused]
+          enum: [woke, skipped_unchanged, held_paused, failed]
           description: >-
             What the last due run did: it ran (woke), was skipped because
-            nothing in the project changed, or waits while the orchestrator is
-            paused. Absent when it has not come due, and from an older control
+            nothing in the project changed, waits while the orchestrator is
+            paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control
             plane.
         objectiveManaged:
           type: boolean
