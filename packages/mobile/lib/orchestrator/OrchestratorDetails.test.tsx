@@ -5,6 +5,7 @@ const api = vi.hoisted(() => ({ getProject: vi.fn(), setOrchestratorIdentity: vi
 vi.mock("../api", () => api);
 vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "View", TextInput: "TextInput", ScrollView: "ScrollView", ActivityIndicator: "ActivityIndicator", StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, flatten: (style: unknown) => style }, Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios } }));
 vi.mock("react-native-svg", () => ({ default: "Svg", G: "G", Path: "Path", Rect: "Rect", Ellipse: "Ellipse", Circle: "Circle" }));
+vi.mock("./LiveOrchestratorFace", () => ({ LiveOrchestratorFace: "LiveOrchestratorFace" }));
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), tap: vi.fn() } }));
 vi.mock("../ui", async () => {
 	const { createElement } = await import("react");

@@ -4,7 +4,7 @@
 import { memo, useMemo } from "react";
 import Svg, { Circle, Ellipse, G, Path, Rect } from "react-native-svg";
 import { stillFigureFrame } from "../../../shared/orchestrator/bot-face";
-import { FIGURE_PAINTS, type Paint, type Shape } from "../../../shared/orchestrator/bot-figure";
+import { FIGURE_PAINTS, figureParts, type Figure, type FigureFrame, type Paint, type Shape } from "../../../shared/orchestrator/bot-figure";
 import { type BotCharacter, botShades, parseBotLook } from "../../../shared/orchestrator/bot-look";
 import { useTheme, useThemeState } from "../ThemeProvider";
 
@@ -24,20 +24,33 @@ export type OrchestratorFaceProps = {
 /** Below this the eyes would vanish at the desktop's stroke, so they are drawn bolder (its xs and sm). */
 const SMALL_FACE = 24;
 
+/** The viewBox the desktop draws a face in, and how far past each edge a moving one may reach (its limbs, turned). */
+const VIEW = { from: 4, side: 92 };
+const BLEED = 14;
+
 export const OrchestratorFace = memo(function OrchestratorFace({ look, character, size, instrument = true, label }: OrchestratorFaceProps) {
+	const who = character ?? parseBotLook(look).character;
+	const { figure, frame } = useMemo(() => stillFigureFrame(who, { instrument }), [who, instrument]);
+	return <FigureDrawing look={look} figure={figure} frame={frame} size={size} label={label} />;
+});
+
+/** One frame of a figure. `bleed` leaves room round it for a moving one, outside the square it is laid out in. */
+export function FigureDrawing({ look, figure, frame, size, label, bleed = false }: { look: string; figure: Figure; frame: FigureFrame; size: number; label?: string; bleed?: boolean }) {
 	const theme = useTheme();
 	const { scheme } = useThemeState();
-	const parsed = parseBotLook(look);
-	const who = character ?? parsed.character;
-	const { figure, frame, parts } = useMemo(() => stillFigureFrame(who, { instrument }), [who, instrument]);
+	const parts = useMemo(() => figureParts(figure), [figure]);
 	const shades = botShades(look, scheme) ?? { base: theme.textPrimary, side: theme.textSecondary, foot: theme.textSecondary, top: theme.textPrimary };
 	const fills: Record<Paint, string> = { ...FIGURE_PAINTS, C: shades.side, D: shades.foot };
 	const small = size < SMALL_FACE;
+	const room = bleed ? BLEED : 0;
+	const side = VIEW.side + room * 2;
+	const drawn = (size * side) / VIEW.side;
 	return (
 		<Svg
-			width={size}
-			height={size}
-			viewBox="4 4 92 92"
+			width={drawn}
+			height={drawn}
+			viewBox={`${VIEW.from - room} ${VIEW.from - room} ${side} ${side}`}
+			style={bleed ? { margin: (size - drawn) / 2 } : undefined}
 			accessible={Boolean(label)}
 			accessibilityRole={label ? "image" : undefined}
 			accessibilityLabel={label}
@@ -72,9 +85,9 @@ export const OrchestratorFace = memo(function OrchestratorFace({ look, character
 			</G>
 		</Svg>
 	);
-});
+}
 
-type FigurePart = ReturnType<typeof stillFigureFrame>["parts"][number];
+type FigurePart = ReturnType<typeof figureParts>[number];
 
 /** One piece of the figure: an instrument part, or a hand and what it holds. */
 function Part({ part, fills, hold, ring }: { part: FigurePart; fills: Record<Paint, string>; hold: string | null; ring: number }) {

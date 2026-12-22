@@ -18,6 +18,7 @@ import { textSelectionColors } from "../textSelection";
 import { gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import { waitForOrchestratorChat } from "./ensureChat";
+import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, repoCandidates, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
@@ -106,7 +107,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 	if (step === "creating") {
 		return (
 			<View style={styles.center} accessibilityLiveRegion="polite">
-				<OrchestratorFace look={look} size={96} label={trimmedName} />
+				<LiveOrchestratorFace look={look} size={96} label={trimmedName} />
 				<Text style={styles.heading}>{`Getting ${trimmedName} ready`}</Text>
 				<Spinner accessibilityLabel={`Getting ${trimmedName} ready`} />
 			</View>
@@ -134,7 +135,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 			<View style={styles.screen}>
 				<ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}>
 					<View style={styles.meetFace}>
-						<OrchestratorFace look={look} size={96} label={trimmedName} />
+						<LiveOrchestratorFace look={look} size={96} label={trimmedName} />
 					</View>
 					<TextInput
 						testID="orchestrator-name"

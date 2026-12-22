@@ -1,0 +1,142 @@
+import { aimSprings, createSprings, figureFrame, figureTargets, rest, stepSprings, type Figure, type FigureFrame, type Kick, type Pose, type Springs } from "../../../shared/orchestrator/bot-figure";
+import { idleFrames, loopPosition } from "../../../shared/orchestrator/bot-idle";
+
+/** How far a drag as wide as the face turns it: half way round, so its back comes to the front. */
+const TURN_PER_WIDTH = Math.PI;
+/** The push a pick gives the figure: enough to show its side, and the springs bring it back. */
+const NUDGE = 9;
+/** The fastest a let-go drag may leave the figure spinning, in radians a second. */
+const MAX_SPIN = 14;
+/** A frame that came late moves the figure no further than this. */
+const MAX_STEP = 0.05;
+
+const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value));
+
+/**
+ * A figure that moves, on the desktop's springs (packages/shared/orchestrator):
+ * it plays the desktop's idle loop, turns under a finger, and swings when it is
+ * nudged. It asks for animation frames only while something is moving, and
+ * hands each one drawn to `onFrame`.
+ */
+export type LiveFigure = {
+	/** Starts the idle loop, or holds the figure at rest facing front. */
+	setIdle(idle: boolean): void;
+	/** A finger `dx`, `dy` points from where it began to drag, across a face `size` points wide. */
+	drag(dx: number, dy: number, size: number): void;
+	/** The finger let go, moving at `velocity` points a second across. */
+	release(velocity: number, size: number): void;
+	/** Swings it to one side and back. */
+	nudge(): void;
+	stop(): void;
+};
+
+export function stillSprings(figure: Figure): Springs {
+	const springs = createSprings();
+	aimSprings(springs, figureTargets(figure, rest, () => {}, { value: 0 }, 0), true);
+	return springs;
+}
+
+export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) => void): LiveFigure {
+	const springs = stillSprings(figure);
+	const buzz = { value: 0 };
+	let beat = -1;
+	let request: number | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let last = 0;
+	let idling = false;
+	/** Where the turn stood when the finger took hold; undefined while nothing holds it. */
+	let held: number | undefined;
+
+	const draw = () => onFrame(figureFrame(figure, springs, buzz.value, Date.now()));
+	const step = (time: number) => {
+		const seconds = last ? Math.min(MAX_STEP, (time - last) / 1000) : 1 / 60;
+		last = time;
+		const still = stepSprings(springs, seconds);
+		request = still ? undefined : requestAnimationFrame(step);
+		if (still) last = 0;
+		draw();
+	};
+	const wake = () => {
+		if (request === undefined) request = requestAnimationFrame(step);
+	};
+	const aim = (pose: Pose) => {
+		let played = false;
+		const kick: Kick = (at, push) => {
+			played = true;
+			if (beat === at) return;
+			beat = at;
+			push(springs);
+		};
+		const targets = figureTargets(figure, pose, kick, buzz, Date.now());
+		if (!played) beat = -1;
+		aimSprings(springs, targets, false);
+		wake();
+	};
+	const halt = () => {
+		if (timer !== undefined) clearTimeout(timer);
+		timer = undefined;
+	};
+	const idle = () => {
+		halt();
+		const at = loopPosition(idleFrames, Date.now());
+		let index = at.index;
+		// Always aimed at once: a finger may have left the springs aimed elsewhere.
+		const next = (left?: number) => {
+			aim(idleFrames[index][1]);
+			const [duration] = idleFrames[index];
+			index = (index + 1) % idleFrames.length;
+			timer = setTimeout(next, left ?? duration);
+		};
+		next(at.left);
+	};
+	const resume = () => {
+		if (idling) idle();
+		else aim(rest);
+	};
+
+	return {
+		setIdle(next) {
+			if (next === idling) return;
+			idling = next;
+			if (held !== undefined) return;
+			if (!next) halt();
+			resume();
+		},
+		drag(dx, dy, size) {
+			if (held === undefined) {
+				halt();
+				aim(rest);
+				held = springs.yaw.x;
+			}
+			// The body is under the finger, so it turns with it; the rest follows on springs.
+			springs.yaw.x = held + (dx / size) * TURN_PER_WIDTH;
+			springs.yaw.t = springs.yaw.x;
+			springs.yaw.v = 0;
+			springs.pitch.t = clamp((dy / size) * 1.5, 1);
+			springs.gx.t = clamp((dx / size) * 2, 1);
+			springs.gy.t = clamp((dy / size) * 2, 1);
+			wake();
+		},
+		release(velocity, size) {
+			if (held === undefined) return;
+			held = undefined;
+			resume();
+			springs.yaw.v = clamp((velocity / size) * TURN_PER_WIDTH, MAX_SPIN);
+			wake();
+		},
+		nudge() {
+			if (held !== undefined) return;
+			springs.yaw.v += NUDGE;
+			springs.sy.v -= 1.2;
+			wake();
+		},
+		stop() {
+			halt();
+			idling = false;
+			held = undefined;
+			if (request !== undefined) cancelAnimationFrame(request);
+			request = undefined;
+			last = 0;
+		},
+	};
+}

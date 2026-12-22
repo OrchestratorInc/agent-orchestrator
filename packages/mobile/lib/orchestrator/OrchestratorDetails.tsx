@@ -13,9 +13,9 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
 import { gutter, radius, space, type } from "../tokens";
 import { Button } from "../ui";
+import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { CHARACTER_NAMES, COLOR_NAMES, objectiveTooLong } from "./objectives";
-import { OrchestratorFace } from "./OrchestratorFace";
 import type { OrchestratorPresentation } from "./identity";
 
 type Shown = Extract<OrchestratorPresentation, { kind: "orchestrator" }>;
@@ -98,7 +98,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 					accessibilityHint={picking ? "Hides the looks" : "Shows the looks"}
 					onPress={() => setPicking((open) => !open)}
 				>
-					<OrchestratorFace look={token} size={72} />
+					<LiveOrchestratorFace look={token} size={72} />
 				</Pressable>
 				<TextInput
 					testID="details-name"
