@@ -3542,4 +3542,70 @@ describe("useBrowserView scroll geometry while hidden", () => {
 
 		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://next.example.test/" });
 	});
+
+	it("does not overwrite a pending blank tab or let a stopped navigation release a newer blank-tab claim", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		const pendingTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "https://existing.example.test/", title: "Existing", active: false },
+				{ id: "t2", url: "", pendingUrl: "https://first.example.test/", title: "", active: true, isLoading: true },
+			],
+		};
+		bridge.getTabs.mockResolvedValueOnce(pendingTabs);
+		await act(async () => {
+			await result.current.openLink("https://second.example.test/");
+		});
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://second.example.test/" });
+
+		bridge.navigate.mockClear();
+		bridge.openTab.mockClear();
+		const blankTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
+		};
+		let resolveAbortedNavigate!: (state: BrowserNavState) => void;
+		let resolveSecondNavigate!: (state: BrowserNavState) => void;
+		bridge.getTabs.mockResolvedValue(blankTabs);
+		bridge.navigate
+			.mockImplementationOnce(() => new Promise<BrowserNavState>((resolve) => { resolveAbortedNavigate = resolve; }))
+			.mockImplementationOnce(() => new Promise<BrowserNavState>((resolve) => { resolveSecondNavigate = resolve; }));
+
+		let first!: Promise<void>;
+		act(() => {
+			first = result.current.openLink("https://aborted.example.test/");
+		});
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(1));
+		await act(async () => {
+			await result.current.stop();
+		});
+
+		let second!: Promise<void>;
+		act(() => {
+			second = result.current.openLink("https://kept.example.test/");
+		});
+		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(2));
+
+		await act(async () => {
+			resolveAbortedNavigate(bridge.stateFor("42:sess-1"));
+			await first;
+		});
+
+		await act(async () => {
+			await result.current.openLink("https://third.example.test/");
+		});
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://third.example.test/" });
+
+		await act(async () => {
+			resolveSecondNavigate({ ...bridge.stateFor("42:sess-1"), url: "https://kept.example.test/" });
+			await second;
+		});
+		expect(bridge.navigate).toHaveBeenCalledTimes(2);
+	});
 });
