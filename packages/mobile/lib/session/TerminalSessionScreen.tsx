@@ -877,8 +877,6 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			return index === 0 ? section.actions : [<Stack.Toolbar.Menu key={section.kind} inline>{section.actions}</Stack.Toolbar.Menu>];
 		});
 		return (
-			// In a session the route's Back is a round button on Android (see
-			// `pillBackOptions`), so the menu across from it is one too.
 			<Stack.Toolbar placement="right" buttonContainerColor={!ios && !shellOnly ? t.bgSurface : undefined}>
 				<Stack.Toolbar.Menu icon={toolbarIcon("more")} accessibilityLabel="Terminal actions">
 					{/* The bar button's own title, which UIKit shows in the Large

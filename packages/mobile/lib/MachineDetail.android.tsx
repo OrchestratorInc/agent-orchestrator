@@ -35,7 +35,6 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 	const primary = primaryEnvironmentEndpoint(endpoints);
 	const others = endpoints.filter((endpoint) => endpoint.key !== primary?.key);
 	const busy = switching || forgetting;
-	// On a round button of its own over the clear bar, across from Back.
 	const headerItems = useMemo(() => (
 		<PillHeaderRight>
 			<HeaderPillButton icon="rename" label={`Edit ${host.name}`} disabled={forgetting} onPress={onEdit} testID="machine-edit" />

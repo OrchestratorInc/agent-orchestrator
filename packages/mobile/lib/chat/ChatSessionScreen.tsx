@@ -1222,8 +1222,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		const groups = latestMenuGroups.current;
 		if (groups) void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
 	}, [presentSheet, runMenuAction, subscribeMenuGroups, title]);
-	// Android's "⋯" sits on a round button of its own, as the back button
-	// does, where the toolbar's would sit on the bar bare.
 	useLayoutEffect(() => {
 		if (!PILL_HEADER) return;
 		navigation.setOptions({
@@ -1669,7 +1667,6 @@ function Failure({ children }: { children: ReactNode }) {
  */
 const CLEAR_HEADER = (SYSTEM_GLASS_HEADER && parseInt(String(Platform.Version), 10) >= 27) || Platform.OS === "android";
 
-/** Android's bar sets Back and "⋯" on round buttons of our own (see `headerPill`), as iOS sets its on glass. */
 const PILL_HEADER = Platform.OS === "android";
 
 /** How much of the screen the clear header covers; nothing under a solid one. */

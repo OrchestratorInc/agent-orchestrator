@@ -118,7 +118,6 @@ const COMPOSER_SETTLE_MS = 120;
  */
 const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
 
-/** Android's bar sets Back and "⋯" on round buttons, as the local chat's does (see `headerPill`). */
 const PILL_HEADER = Platform.OS === "android";
 
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
@@ -801,7 +800,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		Keyboard.dismiss();
 		router.push(chatSheetRoute({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: (action) => menuActionsRef.current[action]?.() }));
 	}, [router, subscribeMenuGroups, title]);
-	// Android's "⋯" sits on a round button, as the local chat's does.
 	useLayoutEffect(() => {
 		if (!PILL_HEADER || !hasSession) return;
 		navigation.setOptions({ headerRight: () => <HeaderPillButton icon="more" label="Session actions" onPress={openActions} testID="header-more" /> });

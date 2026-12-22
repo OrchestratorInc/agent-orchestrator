@@ -253,9 +253,7 @@ function Shell() {
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
 				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
-				{/* A session's bar has iOS's shape on Android, on the route rather than by
-				    each screen: a chat, its terminal and the states before either is
-				    ready swap in place here, and Back must not change shape between them. */}
+				{/* Set on the route: chat, terminal and loading states swap in place here. */}
 				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...pillBackOptions(), ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}

@@ -16,31 +16,13 @@ import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { font, fontScaleCap, iconSize, radius, space } from "./tokens";
 import { FLOATING_SHADOW_TIGHT } from "./floatingShadow";
 
-/**
- * iOS's glass bar, on Android: the page scrolls up under a clear bar and blurs
- * there (see `HeaderEdge`), the title is centred on it bare, and the way back
- * and the page's action each sit on a round button of the composer's own
- * surface (see `ComposerGlass` on Android), where iOS puts them on glass.
- */
-
-/**
- * The way back on a round button of its own at the leading edge, and the title
- * centred on the screen rather than set beside it. The toolbar centres a title
- * over the whole bar, whatever sits at its ends, so an action that arrives late
- * moves nothing. iOS keeps the system's own.
- */
 export function pillBackOptions(): NativeStackNavigationOptions {
 	return Platform.OS === "android"
 		? { headerTitleAlign: "center", headerTitleStyle: { fontFamily: font.semibold, fontSize: TITLE_SIZE }, headerBackVisible: false, headerLeft: () => <HeaderBackPill /> }
 		: {};
 }
 
-/**
- * A pushed page's bar as the chat's on Android: clear, so the page scrolls up
- * under it, with the title centred on it. Pair it with `pillScreenLayout` on
- * the same stack, which blurs each page under it and tells it how far to hold
- * its content down. iOS keeps the system's bar.
- */
+/** Pair with `pillScreenLayout` on the same stack, which holds each page's content below the clear bar. */
 export function pillHeaderOptions(): NativeStackNavigationOptions {
 	if (Platform.OS !== "android") return {};
 	return {
@@ -51,13 +33,7 @@ export function pillHeaderOptions(): NativeStackNavigationOptions {
 	};
 }
 
-/**
- * The stack's `screenLayout` for `pillHeaderOptions`, on Android: each page,
- * blurred where it passes under the bar. The blur fades into the page over the
- * short seam, no deeper than the room a page leaves above its first row, so
- * nothing reads dimmed at rest. The page learns the bar's height from
- * `useGlassBarInset`.
- */
+/** Fades over the short seam, no deeper than the room above a page's first row, so nothing reads dimmed at rest. */
 export const pillScreenLayout: ((props: { children: ReactNode }) => ReactElement) | undefined = Platform.OS === "android"
 	? ({ children }) => <PillHeaderScreen>{children}</PillHeaderScreen>
 	: undefined;
@@ -80,18 +56,11 @@ function PillHeaderScreen({ children }: { children: ReactNode }) {
 	);
 }
 
-/** A round button's diameter. */
 export const HEADER_PILL_SIZE = 44;
 
-/** iOS's own size for a bar's title. */
 const TITLE_SIZE = 17;
 
-/**
- * What the bar keeps clear at each end of the title: a round button, the bar's
- * margin outside it and the gap inside. Held back on both sides, whether or not
- * the page has an action, since a title wider than that is pushed off centre by
- * the back button alone.
- */
+/** Kept clear on both sides: Back alone pushes a wider title off centre. */
 const TITLE_SIDE = HEADER_PILL_SIZE + space.lg + space.sm;
 
 function BarTitle({ children }: { children: string }) {
@@ -100,11 +69,7 @@ function BarTitle({ children }: { children: string }) {
 	return <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, { maxWidth: width - TITLE_SIDE * 2 }]}>{children}</Text>;
 }
 
-/**
- * A page's trailing action under `pillHeaderOptions`, set as the bar's
- * `headerRight`: a native toolbar button would sit on the bar bare, where Back
- * across from it has a surface of its own. Pass a memoised `HeaderPillButton`, or nothing for no action.
- */
+/** Pass a memoised `HeaderPillButton`, or null for no action. */
 export function PillHeaderRight({ children }: { children: ReactElement | null }) {
 	const navigation = useNavigation();
 	useLayoutEffect(() => {
@@ -114,7 +79,6 @@ export function PillHeaderRight({ children }: { children: ReactElement | null })
 	return null;
 }
 
-/** The way back, on a round button at the bar's leading end. */
 function HeaderBackPill() {
 	const t = useTheme();
 	const router = useRouter();
@@ -125,7 +89,6 @@ function HeaderBackPill() {
 	);
 }
 
-/** A round button on a surface of its own: the bar's back button, or one action. */
 export function HeaderPillButton({
 	label,
 	onPress,
