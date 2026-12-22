@@ -1662,14 +1662,22 @@ UPDATE conversation_turns
 SET provider_input_text = ?
 WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
 
--- Stopping the agent stops the queue with it: a brake that starts new work
--- instead of ending it would be the wrong shape for the button the user pressed.
--- The cutoff is the moment the user pressed stop, so a message typed after that
--- is still delivered rather than swept up by a cancellation it predates.
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?;
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.requested_at <= sqlc.arg(requested_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS handoff
+      WHERE CAST(sqlc.arg(current_harness) AS TEXT) <> ''
+        AND handoff.conversation_id = conversation_turns.conversation_id
+        AND handoff.state = 'queued'
+        AND (handoff.requested_at, handoff.rowid) <= (conversation_turns.requested_at, conversation_turns.rowid)
+        AND CASE WHEN json_valid(handoff.provider_switch_json)
+                 THEN json_extract(handoff.provider_switch_json, '$.targetHarness') <> CAST(sqlc.arg(current_harness) AS TEXT)
+            END
+  );
 
 -- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns

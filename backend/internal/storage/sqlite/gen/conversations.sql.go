@@ -548,21 +548,35 @@ func (q *Queries) CancelQueuedConversationTurnByID(ctx context.Context, arg Canc
 const cancelQueuedConversationTurns = `-- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?
+WHERE conversation_turns.conversation_id = ?2
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.requested_at <= ?3
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS handoff
+      WHERE CAST(?4 AS TEXT) <> ''
+        AND handoff.conversation_id = conversation_turns.conversation_id
+        AND handoff.state = 'queued'
+        AND (handoff.requested_at, handoff.rowid) <= (conversation_turns.requested_at, conversation_turns.rowid)
+        AND CASE WHEN json_valid(handoff.provider_switch_json)
+                 THEN json_extract(handoff.provider_switch_json, '$.targetHarness') <> CAST(?4 AS TEXT)
+            END
+  )
 `
 
 type CancelQueuedConversationTurnsParams struct {
 	CompletedAt    sql.NullTime
 	ConversationID string
 	RequestedAt    time.Time
+	CurrentHarness string
 }
 
-// Stopping the agent stops the queue with it: a brake that starts new work
-// instead of ending it would be the wrong shape for the button the user pressed.
-// The cutoff is the moment the user pressed stop, so a message typed after that
-// is still delivered rather than swept up by a cancellation it predates.
 func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQueuedConversationTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, cancelQueuedConversationTurns, arg.CompletedAt, arg.ConversationID, arg.RequestedAt)
+	_, err := q.db.ExecContext(ctx, cancelQueuedConversationTurns,
+		arg.CompletedAt,
+		arg.ConversationID,
+		arg.RequestedAt,
+		arg.CurrentHarness,
+	)
 	return err
 }
 

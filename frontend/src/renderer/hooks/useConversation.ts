@@ -219,6 +219,7 @@ type ConversationDispatchTrackingBySession = Record<string, ConversationDispatch
  * item, so treating it as a partial server update would make ordering unsafe.
  */
 export type ConversationLocalEcho = {
+	switchTo?: string;
 	resetContext?: boolean;
 	clientMessageId: string;
 	text: string;
@@ -265,6 +266,7 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	return {
 		clientMessageId,
 		...(input.resetContext ? { resetContext: true } : {}),
+		switchTo: input.providerSwitch?.targetHarness,
 		text: input.text,
 		continuation: input.continuation,
 		fileReferences: input.fileReferences,

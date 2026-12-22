@@ -1888,11 +1888,10 @@ export const ChatComposer = memo(function ChatComposer({
 			.finally(() => setContinuing(false));
 	};
 	const canSteerNext =
-		Boolean(canSteer && onSteer) &&
+		isValidElement<{ canSteer?: boolean }>(queuedDock) && queuedDock.props.canSteer &&
 		!disabled &&
 		!hasDraft &&
-		!savingQueuedEdit &&
-		Boolean(queuedDock);
+		!savingQueuedEdit;
 	const modEnterHint = isMacPlatform() ? "⌘Enter" : "Ctrl+Enter";
 	const sendKeyHint = enterSends ? "Enter" : "Cmd/Ctrl+Enter";
 	const newlineHint = enterSends ? "Shift+Enter for newline" : "Enter for newline";

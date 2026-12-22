@@ -127,7 +127,7 @@ type Store interface {
 	RecoverCompletedEditDelivery(ctx context.Context, conversationID, clientMessageID string, now time.Time) error
 	CompleteEditDelivery(ctx context.Context, conversationID, clientMessageID, sourceBranchID, activeBranchID string, turn domain.ConversationTurn, now time.Time) error
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
-	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) error
+	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time, harness domain.AgentHarness) error
 	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
@@ -363,10 +363,8 @@ type Controller struct {
 	// settings are the provider choices applied to the next dispatch. Held here as
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
-	settings domain.ConversationSettings
-	// cancelQueuedAt is set when the user interrupts, and is the cutoff for the
-	// queue that interrupt cancels. Zero means nothing is being cancelled.
-	cancelQueuedAt time.Time
+	settings  domain.ConversationSettings
+	queueStop queueStop
 	// handoff closes source-controller intake while ownership is being changed.
 	// Interface drain keeps dispatching accepted rows, except a held queue during
 	// an account move; interface interrupt and an idle branch mutation stop
@@ -2826,8 +2824,8 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 
 func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch bool, limit int, checkEndpointRefresh bool) error {
 	c.mu.Lock()
-	cutoff := c.cancelQueuedAt
-	c.cancelQueuedAt = time.Time{}
+	stop := c.queueStop
+	c.queueStop = queueStop{}
 	busy := c.pendingTurnID != ""
 	handoff := c.handoff
 	c.queuedSwitchAsked = false
@@ -2838,10 +2836,8 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		return nil
 	}
 
-	if !cutoff.IsZero() {
-		// The user stopped the agent. Everything queued at that moment is
-		// cancelled; anything typed afterwards is still theirs to send.
-		if err := c.store.CancelQueuedTurns(ctx, c.conversation.ID, cutoff, c.now()); err != nil {
+	if !stop.cutoff.IsZero() {
+		if err := c.store.CancelQueuedTurns(ctx, c.conversation.ID, stop.cutoff, c.now(), stop.harness); err != nil {
 			c.log.Error("failed to cancel queued turns", "session", c.sessionID, "error", err)
 			return err
 		}
@@ -3606,12 +3602,12 @@ func (c *Controller) HandoffInterruptedTurn() string {
 	return c.handoffInterrupted
 }
 
-// Interrupt cancels the in-flight turn, and with it anything queued behind it.
-//
-// The queue is cancelled because stop is the user's brake: a brake that releases
-// the next message instead of stopping would be the opposite of what the button
-// says. The cutoff is recorded before the provider call, so a completion that
-// races back cannot drain the queue the interrupt was about to cancel.
+type queueStop struct {
+	cutoff  time.Time
+	harness domain.AgentHarness
+}
+
+// Interrupt cancels the in-flight turn and its queue.
 // Durable state is what the UI renders, so it is also what Stop must be able to
 // act on. Two recovery paths reconcile the cases where in-memory tracking and the
 // durable turn row disagree:
@@ -3630,7 +3626,7 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	return c.InterruptTurn(ctx, "")
 }
 
-// InterruptTurn is Interrupt aimed at the turn the user pressed Stop on.
+// InterruptTurn stops the named turn and its queued work up to the next agent switch.
 //
 // A Stop is aimed at the turn the user saw running, but it can land after that
 // turn ended and a later one started: a slow request, a retry, a second click.
@@ -3692,7 +3688,10 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			return err
 		}
 	}
-	cutoff := c.now()
+	stop := queueStop{cutoff: c.now()}
+	if expectedTurnID != "" {
+		stop.harness = c.harness
+	}
 	c.mu.Lock()
 	turn := c.pendingTurnID
 	if expectedTurnID != "" && target.State == domain.TurnStateQueued && target.ProviderTurnID != turn {
@@ -3708,7 +3707,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		// Publish the queue cutoff before releasing sendMu. A completion can then
 		// win the provider race, but it cannot drain pre-Stop work as if Stop had
 		// never happened.
-		c.cancelQueuedAt = cutoff
+		c.queueStop = stop
 	}
 	c.mu.Unlock()
 
@@ -3722,7 +3721,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		if len(providerTurnIDs) == 0 {
 			var dropped int64
 			if expectedTurnID != "" {
-				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, stop.cutoff, c.now())
 			}
 			c.sendMu.Unlock()
 			if err == nil && dropped == 0 {
@@ -3749,7 +3748,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			c.log.Warn("provider interrupt during reconciliation failed",
 				"session", c.sessionID, "turn", providerTurnID, "error", err)
 		}
-		err = c.reconcileDurableTurnsLocked(ctx, providerTurnID, providerTurnIDs, cutoff)
+		err = c.reconcileDurableTurnsLocked(ctx, providerTurnID, providerTurnIDs, stop)
 		c.sendMu.Unlock()
 		return err
 	}
@@ -3782,12 +3781,12 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			if listErr != nil {
 				return errors.Errorf("check running turns after provider refusal: %w", listErr)
 			}
-			return c.reconcileDurableTurnsLocked(ctx, turn, providerTurnIDs, cutoff)
+			return c.reconcileDurableTurnsLocked(ctx, turn, providerTurnIDs, stop)
 		}
 		// The interrupt did not happen, so the queue it was going to cancel is
 		// still the user's to send, and the turn can still be steered.
 		c.mu.Lock()
-		c.cancelQueuedAt = time.Time{}
+		c.queueStop = queueStop{}
 		c.mu.Unlock()
 		restoreSteering()
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
@@ -3828,7 +3827,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	ctx context.Context,
 	targetProviderTurnID string,
 	visibleProviderTurnIDs []string,
-	cutoff time.Time,
+	stop queueStop,
 ) error {
 	now := c.now()
 	providerTurnIDs := make([]string, 0, len(visibleProviderTurnIDs)+1)
@@ -3848,7 +3847,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	}
 
 	c.mu.Lock()
-	c.cancelQueuedAt = cutoff
+	c.queueStop = stop
 	if c.pendingTurnID == targetProviderTurnID {
 		c.pendingTurnID = ""
 	}
@@ -3861,8 +3860,8 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	c.mu.Unlock()
 
 	c.reportActivity(ctx, domain.ActivityIdle, "chat.interrupt.reconciled", now)
-	// drainLocked consumes cancelQueuedAt, cancels only the pre-Stop queue, and
-	// immediately dispatches the oldest surviving post-Stop prompt.
+	// drainLocked consumes the Stop, cancels the affected queue entries, and
+	// dispatches the oldest surviving prompt.
 	return c.drainLocked(ctx, true)
 }
 

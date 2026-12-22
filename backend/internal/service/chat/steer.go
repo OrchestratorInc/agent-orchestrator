@@ -303,6 +303,9 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
+	if target := QueuedSwitchTarget(source.ProviderSwitchJSON); target != "" && target != c.harness {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message is queued for another agent", ErrSteerUnsupported)
+	}
 	if QueuedSwitchResetsContext(source.ProviderSwitchJSON) {
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
 	}
