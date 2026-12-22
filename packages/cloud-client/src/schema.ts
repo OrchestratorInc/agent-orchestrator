@@ -2710,7 +2710,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. */
+        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. With a service key those routes find subagents only, never a person's own side chats. */
         get: operations["listSubagents"];
         put?: never;
         /** @description Starts a subagent on the brief, in the session's sandbox. It reports to nobody: read its result with getSubagent. Refused with 409 SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents. */
@@ -10605,7 +10605,7 @@ export interface components {
              * @enum {string}
              */
             state: "working" | "needs_input" | "done" | "stopped" | "failed";
-            /** @description Its final message when done, why it stopped or failed, or what it asks. */
+            /** @description Its final message when done, why it stopped or failed, or what it asks. listSubagents leaves out a finished one's message; read it with getSubagent. */
             result?: string;
             /** @description An agent started it, so its result is reported to that agent. */
             startedByAgent: boolean;

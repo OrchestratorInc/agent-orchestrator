@@ -919,6 +919,11 @@ Both flags are required. The URL identifies the repository, and the daemon
 rejects the request if the tracked or provider head has changed. A rejected
 head must be reviewed again before retrying with a new SHA.
 
+Add `--admin` only for an explicitly authorized direct squash merge. The CLI
+first checks the signed-in account's merge access for that PR. If it cannot
+confirm access, it stops. Otherwise it skips the readiness check and merge
+queue. The head check and provider enforcement still apply.
+
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
