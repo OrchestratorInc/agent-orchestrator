@@ -573,6 +573,8 @@ let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
 let desktopAgentShutdownAccepted = false;
 let createWindowPromise: Promise<void> | null = null;
+// Every guarded request type waits for this process, so until the first frame loads only frame loads are guarded.
+let sessionLoadedFrame = false;
 const desktopQuit = createDesktopQuitController({
 	platform: process.platform,
 	hasTray: () => trayController !== null && !browserQuitRequested,
@@ -1570,7 +1572,7 @@ async function createWindowInternal(): Promise<void> {
 	// cannot start workers (their CSP has worker-src 'none'), whose requests
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
-	shellWebContents.session.webRequest.onBeforeRequest((details, callback) => {
+	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
 		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
 		// cloud render page: that route is matched on any origin, so a page
@@ -1597,6 +1599,13 @@ async function createWindowInternal(): Promise<void> {
 			},
 			() => callback({ cancel: true }),
 		);
+	};
+	const { webRequest } = shellWebContents.session;
+	if (sessionLoadedFrame) webRequest.onBeforeRequest(guardAgentPageRequest);
+	else webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["subFrame"] }, (details, callback) => {
+		sessionLoadedFrame = true;
+		webRequest.onBeforeRequest(guardAgentPageRequest);
+		guardAgentPageRequest(details, callback);
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
