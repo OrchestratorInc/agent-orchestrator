@@ -100,6 +100,7 @@ import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } fr
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
@@ -3048,6 +3049,19 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const bot = project.identity;
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
+	const queryClient = useQueryClient();
+	const chatReadTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(chatReadTimerRef.current), []);
+	const readChat = () => {
+		clearTimeout(chatReadTimerRef.current);
+		if (!orchestrator || project.hostId || botViewActive) return;
+		if (queryClient.getQueryState(conversationQueryKey(orchestrator.id))?.isInvalidated) refreshLocalConversationOnce(queryClient, orchestrator.id);
+		else void readChatAhead(queryClient, orchestrator.id, orchestrator);
+	};
+	const readChatWhenResting = () => {
+		clearTimeout(chatReadTimerRef.current);
+		chatReadTimerRef.current = setTimeout(readChat, CHAT_PREFETCH_REST_MS);
+	};
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
@@ -3145,6 +3159,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								data-orchestrator-open=""
 								data-telemetry-id="sidebar.orchestrator_row"
 								{...(reorder?.listeners ?? {})}
+								onPointerDown={(event) => {
+									reorder?.listeners?.onPointerDown?.(event);
+									readChat();
+								}}
+								onMouseEnter={readChatWhenResting}
+								onMouseMove={readChatWhenResting}
+								onMouseLeave={() => clearTimeout(chatReadTimerRef.current)}
+								onFocus={readChat}
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;
 									preview.hide();

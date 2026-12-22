@@ -91,7 +91,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
-	const homeId = guest ? guestHomeId : ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
+	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
+	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
+	const listedHomeId = listedHome?.mode === "chat" ? listedHome.id : "";
+	const homeId = guest
+		? guestHomeId
+		: ensure.data?.state === "ready"
+			? ensure.data.session?.id ?? ""
+			: ensure.data === undefined && !ensure.error ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
 	const homeStillLive = workspace?.sessions.some((session) =>
