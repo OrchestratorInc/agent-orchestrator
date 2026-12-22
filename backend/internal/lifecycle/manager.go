@@ -2073,6 +2073,8 @@ func (m *Manager) markSpawned(
 		return err
 	}
 	reactivateSessionUsage(ctx, id, launchID, reactivator)
+	// A resumed agent can now take PR feedback that waited while it was exited.
+	m.KickFeedback(id)
 	return nil
 }
 

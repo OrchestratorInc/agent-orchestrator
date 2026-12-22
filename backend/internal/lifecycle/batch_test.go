@@ -550,11 +550,12 @@ func TestFailedWakeKeepsTheReviewAndStopsRetrying(t *testing.T) {
 		t.Fatalf("wakes = %d, sent %q; want %d wakes and nothing sent", wakes, msg.sent(), maxAgentWakes)
 	}
 
-	rec := st.sessions["mer-1"]
-	rec.Activity.State = domain.ActivityIdle
-	st.sessions["mer-1"] = rec
-	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{}); err != nil {
 		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(msg.sent()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
 		t.Fatalf("resumed by hand: want the kept review, got %q", got)
@@ -1019,23 +1020,27 @@ func TestWakeForReviewGuardsConcurrentUpdatesAndReadErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("comment-only discussion review wakes exited agent and stops on PR close", func(t *testing.T) {
+	t.Run("closing wake-triggering PR does not wake agent for older held PR", func(t *testing.T) {
 		m, st, msg := newManager()
 		now := time.Now().UTC()
 		m.clock = func() time.Time { return now }
-		rec := exitedChat("mer-1")
-		rec.CreatedAt = now.Add(-time.Hour)
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityWaitingInput
 		rec.TerminateOnPRMerge = false
 		st.sessions["mer-1"] = rec
-		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
-		st.reviews["pr1"] = []domain.PullRequestReview{{
-			ID:               "r-comment",
-			Author:           "alice",
-			State:            domain.ReviewNone,
-			Body:             "please rename this helper",
-			SubmittedAt:      now.Add(time.Minute),
-			AutoInjectReview: true,
-		}}
+		st.prs["mer-1"] = []domain.PullRequest{
+			{URL: "prA", SessionID: "mer-1"},
+			{URL: "prB", SessionID: "mer-1"},
+		}
+		st.comments["prA"] = []domain.PullRequestComment{comment("1", "held before exit")}
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "prA"}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Agent exits with prA's held review still in the batch; prB gets a fresh review after exit.
+		rec.Activity.State = domain.ActivityExited
+		st.sessions["mer-1"] = rec
+		st.comments["prB"] = []domain.PullRequestComment{comment("2", "fresh after exit")}
 		wakes := 0
 		wakeErr := errors.New("usage limited")
 		m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
@@ -1048,6 +1053,62 @@ func TestWakeForReviewGuardsConcurrentUpdatesAndReadErrors(t *testing.T) {
 			st.sessions[id] = r
 			return nil
 		})
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "prB"}); err == nil {
+			t.Fatal("first wake failure should surface")
+		}
+		if wakes != 1 {
+			t.Fatalf("wakes = %d, want 1", wakes)
+		}
+
+		// prB closes before retry: prA's older held review must not wake the stopped agent.
+		wakeErr = nil
+		st.prs["mer-1"][1].Closed = true
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "prB", Closed: true}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 1 || len(msg.sent()) != 0 {
+			t.Fatalf("wakes = %d, sent = %q; closing prB must not wake agent for held prA review", wakes, msg.sent())
+		}
+	})
+
+	t.Run("comment-only discussion review wakes exited agent and stops on PR close", func(t *testing.T) {
+		m, st, msg := newManager()
+		now := time.Now().UTC()
+		m.clock = func() time.Time { return now }
+		rec := exitedChat("mer-1")
+		rec.CreatedAt = now.Add(-time.Hour)
+		rec.TerminateOnPRMerge = false
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		// Prime the PR's discussion cutoff before the review arrives.
+		wakes := 0
+		wakeErr := errors.New("usage limited")
+		m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
+			wakes++
+			if wakeErr != nil {
+				return wakeErr
+			}
+			r := st.sessions[id]
+			r.Activity.State = domain.ActivityIdle
+			st.sessions[id] = r
+			return nil
+		})
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+		st.reviews["pr1"] = []domain.PullRequestReview{{
+			ID:               "r-comment",
+			Author:           "alice",
+			State:            domain.ReviewNone,
+			Body:             "please rename this helper",
+			SubmittedAt:      now,
+			AutoInjectReview: true,
+		}}
 
 		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err == nil {
 			t.Fatal("failed wake for comment-only review should surface")

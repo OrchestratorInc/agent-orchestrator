@@ -76,6 +76,18 @@ type sessionBatch struct {
 type prBatch struct {
 	url, ident string
 	nudges     []pendingNudge
+	mayWake    bool
+}
+
+func anyPRMayWake(prs []prBatch) bool {
+	return slices.ContainsFunc(prs, func(p prBatch) bool { return p.mayWake })
+}
+
+func clearWakeEligibility(sb *sessionBatch) {
+	sb.mayWake = false
+	for i := range sb.prs {
+		sb.prs[i].mayWake = false
+	}
 }
 
 // SetChatQueue wires the Chat queue PR feedback parks in.
@@ -117,12 +129,18 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	switch {
 	case len(nudges) == 0 && i >= 0:
 		sb.prs = slices.Delete(sb.prs, i, i+1)
+		i = -1
+		if !anyPRMayWake(sb.prs) {
+			sb.mayWake = false
+		}
 	case len(nudges) > 0 && i >= 0:
 		sb.prs[i].nudges, sb.prs[i].ident = nudges, ident
 	case len(nudges) > 0:
 		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges})
+		i = len(sb.prs) - 1
 	}
-	if m.recordReviewFeedbackLocked(id, prURL, nudges, pruneComments) && allowWake {
+	if m.recordReviewFeedbackLocked(id, prURL, nudges, pruneComments) && allowWake && i >= 0 {
+		sb.prs[i].mayWake = true
 		sb.mayWake, sb.wakes, sb.wakeAfter = true, 0, time.Time{}
 		sb.wakeGen++
 	}
@@ -277,6 +295,9 @@ func (m *Manager) dropPRFeedback(id domain.SessionID, prURL string) {
 	if i := slices.IndexFunc(sb.prs, func(p prBatch) bool { return p.url == prURL }); i >= 0 {
 		sb.prs = slices.Delete(sb.prs, i, i+1)
 	}
+	if !anyPRMayWake(sb.prs) {
+		sb.mayWake = false
+	}
 	if len(sb.prs) == 0 && !sb.parked {
 		if sb.timer != nil {
 			sb.timer.Stop()
@@ -383,7 +404,7 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 		}
 		if rec.Activity.State != domain.ActivityExited {
 			if sb == preSB && sb.wakeGen == preGen {
-				sb.mayWake = false
+				clearWakeEligibility(sb)
 				m.batch.mu.Unlock()
 				return false, nil
 			}
@@ -428,7 +449,7 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 		m.batch.mu.Lock()
 		cur := m.batch.sessions[id]
 		if cur == sb && sb.wakeGen == gen {
-			sb.mayWake = false
+			clearWakeEligibility(sb)
 		}
 		hold := cur != nil && cur.mayWake
 		m.batch.mu.Unlock()
@@ -458,7 +479,8 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 	m.batch.mu.Lock()
 	if err == nil {
 		if m.batch.sessions[id] == sb && sb.wakeGen == gen {
-			sb.mayWake, sb.wakes, sb.wakeAfter = false, 0, time.Time{}
+			clearWakeEligibility(sb)
+			sb.wakes, sb.wakeAfter = 0, time.Time{}
 		}
 		m.batch.mu.Unlock()
 		return false, nil
@@ -478,6 +500,9 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 
 func (m *Manager) reviewFeedbackDue(ctx context.Context, id domain.SessionID, prs []prBatch) (bool, error) {
 	for _, pr := range prs {
+		if !pr.mayWake {
+			continue
+		}
 		row, found, err := m.store.GetPR(ctx, pr.url)
 		if err != nil {
 			return false, err
