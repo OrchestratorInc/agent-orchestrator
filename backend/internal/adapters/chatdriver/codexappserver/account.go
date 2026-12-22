@@ -102,6 +102,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 		return nil, errors.New("server request is not supported by the account client")
 	})
 	if _, err := initializeConnection(ctx, client.conn); err != nil {
+		client.conn.discardNotifications()
 		_ = client.Close()
 		return nil, err
 	}

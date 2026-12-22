@@ -1,17 +1,130 @@
 package dictation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// A stand-in for the transcribe_cpp binding: it records the language the worker
+// hands to the batch and streaming decoders instead of loading a model.
+const fakeTranscribe = `import json
+
+SUPPORTS_STREAMING = %s
+
+class _Text:
+    def __init__(self, text):
+        self.text = text
+        self.full = text
+
+class _Stream:
+    def __init__(self, language):
+        self.language = language
+    def feed(self, pcm):
+        pass
+    def finalize(self):
+        pass
+    def text(self):
+        return _Text("stream:" + str(self.language))
+    def reset(self):
+        pass
+
+class _Session:
+    def run(self, pcm, language=None):
+        return _Text("batch:" + str(language))
+    def stream(self, language=None):
+        return _Stream(language)
+    def close(self):
+        pass
+
+class _Vad:
+    def stream_reset(self):
+        pass
+    def stream_feed(self, frame):
+        return type("R", (), {"probs": [0.9]})()
+
+class Model:
+    def __init__(self, path, backend=None):
+        self.capabilities = type("C", (), {"max_audio_ms": 20000, "supports_streaming": SUPPORTS_STREAMING, "languages": ("en", "de")})()
+    def vad_session(self, n_threads=1):
+        return _Vad()
+    def session(self):
+        return _Session()
+
+class OutputTruncated(Exception):
+    pass
+
+class InputTooLong(Exception):
+    pass
+`
+
+// Runs the real gguf worker against the stand-in binding: the forced language
+// must reach whichever decoder path the model uses.
+func TestGGUFWorkerPassesTheForcedLanguageToTheDecoder(t *testing.T) {
+	python, err := exec.LookPath("python")
+	if err != nil {
+		t.Skip("python is not available")
+	}
+	for _, streaming := range []bool{true, false} {
+		t.Run(fmt.Sprintf("streaming=%v", streaming), func(t *testing.T) {
+			dir := t.TempDir()
+			flag := "False"
+			if streaming {
+				flag = "True"
+			}
+			if err := os.WriteFile(filepath.Join(dir, "transcribe_cpp.py"), []byte(fmt.Sprintf(fakeTranscribe, flag)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			worker := filepath.Join(dir, "worker.py")
+			if err := os.WriteFile(worker, []byte(ggufWorkerScript), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(python, "-u", worker, "model.gguf", "vad.gguf")
+			cmd.Env = append(os.Environ(), "PYTHONPATH="+dir)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			cmd.Stderr = &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			audio := make([]byte, 8000*4)
+			for i := 0; i < 8000; i++ {
+				binary.LittleEndian.PutUint32(audio[i*4:], math.Float32bits(0.1))
+			}
+			fmt.Fprintln(stdin, `{"type":"start","language":"de"}`)
+			fmt.Fprintf(stdin, `{"type":"audio","audio":%q}`+"\n", base64.StdEncoding.EncodeToString(audio))
+			fmt.Fprintln(stdin, `{"type":"stop"}`)
+			_ = stdin.Close()
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("worker failed: %v\n%s", err, out.String())
+			}
+			want := "batch:de"
+			if streaming {
+				want = "stream:de"
+			}
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("worker did not pass the language to the decoder, want %q in:\n%s", want, out.String())
+			}
+		})
+	}
+}
 
 func TestGGUFCatalogIsPinnedAndPathsAreIsolated(t *testing.T) {
 	s := New(t.TempDir())

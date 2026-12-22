@@ -291,6 +291,10 @@ export interface CloudCpNotificationPreferences {
 	teamMentions: boolean;
 	/** New replies in asides I'm in. Absent from a control plane that predates asides. */
 	asideReplies?: boolean;
+	/** A V2 orchestrator needs me. This and the next are absent from a control plane that predates them. */
+	orchestratorNeedsYou?: boolean;
+	/** What a V2 orchestrator's routine told me. */
+	orchestratorRoutines?: boolean;
 }
 
 /**
@@ -622,7 +626,8 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -759,6 +764,13 @@ export interface CloudCpProject {
 	 * standalone agent and from control planes without orchestrators.
 	 */
 	identity?: CloudOrchestratorIdentitySchema;
+	/**
+	 * Which orchestrator the project runs, the same for everyone in it. Absent
+	 * for a standalone agent and from control planes without a project mode.
+	 */
+	orchestratorMode?: CloudOrchestratorModeSchema;
+	/** Who made the project (a control-plane user id): the person who may switch its orchestratorMode. */
+	createdByUserId?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -1160,9 +1172,20 @@ export interface CloudCpSession {
 	/**
 	 * Why the control plane paused the sandbox, other than for being idle:
 	 * "free_cloud_used" while the org's free first hour is used (work kept;
-	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 * it resumes on its own once the org is entitled), "window_limit" or
+	 * "weekly_limit" while its plan's usage window or week is used. Absent
+	 * otherwise.
 	 */
 	pausedReason?: string;
+	/** With pausedReason window_limit / weekly_limit, when that window or week resets. Absent from older control planes. */
+	pausedResetsAt?: string;
+	/**
+	 * With pausedReason window_limit / weekly_limit, for a session paused with
+	 * work in flight: whether that work resumes on its own once the plan admits
+	 * it ("Stop auto-resume" turns it off). Absent otherwise and from older
+	 * control planes.
+	 */
+	pausedAutoResume?: boolean;
 	/** The turn its coding agent stopped on at its own usage limit, while it is held. */
 	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 	/**
@@ -2559,7 +2582,7 @@ export type CloudCpTerminalKind = "workspace" | "agent";
 /** POST /orgs/{orgId}/sessions/{sessionId}/terminal-ticket */
 export interface CloudCpTerminalTicketRequest {
 	kind: CloudCpTerminalKind;
-	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
+	/** Reviewer terminal ID or pending Cloud pane request ID. */
 	terminalId?: string;
 }
 

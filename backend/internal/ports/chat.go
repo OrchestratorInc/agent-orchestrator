@@ -221,13 +221,16 @@ const (
 	ChatCapabilityStreaming ChatCapability = "streaming"
 	ChatCapabilityTools     ChatCapability = "tools"
 	ChatCapabilityApprovals ChatCapability = "approvals"
-	ChatCapabilityInterrupt ChatCapability = "interrupt"
-	ChatCapabilitySteer     ChatCapability = "steer"
-	ChatCapabilityResume    ChatCapability = "resume"
-	ChatCapabilityHistory   ChatCapability = "history"
-	ChatCapabilityUsage     ChatCapability = "usage"
-	ChatCapabilityDiffs     ChatCapability = "diffs"
-	ChatCapabilityPlans     ChatCapability = "plans"
+	// ChatCapabilityAutoApproves means the provider approves its own actions in
+	// auto mode, so an auto session needs no AO approval channel.
+	ChatCapabilityAutoApproves ChatCapability = "auto_approves"
+	ChatCapabilityInterrupt    ChatCapability = "interrupt"
+	ChatCapabilitySteer        ChatCapability = "steer"
+	ChatCapabilityResume       ChatCapability = "resume"
+	ChatCapabilityHistory      ChatCapability = "history"
+	ChatCapabilityUsage        ChatCapability = "usage"
+	ChatCapabilityDiffs        ChatCapability = "diffs"
+	ChatCapabilityPlans        ChatCapability = "plans"
 	// ChatCapabilityPlanMode is a plan mode AO switches per turn, for a
 	// provider that does not offer one as a session setting of its own.
 	ChatCapabilityPlanMode ChatCapability = "plan_mode"
@@ -321,10 +324,14 @@ func MissingProductionCapabilities(caps ChatCapabilities) []ChatCapability {
 
 // MissingCapabilitiesForPermissions applies the production floor for a
 // specific session permission mode. An explicit bypass-permissions choice does
-// not require an approval channel because the user has opted out of approvals.
+// not require an approval channel because the user has opted out of approvals,
+// nor does auto on a provider that approves its own actions in that mode.
 func MissingCapabilitiesForPermissions(caps ChatCapabilities, permissions PermissionMode) []ChatCapability {
 	missing := MissingProductionCapabilities(caps)
-	if NormalizePermissionMode(permissions) != PermissionModeBypassPermissions {
+	mode := NormalizePermissionMode(permissions)
+	approvalFree := mode == PermissionModeBypassPermissions ||
+		(mode == PermissionModeAuto && caps.Has(ChatCapabilityAutoApproves))
+	if !approvalFree {
 		return missing
 	}
 	out := missing[:0]
@@ -1520,6 +1527,12 @@ type ChatProviderHibernator interface {
 	// An error must leave the provider running.
 	CanHibernate(ctx context.Context) (bool, error)
 	Hibernate() error
+}
+
+// ChatEndpointRefresher reports a live-reconnected provider holding a stale
+// daemon endpoint that should be replaced once CanHibernate allows it.
+type ChatEndpointRefresher interface {
+	NeedsEndpointRefresh() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider

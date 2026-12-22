@@ -147,6 +147,8 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
+	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
+	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -658,6 +660,10 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
 			message = wake.Text
 		}
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
+		if note := c.composer.SubagentNote(ctx); note != "" {
+			message += "\n\n" + note
+		}
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
@@ -998,8 +1004,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 	if shift > 6 {
 		shift = 6
 	}
-	factor := time.Duration(1 << shift)
-	return c.retryDelay * factor
+	return c.retryDelay * time.Duration(1<<shift)
 }
 
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
@@ -1223,11 +1228,6 @@ func (b PreparedBatch) RenderByWorker() string {
 		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
 	}
 	return out.String()
-}
-
-// SessionLabel is how a wake names a report's worker.
-func SessionLabel(r domain.ReportRecord) string {
-	return reportSessionLink(r)
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {

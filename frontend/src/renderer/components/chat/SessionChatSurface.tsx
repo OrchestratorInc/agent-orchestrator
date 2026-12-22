@@ -24,7 +24,7 @@ import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
@@ -42,6 +42,7 @@ import {
 	clearConversationProviderCatalogs,
 	conversationQueryKey,
 	invalidateConversationProviderCatalogs,
+	isSeededConversationSnapshot,
 	ProviderSwitchFailed,
 	useConversation,
 	useConversationCommands,
@@ -67,9 +68,10 @@ import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation"
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
-import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
+import type { ChatSkill, ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
 
 const NO_MCP_SERVERS: readonly McpServer[] = [];
+const BTW_SKILL: ChatSkill = { name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" };
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
@@ -83,6 +85,7 @@ import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../Session
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
+import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
@@ -557,7 +560,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
 		for (const echo of localEchos) {
-			if (echo.opening && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
+			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
@@ -672,6 +675,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [onSelectChat, uiSessionId]);
 	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
+	const composerSkills = useMemo(
+		() => sideCreationEnabled ? [BTW_SKILL, ...skills.filter((skill) => skill.name !== "btw")] : skills,
+		[sideCreationEnabled, skills],
+	);
+	const handleResumeAgent = useCallback(() => {
+		void commands.resumeAgent().catch(() => {});
+	}, [commands.resumeAgent]);
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {
 		useUiStore.getState().openTaskTab(uiSessionId, task);
@@ -985,6 +995,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		],
 	);
 
+	// The screens below draw no chat, so nothing else would clear a new orchestrator's loader over them.
+	const reportSetUp = useContext(ReportChatSetUp);
+	const noChat = !isLoading && session.provisionState !== "provisioning" && !renderShellFallback && !optimisticArrival &&
+		Boolean(unavailable || error || !renderSnapshot);
+	useEffect(() => {
+		if (!reportSetUp || !noChat) return;
+		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [reportSetUp, noChat]);
+
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
 			<Centered>
@@ -1135,7 +1155,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
 					if (isOrchestratorSession(session)) {
-						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId));
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {
@@ -1175,9 +1195,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						clientMessageId: continueIntent.current.clientMessageId,
 					});
 				}}
-				onResumeAgent={() => {
-					void commands.resumeAgent().catch(() => {});
-				}}
+				onResumeAgent={handleResumeAgent}
 				connectorsMenu={connectorsMenu}
 				connectorDock={connectorDock}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
@@ -1229,7 +1247,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				activateBranchDisabled={commands.activateBranchDisabled}
 				activateBranchTarget={commands.activateBranchTarget}
 				activateBranchError={commands.activateBranchError}
-				skills={sideCreationEnabled ? [...(["btw"].map((name) => ({ name, displayName: name, description: "Open a new side chat", source: "AO" }))), ...skills.filter((skill) => skill.name !== "btw")] : skills}
+				skills={composerSkills}
 				skillsLoading={skillsLoading}
 				filePaths={paths}
 				filePathsTruncated={truncated}

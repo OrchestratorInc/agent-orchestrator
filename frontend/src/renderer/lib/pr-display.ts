@@ -233,9 +233,8 @@ export type PRDetailsStatus = "pending" | "unavailable" | "unsupported";
 export function prDetailsStatus(pr: SessionPRSummary, options: { failed?: boolean; unsupported?: boolean } = {}): PRDetailsStatus | undefined {
 	if (pr.detailsObservedAt) return undefined;
 	// An AO Cloud control plane that does not offer pull-request-actions reads no details.
-	if (options.unsupported) return "unsupported";
-	if (options.failed) return "unavailable";
-	return pr.provider === "github" ? "pending" : "unsupported";
+	if (options.unsupported || pr.provider !== "github") return "unsupported";
+	return options.failed ? "unavailable" : "pending";
 }
 
 /** The sentence a view shows for details that aren't there, keyed by prDetailsStatus. */
