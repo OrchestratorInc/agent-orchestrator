@@ -40,6 +40,9 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
 
+const isTell = (item: ConversationItem) =>
+	item.kind === "activity" && item.detail?.event === "orchestrator_message" && item.detail.orchestratorMessage?.kind === "tell";
+
 /** A message AO wrote to open a turn for the orchestrator: a wake, a report batch or a worker's message. */
 export function isDaemonLead(lead: ConversationItem | undefined): boolean {
 	if (lead?.kind !== "message" || lead.role !== "user") return false;
@@ -72,10 +75,12 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
  * turn AO opened only the tell or digest its outcome sent the user. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
- * the user's account still shows whole.
+ * the user's account still shows whole, without the tell that would repeat its
+ * reply.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
 	const turnId = items.find((item) => item.turnId)?.turnId;
-	if (!turnId || !daemonTurns.has(turnId) || items.some(isYours) || (outcome && accountFailure(outcome))) return items;
-	return items.filter(isOrchestratorMessage);
+	if (!turnId || !daemonTurns.has(turnId)) return items;
+	if (!items.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
+	return items.some(isTell) ? items.filter((item) => !isTell(item)) : items;
 }

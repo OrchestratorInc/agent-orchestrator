@@ -1726,6 +1726,25 @@ describe("Orchestrator V2 chat", () => {
 		}
 	});
 
+	it.each([
+		["an approval", { kind: "activity", id: "t4-approval", turnId: "t4", sequence: 41, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(4) }],
+		["the user's steer", { kind: "activity", id: "t4-steer", turnId: "t4", sequence: 41, revision: 0, activityKind: "system", status: "completed", summary: "Also check the docs.", createdAt: at(4), detail: { event: "steer", text: "Also check the docs." } }],
+	] satisfies [string, ConversationActivity][])("shows the reply of a wake turn once when %s keeps the turn whole, and still shows a digest there", (_, yours) => {
+		const told = (id: string, sequence: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id, turnId: "t4", sequence, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(4),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Audit usage finished.\nWake key: wk_1"), yours,
+			reply("t4", 4, "The audit is merged. Nothing else needs you."),
+			told("t4-told", 43, { kind: "tell", text: "The audit is merged. Nothing else needs you.", wakeKey: "wk_1" }),
+			told("t4-digest", 44, { kind: "digest", text: "While you were away", items: ["C started on the API"] }),
+		]);
+		expect(screen.getAllByText("The audit is merged. Nothing else needs you.")).toHaveLength(1);
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+	});
+
 	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
 		const turn = "t9";
 		renderInMode("v2", [
