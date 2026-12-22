@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -319,6 +319,7 @@ export function TurnSettingsBar({
 	const effortModel = `${harness}:${grouped.model[0]?.currentValue ?? settings.model}`;
 	const [effortClearedFor, setEffortClearedFor] = useState<string>();
 	const effortCleared = effortClearedFor === effortModel;
+	useEffect(() => setEffortClearedFor((cleared) => cleared === effortModel ? cleared : undefined), [effortModel]);
 	const clearEffort = onClearEffort && (() => {
 		setEffortClearedFor(effortModel);
 		onClearEffort();

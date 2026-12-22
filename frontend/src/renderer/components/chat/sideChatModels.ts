@@ -29,7 +29,7 @@ export function sideChatChoices(
 		// A local agent reports effort levels only for the model the main chat runs.
 		const running = concrete(currentValue) === concrete(modelOption.currentValue) ? options?.find(isEffortOption)?.choices : undefined;
 		const levels: ChatConfigChoice[] = (running ?? listed?.efforts?.map((value) => ({ value, name: "" })) ?? [])
-			.filter((choice) => choice.value && choice.value !== "default");
+			.filter((choice) => choice.value);
 		if (effort && !levels.some((choice) => choice.value === effort)) levels.push({ value: effort, name: "" });
 		return {
 			models,
