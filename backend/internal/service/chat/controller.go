@@ -186,6 +186,10 @@ type Store interface {
 	LoadSessionImportMessages(ctx context.Context, id domain.SessionID, before, limit int64) ([]domain.ConversationMessage, bool, error)
 }
 
+type assistantDeltaObserverStore interface {
+	AppendAssistantDeltaResult(ctx context.Context, conversationID, providerItemID, providerTurnID, delta, messageID string, now time.Time) (domain.AssistantDeltaResult, error)
+}
+
 // ActivityRecorder feeds derived session status.
 //
 // Chat reports activity through the SAME lifecycle reduction terminal sessions
@@ -276,9 +280,14 @@ type Controller struct {
 	onUsageLimitResetMissing func(context.Context, string, string)
 	// onTurnFinished is told each primary turn that completed, to raise the
 	// bell's "replied" notification when the user's own message started it.
-	onTurnFinished func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
-	bgCtx          context.Context
-	bgWG           sync.WaitGroup
+	onTurnFinished   func(ctx context.Context, session domain.SessionID, conversationID, providerTurnID string, at time.Time)
+	onChatDelta      func(domain.ChatDeltaEvent)
+	onUrgentWrite    func()
+	pendingLiveDelta *domain.ChatDeltaEvent
+	bgCtx            context.Context
+	bgCancel         context.CancelFunc
+	bgClosed         bool
+	bgWG             sync.WaitGroup
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
@@ -367,7 +376,9 @@ type Controller struct {
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
-	branchHandoffDone  chan struct{}
+	// handoffStoppingTurn is set before the provider is asked to stop, and kept if the switch is cancelled.
+	handoffStoppingTurn string
+	branchHandoffDone   chan struct{}
 	// keepQueuedThroughHandoff is set when an idle provider switch found queued
 	// messages waiting on a failed turn's queue hold. They go on with the chat, so
 	// this controller's end must not settle them as work it left behind. Edits and
@@ -604,6 +615,7 @@ func newController(
 	queuedSwitch func(domain.SessionID),
 	reader SnapshotReader,
 ) *Controller {
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	c := &Controller{
 		settingsGate:           make(controllerGate, 1),
 		sessionID:              sessionID,
@@ -625,6 +637,8 @@ func newController(
 		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		queuedSwitch:           queuedSwitch,
+		bgCtx:                  bgCtx,
+		bgCancel:               bgCancel,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
 		mcpServers:             map[string]domain.ConversationMCPServer{},
@@ -2443,7 +2457,7 @@ func (c *Controller) dispatch(
 	// reconnect can drain the same prompt after the provider completes it. ACP's
 	// deferred start crosses the provider boundary only after binding succeeds.
 	if !hasDeferredStart && !claimed {
-		if err := c.store.MarkTurnDispatching(ctx, turnID); err != nil {
+		if err := c.store.MarkTurnDispatching(context.WithoutCancel(ctx), turnID); err != nil {
 			return domain.ConversationTurn{}, errors.Errorf("mark turn dispatching: %w", err)
 		}
 	}
@@ -2536,7 +2550,7 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
 	}
-	if err := c.store.BindTurnToProvider(ctx, turnID, ref.ProviderTurnID, c.now()); err != nil {
+	if err := c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
 		failFollowers("batch provider binding is uncertain: " + err.Error())
@@ -2749,6 +2763,24 @@ func (c *Controller) drainOne(ctx context.Context) error {
 	return c.drainLockedWithLimit(ctx, true, 1)
 }
 
+func (c *Controller) triggerDrain() {
+	c.mu.Lock()
+	if c.bgClosed || c.state == ports.ChatControllerStopped {
+		c.mu.Unlock()
+		return
+	}
+	bgCtx := c.bgCtx
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
+	c.bgWG.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.bgWG.Done()
+		_ = c.drainOne(bgCtx)
+	}()
+}
+
 // drainAfterQueuedSwitch drains once the switch the queued message turnID waited
 // for has run. The switch is marked as run only while that message is still next:
 // one moved back in the queue meanwhile keeps it for when its turn comes.
@@ -2840,8 +2872,11 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	c.dropStaleQueuedAutomation(ctx)
 
 	take := limit
+	var preview []domain.QueuedTurn
+	var previewMsg ports.ChatUserMessage
 	for {
-		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
+		var err error
+		preview, err = c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
 		if errors.Is(err, domain.ErrNoQueuedTurn) {
 			return nil
 		}
@@ -2873,7 +2908,8 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		} else if cancelled {
 			continue
 		}
-		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
+		previewMsg, err = c.queuedBatchInput(ctx, preview, nil)
+		if err != nil {
 			if id, ok := invalidBatchTurn(err); ok {
 				if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 					return settleErr
@@ -2891,13 +2927,16 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if err != nil {
 		return err
 	}
-	msg, err := c.queuedBatchInput(ctx, batch, nil)
-	if err != nil {
-		if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-			queuedBatchIDs(batch), err.Error(), c.now(), false); failErr != nil {
-			return errors.Join(err, failErr)
+	msg := previewMsg
+	if !slices.Equal(preview, batch) {
+		msg, err = c.queuedBatchInput(ctx, batch, nil)
+		if err != nil {
+			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
+				queuedBatchIDs(batch), err.Error(), c.now(), false); failErr != nil {
+				return errors.Join(err, failErr)
+			}
+			return err
 		}
-		return err
 	}
 	followers := queuedBatchIDs(batch[1:])
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
@@ -3542,6 +3581,9 @@ func (c *Controller) interruptForHandoff(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	c.mu.Lock()
+	c.handoffStoppingTurn = turn
+	c.mu.Unlock()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Completion won the race after the dispatch gate was armed. The queue is
@@ -3986,6 +4028,9 @@ func (c *Controller) Close(ctx context.Context) error {
 	c.explicitClose = true
 	c.mu.Unlock()
 	c.once.Do(func() {
+		if c.bgCancel != nil {
+			c.bgCancel()
+		}
 		if preserver, ok := c.conv.(ports.ChatProviderPreserver); ok && preserver.PreservesProviderOnClose() {
 			c.mu.Lock()
 			c.preserveProviderOnStop = true
@@ -4016,6 +4061,9 @@ func (c *Controller) Terminate(ctx context.Context) error {
 	}
 	c.mu.Unlock()
 	c.once.Do(func() {
+		if c.bgCancel != nil {
+			c.bgCancel()
+		}
 		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
 			c.closeErr = terminator.Terminate()
 		} else {
@@ -4082,10 +4130,13 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// Detached from any request context: this outlives the call that started the
 	// controller, and must keep persisting until the provider stream ends.
 	ctx := context.WithoutCancel(context.Background())
-	bgCtx, cancelBg := context.WithCancel(ctx)
-	c.bgCtx = bgCtx
 	defer func() {
-		cancelBg()
+		c.mu.Lock()
+		c.bgClosed = true
+		c.mu.Unlock()
+		if c.bgCancel != nil {
+			c.bgCancel()
+		}
 		c.bgWG.Wait()
 		c.cancelAndWaitSnapshot()
 	}()
@@ -4171,8 +4222,13 @@ func (c *Controller) projectUnit(
 		c.sendMu.Lock()
 	}
 	project := func() (bool, bool, error) {
+		c.pendingLiveDelta = nil
 		if coalescible(event) {
 			projected, err := c.projectDeltas(ctx, unit)
+			return projected, false, err
+		}
+		if event.Kind == ports.ChatEventUsage && len(unit) > 1 {
+			projected, err := c.projectUsageBatch(ctx, unit)
 			return projected, false, err
 		}
 		return c.projectEvent(ctx, event)
@@ -4184,6 +4240,11 @@ func (c *Controller) projectUnit(
 	for attempt := 0; err != nil && persistent && attempt < 3; attempt++ {
 		time.Sleep(20 * time.Millisecond)
 		projected, primaryTurn, err = project()
+	}
+	if err == nil && projected {
+		c.emitPendingLiveDelta()
+	} else {
+		c.pendingLiveDelta = nil
 	}
 	for _, committed := range unit {
 		if err == nil && persistent && committed.ProviderEventID != "" {
@@ -4524,6 +4585,28 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		return nil
 
 	case ports.ChatEventMessageDelta:
+		if obs, ok := c.store.(assistantDeltaObserverStore); ok {
+			res, err := obs.AppendAssistantDeltaResult(ctx, c.conversation.ID,
+				event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
+			if err != nil {
+				return err
+			}
+			if c.reviewID == "" {
+				c.pendingLiveDelta = &domain.ChatDeltaEvent{
+					SessionID:      c.sessionID,
+					ConversationID: c.conversation.ID,
+					BranchID:       c.conversation.ActiveBranchID,
+					TurnID:         res.TurnID,
+					MessageID:      res.MessageID,
+					Sequence:       res.Sequence,
+					Revision:       res.Revision,
+					Delta:          event.Delta,
+					Streaming:      res.Streaming,
+					CreatedAt:      res.CreatedAt,
+				}
+			}
+			return nil
+		}
 		return c.store.AppendAssistantDelta(ctx, c.conversation.ID,
 			event.ProviderItemID, event.ProviderTurnID, event.Delta, c.newID(), now)
 
@@ -4902,6 +4985,20 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	}
 }
 
+func (c *Controller) emitPendingLiveDelta() {
+	delta := c.pendingLiveDelta
+	c.pendingLiveDelta = nil
+	if delta == nil {
+		return
+	}
+	if c.onChatDelta != nil {
+		c.onChatDelta(*delta)
+	}
+	if delta.Revision == 0 && c.onUrgentWrite != nil {
+		c.onUrgentWrite()
+	}
+}
+
 // afterProject performs effects that intentionally live outside the SQLite
 // archive/projection transaction. Lifecycle writes touch the sessions table and
 // draining may call the provider, so either one inside the store transaction
@@ -4909,6 +5006,10 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, primaryTurn bool) {
 	now := c.now()
 	switch event.Kind {
+	case ports.ChatEventMessageCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 	case ports.ChatEventTurnStarted:
 		if primaryTurn {
 			c.reportActivity(ctx, domain.ActivityActive, "chat.turn.started", now)
@@ -4922,6 +5023,9 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			}
 		}
 	case ports.ChatEventTurnCompleted:
+		if c.onUrgentWrite != nil {
+			c.onUrgentWrite()
+		}
 		reauthRequired := errors.Is(event.Err, ports.ErrChatAuthRequired)
 		if reauthRequired && c.onAccountChanged != nil {
 			c.onAccountChanged(c.sessionID, c.generation, c.harness)
@@ -4956,7 +5060,13 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		// the queue so it cannot cascade through the same outage (issue #4861). A
 		// prompt the host's watchdog failed for silence is not an outage: the
 		// provider never answered, so the queued messages get their own turns.
+		// A turn a switch stopped is not one either: if the switch was cancelled,
+		// messages sent since then are waiting only for this turn to end.
+		c.mu.Lock()
+		stoppedForHandoff := c.handoffStoppingTurn != "" && c.handoffStoppingTurn == event.ProviderTurnID
+		c.mu.Unlock()
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
+			(stoppedForHandoff && settledTurnState(event) == domain.TurnStateInterrupted) ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&

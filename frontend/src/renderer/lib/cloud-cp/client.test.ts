@@ -28,6 +28,8 @@ describe("Cloud control-plane interface transitions", () => {
 		await client.steerTurn("org", "session", "turn", { text: "change course" }, { idempotencyKey: "stable-steer-id" });
 		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toBeInstanceOf(Headers);
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
+		// The sender's time zone rides along, so a routine added for them runs in it.
+		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("X-AO-Timezone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
 		expect(fetchImpl.mock.calls[1]?.[0]).toContain("/turns/turn/steer");
 		expect(((fetchImpl.mock.calls[1]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-steer-id");
 	});
@@ -955,6 +957,14 @@ describe("mentions and the personal inbox", () => {
 		await expect(client.replyToSessionAside("org", "s", "a", { text: "", clientMessageId: "c", sendToAgent: true, throughSequence: 1, seen: [] })).rejects.toMatchObject({ status: 403, code: "prompt_forbidden" });
 		await expect(client.editSessionAsideReply("org", "s", "a", "r", { text: "x" })).rejects.toMatchObject({ status: 403 });
 		await expect(client.deleteSessionAsideReply("org", "s", "a", "r")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
+	it("does not treat a refused reinvite as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.reinviteTeamMember("org", "team", "member")).rejects.toMatchObject({ status: 403 });
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
 

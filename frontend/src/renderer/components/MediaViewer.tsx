@@ -12,7 +12,7 @@ import {
 	type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
+import { ArrowUpRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
@@ -462,20 +462,6 @@ export function MediaViewer({
 			>
 				{ariaDescription ? <DialogDescription className="sr-only">{ariaDescription}</DialogDescription> : null}
 				<TooltipProvider>
-					{hasMinimap ? (
-						<>
-							<div className="media-viewer-nav-prev">
-								<Button aria-label={t("pr.description.previousImage")} onClick={() => step(-1)} size="icon" type="button" variant="media">
-									<ChevronLeft aria-hidden="true" className="size-icon-md" />
-								</Button>
-							</div>
-							<div className="media-viewer-nav-next">
-								<Button aria-label={t("pr.description.nextImage")} onClick={() => step(1)} size="icon" type="button" variant="media">
-									<ChevronRight aria-hidden="true" className="size-icon-md" />
-								</Button>
-							</div>
-						</>
-					) : null}
 					<div className="media-viewer-stage">
 						<div className="relative">
 							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
@@ -521,21 +507,21 @@ export function MediaViewer({
 							</div>
 							{item.details ? <span className="max-w-full truncate text-label text-muted-foreground tabular-nums">{item.details}</span> : null}
 						</div>
+						{hasMinimap ? (
+							<div className="media-viewer-minimap" role="group" aria-label={t("chat.image.gallery")}>
+								{items.map((entry, i) => (
+									<MinimapThumb
+										key={entry.key ?? `${entry.src ?? ""}-${i}`}
+										item={entry}
+										active={i === shown}
+										index={i}
+										onSelect={() => select(i)}
+									/>
+								))}
+							</div>
+						) : null}
 					</div>
 				</TooltipProvider>
-				{hasMinimap ? (
-					<div className="media-viewer-minimap" role="group" aria-label={t("chat.image.gallery")}>
-						{items.map((entry, i) => (
-							<MinimapThumb
-								key={entry.key ?? `${entry.src ?? ""}-${i}`}
-								item={entry}
-								active={i === shown}
-								index={i}
-								onSelect={() => select(i)}
-							/>
-						))}
-					</div>
-				) : null}
 			</DialogContent>
 		</Dialog>
 	);

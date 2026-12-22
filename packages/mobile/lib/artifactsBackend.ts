@@ -8,6 +8,7 @@ import {
 	getArtifactHead,
 	getArtifactPage,
 	getArtifactSize,
+	getArtifactStamp,
 	getArtifactText,
 	getArtifactTextWithin,
 	getArtifactVersion,
@@ -60,6 +61,8 @@ export type ArtifactsBackend = {
 	streamSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
 	/** A file's size without reading it, for one the list does not give; undefined when it cannot be learned. */
 	size?(sessionId: string, path: string, signal?: AbortSignal): Promise<number | undefined>;
+	/** The machine's stamp for a file (its ETag), which changes whenever the file does. */
+	stamp?(sessionId: string, path: string, signal?: AbortSignal): Promise<string | undefined>;
 	/** The start of a file, to tell text from binary without reading it whole. */
 	head?(sessionId: string, path: string, bytes: number, signal?: AbortSignal): Promise<string>;
 	/** A file's text only if it is at most `maxBytes`; larger rejects with ArtifactTextTooLargeError. */
@@ -106,6 +109,7 @@ export function daemonArtifactsBackend(config: ServerConfig): ArtifactsBackend {
 		},
 		streamSource: (sessionId, path, version) => artifactStreamSource(config, sessionId, path, version),
 		size: (sessionId, path, signal) => getArtifactSize(config, sessionId, path, { signal }),
+		stamp: (sessionId, path, signal) => getArtifactStamp(config, sessionId, path, { signal }),
 		head: (sessionId, path, bytes, signal) => getArtifactHead(config, sessionId, path, bytes, { signal }),
 		textWithin: (sessionId, path, maxBytes, signal) => getArtifactTextWithin(config, sessionId, path, maxBytes, { signal }),
 		markdownImageSource: (sessionId, documentPath, url, versionOf) => artifactMarkdownImageSource(config, sessionId, documentPath, url, versionOf),
