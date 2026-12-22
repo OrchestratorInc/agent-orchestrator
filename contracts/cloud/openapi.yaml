@@ -17,6 +17,7 @@ tags:
   - name: Account
   - name: Agents
   - name: Projects
+  - name: Secrets
   - name: Sessions
   - name: GitHub
   - name: Pull Requests
@@ -2583,6 +2584,267 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectEnvironment"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectSecrets
+      tags: [Secrets]
+      description: >-
+        The project's secrets, without their values: no route ever returns a
+        secret's value. Every session of the project gets each one, except
+        sessions issue intake starts. A proxy secret arrives as a placeholder
+        (ao-secret://NAME), and the control plane adds its value only to
+        requests sent through the secret proxy to one of its hosts. A machine
+        secret's value is written into the session's machine when the session
+        starts, where the agent and anyone using the session can read it.
+        Answers 404 not_found while secrets are off on this control plane.
+      responses:
+        "200":
+          description: The project's secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createProjectSecret
+      tags: [Secrets]
+      description: >-
+        Add a secret to the project. Organization owners and admins only. The
+        value is sealed with the organization's content key and is never
+        returned. A name the project already has is refused with 409
+        conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSecretInput"
+      responses:
+        "201":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
+    put:
+      operationId: updateProjectSecret
+      tags: [Secrets]
+      description: >-
+        Change a project secret's rules, and its value when value is given
+        (rotation). Organization owners and admins only. A proxy secret's
+        change applies from the next request through the secret proxy. A
+        machine secret is written into a session's machine when the session
+        starts, so its change reaches only sessions started afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSecretInput"
+      responses:
+        "200":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteProjectSecret
+      tags: [Secrets]
+      description: >-
+        Remove a project secret. Organization owners and admins only. The
+        secret proxy refuses the next request that names it. A machine
+        secret's value stays on the machines of sessions started before.
+      responses:
+        "204":
+          description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/secrets/{secretName}/uses:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SecretName"
+    get:
+      operationId: listProjectSecretUses
+      tags: [Secrets]
+      description: >-
+        The most recent requests sessions sent through the secret proxy with
+        this secret, refused ones included, newest first (at most 100). Never
+        the value, the path or the query. Organization owners and admins only.
+      responses:
+        "200":
+          description: The secret's recent uses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretUseList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listMySecrets
+      tags: [Secrets]
+      description: >-
+        The caller's personal secrets in the organization, without their
+        values. Sessions the caller starts in the organization get them as
+        they get the project's: a proxy secret as a placeholder
+        (ao-secret://NAME), a machine secret as its readable value written
+        into the session's machine at start. Answers 404 not_found while
+        secrets are off on this control plane.
+      responses:
+        "200":
+          description: The caller's secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createMySecret
+      tags: [Secrets]
+      description: >-
+        Add a personal secret. Service keys are refused. A name the caller
+        already has in the organization is refused with 409 conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSecretInput"
+      responses:
+        "201":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SecretName"
+      - $ref: "#/components/parameters/SecretRevision"
+    put:
+      operationId: updateMySecret
+      tags: [Secrets]
+      description: >-
+        Change a personal secret's rules, and its value when value is given.
+        A proxy secret's change applies from the next request through the
+        secret proxy; a machine secret's reaches only sessions started
+        afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSecretInput"
+      responses:
+        "200":
+          description: The secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        "422":
+          description: >-
+            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            and the value was not sent again; invalid_request for rules the
+            proxy cannot apply.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteMySecret
+      tags: [Secrets]
+      description: >-
+        Remove a personal secret; the secret proxy refuses the next request
+        that names it. A machine secret's value stays on the machines of
+        sessions started before.
+      responses:
+        "204":
+          description: Removed.
+        "412":
+          description: >-
+            PRECONDITION_FAILED: the secret changed, or was removed and added
+            again, since the revision in If-Match. Load it again and retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/secrets/{secretName}/uses:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SecretName"
+    get:
+      operationId: listMySecretUses
+      tags: [Secrets]
+      description: The personal secret's most recent uses through the secret proxy, newest first (at most 100).
+      responses:
+        "200":
+          description: The secret's recent uses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretUseList"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins:
@@ -10937,6 +11199,26 @@ components:
       schema:
         type: string
         format: uuid
+    SecretRevision:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        The secret's updatedAt as it was loaded, exactly as the API returned
+        it. A change or removal applies only while the secret is still that
+        revision, so an older dialog cannot undo a newer change or remove a
+        secret added again under the same name.
+      schema:
+        type: string
+        minLength: 1
+    SecretName:
+      name: secretName
+      in: path
+      required: true
+      description: The secret's name.
+      schema:
+        type: string
+        pattern: "^[A-Z_][A-Z0-9_]{0,127}$"
     ProjectId:
       name: projectId
       in: path
@@ -13000,7 +13282,8 @@ components:
             reclaimed (compactChat), automations when cloud automations can
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
-            API keys (createServiceKey), orchestrator-on-coder when a project
+            API keys (createServiceKey), secrets when projects and people keep write-only
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -14677,6 +14960,216 @@ components:
           maxItems: 20000
           items:
             $ref: "#/components/schemas/BrowserSigninCookie"
+    SecretMode:
+      type: string
+      enum: [proxy, machine]
+      description: >-
+        proxy: the sandbox gets only the placeholder, and the control plane
+        adds the value to requests sent through the secret proxy to one of the
+        secret's hosts. machine: for values that cannot be proxied (a database
+        password, an SSH key), the value is written into the session's machine
+        at start, as an environment variable or a file; the coding agent and
+        everyone using the session can read it, and AO hides it only from the
+        chat, transcripts and terminal output it records.
+    SecretInjection:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: >-
+        Where a proxy secret's value goes in each request. header: the header
+        named by header, set to template with {value} replaced (for example
+        Authorization and "Bearer {value}"). query: the query parameter named
+        by param. basic: HTTP basic authentication with username and the value
+        as the password.
+      properties:
+        kind:
+          type: string
+          enum: [header, query, basic]
+        header:
+          type: string
+          maxLength: 128
+        template:
+          type: string
+          maxLength: 256
+          description: Must contain {value} exactly once. Defaults to {value}.
+        param:
+          type: string
+          maxLength: 128
+        username:
+          type: string
+          maxLength: 256
+    Secret:
+      type: object
+      additionalProperties: false
+      required: [name, scope, mode, hosts, methods, rateLimitPerMinute, placeholder, updatedAt, valueUpdatedAt]
+      properties:
+        name:
+          type: string
+        scope:
+          type: string
+          enum: [project, personal]
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          items:
+            type: string
+          description: >-
+            The hosts the secret proxy may send it to; *.example.com matches
+            subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or
+            on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is
+            refused, since anyone can own a subdomain there.
+        methods:
+          type: array
+          items:
+            type: string
+          description: The HTTP methods the secret proxy allows; empty is any.
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+          description: A machine secret written as a file (~/.ao-secrets/NAME) instead of an environment variable.
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+        placeholder:
+          type: string
+          description: What the sandbox holds instead of the value, ao-secret://NAME.
+        hint:
+          type: string
+          description: >-
+            The value's last four characters, only for a value of 16 or more
+            and only to a caller who may change the secret; never more.
+        updatedAt:
+          type: string
+          format: date-time
+        valueUpdatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          type: string
+          description: The display name of who last changed it, when known.
+    SecretList:
+      type: object
+      additionalProperties: false
+      required: [secrets, editable]
+      properties:
+        secrets:
+          type: array
+          items:
+            $ref: "#/components/schemas/Secret"
+        editable:
+          type: boolean
+          description: Whether the caller may add, change and remove these secrets.
+    CreateSecretInput:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Z_][A-Z0-9_]{0,127}$"
+          description: An environment variable name; AO_* and the names project environment variables reserve are refused.
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+          writeOnly: true
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 253
+          description: Required (at least one) for a proxy secret.
+        methods:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+    UpdateSecretInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        The secret's whole rules, as CreateSecretInput's; value to rotate it.
+        A change that lets the value go somewhere it could not before (to
+        machine mode, a host the old list did not match, or a different
+        injection) needs the value again: without it the answer is 422
+        SECRET_VALUE_REQUIRED.
+      properties:
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+          writeOnly: true
+        mode:
+          $ref: "#/components/schemas/SecretMode"
+        hosts:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 253
+        methods:
+          type: array
+          maxItems: 7
+          items:
+            type: string
+            enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+        injection:
+          $ref: "#/components/schemas/SecretInjection"
+        file:
+          type: boolean
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 600
+    SecretUse:
+      type: object
+      additionalProperties: false
+      required: [at, sessionId, host, method, outcome]
+      properties:
+        at:
+          type: string
+          format: date-time
+        sessionId:
+          type: string
+        userId:
+          type: string
+          description: The session's creator.
+        host:
+          type: string
+        method:
+          type: string
+        outcome:
+          type: string
+          description: >-
+            sent (the request went to the host; status is its answer) or the
+            refusal: host_not_allowed, method_not_allowed, rate_limited,
+            unreachable.
+        status:
+          type: integer
+    SecretUseList:
+      type: object
+      additionalProperties: false
+      required: [uses]
+      properties:
+        uses:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecretUse"
     ProjectEnvironment:
       type: object
       additionalProperties: false

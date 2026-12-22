@@ -52,6 +52,10 @@ import type {
   ProjectSettingsInput,
   ProjectEnvironment,
   PutProjectEnvironmentInput,
+  CreateSecretInput,
+  Secret,
+  SecretList,
+  UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
   CueDefinitionInput,
@@ -145,6 +149,7 @@ interface JSONRequestOptions extends RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   idempotencyKey?: string;
+  ifMatch?: string;
   cache?: RequestCache;
 }
 
@@ -400,6 +405,28 @@ export class CloudClient {
   putProjectEnvironment(orgId: string, projectId: string, input: PutProjectEnvironmentInput, options: RequestOptions = {}): Promise<ProjectEnvironment> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), {
       method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /** Secrets never come back with their values. scope is a project id, or "me" for the caller's own. */
+  listSecrets(orgId: string, scope: SecretScope, options: RequestOptions = {}): Promise<SecretList> {
+    return this.request(this.orgPath(orgId, secretsPath(scope)), options);
+  }
+
+  createSecret(orgId: string, scope: SecretScope, input: CreateSecretInput, options: RequestOptions = {}): Promise<Secret> {
+    return this.request(this.orgPath(orgId, secretsPath(scope)), { method: "POST", body: input, signal: options.signal });
+  }
+
+  /** revision is the secret's updatedAt as loaded: 412 PRECONDITION_FAILED once it changed. */
+  updateSecret(orgId: string, scope: SecretScope, name: string, revision: string, input: UpdateSecretInput, options: RequestOptions = {}): Promise<Secret> {
+    return this.request(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}`), {
+      method: "PUT", body: input, ifMatch: revision, signal: options.signal,
+    });
+  }
+
+  async deleteSecret(orgId: string, scope: SecretScope, name: string, revision: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `${secretsPath(scope)}/${encodeURIComponent(name)}`), {
+      method: "DELETE", ifMatch: revision, signal: options.signal,
     });
   }
 
@@ -1581,6 +1608,7 @@ export class CloudClient {
         validateIdempotencyKey(options.idempotencyKey),
       );
     }
+    if (options.ifMatch !== undefined) headers.set("If-Match", options.ifMatch);
 
     const response = await this.authorizedFetch(path, {
       method: options.method ?? "GET",
@@ -2043,4 +2071,11 @@ async function readJSONResponse<T>(response: Response): Promise<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whose secrets: a project's, by id, or the caller's own. */
+export type SecretScope = { projectId: string } | "me";
+
+function secretsPath(scope: SecretScope): string {
+  return scope === "me" ? "/me/secrets" : `/projects/${encodeURIComponent(scope.projectId)}/secrets`;
 }
