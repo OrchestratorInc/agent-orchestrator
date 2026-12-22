@@ -18,11 +18,14 @@ import { getSessionRowMarker } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
-import type { WorkspaceSession } from "../../types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { ConversationContentItems } from "./ConversationContentItems";
+import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { BotMascot } from "../bots/BotMascot";
+import { useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
@@ -59,6 +62,8 @@ const RENAME_COMMAND = /\bao'?\s+session\s+rename\s+\S+\s+(["'])(.+?)\1/;
 const STATES: Record<string, { label: string; attention?: boolean }> = {
 	needs_input: { label: "needs you", attention: true },
 	stuck: { label: "stuck", attention: true },
+	// Orchestrator V2's question or wall, which needs_input was before it.
+	blocked: { label: "blocked", attention: true },
 	done: { label: "done" },
 	waiting: { label: "waiting" },
 	silent: { label: "stopped without reporting" },
@@ -332,15 +337,19 @@ const sessionHref = (update: Pick<WorkerUpdate, "sessionId" | "projectId">) =>
 		: undefined;
 
 /** The worker as this chat's links see it: the local daemon's, a remote host's, or Cloud's. */
-function useWorkerSession(sessionId: string | undefined, projectId?: string): WorkspaceSession | undefined {
+function useWorkerSource(sessionId: string | undefined, projectId?: string) {
 	const workspaces = useChatLinkWorkspaces();
 	if (!sessionId) return undefined;
 	const scope = projectId ? workspaces.filter((workspace) => workspace.id === projectId) : workspaces;
 	for (const workspace of scope) {
 		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
-		if (session) return session;
+		if (session) return { workspace, session };
 	}
 	return undefined;
+}
+
+function useWorkerSession(sessionId: string | undefined, projectId?: string): WorkspaceSession | undefined {
+	return useWorkerSource(sessionId, projectId)?.session;
 }
 
 // Keyed on which sessions exist, not on the workspace list: that list changes with every session
@@ -740,7 +749,7 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const { t } = useTranslation();
 	const updates = workerUpdatesOf(item);
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
-	const session = useWorkerSession(update?.sessionId, update?.projectId);
+	const source = useWorkerSource(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	if (via) {
 		const terminal = /^ao send(?= |$)/.test(via.name);
@@ -763,10 +772,11 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 			</>
 		);
 	}
-	if (!update || !session) return <>{children}</>;
+	if (!update || !source) return <>{children}</>;
+	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
-	return (
+	const row = (
 		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
 			{href ? (
 				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
@@ -774,6 +784,28 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 				</SessionLabelLink>
 			) : null}
 		</SenderRow>
+	);
+	return session.kind === "orchestrator" && workspace.identity && href ? (
+		<OrchestratorSender workspace={workspace} href={href} update={update}>{row}</OrchestratorSender>
+	) : row;
+}
+
+function OrchestratorSender({ workspace, href, update, children }: { workspace: WorkspaceSummary; href: string; update: WorkerUpdate; children: ReactNode }) {
+	const bot = useProjectOrchestratorBot(workspace);
+	if (!bot) return <>{children}</>;
+	return (
+		<div className={cn(REPLY_BUBBLE_CLASS, "min-w-0 self-start")} data-testid="agent-message">
+			<div className="mb-1 flex items-center gap-2">
+				<BotMascot color={bot.color} size="sm" />
+				<SessionLabelLink href={href} className="min-w-0 truncate font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline">
+					{bot.name}
+				</SessionLabelLink>
+				<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatTime(update.createdAt)}</span>
+			</div>
+			<Folded watch={update.body}>
+				<AgentProse text={update.body} />
+			</Folded>
+		</div>
 	);
 }
 

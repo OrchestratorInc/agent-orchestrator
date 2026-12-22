@@ -28,8 +28,7 @@ import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { useConversation } from "../../hooks/useConversation";
-import { useSubagentSessions } from "../../hooks/useSubagentSessions";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { ChatHostId } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
@@ -284,7 +283,8 @@ function SubagentConversation({
 	const childSession = launchedSession(agent.launch);
 	const subagentKind = isSubagentSpawn(agent.launch);
 	const hostId = useContext(ChatHostId);
-	const child = useConversation(childSession, hostId);
+	const source = useContext(SubagentSourceContext);
+	const child = source.useConversation(childSession, hostId);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -305,7 +305,7 @@ function SubagentConversation({
 	useLayoutEffect(() => {
 		if (atEnd.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
 	}, [shown, openNested]);
-	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
+	const nestedSessions = source.useSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
 	const running = childSnapshot !== undefined && activeTurn(childSnapshot) !== undefined;
 	const nested = useMemo(
@@ -404,10 +404,10 @@ function SubagentConversation({
 					</ChatLinkSessionScope>
 				</ChatImageSessionScope>
 			</div>
-			{subagentKind && childSession && childSnapshot && !session?.isTerminated ? (
+			{subagentKind && childSession && childSnapshot && !session?.isTerminated && !source.viewOnly ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
 			) : (
-				<ReadOnlyComposer models={models} />
+				<ReadOnlyComposer models={models} viewOnly={source.viewOnly} />
 			)}
 		</>
 	);
@@ -418,7 +418,7 @@ function SubagentConversation({
  * switched off: why it takes no message, in place of "Message the agent…", over the same
  * tools, each disabled.
  */
-function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
+function ReadOnlyComposer({ models, viewOnly }: { models: ChatModel[]; viewOnly?: boolean }) {
 	const { t } = useTranslation();
 	// The control reads "Choose a model", never the catalog's default: which model the
 	// child ran is not recorded, and naming the parent's would claim it was that one.
@@ -433,7 +433,7 @@ function ReadOnlyComposer({ models }: { models: ChatModel[] }) {
 				className="cursor-chat-composer mx-auto flex w-full max-w-3xl cursor-default flex-col gap-1.5 px-3 pt-3 pb-3"
 			>
 				<p className="min-h-[4.5rem] py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground">
-					{t("chat.subagent.readOnly")}
+					{t(viewOnly ? "chat.shared.viewOnly" : "chat.subagent.readOnly")}
 				</p>
 				<div className="flex h-7 items-center gap-1.5">
 					<div className="flex min-w-0 flex-1 items-center gap-0.5">

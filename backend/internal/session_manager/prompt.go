@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 type sessionPromptRole string
@@ -53,9 +54,14 @@ type systemPromptConfig struct {
 	V2                bool
 	Identity          string
 	IdentityFile      string
-	// Objective is a V1 orchestrator's objective; ObjectiveFile is where its current text lives.
+	// Objective is an orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
+	// ObjectiveRules is how a V2 orchestrator works toward it; stale ones were written for an earlier objective.
+	ObjectiveRules string
+	PRWatch        bool
+	// PRWatchLimit is how many different PRs it may watch at once.
+	PRWatchLimit int
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -120,12 +126,12 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
-			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), identityPrompt(cfg.Identity, cfg.IdentityFile))
-			if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
-				sections = append(sections, "## Your Rules\n"+rules)
+			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), orchestratorv2.IdentitySection(cfg.Identity, cfg.IdentityFile))
+			if rules := orchestratorv2.RulesSection(cfg.OrchestratorRules); rules != "" {
+				sections = append(sections, rules)
 			}
 			if objective := strings.TrimSpace(cfg.Objective); objective != "" {
-				sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
+				sections = append(sections, objectiveV2Prompt(cfg))
 			}
 			break
 		}
@@ -150,7 +156,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn)))
 		if orchestratorID != "" {
-			sections = append(sections, words(workerOrchestratorPrompt(orchestratorID, usersOwn)))
+			sections = append(sections, words(orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
@@ -174,6 +180,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		sections = append(sections, zone)
 	}
 	sections = append(sections, words(systemPromptGuard()))
+	if cfg.Role == sessionPromptRoleOrchestrator {
+		sections = append(sections, orchestratorv2.SetupGuard)
+	}
 	for _, section := range cfg.AdditionalSections {
 		if section := strings.TrimSpace(section); section != "" {
 			sections = append(sections, words(section))
@@ -577,21 +586,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 ` + s.parallelHelp),
 	}
 	if s.reports && s.v2Reports {
-		intro, wakes := "Report to "+s.reportsTo+" only when it matters.", " It wakes the orchestrator."
-		if s.usersOwn {
-			intro = "The user started this task themselves, so give results and questions to them in your reply. Also send a report at the points below: the orchestrator gets it with its next turn, so it knows what you did, but it is not woken by it unless the user asked it to watch this task."
-			wakes = ""
-		}
-		sections = append(sections, `## Worker Reports
-
-`+intro+` Every report needs a state and `+"`"+`--note <text>`+"`"+`:
-
-- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized.`+wakes+` This does not end the session.
-- When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`.`+wakes+`
-- When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
-- When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
-
-There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
+		sections = append(sections, orchestratorv2.WorkerReports(s.reportsTo, s.usersOwn))
 	} else if s.reports {
 		sections = append(sections, `## Worker Reports
 
@@ -682,20 +677,6 @@ Orchestrator's built-in reviewer, an isolated reviewer agent, reviews implementa
 Never spawn, or ask the orchestrator to spawn, a separate worker session to review your PR, and do not review it yourself instead. An Orchestrator approval is not a GitHub approval: it does not satisfy required reviews or branch protection, and it never authorizes merging. Do not try to approve your own PR or work around branch protection; tell the human what is still required.`
 }
 
-func workerOrchestratorPrompt(orchestratorID string, usersOwn bool) string {
-	when := "Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:"
-	if usersOwn {
-		when = "The user started this task themselves, so bring blockers and decisions to them. Message the orchestrator only when the user asks you to:"
-	}
-	return fmt.Sprintf(`## Orchestrator Agent Coordination
-
-An active orchestrator session exists for this project.
-
-`+when+`
-
-`+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
-}
-
 // workerContainerLabelPrompt tells a worker how to make any Docker containers
 // it starts reapable by AO on session end (#2652). AO does not run docker
 // itself -- this is the only place the ao.session/ao.spare convention reaches
@@ -771,6 +752,28 @@ func subagentPrompt(isolated bool) string {
 		"You are a subagent. Another agent's session started you to do one task. " +
 		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
 		folder + " Start subagents of your own only when the task says to."
+}
+
+func walledSystemPrompt(rules, timeZone string) string {
+	sections := []string{`## Your Task
+
+A Cloud agent started this session on its owner's computer to do one task. Do the task yourself, stay in this repository, and verify your work. The owner reads your final message in this chat, so make it complete. The Cloud agent sees this session's status and branch, not your messages.`, `## What Works Here
+
+This session is walled off from the rest of the computer.
+
+- Available: this worktree, ` + "`$TMPDIR`" + `, git for this repository, and downloads from the npm and Go registries.
+- Not available, so do not try them: the ` + "`ao`" + ` command, ` + "`gh`" + `, a browser, the screen, servers on localhost, other websites, and other files on this computer.
+
+If the task needs something that is not available, say so in your final message. Do not work around it.`, `## Git
+
+Commit your work. Push your own branch only when the task asks for it. You cannot open a pull request from here.`}
+	if rules = strings.TrimSpace(rules); rules != "" {
+		sections = append(sections, "## Project Rules\n"+rules)
+	}
+	if zone := timeZonePrompt(timeZone); zone != "" {
+		sections = append(sections, zone)
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 // objectivePrompt states a V1 orchestrator's objective. Only the user edits it; the

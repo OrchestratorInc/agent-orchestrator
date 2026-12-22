@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
@@ -843,6 +844,9 @@ func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started
 	outcome := "ok"
 	if err != nil {
 		outcome = "error"
+		if !toleratedStartStageError(stage, err) {
+			recordACPFailure(d.cfg.Harness, stage, err)
+		}
 	}
 	d.log.Info("chat: ACP start stage",
 		"sessionID", sessionID,
@@ -1413,7 +1417,11 @@ func (d *Driver) initialize(
 	end := conv.endOf(initCtx)
 	if err != nil {
 		conv.discard()
-		return nil, acpsdk.InitializeResponse{}, nil, initializeError(end, err)
+		err = initializeError(end, err)
+		if cfg.ProviderConversationID != "" && errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			err = errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		}
+		return nil, acpsdk.InitializeResponse{}, nil, err
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
@@ -1424,6 +1432,11 @@ func (d *Driver) initialize(
 	conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
 	conv.handshake = init
 	if d.cfg.AfterInitialize != nil {
+		if proc.initialLaunch != nil {
+			cfg.ResolvedBinary = proc.initialLaunch.Command
+			cfg.Env = proc.initialLaunch.Env
+			proc.initialLaunch = nil
+		}
 		if err := d.cfg.AfterInitialize(ctx, conv.conn, init, cfg); err != nil {
 			conv.discard()
 			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP after initialize", err)
@@ -1450,6 +1463,7 @@ func (d *Driver) connectProcess(
 	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
 	var preparedBrowserCapability string
+	var initialLaunch *Launch
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
 		Protocol: persistenthost.ProtocolACP, OwnershipFingerprint: identity,
@@ -1471,6 +1485,9 @@ func (d *Driver) connectProcess(
 			}
 			if launch.Command == "" {
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
+			}
+			if d.cfg.AfterInitialize != nil {
+				initialLaunch = &launch
 			}
 			return persistenthost.PreparedProvider{
 				ShareClaude: launch.ShareClaude,
@@ -1507,6 +1524,7 @@ func (d *Driver) connectProcess(
 		stdin: transport.Stdin, stdout: gate, gate: gate,
 		shared: transport.SharedClaude, reconnected: transport.Reconnected,
 		browserCapability: browserCapability,
+		initialLaunch:     initialLaunch,
 		acpState:          transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
@@ -2012,6 +2030,29 @@ func isACPRequestCancelled(err error) bool {
 		return strings.Contains(reason, "context canceled")
 	}
 	return false
+}
+
+// toleratedStartStageError reports a start stage error the caller accepts:
+// an agent without the runtime setters still opens a session (openNewSession).
+func toleratedStartStageError(stage string, err error) bool {
+	return stage == "initial_settings" && errors.Is(err, ErrACPSetterUnsupported)
+}
+
+// recordACPFailure counts an ACP failure for alerting. Signed-out agents,
+// usage limits and cancelled requests are expected and stay out.
+func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
+	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
+		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
+		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
+		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
+		return
+	}
+	rpcCode := 0
+	var requestErr *acpsdk.RequestError
+	if errors.As(err, &requestErr) {
+		rpcCode = requestErr.Code
+	}
+	failuretelemetry.ACP(harness, stage, rpcCode, err)
 }
 
 func normalizeACPError(operation string, err error) error {

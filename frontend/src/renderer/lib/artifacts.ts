@@ -22,6 +22,8 @@ export type ArtifactRow = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
 	path: string;
+	/** Paths the file had before it was renamed, newest first, from its session's artifact list. */
+	previousPaths?: readonly string[];
 	name: string;
 	kind: ArtifactKind;
 	previewUrl?: string;
@@ -191,6 +193,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 				sessionDeliverables(session).map((artifact): ArtifactRow => ({
 					...(artifact.id ? { id: artifact.id } : {}),
 					path: artifact.path,
+					...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
 					name: artifact.name,
 					kind: artifact.kind,
 					previewUrl: artifact.previewUrl,
