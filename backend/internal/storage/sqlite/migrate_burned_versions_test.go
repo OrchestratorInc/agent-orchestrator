@@ -371,10 +371,7 @@ var shippedMigrations = map[int64]string{
 	20261220211156101: "20261220211156101_conversation_message_delta_cdc.sql",
 	20261220215437495: "20261220215437495_review_surface_and_config_cdc.sql",
 	20261221090000000: "20261221090000000_standalone_default.sql",
-	20261217225826186: "20261217225826186_allow_freebuff_harness.sql",
-	20261219171000000: "20261219171000000_allow_freebuff_harness.sql",
-	20261219191000000: "20261219191000000_allow_freebuff_harness.sql",
-	20261219201000000: "20261219201000000_allow_freebuff_harness.sql",
+	20261221091000000: "20261221091000000_allow_freebuff_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -428,21 +425,13 @@ func burnedVersion(v int64) bool {
 		v == 20261211201920090 ||
 		// 20261217180000000 and 20261218054600000 were drop_bots' draft numbers
 		// before main's migrations through 20261219190000000 landed above them.
-		v == 20261217180000000 || v == 20261218054600000
-		// 20261216120000000 and 20261217225826186 were the Freebuff harness
-		// migration's draft numbers before main's 20261219170000000 landed
-		// above them.
-		v == 20261216120000000 || v == 20261217225826186
-		// 20261216120000000, 20261217225826186 and 20261219171000000 were the
-		// Freebuff harness migration's draft numbers before main's
-		// 20261219170000000 and then 20261219190000000 landed above them.
-		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000
-		// 20261216120000000, 20261217225826186, 20261219171000000 and
-		// 20261219191000000 were the Freebuff harness migration's draft numbers
-		// before main's later migrations, last 20261219200000000, landed above
-		// them.
+		v == 20261217180000000 || v == 20261218054600000 ||
+		// 20261216120000000, 20261217225826186, 20261219171000000,
+		// 20261219191000000 and 20261219201000000 were the Freebuff harness
+		// migration's draft numbers before main's later migrations, last
+		// 20261221090000000, landed above them.
 		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
-		v == 20261219191000000
+		v == 20261219191000000 || v == 20261219201000000
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

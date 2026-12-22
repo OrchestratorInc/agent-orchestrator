@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-const freebuffMigrationVersion = 20261219201000000
+const freebuffMigrationVersion = 20261221091000000
 
 // TestMigrationAllowsFreebuffAndReversesSchema checks that Freebuff becomes
 // insertable, unknown harnesses stay rejected, and the down migration restores
 // the exact prior constraint.
 func TestMigrationAllowsFreebuffAndReversesSchema(t *testing.T) {
-	db := openMigratedDatabaseCopy(t, 20261219200000000)
+	db := openMigratedDatabaseCopy(t, 20261221090000000)
 	var before string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
 		t.Fatal(err)
@@ -32,7 +32,7 @@ func TestMigrationAllowsFreebuffAndReversesSchema(t *testing.T) {
 		t.Fatal("unknown harness bypassed the CHECK constraint")
 	}
 	mustExec(t, db, `UPDATE sessions SET harness = '' WHERE harness = 'freebuff'`)
-	downTo(t, db, 20261219200000000)
+	downTo(t, db, 20261221090000000)
 	var after string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&after); err != nil || after != before {
 		t.Fatalf("down migration did not restore original schema: %v", err)
@@ -44,7 +44,7 @@ func TestMigrationAllowsFreebuffAndReversesSchema(t *testing.T) {
 }
 
 func TestFreebuffSchemaRepairAddsMissingHarness(t *testing.T) {
-	db := openMigratedDatabaseCopy(t, 20261219200000000)
+	db := openMigratedDatabaseCopy(t, 20261221090000000)
 	if err := reconcileHarnessConstraint(db); err != nil {
 		t.Fatalf("repair: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestFreebuffSchemaRepairAddsMissingHarness(t *testing.T) {
 // version stays applied with Freebuff already gone; a retried Down must finish
 // instead of rejecting that restored constraint.
 func TestFreebuffMigrationDownResumesAfterInterruptedRewrite(t *testing.T) {
-	const baseline int64 = 20261219200000000
+	const baseline int64 = 20261221090000000
 	db := openMigratedDatabaseCopy(t, baseline)
 	var before string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
@@ -83,7 +83,7 @@ func TestFreebuffMigrationDownResumesAfterInterruptedRewrite(t *testing.T) {
 // Freebuff sessions would violate the restored CHECK, so Down still refuses
 // while any exist.
 func TestFreebuffMigrationDownRefusesFreebuffSessions(t *testing.T) {
-	const baseline int64 = 20261219200000000
+	const baseline int64 = 20261221090000000
 	db := openMigratedDatabaseCopy(t, baseline)
 	upTo(t, db, freebuffMigrationVersion)
 	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('fb-project', '/tmp/fb-project', CURRENT_TIMESTAMP)`)
