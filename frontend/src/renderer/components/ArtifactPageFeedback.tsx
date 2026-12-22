@@ -79,7 +79,7 @@ export function ArtifactPageFeedback({
 			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
-			{local ? <LocalUnplacedNote queue={queue} /> : null}
+			{local ? <LocalUnplacedNote elementsDrawn queue={queue} /> : null}
 			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
 		</div>
 	);

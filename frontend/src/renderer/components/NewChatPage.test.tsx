@@ -432,19 +432,22 @@ describe("NewChatPage", () => {
 		useUiStore.setState({ newChatSending: false });
 		let refuse!: (error: unknown) => void;
 		h.launch.mockReturnValueOnce(new Promise<string>((_, fail) => { refuse = fail; }));
-		renderPage();
+		renderPage().showProject(STANDALONE_WORKSPACE_ID);
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		let sent!: Promise<unknown>;
 		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined); });
 		// Set before the first message paints, so it lands where the session shows it.
 		expect(useUiStore.getState().newChatSending).toBe(true);
+		expect(useUiStore.getState().startingStandaloneTitle).toBe("Fix the build");
 		await waitFor(() => expect(h.launch).toHaveBeenCalled());
 		await act(async () => {
 			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
 			await sent;
 		});
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 
 		// Leaving mid-send gives the bar back too.
 		h.launch.mockReturnValueOnce(new Promise<string>(() => undefined));
@@ -452,6 +455,7 @@ describe("NewChatPage", () => {
 		expect(useUiStore.getState().newChatSending).toBe(true);
 		cleanup();
 		expect(useUiStore.getState().newChatSending).toBe(false);
+		expect(useUiStore.getState().startingStandaloneTitle).toBeUndefined();
 	});
 
 	it("returns a refused brief to the composer and restores the selectors", async () => {
