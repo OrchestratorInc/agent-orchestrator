@@ -1,39 +1,24 @@
 package sessionmanager
 
 import (
-	_ "embed"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
-//go:embed prompt_v2.md
-var orchestratorV2Prompt string
-
 func orchestratorV2SystemPrompt(project promptProject) string {
-	return strings.NewReplacer(
-		"{{NAME}}", projectName(project),
-		"{{ID}}", project.ID,
-		"{{REPO}}", projectValue(project.Repo),
-		"{{BRANCH}}", projectValue(project.DefaultBranch),
-		"{{PATH}}", projectValue(project.Path),
-	).Replace(strings.TrimSpace(orchestratorV2Prompt))
+	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
+		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
+		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
+	})
 }
 
-func identityPrompt(identity, file string) string {
-	identity = strings.TrimRight(identity, "\n")
-	if identity == "" {
-		return ""
-	}
-	text := "## Your Identity\n\n" +
-		"This is who you are: your name, objective, rules, the agents you and your workers run on, and your repos. " +
-		"Orchestrator keeps it in its database and gives you the current version whenever it changes, so when it differs from something said earlier in the conversation, follow this. " +
-		"Work toward the objective in it. " +
-		"You cannot change your own name, look or objective: when the user asks for that, tell them to change it in your settings.\n\n" +
-		"```yaml\n" + identity + "\n```"
-	if file != "" {
-		text += "\n\nOrchestrator keeps a copy at `" + file + "`. Do not edit it: it is rewritten from the database."
-	}
-	return text
+func objectiveV2Prompt(cfg systemPromptConfig) string {
+	return orchestratorv2.ObjectiveSection(orchestratorv2.ObjectiveInput{
+		ID: cfg.Project.ID, Objective: cfg.Objective, File: cfg.ObjectiveFile,
+		Rules: cfg.ObjectiveRules, PRWatch: cfg.PRWatch, PRWatchLimit: cfg.PRWatchLimit,
+	})
 }
 
 // v2Wording gives text shared with V1 its V2 names, where an orchestrator and

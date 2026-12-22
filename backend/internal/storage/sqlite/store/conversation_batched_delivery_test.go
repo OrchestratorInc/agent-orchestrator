@@ -100,6 +100,8 @@ func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
 		{ID: "message-ahead", Text: "ahead", ClientMessageID: "ahead", Origin: domain.MessageOriginHuman},
 		{ID: "message-switch", Text: "for the other agent", ClientMessageID: "switch", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"codex"}`},
 		{ID: "message-behind", Text: "behind", ClientMessageID: "behind", Origin: domain.MessageOriginHuman},
+		{ID: "message-reset", Text: "reset", ClientMessageID: "reset", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"claude-code","resetContext":true}`},
+		{ID: "message-later", Text: "later", ClientMessageID: "later", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"codex"}`},
 	} {
 		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", queued, queued.ClientMessageID, histClock.Add(time.Duration(i+1)*time.Second)); err != nil || !created {
 			t.Fatalf("append %s: created=%v err=%v", queued.ClientMessageID, created, err)
@@ -113,12 +115,16 @@ func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
 	if err != nil || next.TurnID != "switch" || next.ProviderSwitchJSON != `{"targetHarness":"codex"}` {
 		t.Fatalf("next queued = %+v, %v, want the message waiting on its switch", next, err)
 	}
-	if err := s.ClearQueuedTurnProviderSwitch(ctx, conversation, "switch"); err != nil {
+	if err := s.ReleaseQueuedComposerSwitch(ctx, conversation, next.ProviderSwitchJSON); err != nil {
 		t.Fatal(err)
 	}
 	released, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(2*time.Minute))
 	if err != nil || len(released) != 2 || released[0].TurnID != "switch" || released[1].TurnID != "behind" {
 		t.Fatalf("claim after the switch = %+v, %v, want the message and the one behind it", released, err)
+	}
+	remaining, err := s.ListQueuedBatch(ctx, conversation, 0)
+	if err != nil || len(remaining) != 2 || remaining[0].TurnID != "reset" || remaining[1].ProviderSwitchJSON != next.ProviderSwitchJSON {
+		t.Fatalf("waiting after release = %+v, %v, want reset and the later switch", remaining, err)
 	}
 }
 

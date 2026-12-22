@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -395,6 +396,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	if worker.Metadata.WorkspacePath == "" {
 		return TriggerResult{}, errors.Errorf("%w: worker session %q has no workspace to review", ErrInvalid, workerID)
+	}
+	if box.Root(worker.Metadata.WorkspacePath) != "" {
+		return TriggerResult{}, errors.Errorf("%w: %w", ErrInvalid, ports.ErrWalledUnsupported)
 	}
 
 	prs, err := e.prs.ListPRsBySession(ctx, workerID)

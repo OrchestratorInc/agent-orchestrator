@@ -64,6 +64,8 @@ type Recipe struct {
 	Live bool
 	// MinVersion is the oldest `<provider> --version` the recipe works with; empty accepts any.
 	MinVersion string
+	// AutoApproves is true when Build passes the CLI's auto-approve flag in auto mode as well as bypass.
+	AutoApproves bool
 }
 
 // Recipes lists every harness the bridge serves.
@@ -106,8 +108,9 @@ func appendModel(args []string, model string) []string {
 
 // Amp: `amp -x --stream-json` reads the prompt from stdin and prints Claude Code-compatible stream-json whose session_id is the Amp thread id; later turns continue it with `amp threads continue <id>`.
 var ampRecipe = Recipe{
-	Harness: domain.HarnessAmp,
-	Format:  FormatJSONLines,
+	Harness:      domain.HarnessAmp,
+	Format:       FormatJSONLines,
+	AutoApproves: true,
 	Build: func(t Turn) (Invocation, error) {
 		var args []string
 		if t.NativeID != "" {

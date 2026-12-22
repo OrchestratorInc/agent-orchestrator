@@ -21,7 +21,7 @@ import {
 } from "./ChatComposer";
 import { SendsDirectly } from "./chatBubble";
 import { captureFileReference } from "../../../shared/chat-file-reference";
-import { sendReferenceToChat } from "../../lib/chat-context-bus";
+import { sendDesktopAnnotationToChat, sendReferenceToChat } from "../../lib/chat-context-bus";
 import { attachmentURL } from "./messageAttachments";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { TooltipProvider } from "../ui/tooltip";
@@ -1374,7 +1374,7 @@ describe("send keys", () => {
 			await typeInComposer(field, "accepted but not recorded");
 			fireEvent.keyDown(field, { key: "Enter" });
 			expect(await screen.findByRole("alert")).toHaveTextContent("acceptance couldn’t be recorded");
-			expect(field).toHaveAttribute("contenteditable", "false");
+			await waitFor(() => expect(field).toHaveAttribute("contenteditable", "false"));
 
 			failAcceptance = false;
 			expect(readChatSessionDraft(sessionId).composer.delivery?.state).toBe("dispatching");
@@ -2573,6 +2573,18 @@ describe("slash commands", () => {
 		}
 		expect(screen.queryByText("Couldn't load this session's skills.")).toBeNull();
 		expect(reachedPage).not.toHaveBeenCalled();
+	});
+
+	it("says why the skills failed, without a spinner, and asks again from Retry", async () => {
+		const onRetrySkills = vi.fn();
+		const { field } = renderComposer({ skills: [], skillsFailed: true, skillsError: "The session is busy or still starting.", onRetrySkills });
+		await typeInComposer(field, "/");
+		const note = screen.getByRole("status");
+		expect(note).toHaveTextContent("Couldn't load this session's skills. The session is busy or still starting.");
+		expect(within(note).queryByRole("button")).toBeNull();
+		expect(note.parentElement?.querySelector(".animate-spin")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(onRetrySkills).toHaveBeenCalledTimes(1);
 	});
 
 	it("says the files are loading on the first @, and closes with Escape", async () => {
@@ -4476,7 +4488,17 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
-	it("shows dictated words only when each recording finishes, in order across restarts", async () => {
+	it("offers the microphone without Developer Mode", async () => {
+		const previous = useUiStore.getState();
+		useUiStore.setState({ developerMode: false, dictation: true });
+		try {
+			render(<ChatComposer onSend={vi.fn()} />);
+			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
+		} finally {
+			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
+	it("streams dictated words and keeps each recording's words in order across restarts", async () => {
 		const listeners = new Set<(event: DictationEvent) => void>();
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
@@ -4490,18 +4512,40 @@ describe("sending a dictated message", () => {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "First sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence.");
 			emit({ type: "text", text: "First sentence. Second sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			emit({ type: "end", text: "First sentence. Second sentence." });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "Third sentence." });
-			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
 			emit({ type: "end", text: "Third sentence." });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("takes back a finished dictation in one step", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previous = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const view = render(<ChatComposer onSend={vi.fn()} />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			const field = screen.getByLabelText("Message the agent");
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "text", text: "Hello" });
+			emit({ type: "end", text: "Hello." });
+			expect(composerWireText(field)).toBe("Hello.");
+			await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+			expect(composerWireText(field)).toBe("");
 		} finally {
 			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}
@@ -4827,6 +4871,66 @@ describe("queue hint while a send waits for its turn", () => {
 			rectSpy.mockRestore();
 			window.ResizeObserver = originalResizeObserver;
 		}
+	});
+
+	it("coordinates Cloud Desktop annotation staging with concurrent send so crop and text deliver together", async () => {
+		const sessionId = "desktop-annotation-concurrent-send";
+		const stage = deferred<string[]>();
+		const onStageAttachments = vi.fn(() => stage.promise);
+		const { onSend, field } = renderComposer({
+			draftSessionId: sessionId,
+			onStageAttachments,
+		});
+
+		await typeInComposer(field, "check this");
+		const crop = new File([new Uint8Array([137, 80, 78, 71])], "cloud-desktop-region.png", { type: "image/png" });
+		const annotationPromise = sendDesktopAnnotationToChat(sessionId, {
+			text: "[Cloud Desktop region: 10,20 100x80]\nFix button alignment",
+			file: crop,
+		});
+
+		await waitFor(() => expect(onStageAttachments).toHaveBeenCalledTimes(1));
+
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSend).not.toHaveBeenCalled();
+
+		await act(async () => {
+			stage.resolve([".ao/attachments/attachment-crop.png"]);
+			await Promise.resolve();
+		});
+
+		await expect(annotationPromise).resolves.toEqual({ accepted: true });
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		const [sentText] = onSend.mock.calls[0]!;
+		expect(sentText).toContain("check this");
+		expect(sentText).toContain("[Cloud Desktop region: 10,20 100x80]\nFix button alignment");
+		expect(sentText).toContain(".ao/attachments/attachment-crop.png");
+	});
+
+	it("restores the held history draft before staging a Cloud Desktop annotation", async () => {
+		const sessionId = "desktop-annotation-history-draft";
+		const onStageAttachments = vi.fn(async () => [".ao/attachments/attachment-history.png"]);
+		const { field } = renderComposer({
+			draftSessionId: sessionId,
+			sentMessages: ["old recalled message"],
+			onStageAttachments,
+		});
+
+		await typeInComposer(field, "unsent work");
+		await placeLexicalCaret(field, 0);
+		fireEvent.keyDown(field, { key: "ArrowUp" });
+		expect(composerWireText(field)).toBe("old recalled message");
+
+		const crop = new File([new Uint8Array([137, 80, 78, 71])], "cloud-desktop-region.png", { type: "image/png" });
+		const result = await sendDesktopAnnotationToChat(sessionId, {
+			text: "[Cloud Desktop region: 0,0 50x50]\nInspect header",
+			file: crop,
+		});
+
+		expect(result).toEqual({ accepted: true });
+		expect(composerWireText(field)).toContain("unsent work");
+		expect(composerWireText(field)).toContain("[Cloud Desktop region: 0,0 50x50]\nInspect header");
+		expect(composerWireText(field)).not.toContain("old recalled message");
 	});
 });
 

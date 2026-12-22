@@ -60,7 +60,7 @@ type ProjectSettingsFormProps = {
 	cloudOrgId?: string;
 	section?: ProjectSettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
-	/** Orchestrator V2 shows a local or self-hosted project as its orchestrator, so the form names it so. */
+	/** Orchestrator V2 shows the project as its orchestrator, so the form names it so. */
 	asOrchestrator?: boolean;
 };
 
@@ -148,7 +148,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
 	const developerMode = useUiStore((state) => state.developerMode);
-	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
+	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {

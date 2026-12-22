@@ -74,8 +74,6 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Kiro account in browser", false}}
 	case "cursor":
 		return []LoginMethod{{"browser", "Cursor account in browser", false}}
-	case "continue":
-		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	case "command-code":
@@ -86,6 +84,9 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
 		return []LoginMethod{{"codewhale_deepseek_key", "DeepSeek API key", true}, {"codewhale_openai_key", "OpenAI API key", true}, {"codewhale_openrouter_key", "OpenRouter API key", true}}
+	case "memcode":
+		// memcode auth uses an arrow-key TUI picker, so Open terminal login launches it directly.
+		return nil
 	case "aider":
 		return []LoginMethod{{"aider_openai_key", "OpenAI API key", true}, {"aider_anthropic_key", "Anthropic API key", true}, {"aider_openrouter_key", "OpenRouter API key", true}, {"aider_deepseek_key", "DeepSeek API key", true}, {"aider_gemini_key", "Gemini API key", true}}
 	case "gemini":
@@ -97,6 +98,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "GitHub account in browser", false}, {"device_code", "Device code", false}, {"copilot_token", "GitHub token", true}, {"native", "Other native sign-in", false}}
 	case "kimi":
 		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
+	case "openhands":
+		return []LoginMethod{{"device_code", "Device code", false}}
 	case "agy":
 		if !planByAgentID[agentID].guidedSupported() {
 			return []LoginMethod{{"native", "Native sign-in", false}}
@@ -1626,7 +1629,7 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--license", "free"}, false, nil
 		case "auggie":
 			return []string{"auth", "login", "--headless"}, false, nil
-		case "cursor", "continue", "grok", "command-code":
+		case "cursor", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -1674,6 +1677,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		case "device_code_cn":
 			return []string{"login", "--region", "mainland-cn"}, false, nil
 		}
+	}
+	if agentID == "openhands" && method == "device_code" {
+		return []string{"login"}, false, nil
 	}
 	return nil, false, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness does not support that UI login method. Use terminal login instead.", nil)
 }
@@ -2011,6 +2017,9 @@ func safeLoginURL(agentID, raw string) bool {
 			return true
 		}
 		return false
+	}
+	if agentID == "openhands" {
+		return u.Hostname() == "app.all-hands.dev"
 	}
 	if agentID != "claude-code" {
 		return false

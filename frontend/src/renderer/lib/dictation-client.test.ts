@@ -30,6 +30,7 @@ const microphone = vi.fn();
 class Socket {
 	static OPEN = 1;
 	static instances: Socket[] = [];
+	url: string;
 	readyState = 1;
 	bufferedAmount = 0;
 	onmessage?: (event: { data: string }) => Promise<void>;
@@ -40,7 +41,8 @@ class Socket {
 		this.readyState = 3;
 		this.onclose?.();
 	});
-	constructor() {
+	constructor(url: string | URL) {
+		this.url = String(url);
 		Socket.instances.push(this);
 	}
 	async emit(event: DictationEvent) {
@@ -88,6 +90,24 @@ afterEach(async () => {
 	await dictationClient.cancel();
 	vi.unstubAllGlobals();
 	mocks.nativeListeners.clear();
+	localStorage.clear();
+});
+
+it("carries a forced language to the local stream and to native dictation", async () => {
+	localStorage.setItem("ao.dictation.language", "de-DE");
+	await dictationClient.start();
+	expect(Socket.instances[0].url).toContain("language=de-DE");
+	await dictationClient.cancel();
+	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
+	await dictationClient.start();
+	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	await dictationClient.cancel();
+});
+
+it("leaves the language out when recognition is automatic", async () => {
+	await dictationClient.start();
+	expect(Socket.instances[0].url).not.toContain("language=");
+	await dictationClient.cancel();
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];
@@ -227,5 +247,19 @@ it("finishes a local recording when the window loses focus, and stops listening 
 	socket.send.mockClear();
 	window.dispatchEvent(new Event("blur"));
 	expect(socket.send).not.toHaveBeenCalled();
+	off();
+});
+it("reports a terminal error when an automatic stop's audio flush is never acknowledged", async () => {
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	const socket = Socket.instances[0];
+	await socket.emit({ type: "listening" });
+	Worklet.instances[0].port.postMessage = () => {};
+	window.dispatchEvent(new Event("blur"));
+	await vi.waitFor(
+		() => expect(events).toContainEqual({ type: "error", message: "The microphone did not finish. Try recording again." }),
+		{ timeout: 3000 },
+	);
 	off();
 });
