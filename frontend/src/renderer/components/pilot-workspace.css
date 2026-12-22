@@ -213,7 +213,8 @@
 .pilot-pane-empty { margin: auto; padding: 16px; font-size: var(--font-size-sm); color: var(--muted-foreground); text-align: center; }
 
 .pilot-project-row { display: flex; align-items: center; gap: 2px; }
-.pilot-projects .pilot-project-row > .pilot-project { flex: 1; width: auto; min-width: 0; }
+.pilot-projects .pilot-project-row > button { width: auto; flex: none; }
+.pilot-projects .pilot-project-row > .pilot-project { flex: 1; min-width: 0; }
 .pilot-memory { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; gap: 8px; padding: 14px; background: var(--background); }
 .pilot-memory > header, .pilot-memory-reader > header { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pilot-memory h2 { font-size: var(--font-size-base); font-weight: 600; overflow-wrap: anywhere; }

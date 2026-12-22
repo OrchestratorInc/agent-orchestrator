@@ -43,6 +43,8 @@ Select the book button beside a project in the sidebar to open its **Memory** ta
 - Select a page to read it. The reader shows the page text as plain text and lists the pages that are related to it. Select a related page to open it in the same tab. Select **Back** to return to the previous page and then to the list. A long page loads more text when you select **Show more**.
 - The tab reads from the PC. If the project is only on the-closet, it reads from the-closet.
 - If the project has no `.datashard.json` binding, the tab says so.
+- The daemon reads memory with the team Python runtime. Set `AO_TEAM_PYTHON` to Python 3.11 or newer. With an older Python, the tab shows "Team orchestration requires Python 3.11 or newer".
+- The tab reads the memory root that Datashard resolves: `DATASHARD_MEMORY_ROOT`, then the binding, then `~/.datashard-memory`.
 
 The Memory tab cannot change memory. It has no write action, and the daemon route behind it (`GET /api/v1/projects/{projectId}/memory`) allows only the Datashard operations that read: browse, read and related. Agents continue to write memory through the team operations.
 
