@@ -41,7 +41,7 @@ var (
 		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
 	}
 	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
-	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true}
+	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true, "ao_action": true}
 )
 
 type cloudAccount struct {
@@ -243,10 +243,12 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudStartSubagent(ctx, payload)
 	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
 		out, err = c.cloudSubagentResult(ctx, parts[1])
-	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && parts[3] == "approvals" && parts[5] == "resolve":
-		out, err = c.cloudResolveSubagentApproval(ctx, parts[1], parts[4], payload)
-	case method == http.MethodPost && session && len(parts) == 3 && (parts[2] == "stop-turn" || parts[2] == "kill"):
-		out, err = c.cloudEndSubagentTurn(ctx, parts[1], parts[2])
+	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && (parts[3] == "approvals" || parts[3] == "inputs") && parts[5] == "resolve":
+		out, err = struct{}{}, c.cloudAnswer(ctx, parts[1], parts[3], parts[4], payload)
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "stop-turn":
+		out, err = struct{}{}, c.cloudInterrupt(ctx, parts[1])
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
+		out, err = killSessionResponse{SessionID: parts[1], Freed: true}, c.cloudKill(ctx, parts[1])
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":
@@ -431,6 +433,9 @@ type cloudEventPayload struct {
 	SenderDisplayName string            `json:"senderDisplayName"`
 	RequestID         string            `json:"requestId"`
 	Summary           string            `json:"summary"`
+	Message           string            `json:"message"`
+	URL               string            `json:"url"`
+	Schema            json.RawMessage   `json:"schema"`
 	Error             string            `json:"error"`
 	QueuedTurnID      string            `json:"queuedTurnId"`
 	Reason            string            `json:"reason"`
@@ -558,7 +563,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 		case "chat.activity":
 			a := p.Activity
-			if a == nil || a.ID == "" || p.TurnID == "" || !cloudActivityKinds[a.Kind] {
+			if a == nil || a.ID == "" || !cloudActivityKinds[a.Kind] || p.TurnID == "" && a.Kind != "ao_action" {
 				continue
 			}
 			key := p.TurnID + ":" + a.ID
@@ -596,7 +601,22 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 			approvals[p.RequestID] = approval
 			entries = append(entries, approval)
-		case "chat.approval_decided":
+		case "chat.input_requested":
+			if p.RequestID == "" {
+				continue
+			}
+			question := &cloudEntry{Kind: "activity", ID: "cloud-input-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
+				ActivityKind: "user_input", Status: "pending", Summary: cmp.Or(p.Message, "Agent needs input"), RequestID: p.RequestID, CreatedAt: at,
+				Detail: map[string]any{"message": p.Message}}
+			if len(p.Schema) > 0 {
+				question.Detail["schema"] = p.Schema
+			}
+			if p.URL != "" {
+				question.Detail["url"] = p.URL
+			}
+			approvals[p.RequestID] = question
+			entries = append(entries, question)
+		case "chat.approval_decided", "chat.input_resolved":
 			if approval := approvals[p.RequestID]; approval != nil {
 				approval.Status = "completed"
 				approval.Revision++
@@ -659,14 +679,14 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 	page, err := c.cloudEvents(ctx, id, url.Values{
 		"before": {cmp.Or(query.Get("beforeSequence"), cloudMaxSequence)},
 		"types": {"chat.user_message,chat.assistant_delta,chat.turn_started,chat.turn_completed,chat.turn_interrupted," +
-			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.activity,chat.turn_steered"},
+			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.input_requested,chat.input_resolved,chat.activity,chat.turn_steered"},
 	})
 	if err != nil {
 		return nil, err
 	}
 	events := page.Events
 	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
-		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided"}})
+		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided,chat.input_resolved"}})
 		if err != nil {
 			return nil, err
 		}

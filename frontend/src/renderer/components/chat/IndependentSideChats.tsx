@@ -533,7 +533,6 @@ export function useIndependentSideChats(
 	updateAttachmentLeases?: (release: string[], renew?: string[]) => Promise<string[]>,
 	backend: SideChatBackend = daemonSideChatBackend,
 	composerOptions: SideComposerOptions = NO_COMPOSER_OPTIONS,
-	tabs = true,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -2023,7 +2022,7 @@ export function useIndependentSideChats(
 		void refreshList();
 	};
 
-	const tabBar = enabled && tabs ? (
+	const tabBar = enabled ? (
 		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
 			<div className="browser-panel__tab-bar">
 				<div className="browser-panel__tab-region">

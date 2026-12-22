@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -835,11 +836,12 @@ func TestCloudSendAndWait(t *testing.T) {
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 	f := newCloudFake(t)
-	if _, err := f.run(t, "session", "interrupt", "s1"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions/s1/stop-turn)") {
-		t.Fatalf("interrupt: %v", err)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	if _, err := f.run(t, "session", "restore", "s1"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions/s1/restore)") {
+		t.Fatalf("restore: %v", err)
 	}
-	if n := len(f.requests); n == 0 || n > 2 || f.requests[n-1].path != "/orgs/org_team/subagents/s1" {
-		t.Fatalf("interrupt looks up a subagent only: %+v", f.requests)
+	if f.find(http.MethodPost, "/orgs/org_team/sessions/s1/restore") != nil {
+		t.Fatalf("restore reached Cloud: %+v", f.requests)
 	}
 	f.requests = nil
 	if _, err := f.run(t, "session", "ls", "--dry-run"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--dry-run is not available on Orchestrator Cloud") {
@@ -1032,6 +1034,8 @@ func TestCloudSubagents(t *testing.T) {
 				{4, "side_chat.turn_started", map[string]any{"sideTurnId": "t2"}, "2026-12-05T10:00:04Z"},
 				{5, "side_chat.approval_requested", map[string]any{"sideTurnId": "t2", "requestId": "r1", "summary": "Run go test",
 					"decisions": []map[string]string{{"id": "allow_once", "label": "Allow"}, {"id": "reject_once", "label": "Reject"}}}, "2026-12-05T10:00:05Z"},
+				{6, "side_chat.input_requested", map[string]any{"sideTurnId": "t2", "requestId": "q1", "mode": "form", "message": "Which database?",
+					"schema": map[string]any{"properties": map[string]any{"question_1": map[string]any{"type": "string", "enum": []string{"Postgres", "SQLite"}}}}}, "2026-12-05T10:00:06Z"},
 			}})
 		case len(parts) >= 4 && parts[2] == "side-chats":
 			w.WriteHeader(http.StatusAccepted)
@@ -1053,9 +1057,13 @@ func TestCloudSubagents(t *testing.T) {
 	if out, err = f.run(t, "subagent", "start", "Dig deeper", "--session", "sa1", "--json"); err != nil || !strings.Contains(out, `"parentSessionId": "sa1"`) {
 		t.Fatalf("nested start: %v %q", err, out)
 	}
-	if _, err := f.run(t, "subagent", "start", "x", "--session", "s1", "--worktree"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "only to an agent in the session's sandbox") {
+	if out, err = f.run(t, "subagent", "start", "Isolated", "--session", "s1", "--worktree"); err != nil {
 		t.Fatalf("--worktree: %v", err)
 	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/subagents"); sent[0].body["worktree"] != nil || sent[len(sent)-1].body["worktree"] != true {
+		t.Fatalf("worktree requests %+v", sent)
+	}
+	delete(subagents, "sa3")
 	if out, err = f.run(t, "subagent", "ls", "s1"); err != nil || !strings.Contains(out, "sa1") || !strings.Contains(out, "  sa2") || !strings.Contains(out, "working") {
 		t.Fatalf("ls: %v %q", err, out)
 	}
@@ -1088,6 +1096,23 @@ func TestCloudSubagents(t *testing.T) {
 	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/approvals/r1/decide"); len(sent) != 1 || sent[0].body["decisionId"] != "allow_once" {
 		t.Fatalf("answer request %+v", sent)
 	}
+	if out, err = f.run(t, "session", "answer", "sa1"); err != nil || !strings.Contains(out, "sa1 asks: Which database?") || !strings.Contains(out, "Postgres, SQLite") {
+		t.Fatalf("question: %v %q", err, out)
+	}
+	if _, err := f.run(t, "session", "answer", "sa1", "postgres", "--request", "q1"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/inputs/q1/resolve"); len(sent) != 1 || sent[0].body["action"] != "accept" ||
+		!reflect.DeepEqual(sent[0].body["content"], map[string]any{"question_1": "Postgres"}) {
+		t.Fatalf("question answer %+v", sent)
+	}
+	if _, err := f.run(t, "session", "interrupt", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/interrupt")) != 1 || len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa2/interrupt")) != 0 {
+		t.Fatalf("an idle session's interrupt: %+v", f.requests)
+	}
+	f.requests = nil
 	if _, err := f.run(t, "send", "--session", "sa1", "--message", "and tests?"); err != nil {
 		t.Fatal(err)
 	}

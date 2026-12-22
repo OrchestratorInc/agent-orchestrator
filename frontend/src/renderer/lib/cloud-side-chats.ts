@@ -5,8 +5,7 @@ import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import type { CloudCpClient } from "./cloud-cp/client";
 import { CloudCpError } from "./cloud-cp/errors";
-import type { CloudCpSideChat, CloudCpSideChatEvent, CloudCpSideChatMessageRequest, CloudCpSubagent } from "./cloud-cp/types";
-import type { SubagentSession } from "../components/chat/subagent-team";
+import type { CloudCpSideChat, CloudCpSideChatEvent, CloudCpSideChatMessageRequest } from "./cloud-cp/types";
 import { appI18n } from "../i18n";
 
 type SideTurn = SideChatSnapshot["turns"][number];
@@ -38,27 +37,6 @@ export function cloudSide(side: CloudCpSideChat): SideChatSide {
 		label: side.label, manualLabel: side.manualLabel, state: side.state, contextMode: side.contextMode,
 		model: side.model || undefined, effort: side.effort || undefined, errorMessage: side.errorMessage || undefined,
 		hasWork: side.hasWork, createdAt: side.createdAt, updatedAt: side.updatedAt,
-	};
-}
-
-export function cloudSubagentSide(subagent: CloudCpSubagent): SideChatSide {
-	return {
-		id: subagent.id, sessionId: subagent.sessionId, mainConversationId: subagent.sessionId,
-		label: subagent.name, manualLabel: true, state: subagent.ended ? "closed" : "ready", contextMode: "fresh",
-		model: subagent.model || undefined, effort: subagent.effort || undefined,
-		hasWork: subagent.state === "working", createdAt: subagent.createdAt, updatedAt: subagent.updatedAt,
-	};
-}
-
-export function cloudSubagentSession(subagent: CloudCpSubagent): SubagentSession {
-	const working = subagent.state === "working";
-	const stopped = !["working", "needs_input", "done"].includes(subagent.state);
-	return {
-		id: subagent.id, createdAt: subagent.createdAt, displayName: subagent.name, harness: subagent.agent,
-		model: subagent.model || undefined, isTerminated: subagent.ended === true, workspacePublished: false,
-		displayStatus: stopped ? "Interrupted" : subagent.state === "needs_input" ? "Needs input" : working ? "Working" : "Idle",
-		status: subagent.state === "needs_input" ? "needs_input" : working ? "working" : "idle",
-		activity: { state: working ? "active" : "idle", lastActivityAt: subagent.updatedAt },
 	};
 }
 
@@ -233,7 +211,6 @@ export interface CloudSideChatBackendOptions {
 	toMessage: (request: SideChatSendRequest) => CloudCpSideChatMessageRequest;
 	/** Where drafts are kept between launches; absent, they live only as long as the backend. */
 	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-	listSides?: (sessionId: string) => Promise<SideChatSide[]>;
 }
 
 /**
@@ -241,7 +218,7 @@ export interface CloudSideChatBackendOptions {
  * session's own sandbox. Closing has no main-process coordinator here: the
  * close state lives in this backend and follows the control plane's answer.
  */
-export function cloudSideChatBackend({ client, orgId, toMessage, storage, listSides }: CloudSideChatBackendOptions): SideChatBackend {
+export function cloudSideChatBackend({ client, orgId, toMessage, storage }: CloudSideChatBackendOptions): SideChatBackend {
 	const sides = new Map<string, SideChatSide>();
 	const events = new Map<string, { list: CloudCpSideChatEvent[]; after: number }>();
 	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
@@ -280,7 +257,8 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, listSi
 	};
 	return {
 		list: (sessionId) => attempt(async () => {
-			const listed = listSides ? await listSides(sessionId) : (await client.listSideChats(orgId, sessionId)).sideChats.map(cloudSide);
+			const { sideChats } = await client.listSideChats(orgId, sessionId);
+			const listed = sideChats.map(cloudSide);
 			for (const side of listed) sides.set(side.id, side);
 			return { sides: listed };
 		}),

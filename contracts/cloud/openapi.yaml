@@ -5499,6 +5499,36 @@ paths:
                 $ref: "#/components/schemas/WorkerOKResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveSideChatInput
+      tags: [Sessions]
+      description: Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; side_chat.input_resolved follows on the subagent's events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -21407,6 +21437,9 @@ components:
           type: string
           format: uuid
           description: A subagent of the session to start it under.
+        worktree:
+          type: boolean
+          description: Give it a git worktree of its own on a new branch, at the last commit of the folder it starts from.
     SideChatCreateInput:
       type: object
       additionalProperties: false
@@ -21491,8 +21524,9 @@ components:
         chat event of the same name carries: text, displayText, content,
         attachments, clientMessageId and authorUserId for a message; text and
         itemId for assistant text; activity for an activity; requestId,
-        summary and decisions for an approval; error or reason for a turn
-        that did not complete. side_chat.state carries state, contextMode,
+        summary and decisions for an approval; requestId, mode, message and
+        schema or url for a subagent's question, then its action and content;
+        error or reason for a turn that did not complete. side_chat.state carries state, contextMode,
         errorMessage and rebuilt (true when the conversation was started
         again from its recorded history).
       required: [sessionId, sequence, type, payload, createdAt]
@@ -21513,6 +21547,8 @@ components:
             - side_chat.activity
             - side_chat.approval_requested
             - side_chat.approval_decided
+            - side_chat.input_requested
+            - side_chat.input_resolved
             - side_chat.turn_completed
             - side_chat.turn_interrupted
             - side_chat.turn_aborted

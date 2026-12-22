@@ -5757,11 +5757,9 @@ export function Timeline({
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
-	const hostSubagentSessions = subagentPanel?.sessions;
-	const shownSubagentSessions = hostSubagentSessions ?? subagentSessions;
 	const unloaded = useMemo(
-		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, shownSubagentSessions),
-		[snapshot.items, shownSubagentSessions, workerUpdateIndex],
+		() => unloadedSubagents(snapshot.items, workerUpdateIndex?.latest ?? NO_REPORTS, subagentSessions),
+		[snapshot.items, subagentSessions, workerUpdateIndex],
 	);
 	const subagents = useMemo(
 		() => (subagentPanelEnabled ? [...unloaded, ...conversationSubagents(groups.flatMap(turnsIn))] : NO_SUBAGENTS),
@@ -7359,42 +7357,35 @@ export function Timeline({
 		updateScrollbar();
 	}
 
-	const subagentPanelPortal = subagentPanel?.container ? createPortal(
-		// A search match in a child's step opens the child here, so its folds read the
-		// revealed row the way the timeline's do.
-		<RevealedChatActivity.Provider value={revealedActivity}>
-		<SubagentPanel
-			subagents={subagents}
-			sessions={shownSubagentSessions}
-			openId={openSubagentId}
-			onOpen={setOpenSubagentId}
-			onBack={closeSubagent}
-			harness={snapshot.harness}
-			models={subagentPanel.models}
-			disclosureOverrides={activityDisclosureOverrides}
-			onDisclosureChange={onActivityDisclosureChange}
-			chat={subagentPanel.chat}
-		/>
-		</RevealedChatActivity.Provider>,
-		subagentPanel.container,
-		"subagent-panel",
-	) : null;
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
 	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
-		return (
-			<OpenSubagentContext.Provider value={openSubagent}>
-			<ChatSubagentLinks open={openSubagentSession}>{subagentPanelPortal}</ChatSubagentLinks>
-			</OpenSubagentContext.Provider>
-		);
+		return null;
 	}
 
 	return (
 		<OpenSubagentContext.Provider value={openSubagent}>
 		<ChatSubagentLinks open={openSubagentSession}>
-		{!hostSubagentSessions && (hasSubagentSpawns || (hasOlder && subagentPanelEnabled)) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
-		{subagentPanelPortal}
+		{hasSubagentSpawns || (hasOlder && subagentPanelEnabled) ? <SubagentSessionsSource sessionId={snapshot.sessionId} onSessions={setSubagentSessions} /> : null}
+		{subagentPanel?.container ? createPortal(
+			// A search match in a child's step opens the child here, so its folds read the
+			// revealed row the way the timeline's do.
+			<RevealedChatActivity.Provider value={revealedActivity}>
+			<SubagentPanel
+				subagents={subagents}
+				sessions={subagentSessions}
+				openId={openSubagentId}
+				onOpen={setOpenSubagentId}
+				onBack={closeSubagent}
+				harness={snapshot.harness}
+				models={subagentPanel.models}
+				disclosureOverrides={activityDisclosureOverrides}
+				onDisclosureChange={onActivityDisclosureChange}
+			/>
+			</RevealedChatActivity.Provider>,
+			subagentPanel.container,
+		) : null}
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>

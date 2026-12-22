@@ -257,25 +257,6 @@ describe("SubagentPanel", () => {
 		expect(screen.queryByRole("button", { name: "All subagents" })).not.toBeInTheDocument();
 	});
 
-	it("shows the chat its host runs for a child, under the same header", async () => {
-		const spawn: ConversationItem = {
-			kind: "activity", id: "act-kid", sequence: 0, revision: 0, activityKind: "ao_action", status: "completed", summary: "",
-			detail: { action: "session.spawned", subagent: true, targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
-			createdAt: "2026-12-08T10:00:00.000Z",
-		};
-		const items = withSpawnedSessions([spawn], new Map());
-		const ref = { launch: items.find((item) => item.id === "act-kid")!, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: false } as SubagentRef;
-		const onBack = vi.fn();
-		Object.assign(child, { calls: [] });
-		render(<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={onBack} chat={(id) => <p>chat of {id}</p>} />);
-
-		expect(screen.getByText("chat of kid")).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "kid-helper" })).toBeInTheDocument();
-		expect(child.calls).toEqual([]);
-		await userEvent.click(screen.getByRole("button", { name: "All subagents" }));
-		expect(onBack).toHaveBeenCalledOnce();
-	});
-
 	it("says so when the chat has no subagents", () => {
 		panel({ subagents: [] });
 		expect(screen.getByText("This chat has no subagents yet.")).toBeInTheDocument();

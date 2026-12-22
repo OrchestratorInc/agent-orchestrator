@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,15 +88,15 @@ func (c *commandContext) cloudStartSubagent(ctx context.Context, payload []byte)
 	if req.Kind != "subagent" {
 		return nil, cloudRefusal("this command is not available on Orchestrator Cloud yet (POST sessions)")
 	}
-	if req.Isolation != "" {
-		return nil, usageError{errors.New("--worktree is available on Orchestrator Cloud only to an agent in the session's sandbox")}
-	}
 	mode, ok := cloudSubagentModes[req.ApprovalMode]
 	if !ok {
 		return nil, usageError{fmt.Errorf("--permission %s is not available on Orchestrator Cloud: use default, accept-edits, auto or bypass-permissions", req.ApprovalMode)}
 	}
-	body := map[string]string{"brief": req.Prompt, "agent": req.Harness, "model": req.Model, "effort": req.Effort, "mode": mode}
-	maps.DeleteFunc(body, func(_, value string) bool { return value == "" })
+	body := map[string]any{"brief": req.Prompt, "agent": req.Harness, "model": req.Model, "effort": req.Effort, "mode": mode}
+	maps.DeleteFunc(body, func(_ string, value any) bool { return value == "" })
+	if req.Isolation != "" {
+		body["worktree"] = true
+	}
 	if req.DisplayNameExplicit {
 		body["name"] = req.DisplayName
 	}
@@ -138,38 +139,71 @@ func (c *commandContext) cloudSend(ctx context.Context, id, text string) error {
 	return c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/messages"), map[string]string{"text": text}, uuid.NewString(), nil)
 }
 
-func (c *commandContext) cloudEndSubagentTurn(ctx context.Context, id, action string) (any, error) {
+func (c *commandContext) cloudInterrupt(ctx context.Context, id string) error {
 	subagent, err := c.cloudSubagent(ctx, id)
-	if cloudNotFound(err) {
-		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (POST sessions/%s/%s)", id, action))
+	if err == nil {
+		return c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil)
 	}
+	if !cloudNotFound(err) {
+		return err
+	}
+	page, err := c.cloudEvents(ctx, id, url.Values{"before": {cloudMaxSequence},
+		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted"}})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if action == "kill" {
-		if err := c.cloudCall(ctx, http.MethodDelete, cloudSubagentPath(subagent, ""), nil, "", nil); err != nil {
-			return nil, err
+	_, turns, _ := cloudConversationOf(page.Events)
+	for _, turn := range slices.Backward(turns) {
+		if turn.State == "running" {
+			return c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/turns/"+url.PathEscape(turn.ID)+"/cancel", nil, "", nil)
 		}
-		return killSessionResponse{SessionID: id, Freed: true}, nil
 	}
-	return struct{}{}, c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil)
+	subagents, err := c.cloudSubagentsOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, subagent := range subagents {
+		if subagent.ParentID != "" || subagent.Ended {
+			continue
+		}
+		if err := c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (c *commandContext) cloudResolveSubagentApproval(ctx context.Context, id, requestID string, payload []byte) (any, error) {
+func (c *commandContext) cloudKill(ctx context.Context, id string) error {
+	path := "/sessions/" + url.PathEscape(id)
 	subagent, err := c.cloudSubagent(ctx, id)
-	if cloudNotFound(err) {
-		return nil, cloudRefusal(fmt.Sprintf("this command is not available on Orchestrator Cloud yet (POST sessions/%s/conversation/approvals)", id))
+	switch {
+	case err == nil:
+		path = cloudSubagentPath(subagent, "")
+	case !cloudNotFound(err):
+		return err
 	}
-	if err != nil {
-		return nil, err
+	return c.cloudCall(ctx, http.MethodDelete, path, nil, "", nil)
+}
+
+func (c *commandContext) cloudAnswer(ctx context.Context, id, kind, requestID string, payload []byte) error {
+	path := "/sessions/" + url.PathEscape(id)
+	subagent, err := c.cloudSubagent(ctx, id)
+	switch {
+	case err == nil:
+		path = cloudSubagentPath(subagent, "")
+	case !cloudNotFound(err):
+		return err
 	}
-	var decision struct {
-		DecisionID string `json:"decisionId"`
+	action := map[string]string{"approvals": "/decide", "inputs": "/resolve"}[kind]
+	return c.cloudCall(ctx, http.MethodPost, path+"/"+kind+"/"+url.PathEscape(requestID)+action, json.RawMessage(payload), "", nil)
+}
+
+func (c *commandContext) cloudSubagentsOf(ctx context.Context, sessionID string) ([]cloudSubagentWire, error) {
+	var res struct {
+		Subagents []cloudSubagentWire `json:"subagents"`
 	}
-	if err := json.Unmarshal(payload, &decision); err != nil {
-		return nil, err
-	}
-	return struct{}{}, c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/approvals/"+url.PathEscape(requestID)+"/decide"), decision, "", nil)
+	err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID)+"/subagents", nil, "", &res)
+	return res.Subagents, err
 }
 
 func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (sessionListResponse, error) {
@@ -201,11 +235,8 @@ func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (
 	group.SetLimit(8)
 	for i, sessionID := range sessionIDs {
 		group.Go(func() error {
-			var res struct {
-				Subagents []cloudSubagentWire `json:"subagents"`
-			}
-			err := c.cloudCall(groupCtx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID)+"/subagents", nil, "", &res)
-			lists[i] = res.Subagents
+			var err error
+			lists[i], err = c.cloudSubagentsOf(groupCtx, sessionID)
 			return err
 		})
 	}

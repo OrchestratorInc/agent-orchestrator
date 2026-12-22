@@ -2703,6 +2703,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat. */
+        post: operations["resolveSideChatInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion": {
         parameters: {
             query?: never;
@@ -10175,6 +10197,8 @@ export interface components {
              * @description A subagent of the session to start it under.
              */
             parentId?: string;
+            /** @description Give it a git worktree of its own on a new branch, at the last commit of the folder it starts from. */
+            worktree?: boolean;
         };
         SideChatCreateInput: {
             label?: string;
@@ -10219,8 +10243,9 @@ export interface components {
          *     chat event of the same name carries: text, displayText, content,
          *     attachments, clientMessageId and authorUserId for a message; text and
          *     itemId for assistant text; activity for an activity; requestId,
-         *     summary and decisions for an approval; error or reason for a turn
-         *     that did not complete. side_chat.state carries state, contextMode,
+         *     summary and decisions for an approval; requestId, mode, message and
+         *     schema or url for a subagent's question, then its action and content;
+         *     error or reason for a turn that did not complete. side_chat.state carries state, contextMode,
          *     errorMessage and rebuilt (true when the conversation was started
          *     again from its recorded history).
          *      */
@@ -10229,7 +10254,7 @@ export interface components {
             /** Format: int64 */
             sequence: number;
             /** @enum {string} */
-            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
+            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.input_requested" | "side_chat.input_resolved" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
             payload: {
                 [key: string]: unknown;
             };
@@ -17102,6 +17127,36 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveSideChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; side_chat.input_resolved follows on the subagent's events. */
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -16,8 +16,7 @@ import { ChatWorkspace } from "./ChatWorkspace";
 import { BubbleReplies, HideSubagentLaunches } from "./ChatTimelineItems";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
-import { chatFixtureEmpty, chatFixtureSettled } from "../../lib/chat-fixture";
-import { cloudSubagentSession } from "../../lib/cloud-side-chats";
+import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
 
@@ -517,19 +516,6 @@ describe("ChatWorkspace subagents", () => {
 		expect(within(hidden.container).getByText("Launching two read-only agents.")).toBeInTheDocument();
 		expect(within(tabBody).getByText(/Audit: info pages/)).toBeInTheDocument();
 		expect(onAvailableChange).toHaveBeenLastCalledWith(true);
-		tabBody.remove();
-	});
-
-	it("lists a host's subagents while the parent chat is still empty", () => {
-		const tabBody = document.createElement("div");
-		document.body.append(tabBody);
-		const at = "2026-12-05T10:00:00Z";
-		const sessions = new Map([["sub-1", cloudSubagentSession({ id: "sub-1", sessionId: "s1", name: "Audit", agent: "codex", state: "working", startedByAgent: false, createdAt: at, updatedAt: at })]]);
-		const host = { container: tabBody, reveal: vi.fn(), onAvailableChange: vi.fn(), sessions };
-		const { rerender } = render(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, harness: "claude-code" }} subagentPanel={host} />);
-		const row = within(tabBody).getByText("Audit");
-		rerender(<ChatWorkspace snapshot={{ ...chatFixtureSettled, sessionId: chatFixtureEmpty.sessionId, conversationId: chatFixtureEmpty.conversationId, harness: "claude-code" }} subagentPanel={host} />);
-		expect(within(tabBody).getByText("Audit")).toBe(row);
 		tabBody.remove();
 	});
 
