@@ -137,6 +137,9 @@ func (w *Workspace) openWalledRepo(ctx context.Context, source, root string, cfg
 	if _, err := git(staged, fetch...); err != nil {
 		return "", err
 	}
+	if _, err := git(staged, "config", "core.alternateRefsCommand", "true"); err != nil {
+		return "", err
+	}
 	if err := os.Rename(staged, repo); err != nil {
 		return "", errors.Errorf("gitworktree: create walled repository: %w", err)
 	}
