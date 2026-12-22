@@ -1143,7 +1143,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
 					if (isOrchestratorSession(session)) {
-						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId));
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {
