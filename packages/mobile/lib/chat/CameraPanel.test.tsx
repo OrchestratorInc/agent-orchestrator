@@ -287,10 +287,9 @@ describe("AttachPanelHost with the camera", () => {
 		act(() => { claimPhotoLanding("photo-1"); });
 		const follow = landingFollow();
 		expect(follow).not.toBeNull();
-		act(() => {
-			follow!.value = { x: 24, y: 760, width: 80, height: 80, corner: 16 };
-			renderer!.update(<AttachPanelHost />);
-		});
+		// The write lands first, so the photo is drawn with the tile's place known.
+		await act(async () => { follow!.value = { x: 24, y: 760, width: 80, height: 80, corner: 16 }; });
+		rerender();
 		const still = Object.assign({}, ...[byTestId("attach-panel-still").props.style].flat(2).filter(Boolean));
 		for (const move of still.transform as Record<string, number>[]) {
 			for (const value of Object.values(move)) expect(Number.isFinite(value)).toBe(true);
