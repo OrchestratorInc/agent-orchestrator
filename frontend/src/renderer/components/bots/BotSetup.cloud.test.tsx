@@ -105,7 +105,14 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(card()).toBeInTheDocument();
 	});
 
-	it("asks to authorize GitHub in place of Add repositories", () => {
+	it("keeps Add repositories beside Authorize GitHub while another account works", () => {
+		sources.current = connected({ needsAuthorization: false, authorization: <button type="button">Authorize GitHub</button> });
+		render(<Harness />);
+		expect(within(card()).getByRole("button", { name: "Add repositories" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
+	});
+
+	it("asks to authorize GitHub in place of Add repositories while no account works", () => {
 		sources.current = connected({ needsAuthorization: true, authorization: <button type="button">Authorize GitHub</button> });
 		render(<Harness />);
 		expect(within(card()).queryByRole("button", { name: "Add repositories" })).toBeNull();

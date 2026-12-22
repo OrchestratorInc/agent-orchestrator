@@ -16,6 +16,7 @@ const { state, navigate, create, createCloud, addRepos, startChat, prepare, upgr
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
 		connected: true,
 		authorizationRequired: false,
+		anotherAccountWorks: false,
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
 		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
 	},
@@ -79,7 +80,7 @@ vi.mock("../bots/CloudRepoSources", () => ({
 		progress: undefined,
 		asking: false,
 		authorization: state.authorizationRequired ? <button type="button">Authorize GitHub</button> : null,
-		needsAuthorization: state.authorizationRequired,
+		needsAuthorization: state.authorizationRequired && !state.anotherAccountWorks,
 		element: null,
 	}),
 }));
@@ -112,6 +113,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.granted = [];
 		state.connected = true;
 		state.authorizationRequired = false;
+		state.anotherAccountWorks = false;
 		state.remote = [];
 		publishSavedRemoteHosts([]);
 		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
@@ -384,6 +386,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		expect(screen.queryByRole("button", { name: "Add repositories" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
+	});
+
+	it("keeps Add repositories beside Authorize GitHub while another account works", async () => {
+		state.features = ["orchestrators"];
+		state.authorizationRequired = true;
+		state.anotherAccountWorks = true;
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.getByRole("button", { name: "Add repositories" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
 	});
 

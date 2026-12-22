@@ -12,7 +12,7 @@ const connect = vi.fn();
 const cancelConnect = vi.fn();
 let connectError: string | undefined;
 let connecting = false;
-let authorizationRequired = false;
+let installations: { accountLogin: string; userAuthorizationRequired?: boolean }[] = [];
 let repositories: { fullName: string; isPrivate: boolean }[] = [];
 
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { createGitHubRepository } }) }));
@@ -25,7 +25,7 @@ vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 	pushFolderToCreatedRepository: vi.fn(),
 }));
 vi.mock("../CloudProjectSetup", () => ({
-	useCloudGitHubAppConnection: () => ({ repositories: { data: repositories, refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: connecting, connect, cancelConnect, error: connectError, authorizationRequired }),
+	useCloudGitHubAppConnection: () => ({ repositories: { data: repositories, refetch: vi.fn() }, activeInstallations: installations, appConnected: true, busy: connecting, connect, cancelConnect, error: connectError, authorizationRequired: installations.some((installation) => installation.userAuthorizationRequired) }),
 	CloudGitHubConnectCard: ({ connection }: { connection: { connect: () => void } }) => <button type="button" onClick={connection.connect}>Connect repository</button>,
 	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string; busy: boolean; cancelConnect: () => void } }) => (
 		<>
@@ -58,7 +58,7 @@ describe("useCloudRepoSources", () => {
 		vi.clearAllMocks();
 		connectError = undefined;
 		connecting = false;
-		authorizationRequired = false;
+		installations = [{ accountLogin: "acme" }];
 		repositories = [];
 		chosen = ["/code/test"];
 		folders = {};
@@ -168,7 +168,7 @@ describe("a connection whose GitHub authorization ended", () => {
 		vi.clearAllMocks();
 		connectError = undefined;
 		connecting = false;
-		authorizationRequired = true;
+		installations = [{ accountLogin: "acme", userAuthorizationRequired: true }];
 		repositories = [{ fullName: "personal/notes", isPrivate: true }];
 	});
 
@@ -190,7 +190,7 @@ describe("a connection whose GitHub authorization ended", () => {
 	it("keeps the reason when the sync after GitHub's approval fails, once the authorization is back", async () => {
 		const { rerender } = render(<Sources />);
 		await userEvent.click(screen.getByRole("button", { name: "Authorize GitHub" }));
-		authorizationRequired = false;
+		installations = [{ accountLogin: "acme" }];
 		connectError = "Failed to load repositories.";
 		rerender(<Sources />);
 		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
@@ -198,19 +198,40 @@ describe("a connection whose GitHub authorization ended", () => {
 	});
 
 	it("asks for nothing while every authorization holds", () => {
-		authorizationRequired = false;
+		installations = [{ accountLogin: "acme" }, { accountLogin: "personal" }];
 		render(<Sources />);
 		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 	});
 
-	it("asks in the picker that adds repositories to an orchestrator that exists", async () => {
+	const openPicker = async (item: string) => {
 		const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
 		render(<CloudRepoAddRow bot={bot} saveRepos={vi.fn()} cloudOrgId="org-1" trigger={<button type="button">Repo</button>} />);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Authorize GitHub" }));
-		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).queryByText("personal/notes")).toBeNull();
-		await userEvent.click(within(dialog).getByRole("button", { name: "Authorize GitHub" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+		return within(await screen.findByRole("dialog"));
+	};
+
+	it("offers only repositories to add while every account works", async () => {
+		installations = [{ accountLogin: "acme" }, { accountLogin: "personal" }];
+		const dialog = await openPicker("Add repositories");
+		expect(dialog.getByRole("checkbox", { name: /personal\/notes/ })).toBeEnabled();
+		expect(dialog.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
+	});
+
+	it("offers a working account's repositories beside authorizing the other account", async () => {
+		installations = [{ accountLogin: "acme", userAuthorizationRequired: true }, { accountLogin: "personal" }];
+		const dialog = await openPicker("Add repositories");
+		await userEvent.click(dialog.getByRole("checkbox", { name: /personal\/notes/ }));
+		expect(dialog.getByRole("button", { name: "Add" })).toBeEnabled();
+		await userEvent.click(dialog.getByRole("button", { name: "Authorize GitHub" }));
+		expect(connect).toHaveBeenCalledTimes(1);
+	});
+
+	it("offers only authorizing while no account works", async () => {
+		installations = [{ accountLogin: "acme", userAuthorizationRequired: true }, { accountLogin: "personal", userAuthorizationRequired: true }];
+		const dialog = await openPicker("Authorize GitHub");
+		expect(dialog.queryByText("personal/notes")).toBeNull();
+		await userEvent.click(dialog.getByRole("button", { name: "Authorize GitHub" }));
 		expect(connect).toHaveBeenCalledTimes(1);
 	});
 });

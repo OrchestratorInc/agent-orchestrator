@@ -353,8 +353,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		account,
 		/** Asks to authorize GitHub again, while a connected account's authorization has ended. */
 		authorization,
-		/** An account's authorization has ended: `authorization` stands in for picking repositories until it is back. */
-		needsAuthorization: github.authorizationRequired,
+		/** No connected account works: `authorization` stands in for picking repositories until one does. */
+		needsAuthorization: github.authorizationRequired && github.activeInstallations.every((installation) => installation.userAuthorizationRequired === true),
 		connected: github.appConnected,
 		connecting: github.busy,
 		connect: () => void connectGitHub(),
@@ -379,7 +379,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	existing: readonly string[];
 	account?: string;
 	authorization?: ReactNode;
-	/** Shows only `authorization`, with nothing to pick, until GitHub is authorized again. */
+	/** Shows only `authorization`, with nothing to pick, until a connected account works. */
 	needsAuthorization?: boolean;
 	onAdd: (urls: string[]) => Promise<unknown>;
 	onGiveAccess: () => void;
