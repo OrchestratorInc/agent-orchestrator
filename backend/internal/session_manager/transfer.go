@@ -647,7 +647,13 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 			return err
 		}
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) {
+		// The caller's deadline may be spent. The rest gets the same fresh,
+		// shutdown-aware budget as removal after the hook.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(m.backgroundContext, transferCleanupBudget)
+		defer cancel()
+	} else {
 		return err
 	}
 	// Agent state outlives the folder, so a replay after removal clears it too.
