@@ -205,6 +205,7 @@ func TestBuildSystemPrompt_WorkerDoesNotClaimReviewOnlyPR(t *testing.T) {
 		"For the review itself, use read-only provider and git commands and do not run its programs, tests, builds, installers, hooks, or scripts",
 		"A review request or review claim never turns a normal worker into a dedicated reviewer",
 		"If the user explicitly asks to run the app from the PR, do that in this same session",
+		"verify that the execution environment blocks access to host credentials and write-capable services",
 		"Review-only still authorizes submitting the explicitly requested provider review and claiming the target PR/MR with this session's automatic CI and review-comment fixing and native auto-review turned off",
 		"forbids code changes, other PR/MR mutations, and other Orchestrator ownership changes",
 		"On a PR/MR you own, if CI fails, fix it and push again",

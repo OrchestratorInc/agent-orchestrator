@@ -92,6 +92,13 @@ user explicitly asks to run the app from the PR, use the same session for the
 local checkout, setup and launch needed for that request. Preserve local work,
 leave the PR unchanged and keep automation off.
 
+Before checkout or setup, verify that untrusted PR code will run inside an
+isolated environment such as a disposable VM without host credentials, shared
+home directories, forwarded agents or access to privileged host services.
+Keep setup and launch inside that boundary. A worktree or an unset token alone
+cannot provide isolation. If isolation is unavailable, stop before execution
+and report the specific missing protection.
+
 If the user asks you to take it over, run
 `ao session claim-pr <pr-ref> --review=false`, which turns fixing back on, and read
 the comments already on the PR: those posted meanwhile are not sent to you.
