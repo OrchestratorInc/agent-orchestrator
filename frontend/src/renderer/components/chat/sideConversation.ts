@@ -9,8 +9,9 @@ import type {
 	ConversationTurn,
 	TurnState,
 } from "../../types/conversation";
+import type { SideChatSnapshot } from "./sideChatBackend";
 
-type SideSnapshot = components["schemas"]["SideSnapshot"];
+type SideSnapshot = SideChatSnapshot;
 type SideTurn = components["schemas"]["SideTurn"];
 type SideMessage = components["schemas"]["SideMessage"];
 type SideActivity = components["schemas"]["SideActivity"];
@@ -141,14 +142,32 @@ function controllerState(side: SideSnapshot["side"], running: boolean): Controll
 }
 
 /**
- * The side transcript as a main-chat snapshot, so the side panel renders it
- * with the main chat's own Timeline. Queued turns are left out: like the main
- * chat, they live in the queue dock until they dispatch.
+ * What a side chat's queue holds. `next` is the queued turn its agent takes
+ * now, as nothing runs: it shows in the conversation, like the main chat's.
+ * `busy` means a new message waits in the queue. Where a failed turn can be
+ * retried, it holds the queue until it is.
  */
-export function sideConversationSnapshot(snapshot: SideSnapshot, olderPages: readonly SideSnapshot[] = []): ConversationSnapshot {
+export function sideQueue(snapshot: SideSnapshot, failureHoldsQueue: boolean): { next?: SideTurn; busy: boolean } {
+	const turns = snapshot.turns ?? [];
+	const queued = turns.filter((turn) => turn.state === "queued");
+	if (turns.some((turn) => turn.state === "running")) return { busy: true };
+	const settled = turns.filter((turn) => turn.state !== "queued" && turn.state !== "cancelled").at(-1);
+	const held = failureHoldsQueue && settled?.state === "failed" && settled.errorMessage !== "Stopped.";
+	const opening = queued.find((turn) => turn.id === snapshot.side.openingTurnId);
+	const next = opening ?? (!held && ["ready", "draft"].includes(snapshot.side.state) ? queued[0] : undefined);
+	return { next, busy: held || queued.length > 0 };
+}
+
+/**
+ * The side transcript as a main-chat snapshot, so the side panel renders it
+ * with the main chat's own Timeline. Turns waiting behind another are left
+ * out: like the main chat, they live in the queue dock until they dispatch.
+ */
+export function sideConversationSnapshot(snapshot: SideSnapshot, olderPages: readonly SideSnapshot[] = [], failureHoldsQueue = true): ConversationSnapshot {
 	const pages = [...olderPages].reverse().concat(snapshot);
 	const turns = dedupe(pages.flatMap((page) => page.turns ?? []));
-	const queued = new Set(turns.filter((turn) => turn.state === "queued" && turn.id !== snapshot.side.openingTurnId).map((turn) => turn.id));
+	const next = sideQueue(snapshot, failureHoldsQueue).next?.id;
+	const queued = new Set(turns.filter((turn) => turn.state === "queued" && turn.id !== next).map((turn) => turn.id));
 	const entries = [
 		...dedupe(pages.flatMap((page) => page.messages ?? []))
 			.filter((message) => !queued.has(message.turnId))
@@ -168,14 +187,16 @@ export function sideConversationSnapshot(snapshot: SideSnapshot, olderPages: rea
 		previous = at > previous ? at : previous + 0.001;
 		return { ...item, sequence: previous };
 	});
-	const running = turns.some((turn) => turn.state === "running");
+	const running = turns.some((turn) => turn.state === "running" || (turn.id === next && turn.id !== snapshot.side.openingTurnId));
 	return {
 		conversationId: snapshot.side.id,
 		sessionId: snapshot.side.sessionId,
 		harness: "",
 		mode: "chat",
 		controller: { state: controllerState(snapshot.side, running), error: snapshot.side.errorMessage || undefined },
-		turns: turns.filter((turn) => !queued.has(turn.id)).map(sideConversationTurn),
+		turns: turns.filter((turn) => !queued.has(turn.id)).map((turn) => turn.id === next && turn.id !== snapshot.side.openingTurnId
+			? { ...sideConversationTurn(turn), state: "running" as const, unclaimed: true, agentPending: true }
+			: sideConversationTurn(turn)),
 		items,
 		latestSequence: items.at(-1)?.sequence ?? 0,
 		oldestSequence: items[0]?.sequence ?? 0,

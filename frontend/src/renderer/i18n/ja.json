@@ -5284,6 +5284,8 @@
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
 	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "サイドチャットを開始中…",
+	"sideChat.openLimit": "このセッションで保持できる数のサイドチャットがすでに開いています。不要なものを削除してから、新しく開いてください。",
+	"sideChat.waitingForAnother": "別のサイドチャットの完了を待っています",
 	"sideChat.openingSideChat": "Opening side chat…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Your draft stays in this thread. Try loading it again, or return to the main chat while the connection retries automatically.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Preparing this separate thread. You can keep working in the main chat.",

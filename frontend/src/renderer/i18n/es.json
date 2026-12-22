@@ -5428,6 +5428,8 @@
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
 	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "Iniciando chat lateral…",
+	"sideChat.openLimit": "Ya tienes abiertos aquí todos los chats laterales que esta sesión puede conservar. Elimina uno que ya no necesites y abre otro.",
+	"sideChat.waitingForAnother": "Esperando a que termine otro chat lateral",
 	"sideChat.openingSideChat": "Opening side chat…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Your draft stays in this thread. Try loading it again, or return to the main chat while the connection retries automatically.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Preparing this separate thread. You can keep working in the main chat.",

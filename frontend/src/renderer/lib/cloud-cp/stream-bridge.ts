@@ -10,7 +10,7 @@ import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser, type CloudCpSseFrame } from "./sse";
-import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive } from "./types";
+import type { CloudCpClientEvent, CloudCpNotificationEvent, CloudCpSessionLive, CloudCpSideChatEvent } from "./types";
 
 /** The slice of the preload cloudCp bridge this adapter needs. */
 export interface CloudCpStreamBridge {
@@ -197,7 +197,7 @@ export async function subscribeSessionEventsBridged(options: SubscribeSessionEve
  * renderer code never sees the cloud bearer credential. */
 export async function subscribeNotificationEventsBridged(options: SubscribeNotificationEventsBridgedOptions): Promise<void> {
 	const { orgId, ...stream } = options;
-	await subscribeNotificationStream(`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/notification-events`, stream);
+	await subscribeEventStream(`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/notification-events`, stream);
 }
 
 export type SubscribeMyNotificationEventsBridgedOptions = Omit<SubscribeNotificationEventsBridgedOptions, "orgId">;
@@ -209,11 +209,31 @@ export type SubscribeMyNotificationEventsBridgedOptions = Omit<SubscribeNotifica
  * through onError.
  */
 export async function subscribeMyNotificationEventsBridged(options: SubscribeMyNotificationEventsBridgedOptions): Promise<void> {
-	await subscribeNotificationStream("/api/cloud/v1/me/notification-events", options);
+	await subscribeEventStream("/api/cloud/v1/me/notification-events", options);
 }
 
-async function subscribeNotificationStream(basePath: string, options: SubscribeMyNotificationEventsBridgedOptions): Promise<void> {
-	const { baseUrl, after, onEvent, onError, signal } = options;
+export interface SubscribeSideChatEventsBridgedOptions extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
+	orgId: string;
+	sessionId: string;
+	sideChatId: string;
+	onEvent: (event: CloudCpSideChatEvent) => void;
+	/** The control plane accepted the stream. One too old to stream answers its JSON page, then ends without an event. */
+	onOpen?: () => void;
+}
+
+/** One side chat's events after a sequence, then live. */
+export async function subscribeSideChatEventsBridged({ orgId, sessionId, sideChatId, ...stream }: SubscribeSideChatEventsBridgedOptions): Promise<void> {
+	await subscribeEventStream(
+		`/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(sessionId)}/side-chats/${encodeURIComponent(sideChatId)}/events`, stream);
+}
+
+interface EventStreamOptions<T> extends Omit<SubscribeMyNotificationEventsBridgedOptions, "onEvent"> {
+	onEvent: (event: T) => void;
+	onOpen?: () => void;
+}
+
+async function subscribeEventStream<T>(basePath: string, options: EventStreamOptions<T>): Promise<void> {
+	const { baseUrl, after, onEvent, onOpen, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
@@ -232,7 +252,7 @@ async function subscribeNotificationStream(basePath: string, options: SubscribeM
 		function deliver(data: string): void {
 			// An event earlier in the same chunk may have aborted the subscription: nothing after it goes out.
 			if (settled) return;
-			try { onEvent(JSON.parse(data) as CloudCpNotificationEvent); } catch { fail(new CloudCpError("The notification stream sent a frame with malformed JSON.", { status: 200 })); }
+			try { onEvent(JSON.parse(data) as T); } catch { fail(new CloudCpError("The event stream sent a frame with malformed JSON.", { status: 200 })); }
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
@@ -240,6 +260,7 @@ async function subscribeNotificationStream(basePath: string, options: SubscribeM
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame.data); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
+		onOpen?.();
 		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
 	});
 }

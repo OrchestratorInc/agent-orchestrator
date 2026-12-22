@@ -699,6 +699,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => useUiStore.getState().setInspectorOpen(uiSessionId, false),
 		sideCreationEnabled,
 		updateAttachmentLeases,
+		undefined,
+		undefined,
+		snapshot?.settings,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
