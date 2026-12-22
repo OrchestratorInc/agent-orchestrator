@@ -7596,6 +7596,11 @@ export interface components {
             nextRunAt: string;
             /** Format: date-time */
             lastRunAt?: string;
+            /**
+             * @description What the last due run did: it ran (woke), was skipped because nothing in the project changed, or waits while the orchestrator is paused. Absent when it has not come due, and from an older control plane.
+             * @enum {string}
+             */
+            lastResult?: "woke" | "skipped_unchanged" | "held_paused";
             /** @description Set up by the control plane for the orchestrator's objective, such as its morning brief, rather than asked for by the user. A client lists only the others. Absent means false. */
             objectiveManaged?: boolean;
             /**

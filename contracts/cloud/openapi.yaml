@@ -16015,6 +16015,14 @@ components:
         lastRunAt:
           type: string
           format: date-time
+        lastResult:
+          type: string
+          enum: [woke, skipped_unchanged, held_paused]
+          description: >-
+            What the last due run did: it ran (woke), was skipped because
+            nothing in the project changed, or waits while the orchestrator is
+            paused. Absent when it has not come due, and from an older control
+            plane.
         objectiveManaged:
           type: boolean
           description: >-

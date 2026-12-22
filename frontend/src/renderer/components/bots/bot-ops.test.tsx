@@ -120,6 +120,28 @@ describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
 		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
 	});
 
+	it("shows a routine as this computer's own does: no zone when it is this one's other name, no next run while paused", async () => {
+		const original = process.env.TZ;
+		process.env.TZ = "Asia/Calcutta";
+		cloud.listProjectRoutines.mockResolvedValue({
+			routines: [
+				{ id: "a", name: "Same", scheduleText: "Every day at 9:00 am", timezone: "Asia/Kolkata", paused: false, nextRunAt: "2026-12-23T03:30:00Z", lastRunAt: "2026-12-22T03:30:00Z", lastResult: "woke" },
+				{ id: "b", name: "Paused", scheduleText: "Every day at 9:00 am", timezone: "Asia/Calcutta", paused: true, nextRunAt: "2026-12-23T03:30:00Z" },
+				{ id: "c", name: "Unknown", scheduleText: "Every day at 9:00 am", timezone: "Mars/Base", paused: false },
+			],
+		});
+		try {
+			const { result } = show(inCloud, target);
+			await waitFor(() => expect(result.current.data).toHaveLength(3));
+			expect(result.current.data!.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", "Every day at 9:00 am", "Every day at 9:00 am (Mars/Base)"]);
+			expect(result.current.data!.map((r) => r.nextRunAt)).toEqual(["2026-12-23T03:30:00Z", undefined, undefined]);
+			expect(result.current.data![0].lastResult).toBe("woke");
+		} finally {
+			if (original === undefined) delete process.env.TZ;
+			else process.env.TZ = original;
+		}
+	});
+
 	it("shows a guest who signs in next neither the last person's routines nor a pause switch", async () => {
 		const queryClient = newClient();
 		cloud.userId = "owner";
