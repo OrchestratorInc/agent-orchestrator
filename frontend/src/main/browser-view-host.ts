@@ -2659,8 +2659,7 @@ export function createBrowserViewHost(
         // explicitly asked to show it, or no tab is open) and becomes the
         // agent's; the person's "+" opens in front.
         const forAgent = creation !== undefined;
-        const activate = creation !== "background" &&
-          (creation === "show" || !forAgent || !session.tabs.has(session.activeTabId));
+        const activate = creation === "show" || !forAgent || !session.tabs.has(session.activeTabId);
         const entry = await openTab(
           session,
           url === "about:blank" ? undefined : url,

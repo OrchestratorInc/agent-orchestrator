@@ -463,4 +463,23 @@ describe("browser_run openTab", () => {
 			activeTabId: "t1", tabs: [{ id: "t1", url: SLOW }, { id: "t2", url: FAST }],
 		});
 	});
+
+	it("puts a background tab in front when the person closed every tab, and later ones behind it", async () => {
+		const { viewId } = (await test.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		engine.state.script = async (provider) => {
+			await test.invoke("browser:closeTab", { viewId, tabId: "t2" });
+			for (const url of [SLOW, FAST]) await provider.createBackgroundTarget!(url);
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "reopen" }));
+		await tick();
+		test.last().commit(SLOW);
+		await tick();
+		test.last().commit(FAST);
+		await tick();
+		expect(run.value).toBeDefined();
+		expect(await test.invoke("browser:ensure", "sess-1")).toMatchObject({ url: SLOW });
+		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({
+			activeTabId: "t3", tabs: [{ id: "t3" }, { id: "t4" }],
+		});
+	});
 });
