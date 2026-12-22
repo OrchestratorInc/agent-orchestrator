@@ -264,7 +264,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.snapshotDeltaBaseline = undefined;
           }
           const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal).catch((error: unknown) => {
-            if (argv[0] === "frame" && isAgentBrowserCommandFailure(error)) session.nativeFrameScoped = frameScopedBefore;
+            if (argv[0] === "frame" && (isAgentBrowserCommandFailure(error) || isStaleReferenceError(error))) session.nativeFrameScoped = frameScopedBefore;
             throw error;
           });
           if (argv[0] === "frame" && argv[1] === "main") {
@@ -368,7 +368,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               nativeSignal,
             );
           } catch (error) {
-            if (nativeAction === "frame" && isAgentBrowserCommandFailure(error)) {
+            if (nativeAction === "frame" && (isAgentBrowserCommandFailure(error) || isStaleReferenceError(error))) {
               session.nativeFrameScoped = frameScopedBefore;
             }
             if (
@@ -922,6 +922,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           }
         });
       case "frame":
+        return runNative(action, typeof args.target === "string" ? { ...args, target: args.target.trim() } : args);
       case "dialog":
         return runNative(action, args);
       case "devtools-open":

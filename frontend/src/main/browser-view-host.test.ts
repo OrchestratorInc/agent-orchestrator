@@ -8617,6 +8617,9 @@ describe("browser view host credential fills", () => {
 				if (action === "frame" && args.target === "#missing") {
 					throw Object.assign(new Error("Could not find frame for selector"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
 				}
+				if (action === "frame" && args.target === "e99") {
+					throw Object.assign(new Error("Unknown ref: e99"), { code: "STALE_REFERENCE" });
+				}
 				return {};
 			}),
 			closeSession: vi.fn(async () => undefined),
@@ -8627,6 +8630,7 @@ describe("browser view host credential fills", () => {
 		const waits = () => vi.mocked(runtime.runAction).mock.calls.filter((call) => call[1] === "wait").length;
 
 		await expect(page.host.execute("sess-1", "frame", { target: "#missing" })).rejects.toThrow("Could not find frame");
+		await expect(page.host.execute("sess-1", "frame", { target: "e99" })).rejects.toThrow("Unknown ref");
 		await page.host.execute("sess-1", "wait", { textGone: "Saving" });
 		expect(waits()).toBe(1);
 
@@ -8639,7 +8643,7 @@ describe("browser view host credential fills", () => {
 		await page.host.execute("sess-1", "wait", { text: "Saved" });
 		expect(waits()).toBe(2);
 
-		await page.host.execute("sess-1", "frame", { target: "main" });
+		await page.host.execute("sess-1", "frame", { target: " main " });
 		await page.host.execute("sess-1", "wait", { textGone: "Saving" });
 		expect(waits()).toBe(3);
 
