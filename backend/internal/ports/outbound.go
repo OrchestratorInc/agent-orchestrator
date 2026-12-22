@@ -464,8 +464,8 @@ type Workspace interface {
 
 // WorkspaceTransfer moves a session's git state between machines in a git bundle.
 type WorkspaceTransfer interface {
-	// CheckTransfer refuses a worktree whose work BundleTransfer cannot carry.
-	CheckTransfer(ctx context.Context, info WorkspaceInfo) error
+	// CheckTransfer refuses a worktree BundleTransfer cannot carry and names its checked-out branch.
+	CheckTransfer(ctx context.Context, info WorkspaceInfo) (string, error)
 	// BundleTransfer writes to bundlePath what origin may not have of the
 	// worktree's work: unpushed commits and, at remotePreservedRef, the
 	// uncommitted work with what is staged beside it. It returns the branch
@@ -659,8 +659,8 @@ var (
 	ErrTransferLFS = errors.New("workspace: Git LFS files are not pushed")
 	// ErrTransferFetch is returned when the moved work cannot be read from origin.
 	ErrTransferFetch = errors.New("workspace: could not bring in the moved work")
-	// ErrDetachedHead is returned when a moved session's worktree is not on its branch.
-	ErrDetachedHead = errors.New("workspace: worktree is not on its branch")
+	// ErrDetachedHead is returned when a moved session's worktree has no branch checked out.
+	ErrDetachedHead = errors.New("workspace: worktree has no branch checked out")
 	// ErrRuntimePrerequisite reports a missing host prerequisite for the selected
 	// runtime before a session can be created.
 	ErrRuntimePrerequisite = errors.New("runtime: prerequisite missing")

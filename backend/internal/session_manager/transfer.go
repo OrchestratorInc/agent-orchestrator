@@ -178,12 +178,6 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if err := transferable(rec, project); err != nil {
 		return domain.SessionTransfer{}, err
 	}
-	if refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher); ok {
-		def, err := refresher.ResolveDefaultBranch(ctx, project.Path, project.Config.WorktreeBaseBranch())
-		if err == nil && def.Branch != "" && def.Branch == rec.Metadata.Branch {
-			return domain.SessionTransfer{}, ErrTransferDefaultBranch
-		}
-	}
 	if _, moved, err := m.sessionMovedTo(ctx, id); err != nil {
 		return domain.SessionTransfer{}, err
 	} else if moved {
@@ -193,12 +187,16 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if !ok {
 		return domain.SessionTransfer{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
-	if err := git.CheckTransfer(ctx, workspaceInfo(rec)); err != nil {
+	branch, err := git.CheckTransfer(ctx, workspaceInfo(rec))
+	if err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
 	renames, err := m.store.ListRepositoryRenames(ctx)
 	if err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
+	}
+	if rec.Kind != domain.KindOrchestrator && m.isDefaultBranch(ctx, project, branch) {
+		return domain.SessionTransfer{}, ErrTransferDefaultBranch
 	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionTransfer{}, ErrTransferAgentBusy
@@ -245,6 +243,13 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			return err
 		}
 		ws := workspaceInfo(rec)
+		if branch, err = git.CheckTransfer(ctx, ws); err != nil {
+			return errors.Errorf("transfer %s: %w", id, err)
+		}
+		if m.isDefaultBranch(ctx, project, branch) {
+			return ErrTransferDefaultBranch
+		}
+		ws.Branch = branch
 		localRef, err := m.workspace.StashUncommitted(ctx, ws)
 		if err != nil {
 			return errors.Errorf("transfer %s: capture uncommitted work: %w", id, err)
@@ -275,7 +280,6 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	}
 	// An orchestrator names no branch, so a destination that receives only
 	// workers refuses it as incomplete.
-	branch := rec.Metadata.Branch
 	if rec.Kind == domain.KindOrchestrator {
 		branch = ""
 	}
@@ -367,6 +371,15 @@ func (m *Manager) sweepTransfers() {
 			_ = os.RemoveAll(filepath.Join(root, e.Name()))
 		}
 	}
+}
+
+func (m *Manager) isDefaultBranch(ctx context.Context, project domain.ProjectRecord, branch string) bool {
+	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
+	if !ok {
+		return false
+	}
+	def, err := refresher.ResolveDefaultBranch(ctx, project.Path, project.Config.WorktreeBaseBranch())
+	return err == nil && def.Branch != "" && def.Branch == branch
 }
 
 func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error {
@@ -1095,6 +1108,17 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			m.logger.Warn("transfer: kept the source conversation", "sessionID", id, "error", err)
 		}
 	}
+	var payload domain.SessionTransfer
+	var payloadErr error
+	if rec.Kind != domain.KindOrchestrator {
+		payload, _, payloadErr = m.readTransferPayload(id, transferID)
+		if payloadErr == nil && payload.Branch != "" && payload.Branch != rec.Metadata.Branch {
+			if updated, err := m.store.SetSessionTaskBranch(ctx, id, rec.Metadata.Branch, payload.Branch, map[string]string{domain.RootWorkspaceRepoName: payload.Branch}, m.clock()); err != nil || !updated {
+				m.logger.Warn("transfer: could not record the moved branch", "sessionID", id, "branch", payload.Branch, "error", err)
+			}
+			rec.Metadata.Branch = payload.Branch
+		}
+	}
 	if !rec.IsTerminated {
 		cleanup := cleanupNow
 		if rec.Kind == domain.KindOrchestrator {
@@ -1112,9 +1136,8 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		}
 	}
 	if rec.Kind != domain.KindOrchestrator {
-		payload, _, err := m.readTransferPayload(id, transferID)
-		if err != nil {
-			return moved, err
+		if payloadErr != nil {
+			return moved, payloadErr
 		}
 		if err := m.archiveMovedWorktree(ctx, rec, payload.HeadSHA); err != nil {
 			return moved, errors.Errorf("commit transfer %s: clean up worktree: %w", id, err)
