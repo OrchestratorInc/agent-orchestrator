@@ -49,6 +49,8 @@ export interface SubscribeSessionEventsBridgedOptions {
 	onLive?: (live: CloudCpSessionLive) => void;
 	/** Invoked once the stream is open (the control plane accepted it), before any frame. */
 	onOpen?: () => void;
+	/** Invoked for every chunk the stream receives, keepalives included. */
+	onActivity?: () => void;
 	/** Invoked on setup or mid-stream failure. Aborts via `signal` are silent. */
 	onError?: (error: CloudCpError) => void;
 	/** Aborting closes the stream and resolves the subscription promise. */
@@ -88,7 +90,7 @@ function errorFromOpenFailure(error: unknown): CloudCpError {
  * callers cannot leak unhandled rejections.
  */
 export async function subscribeSessionEventsBridged(options: SubscribeSessionEventsBridgedOptions): Promise<void> {
-	const { baseUrl, orgId, sessionId, after, live, types, onEvent, onLive, onOpen, onError, signal } = options;
+	const { baseUrl, orgId, sessionId, after, live, types, onEvent, onLive, onOpen, onActivity, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 
@@ -137,6 +139,7 @@ export async function subscribeSessionEventsBridged(options: SubscribeSessionEve
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
 			if (event.type === "chunk") {
+				onActivity?.();
 				for (const frame of parser.push(event.data)) deliver(frame);
 				return;
 			}

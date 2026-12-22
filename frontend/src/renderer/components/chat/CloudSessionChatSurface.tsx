@@ -115,9 +115,12 @@ import { sameSentence, usageLimitSentence } from "../../../../../packages/shared
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 import { CloudChatNudge } from "../nudges/Nudges";
+import { isPlanPausedReason, latestPlanPauseNotice, planHoldsOpenWake, planResetPassed, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 
 type EventPayload = {
 	attempt?: unknown;
+	/** The chat's own end for a turn the control plane said had ended (withEndedTurns): its outcome is not read yet. */
+	synthetic?: unknown;
 	/** chat.user_message: the failed turn a retry sends again. */
 	retryOfTurnId?: unknown;
 	/** chat.user_message from a parked agent's own background work, which a retry cannot send again. */
@@ -574,6 +577,79 @@ function queuedDeleteRefusal(error: unknown): Error | undefined {
 	}
 }
 
+/** The control plane refused a Stop, steer or answer because its turn had already ended. */
+export function cloudTurnEnded(error: unknown): error is CloudCpError {
+	return error instanceof CloudCpError && (error.code === "TURN_FINISHED" || error.code === "turn_finished");
+}
+
+/**
+ * The events with an end for each turn the control plane said had ended
+ * (by the sequence the chat held then), until the turn's own end arrives or
+ * a later attempt starts it again: a Stop or steer that lost the race to the
+ * turn's end must not leave the chat showing it running.
+ */
+export function withEndedTurns(events: CloudCpClientEvent[], ended: Readonly<Record<string, number>>): CloudCpClientEvent[] {
+	const last = events.at(-1);
+	if (!last) return events;
+	const running = new Map<string, boolean>();
+	const restarted = new Set<string>();
+	for (const event of events) {
+		const turnID = eventTurnID(event);
+		if (!turnID || ended[turnID] === undefined) continue;
+		if (TURN_OUTCOME_EVENTS.has(event.type)) running.set(turnID, false);
+		else if (event.type === "chat.turn_started") {
+			running.set(turnID, true);
+			if (event.sequence > ended[turnID]) restarted.add(turnID);
+		} else if (!running.has(turnID)) running.set(turnID, true);
+	}
+	const open = [...running].flatMap(([turnID, live]) => live && !restarted.has(turnID) ? [turnID] : []);
+	if (!open.length) return events;
+	return [...events, ...open.map((turnId) => ({ sessionId: last.sessionId, sequence: last.sequence, type: "chat.turn_completed", payload: { turnId, synthetic: true }, createdAt: last.createdAt }))];
+}
+
+/** A turn the control plane said had ended: the newest sequence the chat held then, and whether its real end or a later start has since been read. */
+export interface EndedTurnMarker {
+	at: number;
+	retired?: boolean;
+	/** The sequence of the end or start that retired it: a refusal held below it predates that restart. */
+	retiredAt?: number;
+}
+
+/** The markers still standing in for a turn's end, by turn. */
+export function activeEndedTurns(markers: Readonly<Record<string, EndedTurnMarker>> | undefined): Record<string, number> {
+	const active: Record<string, number> = {};
+	for (const [turnID, marker] of Object.entries(markers ?? {})) if (!marker.retired) active[turnID] = marker.at;
+	return active;
+}
+
+/**
+ * The markers with every one whose turn's real end or a later start the
+ * events hold retired, or the same object when none changed. A retired marker
+ * keeps its sequence, so an older refusal arriving late cannot revive it.
+ */
+export function retireEndedTurns(events: readonly CloudCpClientEvent[], markers: Readonly<Record<string, EndedTurnMarker>>): Readonly<Record<string, EndedTurnMarker>> {
+	let next = markers;
+	for (const event of events) {
+		const turnID = eventTurnID(event);
+		const marker = turnID ? next[turnID] : undefined;
+		if (!marker || marker.retired || event.sequence <= marker.at) continue;
+		if (!TURN_OUTCOME_EVENTS.has(event.type) && event.type !== "chat.turn_started") continue;
+		next = { ...next, [turnID!]: { ...marker, retired: true, retiredAt: event.sequence } };
+	}
+	return next;
+}
+
+/**
+ * The markers with turnId marked ended as of held, or the same object when an
+ * existing marker already covers it: a newer refusal's, or a restart read
+ * after held, which a refusal sent before it cannot undo.
+ */
+export function markEndedTurn(markers: Readonly<Record<string, EndedTurnMarker>>, turnId: string, held: number): Readonly<Record<string, EndedTurnMarker>> {
+	const marker = markers[turnId];
+	if (marker && (marker.at >= held || (marker.retired && held < (marker.retiredAt ?? 0)))) return markers;
+	return { ...markers, [turnId]: { at: held } };
+}
+
 export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: CloudCpClientEvent[]): CloudCpClientEvent[] {
 	const lastSequence = existing.at(-1)?.sequence ?? 0;
 	return [...existing, ...incoming.filter((event) => event.sequence > lastSequence)];
@@ -628,7 +704,15 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
 		return loaded ? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
 	}, [orgId, queryClient, sessionId]);
-	return useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
+	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
+	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
+	const openedFor = useRef<string>(undefined);
+	useEffect(() => {
+		if (!open || !orgId) return;
+		if (openedFor.current === streamKey) void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
+		openedFor.current = streamKey;
+	}, [open, orgId, queryClient, sessionId, streamKey]);
+	return open;
 }
 
 const PLAN_REFUSAL_CODE_ALTERNATION = [...PLAN_REFUSAL_CODES].join("|");
@@ -1322,6 +1406,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// before the agent started on it from one that ran.
 	const promptedTurns = new Set<string>();
 	const startedTurns = new Set<string>();
+	const turnStartSequences = new Map<string, number>();
 	// Which turns an agent has taken: the worker reports a turn's capabilities
 	// once its agent opened the turn, before the agent's first output. A worker
 	// can take a turn while it still checks out the project, so a start alone is
@@ -1455,6 +1540,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const turn = turns.get(turnID)!;
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
+			turnStartSequences.set(turnID, event.sequence);
 			delete turn.usageLimit;
 			startedTurns.add(turnID);
 			// A worker took it: the agent was given the message, so a failure is
@@ -1485,6 +1571,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		}
 		if (turnID && (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted" || event.type === "chat.turn_aborted")) {
 			const turn = turns.get(turnID)!;
+			// Not running any more, but whether it completed, failed or was stopped is still to be read.
+			if (eventPayload(event).synthetic === true) {
+				if (turn.state === "running" || turn.state === "queued") turn.state = "recovered";
+				continue;
+			}
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
 			// The session ended under the turn: nobody stopped it. A control plane
@@ -1909,6 +2000,22 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			approval.revision += 1;
 		}
 	}
+	// A turn the usage enforcer cut off when it paused the session for the
+	// plan's limit no longer runs: the sandbox is frozen. A newer control plane
+	// ends it (chat.turn_interrupted of reason plan_limit); an older one leaves
+	// only its plan_limit_paused notice, read here, so the chat stops saying
+	// Thinking. When the session resumes, the same turn starts again (a new
+	// chat.turn_started after the notice) and reads as running.
+	const planNotice = latestPlanPauseNotice(events);
+	if (session.cloud?.desiredState === "paused" && (planNotice || isPlanPausedReason(session.cloud.pausedReason))) {
+		for (const turn of turns.values()) {
+			if (turn.state !== "running" || !startedTurns.has(turn.id)) continue;
+			if (planNotice && (turnStartSequences.get(turn.id) ?? 0) > planNotice.sequence) continue;
+			turn.state = "interrupted";
+			turn.completedAt = planNotice?.createdAt ?? turn.completedAt;
+			delete turn.stoppedBy;
+		}
+	}
 	// A withdrawn message shows nowhere: not its bubble, its files or its edits.
 	const shownItems = withdrawnTurns.size > 0 ? items.filter((item) => !item.turnId || !withdrawnTurns.has(item.turnId)) : items;
 	for (const source of hiddenRetrySources) {
@@ -2044,6 +2151,22 @@ function isWorkerOperationFailed(error: unknown): boolean {
 // The list changes when the agent restarts (terminalGeneration is in the key)
 // or the worker refreshes the owner's skills, every five minutes.
 const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
+// A worker that is busy (its request queue full, a slow answer) or between
+// states is asked again over about two minutes of backoff before the `/` menu
+// says so; a timeout also waits out the control plane's request timeout each
+// time, so a worker that never answers shows "Loading skills…" for 3 to 4 minutes.
+const SKILLS_BUSY_RETRIES = 8;
+const WORKER_BUSY_CODES: ReadonlySet<string> = new Set([
+	"WORKER_TIMEOUT", "TRANSPORT_TIMEOUT", "TOO_MANY_WORKER_REQUESTS", "INTERFACE_TRANSITION_IN_PROGRESS",
+	"WORKER_UNAVAILABLE", WORKER_STARTING_CODE,
+]);
+function isWorkerBusy(error: unknown): boolean {
+	return error instanceof CloudCpError && WORKER_BUSY_CODES.has(error.code ?? "");
+}
+function cloudSkillsFailureReason(error: unknown): string {
+	if (isWorkerBusy(error)) return appI18n.t("chat.composer.skillsWorkerBusy");
+	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
+}
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -2369,13 +2492,14 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch };
 		},
 	});
+	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true),
+		enabled: skillsEnabled,
 		staleTime: CLOUD_SKILLS_POLL_MS,
 		refetchInterval: CLOUD_SKILLS_POLL_MS,
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
-			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < 3),
+			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < (isWorkerBusy(error) ? SKILLS_BUSY_RETRIES : 3)),
 		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
 			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
 			: modelsRetryDelay(failures, error),
@@ -2386,6 +2510,11 @@ export function CloudSessionChatSurface({
 		() => (skillsQuery.data ?? []).map((skill) => ({ ...skill, displayName: skill.displayName || skill.name })),
 		[skillsQuery.data],
 	);
+	// A failure from a worker that has since gone is not shown: the query waits
+	// for the next one, and asks again once it connects.
+	const skillsFailed = skillsEnabled && skillsQuery.isError && skillsQuery.data === undefined && !skillsQuery.isFetching;
+	const refetchSkills = skillsQuery.refetch;
+	const retrySkills = useCallback(() => { void refetchSkills(); }, [refetchSkills]);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
 	const eventsQuery = useQuery({
 		queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id],
@@ -2515,18 +2644,57 @@ export function CloudSessionChatSurface({
 	// terminal does. It is not repeated while Chat stays open, so an open tab
 	// does not keep an idle session from pausing.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
+	// A wake the plan refused for its usage window or week (an older control
+	// plane says so only here): the limit nudge shows it, with its reset.
+	const [wakePlanPause, setWakePlanPause] = useState<{ sessionId: string; pause: CloudPlanPause }>();
+	// The control plane already says the plan holds the session paused (a wake
+	// would only be refused), or its auto-resume is off (the person resumes it
+	// from the limit nudge): opening Chat does not wake it.
+	const planHeld = planHoldsOpenWake(cloud);
 	useEffect(() => {
 		setWakeError(undefined);
-		if (!cloud || !ready || liveRef.current.connected || liveRef.current.terminated) return;
+		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
 		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
-			// A session deleted under this view says so; any other refusal leaves
-			// the session's own lifecycle state to explain itself.
-			if (active && error instanceof CloudCpError && error.code === "SESSION_TERMINATED") setWakeError(error);
+			if (!active || !(error instanceof CloudCpError)) return;
+			// A session deleted under this view says so, and a plan's usage limit
+			// shows in the limit nudge; any other refusal leaves the session's own
+			// lifecycle state to explain itself.
+			if (error.code === "SESSION_TERMINATED") setWakeError(error);
+			const pause = planPauseFromRefusal(error);
+			if (pause) setWakePlanPause({ sessionId: session.id, pause });
 		});
 		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id]);
+	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	// The refusal was this pause's: once the session is seen running again, a
+	// later pause (idle, say) is not the plan's.
+	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
+	useEffect(() => {
+		if (seenNotPaused) setWakePlanPause(undefined);
+	}, [seenNotPaused]);
+	// Bumped when the shown pause's reset passes: nothing else changes then
+	// (an unchanged poll keeps the same session), so a notice- or
+	// refusal-based pause would stay up past its reset, and the strip would
+	// keep saying "paused until" a time that has gone.
+	const [planNow, setPlanNow] = useState(() => Date.now());
+	const planPause = useMemo(() => {
+		if (session.cloud?.desiredState !== "paused") return undefined;
+		const refused = wakePlanPause?.sessionId === session.id && !planResetPassed(wakePlanPause.pause.resetsAt, planNow) ? wakePlanPause.pause : undefined;
+		return planPauseFromSession(session)
+			?? planPauseFromNotice(session, eventsQuery.data ?? [], planNow)
+			?? refused;
+	}, [session, eventsQuery.data, wakePlanPause, planNow]);
+	const planPauseResetsAt = planPause?.resetsAt;
+	useEffect(() => {
+		const at = planPauseResetsAt ? Date.parse(planPauseResetsAt) : Number.NaN;
+		if (!Number.isFinite(at)) return;
+		const wait = at - Date.now();
+		if (wait <= 0) return;
+		// A week at most, well inside setTimeout's range.
+		const timer = setTimeout(() => setPlanNow(Date.now()), Math.min(wait, 2 ** 31 - 1) + 50);
+		return () => clearTimeout(timer);
+	}, [planPauseResetsAt]);
 	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
@@ -2620,6 +2788,22 @@ export function CloudSessionChatSurface({
 	// cannot hide an earlier one still waiting for its turn. Sequences only grow,
 	// so a record stops mattering once the chat has read that far.
 	const [acceptedThrough, setAcceptedThrough] = useState<Readonly<Record<string, number>>>({});
+	// Turns the control plane answered TURN_FINISHED for, per session, with the newest sequence the chat held then.
+	const [endedTurns, setEndedTurns] = useState<Readonly<Record<string, Readonly<Record<string, EndedTurnMarker>>>>>({});
+	const heldSequence = (sessionId: string) => queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud?.orgId ?? "", sessionId])?.at(-1)?.sequence ?? 0;
+	// Read before the refused request, so a later attempt started while it was on its way still counts as a restart.
+	const markTurnEnded = (sessionId: string, turnId: string, held: number) =>
+		setEndedTurns((current) => {
+			const markers = current[sessionId] ?? {};
+			const next = markEndedTurn(markers, turnId, held);
+			return next === markers ? current : { ...current, [sessionId]: next };
+		});
+	useEffect(() => {
+		const markers = endedTurns[session.id];
+		if (!markers || !eventsQuery.data) return;
+		const next = retireEndedTurns(eventsQuery.data, markers);
+		if (next !== markers) setEndedTurns((current) => current[session.id] === markers ? { ...current, [session.id]: next } : current);
+	}, [endedTurns, eventsQuery.data, session.id]);
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
@@ -2865,7 +3049,7 @@ export function CloudSessionChatSurface({
 		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
-		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : eventsQuery.data ?? fallbackEvents ?? [], me, {
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(eventsQuery.data ?? fallbackEvents ?? [], activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
@@ -2875,7 +3059,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	const shownSnapshot = useMemo(
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
@@ -3021,7 +3205,14 @@ export function CloudSessionChatSurface({
 	const interrupt = useMutation({
 		mutationFn: async () => {
 			if (!cloud || !workerTurn) return;
-			await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+			const held = heldSequence(session.id);
+			try {
+				await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
+			} catch (error) {
+				// The turn ended before the Stop landed: that answers the Stop.
+				if (!cloudTurnEnded(error)) throw error;
+				markTurnEnded(session.id, workerTurn.id, held);
+			}
 		},
 		onSettled: () => void invalidate(),
 	});
@@ -3083,6 +3274,7 @@ export function CloudSessionChatSurface({
 			if (!cloud || !workerTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
+			const held = heldSequence(session.id);
 			let accepted;
 			try {
 				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
@@ -3091,6 +3283,11 @@ export function CloudSessionChatSurface({
 					...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
 				}, { idempotencyKey: key });
 			} catch (error) {
+				// Nothing was delivered: the chat sends the text as a new message.
+				if (cloudTurnEnded(error)) {
+					markTurnEnded(session.id, workerTurn.id, held);
+					return { status: "not-accepted" as const, reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" };
+				}
 				// A refused mention sent nothing: the steer goes back to the draft.
 				const refused = mentionRefusedError(error, Boolean(mentions?.length));
 				if (refused !== error) return { status: "not-accepted" as const, reason: (refused as Error).message };
@@ -3658,8 +3855,10 @@ export function CloudSessionChatSurface({
 			models={models}
 			subagentPanel={subagentPanel}
 			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
-			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
-			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
+			skillsLoading={skillsQuery.data === undefined && skillsQuery.isFetching}
+			skillsFailed={skillsFailed}
+			skillsError={skillsFailed ? cloudSkillsFailureReason(skillsQuery.error) : undefined}
+			onRetrySkills={retrySkills}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (id === "fast" && "enabled" in choice) {
@@ -3723,6 +3922,9 @@ export function CloudSessionChatSurface({
 				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
 				try {
 					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+				} catch (error) {
+					if (cloudTurnEnded(error) || (error instanceof CloudCpError && error.code === "STALE_TURN")) throw new AoError("CLOUD_CHAT_INPUT_TURN_ENDED", appI18n.t("chat.input.turnEnded"));
+					throw error;
 				} finally {
 					void invalidate();
 				}
@@ -3776,12 +3978,16 @@ export function CloudSessionChatSurface({
 						</>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
-							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{planRefusal?.key === refusalKey && (planPause && cloud?.shared !== true
+								// The session is paused for the plan: its strip (the reset
+								// and Stop auto-resume) says more than the earlier refusal.
+								? <CloudChatNudge shared={false} orgId={cloud?.orgId} sessionId={session.id} planPause={planPause} />
+								: <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />)}
 							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
 					// Nothing else is in the composer's notice slot (an owner alone in a live
 					// session included): the plan's usage warning may take it.
-					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} />}
+					) : <CloudChatNudge shared={cloud?.shared === true} orgId={cloud?.orgId} sessionId={session.id} planPause={planPause} />}
 				</>
 			}
 			// Only the sharer's organization can restore it, and a message to an archived
