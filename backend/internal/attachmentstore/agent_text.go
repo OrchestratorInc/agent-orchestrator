@@ -61,7 +61,7 @@ func (s *Store) SpillAgentText(ctx context.Context, id domain.SessionID, workspa
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
 		}
-	} else if !workspaceFileHolds(ctx, workspacePath, name, text) {
+	} else if !WorkspaceFileHolds(ctx, workspacePath, name, []byte(text)) {
 		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true); err != nil {
 			return "", errors.Errorf("restore workspace attachment: %w", err)
 		}
@@ -121,17 +121,18 @@ func (s *Store) PutImage(ctx context.Context, id domain.SessionID, workspacePath
 	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
 		return "", err
 	}
-	err := s.Put(ctx, id, workspacePath, name, data)
-	if errors.Is(err, ErrExists) {
-		err = writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, bytes.NewReader(data), true)
-	}
-	if err != nil {
+	if err := s.PutCanonical(ctx, id, name, data); err != nil && !errors.Is(err, ErrExists) {
 		return "", errors.Errorf("store image: %w", err)
+	}
+	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, bytes.NewReader(data), true); err != nil {
+		return "", errors.Errorf("write workspace image: %w", err)
 	}
 	return path.Join(WorkspaceDir, name), nil
 }
 
-func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) bool {
+// WorkspaceFileHolds reports whether the worktree copy of an attachment is
+// exactly data.
+func WorkspaceFileHolds(ctx context.Context, workspacePath, name string, data []byte) bool {
 	if strings.TrimSpace(workspacePath) == "" {
 		return false
 	}
@@ -140,16 +141,16 @@ func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) b
 		return false
 	}
 	defer func() { _ = root.Close() }()
-	file, info, err := openRegularFile(ctx, root, name, int64(len(text)))
+	file, info, err := openRegularFile(ctx, root, name, int64(len(data)))
 	if err != nil {
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	if info.Size() != int64(len(text)) {
+	if info.Size() != int64(len(data)) {
 		return false
 	}
-	data, err := io.ReadAll(file)
-	return err == nil && string(data) == text
+	held, err := io.ReadAll(file)
+	return err == nil && bytes.Equal(held, data)
 }
 
 // overflowPointer lists each item's first line, stopping before the limit with

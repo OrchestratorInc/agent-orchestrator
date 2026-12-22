@@ -1451,23 +1451,24 @@ const TimelineItem = memo(function TimelineItem({
 	}
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
 		const detail = item.detail;
-		const text = detail.text || item.summary;
+		const text = detail.attachedFiles ? detail.text ?? "" : detail.text || item.summary;
+		const files = (spaced: boolean) => detail.attachedFiles ? <MessageFiles files={detail.attachedFiles} spaced={spaced} /> : null;
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
 			if (detail.pullRequestEvent && !sender) {
-				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} /><SteerNote detail={detail} /></View>;
+				return <View style={styles.steerRow} testID="steered-pull-request-event"><PullRequestEvent automation={detail.pullRequestEvent} createdAt={item.createdAt} />{files(true)}<SteerNote detail={detail} /></View>;
 			}
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
-			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}<SteerNote detail={detail} /></View>;
+			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}{files(true)}<SteerNote detail={detail} /></View>;
 		}
-		const { body, attachments } = stagedAttachmentParts(detail.attachedFiles ? detail.text ?? "" : text);
+		const { body, attachments } = stagedAttachmentParts(text);
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{detail.attachedFiles ? <MessageFiles files={detail.attachedFiles} spaced={Boolean(body) || attachments.length > 0} /> : null}</View>
+			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</View>
 			<SteerNote detail={detail} />
 		</View>;
 	}
@@ -1668,7 +1669,7 @@ function OriginMessage({ label, text }: { label: string; text: string }) {
 	const [expanded, setExpanded] = useState(false);
 	return <View style={styles.originMessage}>
 		<View style={styles.originHeader}><Feather name="radio" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.originLabel}>{label}</Text></View>
-		{long && expanded ? <ChatMarkdown text={text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{text}</Text>}
+		{!text ? null : long && expanded ? <ChatMarkdown text={text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{text}</Text>}
 		{long ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.originMore, pressed && feedback.pressed]}><FoldChevron open={expanded} color={t.accent} /><Text style={styles.originMoreText}>{expanded ? "Hide report" : "Show full report"}</Text></Pressable> : null}
 	</View>;
 }

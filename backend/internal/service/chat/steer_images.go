@@ -1,10 +1,8 @@
 package chat
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,9 +53,9 @@ func (c *Controller) steerImagesAsFiles(ctx context.Context, msg ports.ChatUserM
 		}
 		images = append(images, data)
 	}
-	store := attachmentstore.New(c.dataDir)
-	paths := c.listedAttachments(ctx, store, msg.Text, images)
+	paths := c.listedAttachments(ctx, msg.Text, images)
 	if slices.Contains(paths, "") {
+		store := attachmentstore.New(c.dataDir)
 		for i, data := range images {
 			if paths[i] != "" {
 				continue
@@ -74,29 +72,17 @@ func (c *Controller) steerImagesAsFiles(ctx context.Context, msg ports.ChatUserM
 	return msg, true, nil
 }
 
-// listedAttachments returns, for each image, the workspace file the text already
-// names it by, or an empty path.
-func (c *Controller) listedAttachments(ctx context.Context, store *attachmentstore.Store, text string, images [][]byte) []string {
+// listedAttachments returns, for each image, the workspace file that holds it and
+// that the text already names, or an empty path.
+func (c *Controller) listedAttachments(ctx context.Context, text string, images [][]byte) []string {
 	paths := make([]string, len(images))
 	for _, path := range workspaceAttachmentPath.FindAllString(text, -1) {
 		name, ok := attachmentstore.NameFromWorkspacePath(path)
 		if !ok {
 			continue
 		}
-		file, info, err := store.Open(ctx, c.sessionID, name)
-		if err != nil {
-			continue
-		}
-		var data []byte
-		if slices.ContainsFunc(images, func(image []byte) bool { return int64(len(image)) == info.Size() }) {
-			data, err = io.ReadAll(file)
-		}
-		_ = file.Close()
-		if err != nil || data == nil {
-			continue
-		}
 		for i, image := range images {
-			if paths[i] == "" && bytes.Equal(image, data) {
+			if paths[i] == "" && attachmentstore.WorkspaceFileHolds(ctx, c.workspaceDir, name, image) {
 				paths[i] = path
 			}
 		}

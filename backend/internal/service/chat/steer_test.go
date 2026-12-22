@@ -1308,11 +1308,15 @@ func TestSteerGivesAnAgentThatRefusesImagesTheirWorkspaceFiles(t *testing.T) {
 	image := []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png"}}
 	stored := ".ao/attachments/image-2cf24dba5fb0a30e.png"
 	list := "\n\nAttached files (read these files in the workspace):\n- "
-	for _, tc := range []struct{ name, text, listed, want string }{
+	for _, tc := range []struct{ name, text, listed, workspace, want string }{
 		{name: "bytes only", text: "look", want: "look" + list + stored},
 		{name: "attachment alone", want: "Attached 1 item(s) for context" + list + stored},
 		{name: "already listed", text: "look" + list + ".ao/attachments/attachment-1.png",
-			listed: "attachment-1.png", want: "look" + list + ".ao/attachments/attachment-1.png"},
+			listed: "attachment-1.png", workspace: "hello", want: "look" + list + ".ao/attachments/attachment-1.png"},
+		{name: "listed file since changed", text: "look at .ao/attachments/attachment-1.png",
+			listed: "attachment-1.png", workspace: "edited", want: "look at .ao/attachments/attachment-1.png" + list + stored},
+		{name: "listed file since deleted", text: "look at .ao/attachments/attachment-1.png",
+			listed: "attachment-1.png", want: "look at .ao/attachments/attachment-1.png" + list + stored},
 	} {
 		for _, queued := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s queued=%v", tc.name, queued), func(t *testing.T) {
@@ -1323,6 +1327,15 @@ func TestSteerGivesAnAgentThatRefusesImagesTheirWorkspaceFiles(t *testing.T) {
 				if tc.listed != "" {
 					if err := h.renders.Put(ctx, testSession, workspace, tc.listed, []byte("hello")); err != nil {
 						t.Fatal(err)
+					}
+					projected := filepath.Join(workspace, ".ao", "attachments", tc.listed)
+					if err := os.Remove(projected); err != nil {
+						t.Fatal(err)
+					}
+					if tc.workspace != "" {
+						if err := os.WriteFile(projected, []byte(tc.workspace), 0o600); err != nil {
+							t.Fatal(err)
+						}
 					}
 				}
 				msg := ports.ChatUserMessage{Text: tc.text, Content: image, ClientMessageID: "image", Origin: domain.MessageOriginHuman}
