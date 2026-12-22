@@ -152,6 +152,23 @@ describe("BotChatSurface", () => {
 		vi.useRealTimers();
 	});
 
+	it("gives a replacement home session its own wait", () => {
+		vi.useFakeTimers();
+		state.hold = "loading";
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		const page = (homeSessionId: string) => <BotChatSurface bot={{ ...orchestrator, homeSessionId }} panelOpen={false} onPanelOpenChange={vi.fn()} />;
+		const { rerender } = render(page("home-1"));
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS - 1));
+		rerender(page("home-2"));
+		act(() => vi.advanceTimersByTime(1));
+		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		rerender(page("home-3"));
+		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		vi.useRealTimers();
+	});
+
 	it("does not cover a start that failed", () => {
 		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
 		render(<BotChatSurface bot={{ ...orchestrator, homeSessionId: undefined }} noHome={<p>no agent</p>} noHomeFailed panelOpen={false} onPanelOpenChange={vi.fn()} />);
