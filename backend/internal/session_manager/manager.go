@@ -2613,6 +2613,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
 			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2 ||
 			cfg.Harness == domain.HarnessFreebuff)
+	freebuffExplicitEffort := cfg.EffortOverride || (strings.TrimSpace(requested.Effort) != "" && !cfg.EffortFromSettings)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -2660,7 +2661,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		return resolved, nil
 	}
 	if m.modelCatalog == nil {
-		if cfg.Harness == domain.HarnessFreebuff && inheritedCatalogEffort {
+		if cfg.Harness == domain.HarnessFreebuff && !freebuffExplicitEffort {
 			resolved.Effort = ""
 			return resolved, nil
 		}
@@ -2691,7 +2692,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ports.AgentConfig{}, errors.Errorf("model catalog: %w", ctxErr)
 		}
-		if cfg.EffortOverride || strings.TrimSpace(requested.Effort) != "" {
+		if freebuffExplicitEffort {
 			return ports.AgentConfig{}, errors.Errorf("%w: cannot confirm reasoning effort %q for Freebuff model %q", ports.ErrModelCapabilitiesUnavailable, resolved.Effort, modelID)
 		}
 		resolved.Effort = ""
