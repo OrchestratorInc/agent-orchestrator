@@ -95,7 +95,7 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 								assetBaseUrl={hostBase}
 								daemonReady={hostId ? Boolean(hostBase) : undefined}
 								{...chat}
-								pullRequestPanelSessions={ops.sessions.data}
+								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}
 								onRevealSubagents={onRevealSubagents}
