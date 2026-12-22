@@ -131,6 +131,10 @@ type fakeActionLifecycle struct {
 	onApply   func(context.Context)
 }
 
+func (*fakeActionLifecycle) HoldMergeArchive(domain.SessionID) func() {
+	return func() {}
+}
+
 func (f *fakeActionLifecycle) ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
 	if f.onApply != nil {
 		f.onApply(ctx)

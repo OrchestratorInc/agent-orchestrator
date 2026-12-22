@@ -46,6 +46,7 @@ type actionReader interface {
 }
 
 type actionLifecycle interface {
+	HoldMergeArchive(domain.SessionID) func()
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
@@ -347,6 +348,12 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		}
 	}
 
+	surface, known := telemetrymeta.SurfaceFromContext(ctx)
+	desktopMerge := known && surface == domain.RequestSurfaceDesktop && tracked.SessionID != ""
+	if desktopMerge && s.lifecycle != nil {
+		release := s.lifecycle.HoldMergeArchive(tracked.SessionID)
+		defer release()
+	}
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
 	if err != nil {
 		switch {
@@ -364,8 +371,7 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	}
 	mergedAt := s.clock().UTC()
 	persistCtx := context.WithoutCancel(ctx)
-	surface, known := telemetrymeta.SurfaceFromContext(ctx)
-	if known && surface == domain.RequestSurfaceDesktop && s.mergeWriter != nil && tracked.SessionID != "" {
+	if desktopMerge && s.mergeWriter != nil {
 		if err := s.mergeWriter.RecordSessionEngaged(persistCtx, tracked.SessionID, mergedAt); err != nil {
 			s.logger.Warn("record manual merge engagement", "session", tracked.SessionID, "err", err)
 		}

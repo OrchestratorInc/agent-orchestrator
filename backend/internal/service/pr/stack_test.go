@@ -348,6 +348,10 @@ func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Ti
 	return nil
 }
 
+func (*layerBook) HoldMergeArchive(domain.SessionID) func() {
+	return func() {}
+}
+
 func (b *layerBook) ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
 	if err := ctx.Err(); err != nil {
 		return err

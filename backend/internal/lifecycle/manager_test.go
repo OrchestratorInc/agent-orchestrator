@@ -4190,6 +4190,30 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	}
 }
 
+func TestMergeArchiveWaitsForOverlappingDesktopMerges(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	rec := exited("mer-1")
+	rec.Kind, rec.TerminateOnPRMerge = domain.KindWorker, true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: time.Now()}}
+	first, second := m.HoldMergeArchive(rec.ID), m.HoldMergeArchive(rec.ID)
+	first()
+	if err := m.ApplyPRObservation(context.Background(), rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatal("observer archived during a desktop merge")
+	}
+	second()
+	m.ArchiveMergedWorkers(context.Background(), []domain.SessionRecord{rec})
+	if terminator.calls != 1 {
+		t.Fatal("archive remained blocked after both merges returned")
+	}
+}
+
 func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.T) {
 	const day = 24 * time.Hour
 	now := time.Now()
