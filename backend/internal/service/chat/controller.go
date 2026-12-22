@@ -3681,6 +3681,9 @@ type queueStop struct {
 
 // takeWaitingStops makes the user's Stops still waiting for a turn AO ended cancel its queue.
 func (c *Controller) takeWaitingStops(ctx context.Context, providerTurnID string) {
+	if providerTurnID == "" {
+		return
+	}
 	c.mu.Lock()
 	waiting := maps.Clone(c.waitingStops)
 	c.mu.Unlock()
@@ -3742,6 +3745,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 
 func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, keepQueue bool) error {
 	var aimed domain.ConversationTurn
+	stopWaiting := func() {}
 	if expectedTurnID != "" {
 		// AO's own interrupt can end the turn, and let its queue go on, before this gets the dispatch lock.
 		waiting := &queueStop{cutoff: c.now(), harness: c.harness}
@@ -3751,7 +3755,8 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		}
 		c.waitingStops[waiting] = expectedTurnID
 		c.mu.Unlock()
-		defer func() { c.mu.Lock(); delete(c.waitingStops, waiting); c.mu.Unlock() }()
+		stopWaiting = func() { c.mu.Lock(); delete(c.waitingStops, waiting); c.mu.Unlock() }
+		defer stopWaiting()
 		// Answer the common stale case before cancelling forks or withdrawing steers
 		// that belong to a later turn. The check is repeated under sendMu below.
 		var err error
@@ -3789,6 +3794,8 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 	// lock first is existing work Stop should cancel; a Send that arrives after
 	// this point waits and is therefore post-Stop work that must survive.
 	c.sendMu.Lock()
+	// From here this Stop decides the queue itself, or fails and must not cancel it.
+	stopWaiting()
 	var target domain.ConversationTurn
 	if expectedTurnID != "" {
 		// Read again now that dispatch is complete: no turn can start while sendMu

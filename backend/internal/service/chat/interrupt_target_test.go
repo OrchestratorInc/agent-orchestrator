@@ -109,6 +109,7 @@ type heldStopConversation struct {
 	*fakeConversation
 	interruptErr  error
 	held, release chan struct{}
+	restore       func()
 }
 
 func (c *heldStopConversation) Interrupt(context.Context, string) error { return c.interruptErr }
@@ -116,7 +117,7 @@ func (c *heldStopConversation) Interrupt(context.Context, string) error { return
 func (c *heldStopConversation) WithdrawPendingSteersFor(string) func() {
 	close(c.held)
 	<-c.release
-	return nil
+	return c.restore
 }
 
 func TestInterruptTurnCancelsTheQueueWhenAOStopsTheTurnFirst(t *testing.T) {
@@ -132,7 +133,7 @@ func TestInterruptTurnCancelsTheQueueWhenAOStopsTheTurnFirst(t *testing.T) {
 		"the turn completes by itself":       {ends: domain.TurnStateCompleted, want: chatsvc.ErrNoActiveTurn, sent: []string{"running", "queued"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			conv := &heldStopConversation{newFakeConversation(), tc.interruptErr, make(chan struct{}), make(chan struct{})}
+			conv := &heldStopConversation{newFakeConversation(), tc.interruptErr, make(chan struct{}), make(chan struct{}), nil}
 			h := newHarnessWithConversation(t, conv)
 			ctx := context.Background()
 			send := func(text string) domain.ConversationTurn {
@@ -167,6 +168,38 @@ func TestInterruptTurnCancelsTheQueueWhenAOStopsTheTurnFirst(t *testing.T) {
 				t.Fatalf("sent %q, want %q", got, tc.sent)
 			}
 		})
+	}
+}
+
+func TestInterruptTurnThatFailedDoesNotCancelTheQueueWhenAOStopsTheTurn(t *testing.T) {
+	restoring, finish := make(chan struct{}), make(chan struct{})
+	conv := &heldStopConversation{newFakeConversation(), nil, make(chan struct{}), make(chan struct{}), func() { close(restoring); <-finish }}
+	close(conv.release)
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptKeepingQueue(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	conv.interruptErr = ports.ErrChatInterruptRefused
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.svc.InterruptTurn(ctx, testSession, running.ID) }()
+	<-restoring
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+	got := awaitSentTexts(conv.fakeConversation, 2)
+	close(finish)
+	if err := <-stopped; !errors.Is(err, ports.ErrChatInterruptRefused) {
+		t.Fatalf("Stop = %v, want it refused", err)
+	}
+	if want := []string{"running", "queued"}; !slices.Equal(got, want) {
+		t.Fatalf("sent %q, want %q", got, want)
 	}
 }
 
