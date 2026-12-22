@@ -105,6 +105,7 @@ import {
 	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
+	markChatComposerDeliveryAsSend,
 	subscribeChatDraftRuntime,
 	writeChatInlineEdit,
 	writeChatExcerptReferences,
@@ -785,6 +786,10 @@ export interface ChatWorkspaceProps {
 	skillsLoading?: boolean;
 	/** The agent's skills could not be read and none are cached. */
 	skillsFailed?: boolean;
+	/** Why the skills could not be read. */
+	skillsError?: string;
+	/** Asks for the skills again after a failure. */
+	onRetrySkills?: () => void;
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
@@ -1158,6 +1163,8 @@ function ChatWorkspaceContent({
 	skills,
 	skillsLoading,
 	skillsFailed,
+	skillsError,
+	onRetrySkills,
 	filePaths,
 	filePathsTruncated,
 	filePathsLoading,
@@ -1836,6 +1843,7 @@ function ChatWorkspaceContent({
 			displayText?: string,
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
+			plain?: boolean,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -1891,8 +1899,9 @@ function ChatWorkspaceContent({
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
 			// Unsent comments go ahead of the text so the agent reads them and the typed text in one turn.
+			// A plain send is exactly what was typed (a steer's fallback): no comments added since.
 			const retry = Boolean(clientMessageId && readCarriedByMessage()[clientMessageId]);
-			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			const carried = onSend && !plain ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			// Sent for its notes alone, which have since gone or are held: there is nothing to send.
 			if (!carried && !text.trim() && !attachments?.length && !excerpts?.length && !fileReferences?.length && !mentions?.length) return SENT_OUTSIDE_TRANSCRIPT;
 			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
@@ -1938,6 +1947,8 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const onSteerRef = useRef(onSteer);
+	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
 		(turnId: string, text: string) => {
 			if (newWorkDisabled || queueEditRef.current?.clientMessageId) return;
@@ -2020,7 +2031,10 @@ function ChatWorkspaceContent({
 			// A steer that recovers an earlier one asks again; it does not cancel anything.
 			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				let outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				// No steer handler means no turn is running (a Retry after it ended): never read that as accepted.
+				let outcome: ChatSteerOutcome | void = onSteerRef.current
+					? await stableSteer(steerText, attachments, id, recoverOnly, mentions)
+					: { status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "CHAT_NO_ACTIVE_TURN" };
 				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
 				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
 				if (outcome?.status === "not-accepted" && outcome.code === "CHAT_TURN_NOT_STEERABLE" && openQuestion) {
@@ -2039,10 +2053,13 @@ function ChatWorkspaceContent({
 					// (a quick reply does). The message was meant for the agent either way: send it
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
-					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !attachments?.length && !carried) {
+					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
+						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
+						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
 						try {
-							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);
+							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
 							if (!code || !SEND_REJECTIONS.has(code)) throw error;
@@ -2066,7 +2083,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -3316,6 +3333,8 @@ function ChatWorkspaceContent({
 										skills={skills}
 										skillsLoading={skillsLoading}
 										skillsFailed={skillsFailed}
+										skillsError={skillsError}
+										onRetrySkills={onRetrySkills}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
@@ -5616,8 +5635,11 @@ export function Timeline({
 		);
 		seenHumanMessageIds.current = humanMessageKeys;
 		lastSeenLatestSequence.current = snapshot.latestSequence;
-		if (added.size > 0) setNewHumanMessageIds(added);
-	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns]);
+		if (added.size > 0) {
+			if (followsBubbles && pinnedRef.current && initialLayoutDone.current) glideRequested.current = true;
+			setNewHumanMessageIds(added);
+		}
+	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
 	useLayoutEffect(() => {
@@ -5795,6 +5817,11 @@ export function Timeline({
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
 	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
+	const latestPromptKey = groups[lastHumanPromptIndex]?.key;
+	const laidOutPromptKey = useRef(latestPromptKey);
+	useLayoutEffect(() => {
+		laidOutPromptKey.current = latestPromptKey;
+	}, [latestPromptKey]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6410,11 +6437,19 @@ export function Timeline({
 	// Opening a chat lands at the end instantly. Long histories measure their rows
 	// over the first frames (and may arrive in more than one snapshot), so keep
 	// snapping briefly after the first real layout instead of animating across them.
-	const followOrSnapToEnd = useCallback((node: HTMLElement) => {
+	const followOrSnapToEnd = useCallback((node: HTMLElement, fromLayout = false) => {
 		// A bubbles chat's new row stands at the 200px estimate until it is measured,
 		// later in the same frame. Following that end would scroll past the real one,
 		// and the view would drop back once the row is measured; the measure follows.
-		if (followsBubbles && virtualized && virtualizer.getVirtualItems().some((row) => !virtualizer.itemSizeCache.has(row.key))) return;
+		if (followsBubbles && virtualized && (
+			renderedVirtualHeight.current !== virtualizer.getTotalSize() ||
+			virtualizer.getVirtualItems().some((row) => !virtualizer.itemSizeCache.has(row.key))
+		)) return;
+		if (glideRequested.current && (fromLayout || followsBubbles)) {
+			glideRequested.current = false;
+			glideToEnd();
+			return;
+		}
 		// Sending shrinks the composer, which resizes the viewport. That must not turn
 		// the send's glide into a jump: keep it on course to the new end.
 		if (viewportResize.current && (glideRequested.current || isFlying())) {
@@ -6444,7 +6479,7 @@ export function Timeline({
 			return;
 		}
 		followEnd();
-	}, [followEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
+	}, [followEnd, glideToEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
 
 	const syncScrollLayout = useCallback(() => {
 		if (scroller.current && notRendered(scroller.current)) {
@@ -6471,19 +6506,14 @@ export function Timeline({
 			}
 		}
 		if (node && pinnedRef.current && !(relatched && !glideRequested.current)) {
-			if (glideRequested.current) {
-				glideRequested.current = false;
-				glideToEnd();
-			} else {
-				followOrSnapToEnd(node);
-			}
+			followOrSnapToEnd(node, true);
 		}
 		if (groupCountRef.current > 0 && !initialLayoutDone.current) {
 			initialLayoutDone.current = true;
 			initialLayoutAt.current = performance.now();
 		}
 		updateScrollbar();
-	}, [syncPromptSpacer, updateScrollbar, glideToEnd, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
+	}, [syncPromptSpacer, updateScrollbar, followOrSnapToEnd, virtualizer, markWritten, setPinnedNow]);
 
 	const restoreViewportResize = useCallback(() => {
 		const resize = viewportResize.current;
@@ -6545,6 +6575,7 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
+			if (followsBubbles && latestPromptKey && latestPromptKey !== laidOutPromptKey.current) return;
 			syncStreamedGrowth();
 			return;
 		}
@@ -7467,6 +7498,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
+									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
 										? loginLines?.get(turn.turnId)
@@ -7879,6 +7911,7 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	reserveWorkingRow,
 	harness,
 	activityDisclosureOverrides,
 	onActivityDisclosureChange,
@@ -7922,6 +7955,7 @@ const TurnGroup = memo(function TurnGroup({
 	hideWakeTurns = false,
 }: {
 	group: TimelineGroup;
+	reserveWorkingRow: boolean;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
 	onActivityDisclosureChange: (key: string, open: boolean) => void;
@@ -8417,6 +8451,9 @@ const TurnGroup = memo(function TurnGroup({
 		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			{body}
+			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
+				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
+			) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the

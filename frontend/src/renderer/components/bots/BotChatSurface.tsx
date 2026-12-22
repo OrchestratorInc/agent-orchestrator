@@ -73,9 +73,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	// with a setup record follows that record until its setup is done.
 	// Someone else's orchestrator is theirs to set up.
 	const readOnly = useOptionalBotOps()?.readOnly === true;
-	const isNew = !readOnly && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
+	// A chat someone wrote to is not new, whatever its last-message read finds.
+	const writtenTo = Boolean(home?.lastUserMessageAt);
+	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
 	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
-	const setupUnknown = !setupRecord && lastMessage.isPending && Boolean(homeSessionId);
+	const setupUnknown = !setupRecord && !writtenTo && lastMessage.isPending && Boolean(homeSessionId);
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
 	}, [setupActive, setupRecord, setSetupRecord]);
@@ -135,6 +137,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 									bot={bot}
 									hostId={hostId}
 									home={home}
+									assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
 									hideStartup={hideStartup}
 									setupActive={setupActive}
 									{...(inspector.enabled ? inspector.chat : {})}

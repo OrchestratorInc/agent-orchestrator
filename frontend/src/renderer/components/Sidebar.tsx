@@ -4759,7 +4759,7 @@ function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) 
 	const remote = remoteQuery.data ?? [];
 	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
 	if (!workspace.repoKey || !workspace.repo) return null;
-	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
+	const present = new Set(hostsWithRepo(local, remote, workspace).map((host) => host.hostId));
 	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
 		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
 	));

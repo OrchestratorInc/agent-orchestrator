@@ -8,7 +8,7 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
-import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, conversationRowsHave, forgetRemoteConversationRereads, LOCAL_INITIAL_PAGE_SIZE, type LiveChatDelta, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationTail, refreshRemoteConversationOnce, remoteConversationReading, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
+import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, type ConversationRowsFrame, conversationRowsHave, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepsConversationCached, type LiveChatDelta, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, remoteConversationReading } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -393,6 +393,12 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					? query.getObserversCount() > 0
 					: Boolean(queryClient.getQueryCache().find({ queryKey, type: "active" }));
 				if (!isActive) {
+					// An event during the catch-up marks it, so the read goes round once more.
+					if (query?.state.data !== undefined && keepsConversationCached(queryClient, sessionId)) {
+						if (isLocalConversationRefreshing(queryClient, sessionId)) query.invalidate();
+						else refreshLocalConversationOnce(queryClient, sessionId);
+						return;
+					}
 					if (query && typeof query.getObserversCount === "function" && query.state.isInvalidated && query.state.fetchStatus !== "fetching") {
 						return;
 					}

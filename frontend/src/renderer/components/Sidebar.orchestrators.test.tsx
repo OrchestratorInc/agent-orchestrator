@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
+import { sessionUiKey } from "../lib/hosts";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -138,6 +140,12 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 
 	beforeEach(() => {
 		window.localStorage.clear();
+		const remoteKey = sessionUiKey(hosted.id, hosted.hostId);
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: [project.id, noChat.id, remoteKey],
+			orchestratorSort: "manual",
+			orchestratorOrder: [remoteKey, project.id],
+		});
 		navigate.mockClear();
 		location.pathname = "/";
 		location.search = {};
@@ -150,13 +158,14 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 		state.mode = "v2";
 		renderSidebar([project, noChat], { open: false, remote: [hosted], Component });
 		const faces = within(rail()!).getAllByRole("button");
-		expect(faces.map((face) => face.getAttribute("aria-label") ?? face.textContent)).toEqual(["Shipper", "Builder · Build box"]);
+		const labels = faces.map((face) => face.getAttribute("aria-label") ?? face.textContent);
+		expect(labels).toEqual(Component === SidebarV2 ? ["Builder · Build box", "Shipper"] : ["Shipper", "Builder · Build box"]);
 		expect(rail()!.closest("[inert]")).toBeNull();
 		expect(rail()!.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
 
-		await userEvent.click(faces[0]);
+		await userEvent.click(within(rail()!).getByRole("button", { name: "Shipper" }));
 		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "web" }, search: {} });
-		await userEvent.click(faces[1]);
+		await userEvent.click(within(rail()!).getByRole("button", { name: "Builder · Build box" }));
 		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "api" }, search: { host: "box" } });
 	});
 
@@ -165,7 +174,8 @@ describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's c
 		location.pathname = "/orchestrators/api";
 		location.search = { host: "box" };
 		renderSidebar([project], { open: false, remote: [hosted], Component });
-		const [shipper, builder] = within(rail()!).getAllByRole("button");
+		const shipper = within(rail()!).getByRole("button", { name: "Shipper" });
+		const builder = within(rail()!).getByRole("button", { name: "Builder · Build box" });
 		expect(builder).toHaveAttribute("aria-current", "page");
 		expect(shipper).not.toHaveAttribute("aria-current");
 	});
