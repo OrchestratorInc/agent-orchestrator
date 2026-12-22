@@ -2711,8 +2711,6 @@
 	"shell.orchestrators": "오케스트레이터",
 	"shell.globalOrchestrator": "모든 프로젝트",
 	"shell.globalOrchestratorHint": "모든 프로젝트가 공유하는 오케스트레이터 하나",
-	"shell.newOrchestrator": "새 오케스트레이터",
-	"shell.newOrchestratorFor": "새 오케스트레이터 · {{name}}",
 	"shell.orchestratorsOptions": "오케스트레이터 옵션",
 	"shell.sortBy": "정렬 기준",
 	"shell.sortRecent": "최근",

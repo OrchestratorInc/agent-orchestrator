@@ -1489,12 +1489,21 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A request may leave out its parent or name another session. The session
 	// that sent it is the parent when it acts for a V2 orchestrator.
 	if from := domain.SessionID(caller.From(ctx)); from != "" && from != cfg.ParentSessionID {
-		v2, err := m.actsForV2Orchestrator(ctx, from)
-		if err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-		if v2 {
+		if cfg.ProjectID == "" && cfg.Kind == domain.KindOrchestrator {
+			// The global coordinator has no project policy to take a ceiling
+			// from. An agent session that starts it becomes its parent so the
+			// caller's own approval mode caps the coordinator's (clampToParent
+			// below): a worker cannot start the daemon-wide coordinator with
+			// more permission than the worker itself runs with.
 			cfg.ParentSessionID = from
+		} else {
+			v2, err := m.actsForV2Orchestrator(ctx, from)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+			}
+			if v2 {
+				cfg.ParentSessionID = from
+			}
 		}
 	}
 	if cfg.ClientRequestID != "" {

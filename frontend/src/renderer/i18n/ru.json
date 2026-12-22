@@ -3261,8 +3261,6 @@
 	"shell.orchestrators": "Оркестраторы",
 	"shell.globalOrchestrator": "Все проекты",
 	"shell.globalOrchestratorHint": "Один общий оркестратор на все проекты",
-	"shell.newOrchestrator": "Новый оркестратор",
-	"shell.newOrchestratorFor": "Новый оркестратор · {{name}}",
 	"shell.orchestratorsOptions": "Параметры оркестраторов",
 	"shell.sortBy": "Сортировка",
 	"shell.sortRecent": "Недавние",

@@ -2693,8 +2693,6 @@
 	"shell.orchestrators": "编排器",
 	"shell.globalOrchestrator": "所有项目",
 	"shell.globalOrchestratorHint": "所有项目共用的一个编排器",
-	"shell.newOrchestrator": "新建编排器",
-	"shell.newOrchestratorFor": "新建编排器 · {{name}}",
 	"shell.orchestratorsOptions": "编排器选项",
 	"shell.sortBy": "排序方式",
 	"shell.sortRecent": "最近",

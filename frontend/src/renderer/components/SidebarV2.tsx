@@ -47,7 +47,6 @@ import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -1203,8 +1202,6 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenEntry={openListEntry}
 								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
-								activeProjectId={selection.activeProjectId}
-								projects={projectWorkspaces}
 								standaloneWorkspace={standaloneWorkspace}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
@@ -1599,12 +1596,6 @@ function LazyMenuEntries({ build }: { build: () => MenuEntry[] }) {
 }
 
 /**
- * The Orchestrators list's only row while it is empty: a plain row with a plus
- * where an orchestrator's avatar sits, so its label lines up with the names
- * that follow. The project it starts for is in the tooltip and the
- * accessible name, and on the second line when Detailed.
- */
-/**
  * The global orchestrator's row, pinned above the per-project list: one
  * projectless orchestrator that coordinates work across every project.
  * Clicking ensures it exists (the spawn is idempotent) and opens it.
@@ -1681,51 +1672,6 @@ function GlobalOrchestratorRow({
 	);
 }
 
-function OrchestratorStarterRow({
-	project,
-	detailed,
-	onCreate,
-}: {
-	project: WorkspaceSummary;
-	detailed: boolean;
-	onCreate: () => void;
-}) {
-	const { t } = useTranslation();
-	const label = t("shell.newOrchestratorFor", { name: project.name });
-	return (
-		<div className={cn("group/orch-starter relative flex items-center", detailed ? "h-12" : "h-8")} data-orchestrator-starter={project.id}>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Pressable
-						aria-label={label}
-						className={cn(
-							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-							detailed && DETAILED_ROW_REACH_CLASS,
-							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
-							detailed ? "pl-2.5" : "pl-1.5",
-						)}
-						data-telemetry-id="sidebar.orchestrator_starter"
-						onClick={onCreate}
-						type="button"
-					>
-						<NavRowHighlight active={false} />
-						{/* A plain plus in the avatar's slot. */}
-						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
-							<Plus className="size-icon-md" />
-						</span>
-						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-							<span className="truncate">{t("shell.newOrchestrator")}</span>
-							{detailed ? <span className="truncate text-caption text-passive">{project.name}</span> : null}
-						</span>
-					</Pressable>
-				</TooltipTrigger>
-				<TooltipContent side="right">{label}</TooltipContent>
-			</Tooltip>
-		</div>
-	);
-}
-
 /**
  * The Orchestrators list at the top of the sidebar: the project orchestrators
  * the person is working with, so a few of many projects stay one click away.
@@ -1742,11 +1688,9 @@ function OrchestratorsSection({
 	listed,
 	places,
 	remoteHosts,
-	projects,
 	remoteProjects,
 	standaloneWorkspace,
 	selection,
-	activeProjectId,
 	activeSessionId,
 	onOpenSettings,
 }: {
@@ -1758,12 +1702,9 @@ function OrchestratorsSection({
 	listed: readonly BotWorkspace[];
 	places: readonly OrchestratorPlace[];
 	remoteHosts: readonly RemoteHost[];
-	projects: readonly WorkspaceSummary[];
-	/** The project in the route, the one the shell is about to record as the last project. */
-	activeProjectId?: string;
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
-	/** This computer's projectless sessions, kept out of `projects`: the global orchestrator lives here. */
+	/** This computer's projectless sessions, kept out of the project lists: the global orchestrator lives here. */
 	standaloneWorkspace?: WorkspaceSummary;
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
 	activeSessionId?: string;
@@ -1778,11 +1719,6 @@ function OrchestratorsSection({
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
 	const density = useSidebarViewStore((state) => state.density);
-	const v2 = useOrchestratorMode() === "v2";
-	const allProjects = useMemo(
-		() => [...projects, ...remoteProjects.map((item) => item.workspace)],
-		[projects, remoteProjects],
-	);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
@@ -1915,20 +1851,6 @@ function OrchestratorsSection({
 		name: t("shell.sortName"),
 		manual: t("shell.sortManual"),
 	};
-	// A shared project's orchestrator belongs to someone else.
-	const addable = allProjects.filter((project) => !listedIds.includes(sessionUiKey(project.id, project.hostId)) && !project.shared);
-	const localAddable = addable.filter((project) => !project.hostId);
-	// With no orchestrators listed, offer one for the project in front of the
-	// person: the open session's, else the one whose page is open (read from the
-	// route, not storage, which the shell writes only after this render), else
-	// the last one they were in, else the first.
-	const starter =
-		v2 || listed.length > 0
-			? undefined
-			: (localAddable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
-				localAddable.find((project) => project.id === activeProjectId) ??
-				localAddable.find((project) => project.id === lastProjectId(localAddable)) ??
-				localAddable[0]);
 	// The global orchestrator is projectless, so it rides in the standalone
 	// workspace's sessions; its row is active while its page is open.
 	const globalOrchestrator = useMemo(
@@ -2031,15 +1953,6 @@ function OrchestratorsSection({
 								session={globalOrchestrator}
 								onOpen={() => void openGlobalOrchestrator()}
 							/>
-							{starter ? (
-								<OrchestratorStarterRow
-									detailed={detailed}
-									onCreate={() => {
-										touchOrchestrator(sessionUiKey(starter.id, starter.hostId), Date.now(), { ensureListed: true });
-									}}
-									project={starter}
-								/>
-							) : null}
 							{places.map((place) => (
 								<OrchestratorPlaceGroup
 									detailed={detailed}

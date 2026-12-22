@@ -82,6 +82,21 @@ func TestSpawn_V2AutoCapFollowsSubagentsAndProjects(t *testing.T) {
 	}
 }
 
+func TestSpawn_GlobalOrchestratorCallerCannotRaiseApprovalMode(t *testing.T) {
+	m, st, _ := v2SpawnManager(t, domain.OrchestratorModeV2)
+	st.sessions["mer-worker"] = domain.SessionRecord{
+		ID: "mer-worker", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	_, _, _, err := m.Spawn(caller.With(ctx, "mer-worker"), ports.SpawnConfig{
+		Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeBypassPermissions},
+	})
+	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+		t.Fatalf("global orchestrator spawn from worker with bypass = %v, want permission ceiling refusal", err)
+	}
+}
+
 func TestSpawn_V2WorkerTakesAStricterAppDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

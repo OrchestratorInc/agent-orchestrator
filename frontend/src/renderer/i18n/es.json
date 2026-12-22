@@ -2770,8 +2770,6 @@
 	"shell.orchestrators": "Orquestadores",
 	"shell.globalOrchestrator": "Todos los proyectos",
 	"shell.globalOrchestratorHint": "Un orquestador compartido para todos los proyectos",
-	"shell.newOrchestrator": "Nuevo orquestador",
-	"shell.newOrchestratorFor": "Nuevo orquestador · {{name}}",
 	"shell.orchestratorsOptions": "Opciones de orquestadores",
 	"shell.sortBy": "Ordenar por",
 	"shell.sortRecent": "Recientes",
