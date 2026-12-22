@@ -28,41 +28,48 @@ vi.mock("react-native", () => ({ Platform: state.platform, Linking: { openSettin
 vi.mock("./installId", () => ({ getInstallId: async () => "phone-install-id" }));
 vi.mock("./api", () => ({ ApiError: class ApiError extends Error {} }));
 
-import { askForPushPermission, expoPushToken, shouldOfferPushPrompt } from "./push";
+let push: typeof import("./push");
+const launchApp = async () => {
+	vi.resetModules();
+	push = await import("./push");
+};
 
 const refused = { status: "denied", canAskAgain: true, granted: false };
 
-beforeEach(() => {
+beforeEach(async () => {
 	state.stored.clear();
 	state.platform.OS = "android";
 	state.permission = refused;
 	state.answer = refused;
+	await launchApp();
 });
 
 describe("shouldOfferPushPrompt", () => {
 	// Android 13+ answers "denied, can ask again" on a new install, so onboarding
 	// skipped its notification page there.
 	it("offers on a new Android install, which reads as denied before it was asked", async () => {
-		expect(await shouldOfferPushPrompt()).toBe(true);
+		expect(await push.shouldOfferPushPrompt()).toBe(true);
 	});
 
 	it.each([
-		["onboarding or the first task", () => askForPushPermission()],
-		["another registration", () => expoPushToken({ ask: true })],
+		["onboarding or the first task", () => push.askForPushPermission()],
+		["another registration", () => push.expoPushToken({ ask: true })],
 	])("does not offer again on Android once refused from %s", async (_from, ask) => {
 		await ask();
-		expect(await shouldOfferPushPrompt()).toBe(false);
+		expect(await push.shouldOfferPushPrompt()).toBe(false);
+		await launchApp();
+		expect(await push.shouldOfferPushPrompt()).toBe(false);
 	});
 
 	it("does not offer when Android can no longer ask", async () => {
 		state.permission = { status: "denied", canAskAgain: false, granted: false };
-		expect(await shouldOfferPushPrompt()).toBe(false);
+		expect(await push.shouldOfferPushPrompt()).toBe(false);
 	});
 
 	it("keeps trusting iOS, where denied means refused", async () => {
 		state.platform.OS = "ios";
-		expect(await shouldOfferPushPrompt()).toBe(false);
+		expect(await push.shouldOfferPushPrompt()).toBe(false);
 		state.permission = { status: "undetermined", canAskAgain: true, granted: false };
-		expect(await shouldOfferPushPrompt()).toBe(true);
+		expect(await push.shouldOfferPushPrompt()).toBe(true);
 	});
 });

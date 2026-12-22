@@ -75,12 +75,16 @@ export async function shouldOfferPushPrompt(): Promise<boolean> {
 	// Android 13+ reports "denied" before it ever asks, because notifications
 	// start off there, and the same again after one refusal. Only our own record
 	// of the prompt tells the two apart.
-	return Platform.OS === "android" && await AsyncStorage.getItem(PROMPT_SHOWN_KEY) === null;
+	return Platform.OS === "android" && !promptShown && await AsyncStorage.getItem(PROMPT_SHOWN_KEY) === null;
 }
+
+// Covers this run if saving PROMPT_SHOWN_KEY fails.
+let promptShown = false;
 
 /** Every OS notification prompt goes through here, so shouldOfferPushPrompt knows it was answered. */
 async function showPermissionPrompt(): Promise<Notifications.NotificationPermissionsStatus> {
 	const answer = await Notifications.requestPermissionsAsync();
+	promptShown = true;
 	await AsyncStorage.setItem(PROMPT_SHOWN_KEY, "1").catch(() => {});
 	return answer;
 }
