@@ -3,12 +3,12 @@ import { Fragment, Suspense, lazy, useEffect, useRef, type ReactNode } from "rea
 import { PILOT_PROJECT } from "../../shared/pilot-tree";
 import { useTranslation } from "react-i18next";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { activeTab, findTab, focusedPane, tabKey, type PilotNode, type PilotPane, type PilotTab } from "../lib/pilot-layout";
+import { activeTab, findTab, focusedPane, hasRoute, tabKey, type PilotNode, type PilotPane, type PilotTab } from "../lib/pilot-layout";
 import { loadSessionView } from "../lib/session-view-chunk";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { Columns2, FolderTree, MessageSquare, MessageSquarePlus, Rows2, X } from "./app-icons";
+import { BookOpen, Columns2, FolderTree, MessageSquare, MessageSquarePlus, Rows2, X } from "./app-icons";
 import { CenterPanelShell } from "./CenterPanelShell";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 import { Button } from "./ui/button";
@@ -27,6 +27,8 @@ type Props = {
 	describe: (tab: PilotTab) => PilotTabInfo;
 	/** Shows the Tasks tab of a project. Chat and new-agent tabs render here. */
 	renderTasks: (tab: Extract<PilotTab, { kind: "tasks" }>) => ReactNode;
+	/** Shows the read-only Datashard memory of a project. */
+	renderMemory: (tab: Extract<PilotTab, { kind: "memory" }>) => ReactNode;
 	/** Wraps the content of each tab, for example with the machines of its project. */
 	wrap: (tab: PilotTab, content: ReactNode) => ReactNode;
 };
@@ -65,7 +67,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 function TabIcon({ tab }: { tab: PilotTab }) {
-	const Icon = tab.kind === "tasks" ? FolderTree : tab.kind === "chat" ? MessageSquare : MessageSquarePlus;
+	const Icon = tab.kind === "tasks" ? FolderTree : tab.kind === "memory" ? BookOpen : tab.kind === "chat" ? MessageSquare : MessageSquarePlus;
 	return <Icon width={14} height={14} aria-hidden />;
 }
 
@@ -77,7 +79,7 @@ function ChatMeta({ tab, info }: { tab: Extract<PilotTab, { kind: "chat" }>; inf
 	return <small className="pilot-tab-meta" data-role={role}>{info.projectName} · {label(role)}</small>;
 }
 
-function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane: PilotPane; single: boolean }) {
+function PaneView({ pane, single, describe, renderTasks, renderMemory, wrap }: Props & { pane: PilotPane; single: boolean }) {
 	const { t } = useTranslation();
 	const focused = usePilotLayoutStore(state => state.layout.focused === pane.id);
 	const { activate, closeTab, closePane, split, focus } = usePilotLayoutStore.getState();
@@ -112,14 +114,14 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 			{!pane.tabs.length && !single && <IconButton label={t("pilot.panes.closePane")} onClick={() => closePane(pane.id)}><X width={14} height={14} /></IconButton>}
 		</header>
 		<div className="pilot-pane-body">
-			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : <SessionTab tab={current} />)}</Fragment> :
+			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : current.kind === "memory" ? renderMemory(current) : <SessionTab tab={current} />)}</Fragment> :
 				<p className="pilot-pane-empty">{t("pilot.panes.empty")}</p>}
 		</div>
 	</section>;
 }
 
 /** A chat or the new-agent form, in the same frame that the shell gives a session route. */
-function SessionTab({ tab }: { tab: Exclude<PilotTab, { kind: "tasks" }> }) {
+function SessionTab({ tab }: { tab: Extract<PilotTab, { kind: "chat" | "new" }> }) {
 	const sending = useUiStore(state => state.newChatSending);
 	return <CenterPanelShell className="center-panel-shell--session" notifications topbar={tab.kind === "chat" || sending}>
 		<div className="relative flex min-h-0 flex-1 flex-col">
@@ -144,7 +146,7 @@ function routeTab(route: Route, fallbackProject: string): PilotTab | undefined {
 }
 
 function routeMatches(route: Route, tab: PilotTab | undefined): boolean {
-	if (!tab || tab.kind === "tasks") return !route.composing && !route.session;
+	if (!tab || !hasRoute(tab)) return !route.composing && !route.session;
 	if (tab.kind === "new") return route.composing && (route.project ?? tab.project) === tab.project && route.host === tab.host;
 	return !route.composing && route.session === tab.session && route.host === tab.host;
 }
@@ -158,7 +160,7 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	const navigate = useNavigate();
 	const focusedKey = usePilotLayoutStore(state => {
 		const tab = activeTab(focusedPane(state.layout));
-		return tab ? tabKey(tab) + "\n" + tab.project + "\n" + (tab.kind === "tasks" ? "" : tab.host ?? "") : "";
+		return tab ? tabKey(tab) + "\n" + tab.project + "\n" + (hasRoute(tab) ? tab.host ?? "" : "") : "";
 	});
 	const routeKey = [enabled, route.composing, route.project, route.session, route.host].join("\n");
 	const previous = useRef<Route | undefined>(undefined);
@@ -169,8 +171,8 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	const follow = () => {
 		const tab = activeTab(focusedPane(usePilotLayoutStore.getState().layout));
 		if (routeMatches(route, tab)) return;
-		requested.current = tab && tab.kind !== "tasks" ? tabKey(tab) : undefined;
-		if (!tab || tab.kind === "tasks") void navigate({ to: "/" });
+		requested.current = tab && hasRoute(tab) ? tabKey(tab) : undefined;
+		if (!tab || !hasRoute(tab)) void navigate({ to: "/" });
 		else if (tab.kind === "new") void navigate({ to: "/new", search: { project: tab.project, host: tab.host } });
 		else void navigate(sessionNavigateTarget(tab.project, tab.session, tab.host));
 	};

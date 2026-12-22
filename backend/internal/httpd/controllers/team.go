@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -21,6 +22,16 @@ type TeamService interface {
 
 type TeamProjectParam struct {
 	ProjectID string `path:"projectId"`
+}
+// MemoryQuery selects one read-only view of a project's Datashard memory.
+type MemoryQuery struct {
+	View   string `query:"view" enum:"browse,read,related" description:"browse lists pages, read returns one page, related lists the links of one page."`
+	Query  string `query:"query,omitempty" description:"Search text for browse. Empty lists all pages."`
+	Scope  string `query:"scope,omitempty" description:"Scope filter for browse."`
+	Status string `query:"status,omitempty" description:"Status filter for browse: draft, active, disputed, superseded, archived or all."`
+	ID     string `query:"id,omitempty" description:"Memory page ID for read and related."`
+	Limit  int    `query:"limit,omitempty" minimum:"1" maximum:"100"`
+	Offset int    `query:"offset,omitempty" minimum:"0" description:"Start of the page list for browse, or of the page text for read."`
 }
 type TeamHookSessionParam struct {
 	ID string `path:"id"`
@@ -48,6 +59,7 @@ type TeamController struct {
 func (c *TeamController) Register(r chi.Router) {
 	r.Get("/projects/{projectId}/team", c.status)
 	r.Post("/projects/{projectId}/team", c.action)
+	r.Get("/projects/{projectId}/memory", c.memory)
 	r.Post("/sessions/{id}/team-hook", c.hook)
 }
 
@@ -66,6 +78,59 @@ func (c *TeamController) status(w http.ResponseWriter, r *http.Request) {
 	result, err := c.Svc.Execute(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), teamsvc.Request{Operation: "status"})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "TEAM_STATUS_FAILED", "Unable to read project team")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, map[string]json.RawMessage{"result": result})
+}
+
+// memory serves the read-only memory browser. It maps three views to fixed
+// read operations, so no write operation is reachable through this route.
+func (c *TeamController) memory(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	// The desktop shows memory to the person at the keyboard. It holds no agent
+	// credential, and the loopback listener is unauthenticated by design. This
+	// route only reads. A request over the LAN still needs a paired device.
+	if requestscope.IsLAN(r.Context()) && !c.authorize(w, r, "", false) {
+		return
+	}
+	query := r.URL.Query()
+	arguments := map[string]any{}
+	var operation string
+	numbers := []string{}
+	switch query.Get("view") {
+	case "browse":
+		operation = "memory-browse"
+		arguments["query"], arguments["scope"], arguments["status"] = query.Get("query"), query.Get("scope"), query.Get("status")
+		numbers = []string{"limit", "offset"}
+	case "read":
+		operation, arguments["record_id"] = "memory-read", query.Get("id")
+		numbers = []string{"offset"}
+	case "related":
+		operation, arguments["memory_id"] = "memory-related", query.Get("id")
+	default:
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MEMORY_VIEW_INVALID", "view must be browse, read or related", nil)
+		return
+	}
+	for _, name := range numbers {
+		if raw := query.Get(name); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil {
+				envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MEMORY_QUERY_INVALID", name+" must be a whole number", nil)
+				return
+			}
+			arguments[name] = value
+		}
+	}
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid memory query", nil)
+		return
+	}
+	result, err := c.Svc.Execute(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), teamsvc.Request{Operation: operation, Arguments: encoded})
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "MEMORY_READ_FAILED", "Unable to read project memory")
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, map[string]json.RawMessage{"result": result})

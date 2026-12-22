@@ -5517,6 +5517,113 @@ paths:
       summary: Create a cue for a project
       tags:
       - cues
+  /api/v1/projects/{projectId}/memory:
+    get:
+      operationId: getProjectMemory
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - description: browse lists pages, read returns one page, related lists the
+          links of one page.
+        in: query
+        name: view
+        schema:
+          description: browse lists pages, read returns one page, related lists the
+            links of one page.
+          enum:
+          - browse
+          - read
+          - related
+          type: string
+      - description: Search text for browse. Empty lists all pages.
+        in: query
+        name: query
+        schema:
+          description: Search text for browse. Empty lists all pages.
+          type: string
+      - description: Scope filter for browse.
+        in: query
+        name: scope
+        schema:
+          description: Scope filter for browse.
+          type: string
+      - description: 'Status filter for browse: draft, active, disputed, superseded,
+          archived or all.'
+        in: query
+        name: status
+        schema:
+          description: 'Status filter for browse: draft, active, disputed, superseded,
+            archived or all.'
+          type: string
+      - description: Memory page ID for read and related.
+        in: query
+        name: id
+        schema:
+          description: Memory page ID for read and related.
+          type: string
+      - in: query
+        name: limit
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+      - description: Start of the page list for browse, or of the page text for read.
+        in: query
+        name: offset
+        schema:
+          description: Start of the page list for browse, or of the page text for
+            read.
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Browse a project's Datashard memory without changing it
+      tags:
+      - projects
   /api/v1/projects/{projectId}/team:
     get:
       operationId: getProjectTeam

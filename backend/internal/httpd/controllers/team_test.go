@@ -139,3 +139,77 @@ func TestTeamControllerEnforcesCredentialIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestTeamMemoryRouteMapsViewsToReadOperationsOnly(t *testing.T) {
+	for _, test := range []struct {
+		url, operation, arguments string
+	}{
+		{"/projects/demo/memory?view=browse&query=csv&scope=project/team&status=all&limit=5&offset=10", "memory-browse", `{"limit":5,"offset":10,"query":"csv","scope":"project/team","status":"all"}`},
+		{"/projects/demo/memory?view=read&id=mem-one&offset=12000", "memory-read", `{"offset":12000,"record_id":"mem-one"}`},
+		{"/projects/demo/memory?view=related&id=mem-one", "memory-related", `{"memory_id":"mem-one"}`},
+	} {
+		fixture := &teamFixture{}
+		router := chi.NewRouter()
+		(&TeamController{Svc: fixture}).Register(router)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", test.url, nil))
+		got, _ := json.Marshal(fixture.request.Arguments)
+		if response.Code != 200 || fixture.project != "demo" || fixture.request.Operation != test.operation || string(fixture.request.Arguments) != test.arguments {
+			t.Fatalf("%s: %d %s operation=%q arguments=%s", test.url, response.Code, response.Body.String(), fixture.request.Operation, got)
+		}
+	}
+	for _, url := range []string{
+		"/projects/demo/memory", "/projects/demo/memory?view=write", "/projects/demo/memory?view=memory-write",
+		"/projects/demo/memory?view=browse&limit=many",
+	} {
+		fixture := &teamFixture{}
+		router := chi.NewRouter()
+		(&TeamController{Svc: fixture}).Register(router)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest("GET", url, nil))
+		if response.Code != 400 || fixture.request.Operation != "" {
+			t.Fatalf("%s must be rejected before the service: %d %s", url, response.Code, response.Body.String())
+		}
+	}
+	// A POST to the memory route does not exist, so it cannot write.
+	router := chi.NewRouter()
+	(&TeamController{Svc: &teamFixture{}}).Register(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("POST", "/projects/demo/memory", strings.NewReader(`{"operation":"memory-write"}`)))
+	if response.Code != 405 {
+		t.Fatalf("POST memory: %d", response.Code)
+	}
+}
+
+func TestTeamMemoryRouteNeedsNoAgentCredentialOnLoopback(t *testing.T) {
+	fixture := &teamFixture{}
+	router := chi.NewRouter()
+	credentials, err := teamcredential.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&TeamController{Svc: fixture, Credentials: credentials}).Register(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", "/projects/demo/memory?view=browse", nil))
+	if response.Code != 200 || fixture.request.Operation != "memory-browse" {
+		t.Fatalf("loopback memory read: %d %s", response.Code, response.Body.String())
+	}
+	// The write route of the same controller still needs the credential.
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("POST", "/projects/demo/team", strings.NewReader(`{"operation":"memory-write"}`)))
+	if response.Code != 401 {
+		t.Fatalf("team action without credential: %d", response.Code)
+	}
+}
+
+func TestTeamMemoryRouteRequiresPrincipalOnLAN(t *testing.T) {
+	fixture := &teamFixture{}
+	router := chi.NewRouter()
+	(&TeamController{Svc: fixture}).Register(router)
+	request := httptest.NewRequest("GET", "/projects/demo/memory?view=browse", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request.WithContext(requestscope.WithLAN(request.Context())))
+	if response.Code != 403 || fixture.request.Operation != "" {
+		t.Fatalf("LAN memory read: %d %s", response.Code, response.Body.String())
+	}
+}

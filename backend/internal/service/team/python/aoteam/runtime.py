@@ -57,10 +57,13 @@ class Team:
 
     def wiki(self, workspace=None):
         Wiki = memory_store_class()
-        self.open()
-        with self.store.connect() as db:
-            row = db.execute("SELECT value FROM settings WHERE key='memory_root'").fetchone()
-        memory_root = row[0] if row and row[0] else configured_memory_root()
+        memory_root = configured_memory_root()
+        # A project without a team still has memory to read. Do not create team state for it.
+        if self.exists or self.store is not None:
+            self.open()
+            with self.store.connect() as db:
+                row = db.execute("SELECT value FROM settings WHERE key='memory_root'").fetchone()
+            memory_root = row[0] if row and row[0] else memory_root
         return Wiki(workspace or self.project, memory_root)
 
     def enable(self, actor, memory_root=None):
@@ -492,6 +495,8 @@ class Team:
         arguments = self.request.get("arguments") or {}
         if operation == "pilot-init":
             return self.initialize_pilot()
+        if not self.exists and operation in {"memory-browse", "memory-read", "memory-related"}:
+            return self.memory("", operation, arguments)
         if not self.exists and operation not in {"enable", "status"}:
             return {"managed": False} if operation in {"resolve", "instructions", "hook", "dispatch"} else self.disabled()
         if operation == "status" and not self.exists:

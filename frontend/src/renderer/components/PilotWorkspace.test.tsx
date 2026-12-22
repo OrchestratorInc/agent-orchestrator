@@ -84,6 +84,18 @@ it("switches project queues and scopes the chat target and details by project", 
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
 });
 
+it("opens the memory of a project in its own tab, and not for the shared tasks project", async () => {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor: "principal", progress: { done: 0, total: 0 }, tasks: [] });
+	const local = [PILOT_PROJECT, "aoq-notes"].map(id => ({ id, name: id === PILOT_PROJECT ? "Shared tasks" : "Notes", sessions: [] } as unknown as WorkspaceSummary));
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+		<PilotWorkspace remoteId="paired" local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}>{null}</PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>);
+	expect(screen.queryByRole("button", { name: "Open Shared tasks memory" })).toBeNull();
+	fireEvent.click(await screen.findByRole("button", { name: "Open Notes memory" }));
+	expect(await screen.findByRole("tab", { name: /Notes memory/ })).toBeTruthy();
+	expect(await screen.findByRole("region", { name: "Notes memory" })).toBeTruthy();
+});
+
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("./ui/resizable", () => ({

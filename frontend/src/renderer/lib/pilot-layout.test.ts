@@ -108,6 +108,14 @@ describe("save and restore", () => {
 		expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
 	});
 
+	it("keeps one memory tab for each project, apart from its tasks tab", () => {
+		const memory = { kind: "memory", project: "aoq-a" } as const;
+		expect(tabKey(memory)).toBe("memory:aoq-a");
+		const layout = revealTab(revealTab(revealTab(initialLayout("aoq-a", "p1"), memory), memory), { kind: "memory", project: "aoq-b" });
+		expect(snapshot(layout)[0].tabs).toEqual([tabKey(tasksA), "memory:aoq-a", "memory:aoq-b"]);
+		expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
+	});
+
 	it("rejects data that is not a layout", () => {
 		expect(parseLayout("not json")).toBeUndefined();
 		expect(parseLayout(JSON.stringify({ root: { type: "pane" } }))).toBeUndefined();
