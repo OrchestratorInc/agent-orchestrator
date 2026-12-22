@@ -94,6 +94,9 @@ type RoutineResponse struct {
 	MissedCount int64      `json:"missedCount"`
 	// Paused is set while the routine is paused; it has no next run then.
 	Paused bool `json:"paused"`
+	// ObjectiveManaged marks a routine Orchestrator set up for the objective. It is how the orchestrator works, so the
+	// orchestrator's panels leave it out and show only what it brings.
+	ObjectiveManaged bool `json:"objectiveManaged,omitempty"`
 }
 
 // ListRoutinesResponse lists a project's routines.
@@ -118,6 +121,7 @@ func (c *RoutinesController) list(w http.ResponseWriter, r *http.Request) {
 			Instruction: s.Routine.Instruction, RunAs: string(s.Routine.RunAs.WithDefault()), OnlyIfChanged: s.Routine.ChangesOnly(),
 			CatchUp: routineCatchUpReported, NextRunAt: timePtr(s.NextRunAt), LastRunAt: timePtr(s.Run.LastRunAt),
 			LastResult: string(s.Run.LastResult), MissedCount: s.Run.MissedCount, Paused: s.Routine.Paused,
+			ObjectiveManaged: s.Routine.ObjectiveManaged,
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)

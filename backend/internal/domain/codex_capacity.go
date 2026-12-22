@@ -108,12 +108,3 @@ const (
 	CodexCapacityReasonProviderUnavailable = "capacity_provider_unavailable"
 	CodexCapacityReasonCheckStopped        = "capacity_check_stopped"
 )
-
-// CompactCodexCapacity removes bucket details for ordinary session reads.
-func CompactCodexCapacity(snapshot CodexCapacitySnapshot) CodexCapacitySummary {
-	return CodexCapacitySummary{
-		State: snapshot.State, Freshness: snapshot.Freshness, Plan: snapshot.Plan,
-		UsedPercent: snapshot.UsedPercent, RemainingPercent: snapshot.RemainingPercent, ResetsAt: snapshot.ResetsAt,
-		ObservedAt: snapshot.ObservedAt, ReasonCode: snapshot.ReasonCode, Reason: snapshot.Reason,
-	}
-}

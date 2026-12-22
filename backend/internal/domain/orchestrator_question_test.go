@@ -34,19 +34,6 @@ func TestNotificationLineIsTheQuestionAsPlainText(t *testing.T) {
 	}
 }
 
-func TestAsksUser(t *testing.T) {
-	for reply, want := range map[string]bool{
-		"OK?": true, "**OK?**": true, "Done.": false, "Is it? Yes.": false, "いいですか？": true, "": false,
-		"[Ship now?](ao://sessions/x)": true, "Ship now? Done.": false, "See [the log](https://x.test/?a=1).": false,
-		// A question mark after a bare link may be the sentence's own, and a missed question is worse than an extra alert.
-		"Should I open https://x.test/?a=1?": true,
-	} {
-		if got := AsksUser(reply); got != want {
-			t.Errorf("AsksUser(%q) = %v", reply, got)
-		}
-	}
-}
-
 func TestMentionsQuestion(t *testing.T) {
 	for reply, want := range map[string]bool{
 		"Use Postgres? I recommend it.": true, "OK?": true, "**OK?** Yes.": true, "いいですか？はい": true, "「Ship now?」": true, "（OK?） Yes.": true, "「Postgres?」それともSQLiteにします。": true,

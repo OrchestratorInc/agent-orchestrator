@@ -81,7 +81,7 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 	if o.agents == nil || o.dataDir == "" {
 		return nil
 	}
-	sessions, err := o.sessions.ListAllSessions(ctx)
+	sessions, err := o.sessions.ListAllSessions(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
 	}

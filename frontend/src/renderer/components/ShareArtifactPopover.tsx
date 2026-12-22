@@ -34,7 +34,12 @@ import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/c
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
+import { artifactCommentsKind } from "./artifact-comments/ArtifactComments";
+import { carryLocalThreads, useCarryingThreads } from "./artifact-comments/carry-local-threads";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { Switch } from "./ui/switch";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
@@ -673,6 +678,14 @@ function SharePanel({
 	const [privateLinks, setPrivateLinks] = useState(false);
 	// Who a file on this computer is for, set before its Publish uploads it.
 	const [stagedAccess, setStagedAccess] = useState<CloudShareAccess>("restricted");
+	// The threads left on the file before it was published: kept on the new link, or left here. Off unless chosen.
+	const threadsKey = artifactCommentsKey(file.sessionId, file.path, file.hostId, file.artifactId);
+	// A published page that shows no comments (a PDF's) is offered none: they would be lost from sight.
+	const pageTakesThreads = artifactCommentsKind(file.path) !== null;
+	const openThreads = useArtifactCommentsStore((state) => (pageTakesThreads ? state.pending[threadsKey]?.threads?.filter((thread) => !thread.resolvedAt).length : undefined) ?? 0);
+	const [keepThreads, setKeepThreads] = useState(false);
+	const movingThreads = useCarryingThreads(threadsKey);
+	const { client: cloudClient } = useCloudCp();
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
 	const [stagedOver, setStagedOver] = useState(false);
@@ -945,12 +958,23 @@ function SharePanel({
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
 			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
+			if (result.status === "published" && !share && keepThreads && pageTakesThreads) void keepCommentThreads(result.share.slug);
 		} catch (error) {
 			void captureRendererEvent("ao.artifacts.publish_failed", { is_republish: Boolean(share), reason: "other" });
 			setPhase({ kind: "error", message: errorMessage(error) });
 		} finally {
 			if (pendingShares.get(key) === pending) setPending(key, undefined);
 		}
+	};
+
+	// Puts the file's open threads on its link, and says which did not make it, whole or in part.
+	const keepCommentThreads = async (linkId: string) => {
+		const { failed, partial } = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment")).catch(() => ({ failed: openThreads, partial: 0 }));
+		const [title, detail] = [
+			...(failed > partial ? [t("artifacts.share.keepThreadsFailed", { count: failed - partial })] : []),
+			...(partial > 0 ? [t("artifacts.share.keepThreadsPartly", { count: partial })] : []),
+		];
+		if (title) useUiStore.getState().showGlobalToast(title, detail, "error");
 	};
 
 	const unpublish = async (shown: Extract<Phase, { kind: "published" }>) => {
@@ -1210,6 +1234,15 @@ function SharePanel({
 							/>
 						</div>
 					) : null}
+					{openThreads > 0 ? (
+						<label className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-keep-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.keepThreadsHint", { count: openThreads })}</span>
+							</span>
+							<Switch checked={keepThreads} onCheckedChange={setKeepThreads} />
+						</label>
+					) : null}
 					{footer(
 						links.unlimited ? null : meta(t("artifacts.share.usage", { left: Math.max(0, links.limit - links.used), limit: links.limit })),
 						<Button
@@ -1274,6 +1307,7 @@ function SharePanel({
 						{heading(t("artifacts.share.unpublishTitle"))}
 						{status(invited > 0 ? t("artifacts.share.unpublishInvited", { count: invited }) : t("artifacts.share.unpublishDescription"))}
 						{invited > 0 ? status(t("artifacts.share.unpublishAgain")) : null}
+						{pageTakesThreads ? status(t("artifacts.share.unpublishComments")) : null}
 						{footer(
 							null,
 							<>
@@ -1331,6 +1365,18 @@ function SharePanel({
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
+					{/* Open threads still on this computer, kept back or not moved. */}
+					{openThreads > 0 ? (
+						<div className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-move-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.moveThreadsHint", { count: openThreads })}</span>
+							</span>
+							<Button loading={movingThreads} onClick={() => void keepCommentThreads(share.slug)} size="xs" type="button" variant="secondary">
+								{t("artifacts.share.moveThreads")}
+							</Button>
+						</div>
+					) : null}
 					{phase.error ? status(phase.error, "alert") : null}
 					{footer(
 						<Button

@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -56,10 +57,10 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	switch {
 	case !found || parent.IsTerminated:
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
-	case m.isBotSession(parent):
-		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
 	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
+	case box.Root(parent.Metadata.WorkspacePath) != "":
+		return fail(ports.ErrWalledUnsupported)
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
 		return fail(err)
@@ -175,7 +176,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, project.Config.PostCreate))
 	bg = carrySpawnTrace(ctx, bg)
-	done, _ := m.registerBotStart(id, cancel)
+	done, _ := m.registerAsyncChatStart(id, cancel)
 	handedOff = true
 	launch := subagentLaunch{cfg: cfg, project: project, record: rec, systemPrompt: systemPrompt}
 	m.runInBackground(func() {
@@ -189,6 +190,24 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil
+}
+
+func (m *Manager) registerAsyncChatStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	defer m.asyncChatSpawnsMu.Unlock()
+	if _, running := m.asyncChatSpawns[id]; running {
+		return func() {}, false
+	}
+	m.asyncChatSpawns[id] = run
+	return func() {
+		m.asyncChatSpawnsMu.Lock()
+		if m.asyncChatSpawns[id] == run {
+			delete(m.asyncChatSpawns, id)
+		}
+		close(run.done)
+		m.asyncChatSpawnsMu.Unlock()
+	}, true
 }
 
 func subagentName(prompt string) string {
@@ -298,6 +317,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	var commitErr error
+	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, ws.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProjectID:               in.record.ProjectID,
@@ -321,6 +341,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -333,6 +354,9 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 				ctx, id, metadata, started.Conversation, started.ProviderBoundary,
 				started.CommitProviderHistory, nil, started.LiveReconnect)
 			commitErr = err
+			if commitErr == nil && !started.LiveReconnect {
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
+			}
 			return ChatControllerCommit{
 				Conversation: conversation,
 				ControllerOwner: chatControllerOwner(
@@ -394,6 +418,7 @@ func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch,
 func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
 	hooks := ports.WorkspaceHookConfig{
 		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
+		ChatMode: !in.record.BorrowsWorkspace(),
 	}
 	// Cursor keeps one instructions file per folder, which would replace the owner's; its Chat driver passes them itself.
 	if in.cfg.Harness != domain.HarnessCursor {
@@ -414,7 +439,7 @@ func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agen
 	return nil
 }
 
-func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string, awake ...domain.AwakeAgentTarget) (RestoreResult, error) {
+func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec domain.SessionRecord, requireNativeHistory, reconnectOnly bool, generation string) (RestoreResult, error) {
 	if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
@@ -430,7 +455,7 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 		ws.Branch = ""
 	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
-		generation, domain.SessionInterfaceTransitionHistoryStrict, awake...)
+		generation)
 }
 
 func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRecord) error {
@@ -643,6 +668,10 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 }
 
 func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
+	words := func(text string, _ ...string) string { return text }
+	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
+		words = v2Wording
+	}
 	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
@@ -652,14 +681,14 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		return "", err
 	}
 	if rules = strings.TrimSpace(rules); rules != "" {
-		sections = append(sections, "## Project Rules\n"+rules)
+		sections = append(sections, words("## Project Rules")+"\n"+rules)
 	}
 	if projectID != "" {
-		workspace, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
 		if err != nil {
 			return "", err
 		}
-		sections = append(sections, workspace)
+		sections = append(sections, words(workspace, repoNames...))
 	}
 	sections = append(sections, m.skillIndexPrompt(ctx, id, true), timeZonePrompt(userTimeZone(ctx, m.dataDir)))
 	sections = slices.DeleteFunc(sections, func(section string) bool { return strings.TrimSpace(section) == "" })
