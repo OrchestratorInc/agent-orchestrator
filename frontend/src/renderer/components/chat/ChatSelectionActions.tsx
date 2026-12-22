@@ -264,7 +264,7 @@ export function ChatSelectionActions({
 			<div
 				ref={buttonRef}
 				data-chat-selection-actions=""
-				className={cn(selectionToolbarClass, "absolute max-w-[calc(100%-1rem)]", agentBox ? "w-130 flex-col flex-nowrap gap-3 rounded-(--radius-overlay) p-3" : "w-auto items-end gap-1 rounded-xl p-1", !position?.visible && "invisible")}
+				className={cn(selectionToolbarClass, "absolute max-w-[calc(100%-1rem)]", agentBox ? "w-97.5 flex-col flex-nowrap gap-3 rounded-(--radius-overlay) p-3" : "w-auto items-end gap-1 rounded-xl p-1", !position?.visible && "invisible")}
 				style={{ left: position?.left ?? 0, top: position?.top ?? 0 }}
 				onMouseDown={(event) => {
 					if (event.target !== textareaRef.current) event.preventDefault();
