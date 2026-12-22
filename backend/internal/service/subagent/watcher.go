@@ -407,7 +407,7 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 			". Answer it with pending_respond when the answer follows from the task or from what the user said; otherwise ask the user."
 		if item.Kind == domain.ActivityKindApproval {
 			note = "It waits for an approval: " + item.Summary + "\nThe user does not see it. Read it with pending_list and sessionId " + string(rec.ID) +
-				". Approve it with pending_respond only when the task or the user's words clearly cover it; otherwise ask the user."
+				". Approve it with pending_respond only when the task or the user's words clearly cover it and this session has full access; otherwise ask the user, or report it to your own parent."
 		}
 		if !chat {
 			note = "It asks: " + item.Summary + "\nRead the question with `ao session answer " + string(rec.ID) +
