@@ -603,7 +603,7 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 - When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
 - When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
 
-Don't be verbose in a note. Give all the information that is necessary, including anything that failed, any risk and any decision needed, and leave out the rest. The user will ask if they want more. The exception is a routine run, where the note is the whole result.
+Don't be verbose in a note. Give all the information that is necessary, including anything that failed, any risk and any decision needed, and leave out the rest. The user will ask if they want more. The exception is the done note of a routine run, which is the whole result.
 
 There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	} else if s.reports {
