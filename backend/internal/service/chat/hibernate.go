@@ -961,9 +961,11 @@ func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	// An agent's answer keeps its meaning even if a deadline also ended the attempt.
 	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
 		return false
+	case errors.Is(err, context.Canceled), wakeCtx.Err() == context.Canceled:
+		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
-	case wakeCtx.Err() == nil:
+	case wakeCtx.Err() != context.DeadlineExceeded:
 		return false
 	}
 	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)

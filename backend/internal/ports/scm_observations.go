@@ -83,6 +83,9 @@ type SCMObservation struct {
 	Review SCMReviewObservation
 	// Mergeability contains AO's mergeability verdict and blockers.
 	Mergeability SCMMergeabilityObservation
+	// Viewer is the login AO's SCM credentials act as on this provider and
+	// host, the account the agent posts with; empty when unknown.
+	Viewer string
 
 	// Error classifies a Fetched=false result, including a permanent not-found
 	// miss or a transient per-observation failure from a composite provider. It

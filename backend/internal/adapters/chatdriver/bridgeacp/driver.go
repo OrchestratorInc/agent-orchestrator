@@ -54,8 +54,9 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		Harness: recipe.Harness,
 		Capabilities: ports.ChatCapabilities{
 			// Headless modes cannot ask for approval, so AO's admission floor (ports.MissingCapabilitiesForPermissions)
-			// opens bridged Chats only in bypass-permissions, as for Pi; bypass selects each CLI's auto-approve flag.
-			ports.ChatCapabilityApprovals: false,
+			// opens bridged Chats only in bypass-permissions, as for Pi, or also in auto when the recipe auto-approves there.
+			ports.ChatCapabilityApprovals:    false,
+			ports.ChatCapabilityAutoApproves: recipe.AutoApproves,
 		},
 		Preflight: func(ctx context.Context) error {
 			_, err := plugin.ResolveBinary(ctx)

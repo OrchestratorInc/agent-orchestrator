@@ -47,6 +47,14 @@ export function noteBridgeTheme(): { accent: string; tint: string } {
 	};
 }
 
+/** The colours of `LocalArtifactCommentMarks`' pins: primary at rest, accent while open. */
+export function notePinColors() {
+	return {
+		rest: { background: resolveColor("var(--primary)"), color: resolveColor("var(--primary-foreground)") },
+		open: { background: resolveColor("var(--color-brand-logo)"), color: resolveColor("var(--color-brand-logo-foreground)") },
+	};
+}
+
 /**
  * Talks to the comments bridge inside a published artifact frame. On every
  * load of the frame it hands the bridge a private MessagePort, and from then

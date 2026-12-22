@@ -857,6 +857,7 @@ type fakeAgent struct {
 	blockLoadCall     int
 	blockResume       bool
 	blockInitialize   bool
+	onInitialize      func()
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -1067,7 +1068,11 @@ func (a *fakeAgent) Initialize(ctx context.Context, params acpsdk.InitializeRequ
 	caps := a.capabilities
 	agentInfo := a.agentInfo
 	block := a.blockInitialize
+	onInitialize := a.onInitialize
 	a.mu.Unlock()
+	if onInitialize != nil {
+		onInitialize()
+	}
 	if block {
 		<-ctx.Done()
 		return acpsdk.InitializeResponse{}, ctx.Err()
@@ -2753,34 +2758,43 @@ func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	}
 }
 
-// An initialize cut short by its own deadline is the agent not answering in
-// time, not a refusal of AO's protocol: it reports the deadline, so a wake
-// retries it, and does not blame the driver.
-func TestACPDriverResumeReportsAnInitializeCutShortByItsDeadline(t *testing.T) {
-	agent := &fakeAgent{
-		capabilities:    &acpsdk.AgentCapabilities{LoadSession: true},
-		blockInitialize: true,
-	}
-	driver := New(Config{
-		Harness:      domain.HarnessClaudeCode,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
+func TestACPDriverResumeInterruptedInitialize(t *testing.T) {
+	resume := func(t *testing.T, ctx context.Context, onInitialize func()) error {
+		agent := &fakeAgent{
+			capabilities:    &acpsdk.AgentCapabilities{LoadSession: true},
+			blockInitialize: true,
+			onInitialize:    onInitialize,
+		}
+		driver := New(Config{
+			Harness:      domain.HarnessClaudeCode,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
-		ProviderConversationID: "provider-session-1",
-		WorkspacePath:          t.TempDir(),
+		_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+			ProviderConversationID: "provider-session-1",
+			WorkspacePath:          t.TempDir(),
+		})
+		return err
+	}
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		err := resume(t, ctx, nil)
+		if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatDriverIncompatible) {
+			t.Fatalf("Resume error = %v, want a resume timeout", err)
+		}
 	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Resume error = %v, want context.DeadlineExceeded", err)
-	}
-	if errors.Is(err, ports.ErrChatDriverIncompatible) {
-		t.Fatalf("Resume error = %v, an initialize that ran out of time must not read as an incompatible driver", err)
-	}
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		err := resume(t, ctx, cancel)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ports.ErrChatResumeFailed) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Resume error = %v, want cancellation without a resume failure", err)
+		}
+	})
 }
 
 // initialize is bounded by its own handshake limit, not only by the wake's
@@ -2815,8 +2829,8 @@ func TestACPDriverResumeReportsAnInitializeCutShortByTheHandshakeLimit(t *testin
 	if !initialized {
 		t.Fatal("the agent never received initialize")
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Resume error = %v, want the handshake's context.DeadlineExceeded", err)
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping the handshake deadline", err)
 	}
 	if errors.Is(err, ports.ErrChatDriverIncompatible) {
 		t.Fatalf("Resume error = %v, an initialize that ran out of time must not read as an incompatible driver", err)

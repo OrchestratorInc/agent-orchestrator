@@ -51,6 +51,12 @@ describe("artifact comment batch", () => {
 		expect(read?.comments[1]?.place).toEqual({ kind: "described", where: "at 00:05 in the video" });
 	});
 
+	it("tells a picked element in the same words with its path as without, and reads them back", () => {
+		const message = (path?: string) => formatArtifactCommentBatch({ path: "page.html", name: "page.html", comments: [{ place: { kind: "described", where: "the picked canvas", ...(path ? { path } : {}) }, feedback: "Label the axis." }] });
+		expect(message("body>main:1>canvas:1")).toBe(message());
+		expect(parseArtifactCommentBatch(message("body>main:1>canvas:1"))?.comments[0]?.place).toEqual({ kind: "described", where: "the picked canvas" });
+	});
+
 	it("is not fooled by other messages", () => {
 		expect(parseArtifactCommentBatch("The user left inline feedback while reviewing a file in AO and asked for a change.\n")).toBeNull();
 		expect(parseArtifactCommentBatch("Fix these, then publish.")).toBeNull();
