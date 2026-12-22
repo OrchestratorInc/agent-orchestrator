@@ -140,17 +140,17 @@ describe("registerDictationIpc", () => {
 	);
 
 	it("starts TinyASR with its pack path, and refuses an invalid one instead of falling back to native", () => {
-		spawns.length = 0;
+		spawnMock.mockClear();
 		const packDir = mkdtempSync(join(tmpdir(), "ao-dictation-pack-"));
 		expect(call("dictation:start", page, 1, { tinyAsrModelPath: packDir })).toBe(true);
-		expect(spawns[0]).toEqual(["--tinyasr", packDir]);
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--tinyasr", packDir], expect.anything());
 		expect(call("dictation:start", page, 2, { tinyAsrModelPath: "relative/pack" })).toBe(false);
 		expect(call("dictation:start", page, 3, { tinyAsrModelPath: join(packDir, "missing") })).toBe(false);
-		expect(spawns).toHaveLength(1);
+		expect(spawnMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("passes the pinned TinyASR runner path to the helper and refuses unpinned ones", () => {
-		spawns.length = 0;
+		spawnMock.mockClear();
 		const packDir = mkdtempSync(join(tmpdir(), "ao-dictation-pack-"));
 		const runnerDir = join(mkdtempSync(join(tmpdir(), "ao-dictation-runner-")), "tinyasr");
 		mkdirSync(runnerDir);
@@ -158,10 +158,10 @@ describe("registerDictationIpc", () => {
 		writeFileSync(runner, "#!/bin/sh\n");
 		chmodSync(runner, 0o755);
 		expect(call("dictation:start", page, 1, { tinyAsrModelPath: packDir, tinyAsrRunnerPath: runner })).toBe(true);
-		expect(spawns[0]).toEqual(["--tinyasr", packDir, "--tinyasr-bin", runner]);
+		expect(spawnMock).toHaveBeenLastCalledWith("/helper", ["--tinyasr", packDir, "--tinyasr-bin", runner], expect.anything());
 		// An arbitrary executable a surface names is not the daemon's runner.
 		expect(call("dictation:start", page, 2, { tinyAsrModelPath: packDir, tinyAsrRunnerPath: "/bin/sh" })).toBe(false);
-		expect(spawns).toHaveLength(1);
+		expect(spawnMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("leaves the current owner's dictation alone when a former owner goes away", () => {
