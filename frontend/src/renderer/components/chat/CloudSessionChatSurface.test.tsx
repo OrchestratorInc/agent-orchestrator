@@ -2460,6 +2460,24 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
 	});
 
+	it("reads a Grok session's models again on focus until they are the account's own", async () => {
+		const model = (id: string) => ({ id, displayName: id, default: true });
+		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "release", models: [model("default")] });
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "grok", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const shown = () => cloudMocks.chatProps.mock.lastCall?.[0].models?.map((entry: { id: string }) => entry.id);
+		await waitFor(() => expect(shown()).toEqual(["default"]));
+		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: [model("grok-4")] });
+		act(() => { window.dispatchEvent(new Event("visibilitychange")); });
+		await waitFor(() => expect(shown()).toEqual(["grok-4"]));
+		const reads = cloudMocks.listUserAgentModels.mock.calls.length;
+		act(() => { window.dispatchEvent(new Event("visibilitychange")); });
+		expect(cloudMocks.listUserAgentModels).toHaveBeenCalledTimes(reads);
+	});
+
 	it("shows the models an AGY plan lacks, and names the default when the agent's own model is one of them", async () => {
 		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
 		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: "Needs Google AI Pro or Ultra" };
