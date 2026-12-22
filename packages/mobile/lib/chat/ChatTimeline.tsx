@@ -67,11 +67,9 @@ import {
 	elicitationPromptCopy,
 	elicitationStepPresentation,
 	groupedQuestionInputs,
-	humanizeInputName,
 	initialInputValue,
-	missingRequiredInputs,
+	inputProblem,
 	safeHttpURL,
-	validateInput,
 } from "./elicitationModel";
 import { previewFilePath } from "../api";
 import { ImageViewer } from "../ImageViewer";
@@ -87,7 +85,7 @@ import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
-import { FollowScrollView, glideStyles, useFollowGlide } from "./followGlide";
+import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** The jump back to the newest message fades in and out rather than popping. */
@@ -238,6 +236,7 @@ function Timeline({
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
+	cardMoving,
 	composerDeficit,
 	jumpHidden,
 	sendAnchor,
@@ -310,6 +309,8 @@ function Timeline({
 	 * `extraContentPadding`), so its start can still be scrolled to.
 	 */
 	composerGrowth?: SharedValue<number>;
+	/** While a request card in the composer's place changes height. */
+	cardMoving?: SharedValue<boolean>;
 	/**
 	 * How much shorter the composer is drawn than `bottomInset` allows for
 	 * (the pill closed, without its controls row). The jump to the newest
@@ -405,12 +406,13 @@ function Timeline({
 			keyboardLiftBehavior="always"
 			offset={keyboardOffset}
 			extraContentPadding={composerGrowth}
+			freeze={cardMoving}
 			onContentInsetChange={(insets) => {
 				scrollInset.current = insets.bottom;
 				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
 			}}
 		/>
-	), [composerGrowth, followRef, keyboardOffset]);
+	), [cardMoving, composerGrowth, followRef, keyboardOffset]);
 	// On Android the conversation is held to the composer through the keyboard's
 	// stretch behind the navigation bar, where the composer has already come to
 	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
@@ -422,6 +424,8 @@ function Timeline({
 	// A conversation shorter than the list is lifted only as far as it can
 	// scroll, not on the straight line, so it is not held either.
 	const fillsList = useSharedValue(false);
+	const scrollRange = useSharedValue(0);
+	useCardFollow(glide, scrollRange, composerGrowth, keyboardOffset === undefined ? undefined : cardMoving);
 	const growthLift = useAnimatedStyle(() => {
 		const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;
 		let hold = 0;
@@ -437,7 +441,10 @@ function Timeline({
 		}
 		return { transform: [{ translateY: hold - growth }] };
 	}, [composerGrowth, keyboardOffset, keyboardRest]);
-	const measureFill = () => { fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current; };
+	const measureFill = () => {
+		fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current;
+		scrollRange.value = contentHeight.current - viewportHeight.current;
+	};
 	const latestFollow = useRef<() => void>(() => {});
 	useEffect(() => onKeyboardEnd(() => latestFollow.current()), [onKeyboardEnd]);
 	const dragging = follow.dragging;
@@ -2484,13 +2491,8 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		} finally { setSubmitting(false); }
 	};
 	const submit = () => {
-		const visibleRequired = visibleProperties.flatMap(([name]) => schema?.required?.includes(name) ? [name] : []);
-		const missing = missingRequiredInputs(visibleRequired, values);
-		if (missing.length) { setValidationError(`Complete ${missing.join(", ")} before continuing.`); haptics.error(); return; }
-		for (const [name, property] of visibleProperties) {
-			const problem = validateInput(property, values[name]);
-			if (problem) { setValidationError(`${property.title || humanizeInputName(name)} ${problem}.`); haptics.error(); return; }
-		}
+		const problem = inputProblem(visibleProperties, schema?.required, values);
+		if (problem) { setValidationError(problem); haptics.error(); return; }
 		setValidationError(undefined);
 		if (hasNextQuestion) {
 			setActiveQuestion((current) => current + 1);

@@ -193,6 +193,7 @@ function Composer({
 	openDeficit,
 	openDeficitMeasured,
 	fieldGrowth,
+	cardMoving,
 	onOpenUsage,
 	request,
 	requestDismissed,
@@ -319,6 +320,8 @@ function Composer({
 	openDeficitMeasured?: SharedValue<boolean>;
 	/** How much taller the field row is than one empty line, on the UI thread. */
 	fieldGrowth?: SharedValue<number>;
+	/** True while a request card in the pill's place changes height. */
+	cardMoving?: SharedValue<boolean>;
 	/** Opens the context & usage sheet, from the quota chip. */
 	onOpenUsage?(): void;
 	/** A pending request, which takes the composer's place until it is answered. */
@@ -429,7 +432,10 @@ function Composer({
 	// rather than pointing at a card somewhere up the timeline.
 	const requestCard = request && !requestDismissed ? (
 		<RequestCard
+			key={request.sequence}
 			model={request}
+			growth={fieldGrowth}
+			moving={cardMoving}
 			onDecide={onRequestDecide}
 			onResolveInput={onRequestResolveInput}
 			onShow={onShowRequest}

@@ -1,9 +1,9 @@
-import { createElement, type ComponentProps } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const { keyboard } = vi.hoisted(() => ({ keyboard: { isVisible: false, height: 0 } }));
+const { keyboard, openURL } = vi.hoisted(() => ({ keyboard: { isVisible: false, height: 0 }, openURL: vi.fn(async (_url: string) => {}) }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
 	ActivityIndicator: "ActivityIndicator",
@@ -13,8 +13,20 @@ vi.mock("react-native", () => ({
 	TextInput: "TextInput",
 	View: "View",
 	StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 0.5 },
-	useWindowDimensions: () => ({ width: 390, height: 844 }),
+	useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+	Linking: { openURL },
 }));
+vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: true }));
+vi.mock("./request-card-controls", async () => {
+	const { createElement } = await import("react");
+	return {
+		ChoiceMark: "ChoiceMark",
+		CardButton: ({ label, disabled, onPress }: { label: string; disabled: boolean; onPress(): void }) => createElement("Pressable", { accessibilityRole: "button", accessibilityLabel: label, accessibilityState: { disabled }, disabled, onPress }),
+	};
+});
+vi.mock("./composerStyles", () => ({ COMPOSER_DISC: 34, COMPOSER_RADIUS: 28, stopDiscFill: () => "fill" }));
+vi.mock("./ElicitationInputField", () => ({ ElicitationInputField: "ElicitationInputField" }));
+vi.mock("../steadyTiming", () => ({ withSteadyTiming: (value: number) => value }));
 vi.mock("react-native-keyboard-controller", () => ({
 	useKeyboardState: (select: (state: typeof keyboard) => unknown) => select(keyboard),
 }));
@@ -24,7 +36,15 @@ vi.mock("react-native-gesture-handler", () => {
 });
 vi.mock("react-native-reanimated", () => {
 	const slide = { duration: () => ({}) };
-	return { default: { View: "AnimatedView" }, SlideInLeft: slide, SlideInRight: slide, SlideOutLeft: slide, SlideOutRight: slide };
+	return {
+		default: { View: "AnimatedView" },
+		LayoutAnimationConfig: ({ children }: { children: ReactNode }) => children,
+		Easing: { out: () => undefined, cubic: undefined },
+		useAnimatedReaction: () => {},
+		useAnimatedStyle: () => ({}),
+		useSharedValue: (value: number) => ({ value }),
+		SlideInLeft: slide, SlideInRight: slide, SlideOutLeft: slide, SlideOutRight: slide,
+	};
 });
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), success: vi.fn(), error: vi.fn(), tap: vi.fn() } }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => true }));
@@ -111,7 +131,7 @@ it("keeps an approval's decisions as buttons", () => {
 	const props = render({ model: model({ kind: "approval", title: "Approval needed", pages: [page({ propertyName: undefined, options: [{ id: "allow", label: "Allow" }] })] }) });
 	const allow = byLabel("Allow");
 	expect(allow.props.accessibilityRole).toBe("button");
-	expect(allow.props.accessibilityState).toEqual({ disabled: false });
+	expect(allow.props.accessibilityState).toMatchObject({ disabled: false });
 	act(() => allow.props.onPress());
 	expect(props.onDecide).toHaveBeenCalledWith("req-1", "allow");
 });
@@ -128,7 +148,8 @@ const LONG_COMMAND = Array.from({ length: 40 }, (_, line) => `echo "step ${line}
 const longApproval = () => model({
 	kind: "approval",
 	title: "Approval needed",
-	pages: [page({ question: LONG_COMMAND, propertyName: undefined, options: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] })],
+	pages: [page({ question: "Allow this command?", propertyName: undefined, options: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] })],
+	command: LONG_COMMAND,
 });
 const insideScroll = (node: ReactTestInstance) => {
 	for (let parent = node.parent; parent; parent = parent.parent) if ((parent.type as unknown) === "ScrollView") return true;
@@ -165,4 +186,63 @@ it("scrolls a question's options with it and pins the typed answer and the send 
 	render({ model: model({ pages: [page({ multi: true })] }) });
 	expect(insideScroll(byLabel("main"))).toBe(true);
 	expect(insideScroll(byLabel("Send answers"))).toBe(false);
+});
+
+const other = (name: string) => ({ name, placeholder: "Other", numeric: false });
+const otherField = () => renderer!.root.findByProps({ accessibilityLabel: "Other" });
+
+it("sends ticked and typed answers together from one button", async () => {
+	const props = render({ model: model({ pages: [page({ multi: true, freeText: other("question_1_custom") })] }) });
+	expect(renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Send"))).toHaveLength(1);
+	act(() => byLabel("main").props.onPress());
+	act(() => otherField().props.onChangeText("release "));
+	await act(async () => byLabel("Send answers").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_1: ["main"], question_1_custom: "release" });
+});
+
+it("keeps typed text while moving between questions and sends it with the rest", async () => {
+	const props = render({ model: model({ pages: [page({ freeText: other("question_1_custom") }), page({ propertyName: "question_2" })] }) });
+	act(() => otherField().props.onChangeText("a branch"));
+	act(() => byLabel("Next question").props.onPress());
+	act(() => byLabel("Previous question").props.onPress());
+	expect(otherField().props.value).toBe("a branch");
+	act(() => byLabel("Next question").props.onPress());
+	await act(async () => byLabel("develop").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_1_custom: "a branch", question_2: "develop" });
+});
+
+it("goes back to a required question left unanswered instead of sending", async () => {
+	const props = render({ model: model({ pages: [page(), page({ propertyName: "question_2", question: "Which remote?" })] }) });
+	act(() => byLabel("Next question").props.onPress());
+	await act(async () => byLabel("main").props.onPress());
+	expect(props.onResolveInput).not.toHaveBeenCalled();
+	expect(renderer!.root.findByProps({ children: "Which branch?" })).toBeTruthy();
+	expect(renderer!.root.findByProps({ accessibilityRole: "alert" }).props.children).toBe("This question needs an answer.");
+});
+
+it("drops a skipped question's answer", async () => {
+	const props = render({ model: model({ pages: [page({ multi: true, required: false })] }) });
+	act(() => byLabel("main").props.onPress());
+	await act(async () => byLabel("Skip this question").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", {});
+});
+
+it("opens a link before accepting it, and accepts nothing when it cannot open", async () => {
+	const link = model({ pages: [page({ question: "Sign in", options: [], propertyName: undefined })], url: "https://example.com/" });
+	const props = render({ model: link });
+	openURL.mockRejectedValueOnce(new Error("no browser"));
+	await act(async () => byLabel("Open link").props.onPress());
+	expect(props.onResolveInput).not.toHaveBeenCalled();
+	await act(async () => byLabel("Open link").props.onPress());
+	expect(openURL).toHaveBeenLastCalledWith("https://example.com/");
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept");
+});
+
+it("holds a short form back until its required fields are filled", async () => {
+	const props = render({ model: model({ pages: [page({ question: "Set up", options: [], propertyName: undefined })], fields: [{ name: "db", property: { type: "string", title: "Name" }, required: true }] }) });
+	await act(async () => byLabel("Send").props.onPress());
+	expect(props.onResolveInput).not.toHaveBeenCalled();
+	act(() => renderer!.root.findByType("ElicitationInputField" as never).props.onChange("ao_test"));
+	await act(async () => byLabel("Send").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { db: "ao_test" });
 });

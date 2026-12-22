@@ -4,6 +4,7 @@ import { KeyboardChatScrollView } from "react-native-keyboard-controller";
 import Animated, {
 	runOnJS,
 	scrollTo,
+	useAnimatedReaction,
 	useAnimatedRef,
 	useAnimatedStyle,
 	useEvent,
@@ -40,6 +41,8 @@ type ScrollEvent = { eventName: string; contentOffset: { y: number } };
 
 export type FollowGlide = {
 	scrollRef: AnimatedRef<ScrollHost>;
+	/** Where the list is, on the UI thread. */
+	position: SharedValue<number>;
 	/** Glides to `target`; one already under way takes the new target without starting over. */
 	glideTo(target: number, reach: number): void;
 	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
@@ -126,6 +129,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 
 	return useMemo(() => ({
 		scrollRef,
+		position,
 		commitStyle,
 		glideTo(next: number, distance: number) {
 			asked.current += 1;
@@ -147,6 +151,26 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 			return gliding.value;
 		},
 	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket]);
+}
+
+/**
+ * Keeps the conversation against a request card while the card changes height.
+ * keyboard-controller adds each frame's step to a scroll offset it has not
+ * heard back yet, so most of a glide is lost; this one counts from its start.
+ */
+export function useCardFollow({ scrollRef, position }: FollowGlide, range: SharedValue<number>, growth?: SharedValue<number>, moving?: SharedValue<boolean>): void {
+	const start = useSharedValue<{ offset: number; growth: number } | null>(null);
+	useAnimatedReaction(() => ({ growth: growth ? growth.value : 0, moving: moving ? moving.value : false }), (next, previous) => {
+		if (!previous || !next.moving) {
+			start.value = null;
+			return;
+		}
+		if (next.growth === previous.growth) return;
+		const from = start.value ?? { offset: position.value, growth: previous.growth };
+		start.value = from;
+		position.value = Math.max(0, Math.min(from.offset + next.growth - from.growth, range.value + next.growth));
+		scrollTo(scrollRef, 0, position.value, false);
+	});
 }
 
 export const glideStyles = StyleSheet.create({
