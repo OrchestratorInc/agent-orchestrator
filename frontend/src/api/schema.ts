@@ -13156,6 +13156,8 @@ export interface components {
             highlights?: components["schemas"]["SessionSearchHighlight"][];
             /** @enum {string} */
             kind: "title" | "user" | "assistant" | "tool" | "command" | "path";
+            /** Format: date-time */
+            lastUsedAt?: string;
             messageId?: string;
             namedForQuery?: boolean;
             projectId: string;

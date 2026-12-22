@@ -122,31 +122,35 @@ func browseSessionFilterArgs(params domain.SessionSearchParams) []any {
 	}
 }
 
-// searchSessionSearchDocsSQL ranks candidates and returns one page.
+// sessionSearchHitColumnsSQL and sessionSearchHitJoinsSQL read one result row.
 //
-// Scoring is bm25 throughout. FTS5's bm25 weights the title column above paths
-// above body, and the document's kind multiplies the score
-// (domain.SessionSearchKindWeights). FTS5 scores are negative, better is more
-// negative, so a weight above 1 promotes and ascending order is best-first.
+// A reviewer chat stays searchable after its review is archived (which is
+// what ending a session does) or switched to the terminal, because "any word
+// from any past session" includes it. It is only openable while the review is
+// live in Chat, which is when the app shows that transcript; otherwise the
+// result opens the session itself rather than a reviewer chat that cannot
+// render, so it carries neither the review id nor a message to scroll to.
+const sessionSearchHitColumnsSQL = `d.session_id, d.project_id, d.harness, d.kind,
+       CASE WHEN d.source_key LIKE 'review:%' AND rv.id IS NULL THEN '' ELSE d.message_id END`
+
+const sessionSearchHitJoinsSQL = `
+LEFT JOIN session_search_text t ON t.id = d.id
+LEFT JOIN review rv ON d.source_key = 'review:' || rv.id AND rv.is_archived = 0 AND rv.interface_mode = 'chat'`
+
+// searchSessionSearchDocsSQL lists matching documents, or, grouped, the best
+// document of each session, and returns one page. Which sessions come first is
+// decided by searchSessions, except for a recency sort.
 //
-// Order, most significant first:
+// FTS5's bm25 weights the title column above paths above body, and the
+// document's kind multiplies the score (domain.SessionSearchKindWeights). FTS5
+// scores are negative, better is more negative, so a weight above 1 promotes
+// and ascending order is best-first. Documents that hold every ranked word as
+// typed come before those that match only a widened form; recency, then id,
+// keep equal scores in a stable order while typing.
 //
-//  1. name: grouped by session, sessions whose name holds every typed word
-//     come first (sessionsNamedFor). bm25 cannot see a name match: a session
-//     with nothing indexed but its name, or one mentioned hundreds of times
-//     elsewhere, would otherwise lose to volume.
-//  2. exact: candidates that hold every ranked word as typed come before
-//     those that match only a widened form (the stem's prefix, or a longer
-//     word), which bm25 cannot tell apart. For a grouped session, any one
-//     exact document lifts the session and is the row it is shown as.
-//  3. rank: the weighted bm25 score (for a grouped session, its best document
-//     plus a quarter of the rest; domain.SessionSearchTailWeight).
-//  4. recency, then id, so equal scores keep a stable order while typing.
-//
-// When grouped, each session contributes its single best document, so one
-// long session cannot fill a page. Snippets are cut from the page's rows by
-// domain.SessionSearchSnippet, and the total is COUNT(*) OVER () on the
-// collapsed rows before LIMIT, so neither needs a second full-text pass.
+// Snippets are cut from the page's rows by domain.SessionSearchSnippet, and the
+// total is COUNT(*) OVER () on the collapsed rows before LIMIT, so neither
+// needs a second full-text pass.
 const searchSessionSearchDocsSQL = `
 WITH candidates AS (
     -- Stage one: FTS5 alone ranks the matches by raw bm25 and keeps the best
@@ -181,8 +185,6 @@ matched AS (
                WHEN 'tool' THEN ?
                ELSE ?
            END AS rank,
-           -- Sessions named for the query (a JSON array; '' when none).
-           CASE WHEN ? <> '' AND d.session_id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END AS name_tier,
            -- Holds every ranked word as typed ('' when nothing was widened).
            CASE WHEN ? = '' OR d.id IN (
                SELECT rowid FROM session_search_fts WHERE session_search_fts MATCH ?
@@ -191,7 +193,6 @@ matched AS (
     JOIN session_search_docs d ON d.id = c.id
     WHERE 1 = 1` + sessionSearchFilterSQL + `
       -- Paging past the candidate cap leaves out what the capped part returned.
-      AND (? = '' OR d.session_id NOT IN (SELECT value FROM json_each(?)))
       AND (? = '' OR d.id NOT IN (SELECT value FROM json_each(?)))
 ),
 -- The row's match count ("· 7 matches") is not computed here: these are the
@@ -215,36 +216,8 @@ ranked AS (
                         m.exact_tier, m.rank, m.created_at DESC, m.id
            ) AS position_in_session,
            0 AS session_matches,
-           MIN(m.rank) OVER (PARTITION BY m.session_id) AS session_best_rank,
-           MIN(m.exact_tier) OVER (PARTITION BY m.session_id) AS session_exact_tier,
-           ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.rank, m.id) AS rank_in_session,
            COUNT(*) OVER () AS candidate_count
     FROM matched m
-),
-tailed AS (
-    -- A session's tail: its next-best matches after the best one, at most
-    -- domain.SessionSearchTailDepth of them. An unbounded tail lets a long
-    -- session win on volume alone: the orchestrator, which relays every
-    -- worker's messages, outranked the session named exactly what was typed.
-    SELECT r.*,
-           SUM(CASE WHEN r.rank_in_session > 1 AND r.rank_in_session <= ? + 1 THEN r.rank ELSE 0 END)
-               OVER (PARTITION BY r.session_id) AS session_tail
-    FROM ranked r
-),
-scored AS (
-    -- One blended score per session: its best document, title or content (the
-    -- title column weighs 8x in bm25, so a name match leads), plus a fraction
-    -- of its tail (domain.SessionSearchTailWeight).
-    -- Ungrouped rows score, and tier, as themselves.
-    SELECT r.*,
-           CASE WHEN ? = 1 THEN r.session_best_rank + ? * r.session_tail ELSE r.rank END AS score,
-           CASE WHEN ? = 1 THEN r.session_exact_tier ELSE r.exact_tier END AS order_exact_tier,
-           -- The name tier ranks sessions by relevance; single messages and a
-           -- recency sort keep their own order, though each row still says
-           -- whether its session is named for the query.
-           CASE WHEN ? = 1 AND ? = 0 THEN r.name_tier ELSE 1 END AS order_name_tier
-    FROM tailed r
-    WHERE r.position_in_session = 1
 ),
 page AS (
     -- The page is cut before any text is read: the window total is computed
@@ -252,28 +225,20 @@ page AS (
     -- LIMIT are joined to their text below.
     SELECT r.*, COUNT(*) OVER () AS match_total,
            CASE WHEN ? = 1 THEN r.created_at END AS recency
-    FROM scored r
-    ORDER BY recency DESC, r.order_name_tier ASC, r.order_exact_tier ASC, r.score ASC, r.created_at DESC, r.id
+    FROM ranked r
+    WHERE r.position_in_session = 1
+    ORDER BY recency DESC, r.exact_tier ASC, r.rank ASC, r.created_at DESC, r.id
     LIMIT ? OFFSET ?
 )
--- A reviewer chat stays searchable after its review is archived (which is
--- what ending a session does) or switched to the terminal, because "any word
--- from any past session" includes it. It is only openable while the review is
--- live in Chat, which is when the app shows that transcript; otherwise the
--- result opens the session itself rather than a reviewer chat that cannot
--- render, so it carries neither the review id nor a message to scroll to.
-SELECT p.id, d.session_id, d.project_id, d.harness, d.kind,
-       CASE WHEN d.source_key LIKE 'review:%' AND rv.id IS NULL THEN '' ELSE d.message_id END,
+SELECT p.id, ` + sessionSearchHitColumnsSQL + `,
        d.seq,
-       COALESCE(t.title, ''), d.created_at, p.score, p.session_matches,
+       COALESCE(t.title, ''), d.created_at, p.rank, p.session_matches,
        CASE WHEN ? = 1 THEN NULL ELSE t.body END,
        p.match_total, p.candidate_count,
-       COALESCE(rv.id, ''), p.name_tier = 0
+       COALESCE(rv.id, '')
 FROM page p
-JOIN session_search_docs d ON d.id = p.id
-LEFT JOIN session_search_text t ON t.id = p.id
-LEFT JOIN review rv ON d.source_key = 'review:' || rv.id AND rv.is_archived = 0 AND rv.interface_mode = 'chat'
-ORDER BY p.recency DESC, p.order_name_tier ASC, p.order_exact_tier ASC, p.score ASC, p.created_at DESC, p.id;`
+JOIN session_search_docs d ON d.id = p.id` + sessionSearchHitJoinsSQL + `
+ORDER BY p.recency DESC, p.exact_tier ASC, p.rank ASC, p.created_at DESC, p.id;`
 
 // browseSessionSearchDocsSQL lists one row per session for the recency view.
 //
@@ -286,13 +251,14 @@ SELECT s.id, COALESCE(s.project_id, ''), s.harness,
        'title', '', 0,
        COALESCE(NULLIF(s.display_name, ''), s.id),
        ` + sessionCreatedMillisSQL + `,
+       ` + sessionLastUsedMillisSQL + `,
        0.0 AS rank,
        (SELECT dt.body FROM session_search_docs d
         JOIN session_search_text dt ON dt.id = d.id
         WHERE d.session_id = s.id AND length(dt.body) > 1
         ORDER BY d.seq DESC LIMIT 1) AS snippet
 FROM sessions s` + browseSessionFilterSQL + `
-ORDER BY s.created_at DESC, s.id
+ORDER BY ` + sessionLastUsedSQL + ` DESC, s.id
 LIMIT ? OFFSET ?;`
 
 // sessionSearchCandidateCap is how many raw-bm25 candidates the ranking stage
@@ -339,6 +305,9 @@ func sessionSearchFiltered(params domain.SessionSearchParams) bool {
 // bm25 and the final order also applies kind weights and tiers, so the two
 // orders disagree. Pages inside the cap, nearly all of them, cost one pass.
 func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error) {
+	if params.Sort != domain.SessionSearchSortRecent && params.Group != domain.SessionSearchGroupMessage {
+		return s.searchSessions(ctx, params)
+	}
 	capped := sessionSearchCandidateCap
 	if params.Sort == domain.SessionSearchSortRecent || sessionSearchFiltered(params) {
 		capped = -1
@@ -360,20 +329,12 @@ func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		return hits, err
 	}
 	pass := sessionSearchPass{capped: -1, limit: limit - len(hits)}
-	if params.Group != domain.SessionSearchGroupMessage {
-		ids := make([]string, 0, len(capPart))
-		for _, hit := range capPart {
-			ids = append(ids, hit.SessionID)
-		}
-		pass.excludeSessions = jsonArray(ids)
-	} else {
-		ids := make([]int64, 0, len(capPart))
-		for _, hit := range capPart {
-			ids = append(ids, hit.DocID)
-		}
-		encoded, _ := json.Marshal(ids)
-		pass.excludeDocs = string(encoded)
+	ids := make([]int64, 0, len(capPart))
+	for _, hit := range capPart {
+		ids = append(ids, hit.DocID)
 	}
+	encoded, _ := json.Marshal(ids)
+	pass.excludeDocs = string(encoded)
 	rest := params
 	rest.Offset = max(0, params.Offset-len(capPart))
 	more, _, err := s.searchSessionSearchDocs(ctx, rest, pass)
@@ -390,12 +351,11 @@ func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.Sessi
 
 // sessionSearchPass shapes one ranked query: how many stage-one candidates to
 // keep (-1: all), a row limit overriding the request's (0: the request's), and
-// sessions or documents (JSON arrays) to leave out.
+// documents (a JSON array) to leave out.
 type sessionSearchPass struct {
-	capped          int
-	limit           int
-	excludeSessions string
-	excludeDocs     string
+	capped      int
+	limit       int
+	excludeDocs string
 }
 
 // searchSessionSearchDocs runs one ranked query against the index and reports
@@ -420,13 +380,11 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 	if recent == 0 {
 		exact = params.ExactQuery
 	}
-	// Sessions named for the query. They lead a relevance-ranked session list
-	// (order_name_tier), and every row says whether its session is one of them,
-	// whatever the sort or grouping.
-	named, err := s.sessionsNamedFor(ctx, params.HighlightTerms)
+	facts, err := s.sessionSearchFacts(ctx)
 	if err != nil {
 		return nil, false, err
 	}
+	terms := sessionSearchRankTerms(params)
 	weights := domain.SessionSearchKindWeights
 	args := make([]any, 0, 40)
 	args = append(args, params.MatchQuery, capped,
@@ -436,16 +394,15 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		weights[domain.SessionSearchKindAssistant],
 		weights[domain.SessionSearchKindTool],
 		weights[domain.SessionSearchKindCommand],
-		named, named,
 		exact, exact,
 	)
 	args = append(args, sessionSearchFilterArgs(params)...)
-	args = append(args, pass.excludeSessions, pass.excludeSessions, pass.excludeDocs, pass.excludeDocs)
+	args = append(args, pass.excludeDocs, pass.excludeDocs)
 	skipSnippets := 0
 	if params.SkipSnippets {
 		skipSnippets = 1
 	}
-	args = append(args, grouped, recent, domain.SessionSearchTailDepth, grouped, domain.SessionSearchTailWeight, grouped, grouped, recent, recent, limit, offset, skipSnippets)
+	args = append(args, grouped, recent, recent, limit, offset, skipSnippets)
 	rows, err := s.searchReader().QueryContext(ctx, searchSessionSearchDocsSQL, args...)
 	if err != nil {
 		return nil, false, errors.Errorf("search session index: %w", err)
@@ -461,21 +418,18 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		if err := rows.Scan(
 			&docID, &hit.SessionID, &hit.ProjectID, &hit.Harness, &kind, &hit.MessageID, &hit.Seq,
 			&hit.Title, &createdAt, &hit.Rank, &hit.SessionMatches, &body, &hit.MatchTotal, &candidates,
-			&hit.ReviewID, &hit.NamedForQuery,
+			&hit.ReviewID,
 		); err != nil {
 			return nil, false, errors.Errorf("scan session search hit: %w", err)
 		}
 		hit.Kind = domain.SessionSearchKind(kind)
 		hit.DocID = docID
+		hit.NamedForQuery = domain.SessionSearchNameHasAllTerms(facts[hit.SessionID].name, terms)
 		hit.CreatedAt = time.UnixMilli(createdAt).UTC()
 		hit.MatchTotalCapped = capped > 0 && candidates >= int64(capped)
 		capReached = capReached || hit.MatchTotalCapped
 		if !params.SkipSnippets {
-			text := hit.Title
-			if hit.Kind != domain.SessionSearchKindTitle || hit.Title == "" {
-				text = searchtext.Decode(body)
-			}
-			hit.Snippet = domain.SessionSearchSnippet(text, params.HighlightTerms)
+			hit.Snippet = sessionSearchHitSnippet(hit, body, params.HighlightTerms)
 		}
 		hits = append(hits, hit)
 	}
@@ -483,6 +437,14 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		return nil, false, errors.Errorf("iterate session search hits: %w", err)
 	}
 	return hits, capReached, nil
+}
+
+func sessionSearchHitSnippet(hit domain.SessionSearchHit, body []byte, terms []domain.SessionSearchHighlightTerm) string {
+	text := hit.Title
+	if hit.Kind != domain.SessionSearchKindTitle || hit.Title == "" {
+		text = searchtext.Decode(body)
+	}
+	return domain.SessionSearchSnippet(text, terms)
 }
 
 // CountSessionSearchDocsMatching returns how many results a query has, ignoring
@@ -537,18 +499,21 @@ func (s *Store) BrowseSessionSearchDocs(ctx context.Context, params domain.Sessi
 	hits := make([]domain.SessionSearchHit, 0, limit)
 	for rows.Next() {
 		var hit domain.SessionSearchHit
-		var createdAt int64
+		var createdAt, lastUsedAt int64
 		var kind string
 		var preview []byte
 		if err := rows.Scan(
 			&hit.SessionID, &hit.ProjectID, &hit.Harness, &kind, &hit.MessageID, &hit.Seq,
-			&hit.Title, &createdAt, &hit.Rank, &preview,
+			&hit.Title, &createdAt, &lastUsedAt, &hit.Rank, &preview,
 		); err != nil {
 			return nil, errors.Errorf("scan session search browse row: %w", err)
 		}
 		hit.Snippet = searchtext.Decode(preview)
 		hit.Kind = domain.SessionSearchKind(kind)
 		hit.CreatedAt = time.UnixMilli(createdAt).UTC()
+		if lastUsedAt > 0 {
+			hit.LastUsedAt = time.UnixMilli(lastUsedAt).UTC()
+		}
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {

@@ -93,9 +93,13 @@ export function machineResultKey(result: MachineSearchResult): string {
 	return `${machineOf(result)}\u0000${result.sessionId}`;
 }
 
-/** Milliseconds since the epoch, or -Infinity for a missing or unreadable time (oldest). */
+/**
+ * Milliseconds since the epoch, or -Infinity for a missing or unreadable time
+ * (oldest). Recent sessions carry when they were last used; matched messages,
+ * and recents from an older AO, only when they were created.
+ */
 function timeOf(result: SessionSearchResult): number {
-	const time = Date.parse(result.createdAt);
+	const time = Date.parse(result.lastUsedAt ?? result.createdAt);
 	return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 }
 

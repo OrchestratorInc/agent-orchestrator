@@ -91,7 +91,9 @@ func searchWith(t *testing.T, svc *sessionsearch.Service, raw string, params dom
 func TestSortFromTheRequestIsNotOverwrittenByTheParser(t *testing.T) {
 	f := newFixture(t, sessionsearch.TranscriptRoots{})
 	older := seedChatSessionAt(t, f.store, "proj", "sess-older", "conv-older", testNow.Add(-48*time.Hour))
-	userMessageAt(t, f.store, older, "conv-older", "older-msg", "deploy deploy deploy the gateway", testNow.Add(-48*time.Hour))
+	for _, id := range []string{"older-1", "older-2", "older-3"} {
+		userMessageAt(t, f.store, older, "conv-older", id, "deploy the gateway", testNow.Add(-48*time.Hour))
+	}
 	newer := seedChatSessionAt(t, f.store, "proj", "sess-newer", "conv-newer", testNow.Add(-time.Hour))
 	userMessageAt(t, f.store, newer, "conv-newer", "newer-msg", "one deploy note", testNow.Add(-time.Hour))
 	if _, err := f.svc.IndexAll(context.Background()); err != nil {
@@ -304,6 +306,77 @@ func TestALongSessionDoesNotOutrankTheOneNamedForTheQuery(t *testing.T) {
 
 	if got := sessionIDs(search(t, f.svc, "status endpoint review").Results); strings.Join(got, ",") != ids(named, hub) {
 		t.Fatalf("results = %v, want the session named for the query first", got)
+	}
+}
+
+func recordInteraction(t *testing.T, f fixture, session domain.SessionRecord, at time.Time) {
+	t.Helper()
+	if err := f.store.RecordSessionInteraction(context.Background(), session.ID, "", at); err != nil {
+		t.Fatalf("RecordSessionInteraction %s: %v", session.ID, err)
+	}
+}
+
+func TestRecentSessionsAreOrderedByLastUse(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	now := time.Now().UTC()
+	inUse := seedChatSessionAt(t, f.store, "proj", "sess-in-use", "conv-in-use", now.AddDate(0, -2, 0))
+	untouched := seedChatSessionAt(t, f.store, "proj", "sess-untouched", "conv-untouched", now.AddDate(0, 0, -3))
+	recordInteraction(t, f, inUse, now.Add(-time.Hour))
+
+	recents := searchWith(t, f.svc, "", domain.SessionSearchParams{Sort: domain.SessionSearchSortRecent})
+	if got := strings.Join(sessionIDs(recents.Results), ","); got != ids(inUse, untouched) {
+		t.Fatalf("recents = %s, want the session used an hour ago before the newer, untouched one", got)
+	}
+	if got := recents.Results[0].LastUsedAt; !got.Equal(now.Add(-time.Hour).Truncate(time.Second)) {
+		t.Fatalf("lastUsedAt = %s, want an hour ago: the palette merges machines' recents by it", got)
+	}
+}
+
+func TestSessionRankingPrefersFocusedAndRecentSessions(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	now := time.Now().UTC()
+	hub := seedChatSessionAt(t, f.store, "proj", "sess-hub", "conv-hub", now.AddDate(0, -2, 0))
+	for i := range 200 {
+		text := fmt.Sprintf("worker %d finished its queue item", i)
+		if i%20 == 0 {
+			text = fmt.Sprintf("worker %d reports the keyboard toolbar flickers", i)
+		}
+		userMessageAt(t, f.store, hub, "conv-hub", fmt.Sprintf("hub-%d", i), text, now.AddDate(0, -2, 0))
+	}
+	stale := seedChatSessionAt(t, f.store, "proj", "sess-stale", "conv-stale", now.AddDate(0, -2, 0))
+	userMessageAt(t, f.store, stale, "conv-stale", "stale-msg", "the keyboard hides the toolbar", now.AddDate(0, -2, 0))
+	recent := seedChatSessionAt(t, f.store, "proj", "sess-recent", "conv-recent", now.AddDate(0, -2, 0))
+	userMessageAt(t, f.store, recent, "conv-recent", "recent-msg", "the keyboard hides the toolbar", now.AddDate(0, -2, 0))
+	recordInteraction(t, f, recent, now.Add(-time.Hour))
+	if _, err := f.svc.IndexAll(context.Background()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	got := search(t, f.svc, "keyboard toolbar")
+	if strings.Join(sessionIDs(got.Results), ",") != ids(recent, stale, hub) {
+		t.Fatalf("results = %v, want recent, then stale, then the long session that mentions it in passing", sessionIDs(got.Results))
+	}
+}
+
+func TestAMistypedNameStillFindsItsSession(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	named := seedChatSession(t, f.store, "proj", "sess-named", "conv-named")
+	renameForSearch(t, f, named, "Redesign the onboarding header")
+	other := seedChatSession(t, f.store, "proj", "sess-other", "conv-other")
+	renameForSearch(t, f, other, "Release checklist")
+	appendUserMessage(t, f.store, other, "conv-other", "other-msg", "other-turn", "check the header on the release page")
+	if _, err := f.svc.IndexAll(context.Background()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	for _, query := range []string{"onbaording header", "onboardng", "onbozrd"} {
+		results := search(t, f.svc, query).Results
+		if len(results) == 0 || results[0].SessionID != string(named.ID) {
+			t.Fatalf("%q = %v, want the onboarding session first", query, sessionIDs(results))
+		}
+	}
+	if results := search(t, f.svc, `"onbaording"`).Results; len(results) != 0 {
+		t.Fatalf("a quoted word matched %v, want it searched exactly as typed", sessionIDs(results))
 	}
 }
 
