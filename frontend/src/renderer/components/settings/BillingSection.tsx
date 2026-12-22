@@ -21,7 +21,6 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
-import { SeatsSection } from "./SeatsSection";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
@@ -361,7 +360,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
 				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
 			</SettingsSection>
-			<SeatsSection orgId={orgId} summary={summary} manage={manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 		</>
 	);
 }
