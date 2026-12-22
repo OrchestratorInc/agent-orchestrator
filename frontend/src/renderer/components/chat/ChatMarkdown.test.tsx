@@ -27,6 +27,7 @@ import {
 	ChatLinkSessionScope,
 	ChatMarkdown,
 	getSettledMarkdownCacheStatsForTests,
+	ReplyArtifactCards,
 	resetSettledMarkdownCacheForTests,
 	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
 	UserMarkdown,
@@ -1165,6 +1166,28 @@ describe("ChatMarkdown", () => {
 		view.rerender(path());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
 		expect(screen.getByText("plan.md")).toBeInTheDocument();
+	});
+
+	it("reads the list again, once, for a linked worker artifact it does not list yet, then draws its card", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [] }] }];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const reread = vi.spyOn(client, "invalidateQueries");
+		const cards = () => <QueryClientProvider client={client}><ChatLinkProvider onSessionLinkOpen={vi.fn()}>
+			<ReplyArtifactCards hrefs={["ao://sessions/project/worker-1/artifacts/shot.png"]} />
+		</ChatLinkProvider></QueryClientProvider>;
+		const view = render(cards());
+		expect(screen.queryByRole("button", { name: /shot\.png/ })).not.toBeInTheDocument();
+		view.rerender(cards());
+		expect(reread).toHaveBeenCalledTimes(1);
+		expect(reread).toHaveBeenCalledWith({ queryKey: ["workspaces"] });
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "shot.png", name: "shot.png" } as { path: string }] }] }];
+		vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+		try {
+			view.rerender(cards());
+			expect(screen.getByRole("button", { name: /shot\.png/ })).toBeInTheDocument();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("keeps a worker report renderable when its artifact is removed from the catalog", async () => {
