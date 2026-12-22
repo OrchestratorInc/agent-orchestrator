@@ -26,8 +26,8 @@ ao spawn [flags]
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
 | `--issue string` | Issue id to associate with the session | - |
-| `--model string` | Agent model override for this session only; overrides project/role config | - |
-| `--effort string` | Reasoning effort override for this session only (for example `low`, `medium`, `high`); overrides project/role config | - |
+| `--model string` | Agent model override for this session only; overrides project/role config | See [Model and effort](#model-and-effort) |
+| `--effort string` | Reasoning effort override for this session only (for example `low`, `medium`, `high`); overrides project/role config | See [Model and effort](#model-and-effort) |
 | `--permission string` | Permission mode for this session only: `default`, `accept-edits`, `auto`, or `bypass-permissions`; a spawn from a session in the same project cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none | The project's role setting; when the project sets none, a worker spawned from an orchestrator takes the orchestrator's mode |
 | `--account string` | Claude Code, Codex or Antigravity (agy) account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
@@ -48,6 +48,18 @@ It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
 fields marked `?` are left out when empty. If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
+
+### Model and effort
+
+Without `--model` or `--effort`, a new session takes the first of these that is set:
+
+1. The project's setting for the session's role, then the project's own.
+2. For a worker an orchestrator starts on its own harness: the model and effort the orchestrator is on at that moment.
+3. The default for that agent in Settings.
+4. Orchestrator's own default: Opus 5.6 at high effort for Claude Code, when the account and the installed version can run it.
+5. The agent's own default.
+
+An effort goes with the model it was set for. A model from 2, 3 or 4 that the agent refuses gives way to the next one; a model you pass or the project sets fails the spawn instead.
 
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `minimax-code`, `memcode`, `hermes`, `stakpak`, `open-interpreter`, `tau`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 

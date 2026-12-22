@@ -191,6 +191,10 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	spawn.ProjectID = domain.ProjectID(prep.project.ID)
 	spawn.Harness = effectiveHarness(spawn.Harness, spawn.Kind, prep.project.Config)
 	spawn.RequestedMode = domain.SessionModeChat
+	spawn, err := m.withDefaultModel(ctx, spawn, prep.project)
+	if err != nil {
+		return errors.Join(err, m.stopTaskAgent(ctx, prep))
+	}
 	if spawn.AgentConfig.Permissions == "" {
 		spawn.AgentConfig.Permissions = m.defaultPermissions(ctx, spawn.Harness, spawn.Kind, prep.project.Config)
 	}

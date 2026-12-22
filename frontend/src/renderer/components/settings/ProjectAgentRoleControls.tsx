@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
-import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
+import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel, withNewSessionDefault } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
@@ -96,9 +96,14 @@ export function AgentModelField({
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
 	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
+	// A role's sessions start on AO's default when it names no model; a reviewer runs its agent's.
+	const newSessionCatalog = useMemo(() => {
+		const models = role === "reviewer" || cloudOrgId ? undefined : withNewSessionDefault(query.data);
+		return query.data && models ? { ...query.data, models } : query.data;
+	}, [cloudOrgId, query.data, role]);
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
-		: localWanted ? query.data : undefined;
+		: localWanted ? newSessionCatalog : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;

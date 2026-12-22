@@ -12,7 +12,7 @@ import Animated from "react-native-reanimated";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
 import { defaultAgent, rankAgents } from "../lib/agentPicker";
-import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
+import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AOSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
 import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
 import { chatErrorCopy, isChatPreflightError } from "../lib/chatError";
@@ -20,7 +20,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, newTaskCatalog, savedModelDefault, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -281,10 +281,16 @@ function SpawnPage() {
 	const [fast, setFast] = useState(false);
 	// Claude Code's Ultracode turned on here. Asked for only where it is offered (`ultracodeOffered`).
 	const [ultracode, setUltracode] = useState(false);
-	const [modelCatalog, setModelCatalog] = useState<AgentModelCatalog>();
+	const [loadedCatalog, setModelCatalog] = useState<AgentModelCatalog>();
+	const [savedDefaults, setSavedDefaults] = useState<AOSettings>();
 	// Every agent's own models, so the agent menu can offer each one's list
 	// before it is picked. The picked agent's list is the project-aware catalog.
-	const [agentModelLists, setAgentModelLists] = useState<Record<string, AgentModelInfo[]>>({});
+	const [loadedModelLists, setAgentModelLists] = useState<Record<string, AgentModelInfo[]>>({});
+	const standalone = projectId === STANDALONE_PROJECT;
+	const modelCatalog = useMemo(() => loadedCatalog && !cloudSelected
+		? newTaskCatalog(loadedCatalog, savedModelDefault(savedDefaults, loadedCatalog.agentId, standalone)) : loadedCatalog, [cloudSelected, loadedCatalog, savedDefaults, standalone]);
+	const agentModelLists = useMemo(() => cloudSelected ? loadedModelLists : Object.fromEntries(Object.entries(loadedModelLists)
+		.map(([id, models]) => [id, newTaskCatalog({ models }, savedModelDefault(savedDefaults, id, standalone)).models])), [cloudSelected, loadedModelLists, savedDefaults, standalone]);
 	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
 	const model = availableSpawnModel(savedModel, currentModels);
 	const modelTouched = Boolean(model);
@@ -540,6 +546,7 @@ function SpawnPage() {
 				loadedFor.current.catalog = wanted;
 				setCatalog(c);
 				setChatHarnesses(settings.chatHarnesses);
+				setSavedDefaults(settings);
 				setCatalogError(null);
 			})
 			.catch((e) => {
@@ -807,7 +814,7 @@ function SpawnPage() {
 		const polling = new AbortController();
 		void Promise.all(missing.map(async (id) => {
 			try {
-				return [id, (await getAgentModels(config, id, undefined, polling.signal)).models ?? []] as const;
+				return [id, newTaskCatalog(await getAgentModels(config, id, undefined, polling.signal)).models ?? []] as const;
 			} catch {
 				return [id, undefined] as const;
 			}

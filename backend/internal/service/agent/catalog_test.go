@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/modeldefault"
 )
 
 type fakeAgent struct {
@@ -3257,5 +3258,32 @@ func TestModelsAppliesModelGateWithoutCachingItsResult(t *testing.T) {
 	}
 	if strings.Contains(stored.CatalogJSON, "requiresVersion") {
 		t.Fatalf("revalidation cached the gated catalog: %s", stored.CatalogJSON)
+	}
+}
+
+func TestNewSessionDefaultNeedsAUsableModelNobodyOverrode(t *testing.T) {
+	preferred, _ := modeldefault.For("claude-code")
+	own := ports.AgentModelInfo{ID: preferred.Model, Efforts: []string{"medium", preferred.Effort}}
+	cases := []struct {
+		name   string
+		agent  string
+		models []ports.AgentModelInfo
+		want   *ports.NewSessionModelDefault
+	}{
+		{name: "listed", agent: "claude-code", models: []ports.AgentModelInfo{{ID: "claude-sonnet-5-6"}, own}, want: &ports.NewSessionModelDefault{Model: preferred.Model, Effort: preferred.Effort}},
+		{name: "a placeholder default is nobody's choice", agent: "claude-code", models: []ports.AgentModelInfo{{ID: "default", IsDefault: true}, own}, want: &ports.NewSessionModelDefault{Model: preferred.Model, Effort: preferred.Effort}},
+		{name: "without that effort", agent: "claude-code", models: []ports.AgentModelInfo{{ID: preferred.Model, Efforts: []string{"low"}}}, want: &ports.NewSessionModelDefault{Model: preferred.Model}},
+		{name: "the user configured another in Claude Code", agent: "claude-code", models: []ports.AgentModelInfo{own, {ID: "claude-sonnet-5-6", IsDefault: true}}},
+		{name: "needs a newer Claude Code", agent: "claude-code", models: []ports.AgentModelInfo{{ID: preferred.Model, UnavailableReason: "Update"}}},
+		{name: "not on this account", agent: "claude-code", models: []ports.AgentModelInfo{{ID: "claude-sonnet-5-6"}}},
+		{name: "another agent", agent: "codex", models: []ports.AgentModelInfo{own}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (&Service{}).gateModels(context.Background(), tc.agent, ports.AgentModelCatalog{Models: tc.models}).NewSessionDefault
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

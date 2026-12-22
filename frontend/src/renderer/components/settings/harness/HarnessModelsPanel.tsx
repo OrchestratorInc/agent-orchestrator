@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
 import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings";
-import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
+import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels, withNewSessionDefault } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { groupModelProviders } from "../../../lib/model-providers";
@@ -53,7 +53,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const scope = `${hostId ?? LOCAL_HOST}:${agentId}`;
 	const [providerChoice, setProviderChoice] = useState<{ scope: string; id: string }>();
 	const { settings } = useSettings(hostId);
-	const allModels = catalog.data?.models;
+	const allModels = useMemo(() => withNewSessionDefault(catalog.data), [catalog.data]);
 	const providers = useMemo(() => groupModelProviders(allModels ?? [], catalog.data?.configuredProviders), [allModels, catalog.data?.configuredProviders]);
 	const showProviders = providers.some((provider) => provider.id !== "");
 	// Switched-off models leave the project, New Task, and chat pickers; models the

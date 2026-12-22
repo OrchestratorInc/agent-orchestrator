@@ -8177,6 +8177,7 @@ export interface components {
                 [key: string]: string;
             };
             models: components["schemas"]["AgentModelInfo"][];
+            newSessionDefault?: components["schemas"]["NewSessionModelDefault"];
             providers?: string[];
             refreshError?: string;
             refreshRecommended?: boolean;
@@ -11616,6 +11617,10 @@ export interface components {
         };
         MoveRequestResponse: {
             request: components["schemas"]["MoveRequest"];
+        };
+        NewSessionModelDefault: {
+            effort?: string;
+            model: string;
         };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];

@@ -59,6 +59,11 @@ export function cloudCatalogOffers(models: ReadonlyArray<CatalogEntry>, id: stri
 	return sameID(base, "opusplan") && cloudCatalogOffers(models, "opus");
 }
 
+/** The entry that offers the model id, as cloudCatalogOffers reads it; one listed by that very id first. */
+export function cloudEntryFor<T extends CatalogEntry>(models: readonly T[] | undefined, id: string): T | undefined {
+	return models?.find((model) => sameID(model.id, id)) ?? (id ? cloudCatalogOffers(models ?? [], id) ? models?.find((model) => cloudCatalogOffers([model], id)) : undefined : undefined);
+}
+
 type CatalogEntry = { id: string; description?: string; providerId?: string };
 
 const sameID = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

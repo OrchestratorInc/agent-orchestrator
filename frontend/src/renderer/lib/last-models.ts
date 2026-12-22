@@ -5,6 +5,7 @@ type LastPicks = Record<string, string>;
 
 const MODELS_KEY = "ao.chat.lastModels";
 const EFFORTS_KEY = "ao.chat.lastEfforts";
+const ADOPTED_KEY = "ao.chat.lastRunModelsAdopted";
 
 function readStored(key: string): LastPicks {
 	try {
@@ -37,6 +38,22 @@ export function rememberLastModel(harness: string, model: string) {
 	remember("models", MODELS_KEY, harness, model);
 }
 
+/**
+ * Takes the model an agent last ran as its last pick, once per scope: releases before picks were
+ * remembered did not record whether a person chose it. A later run says nothing about a pick.
+ */
+export function adoptLastRunModel(scope: string, harness: string, model: string) {
+	const key = `${scope}:${harness}`;
+	const adopted = readStored(ADOPTED_KEY);
+	if (adopted[key]) return;
+	try {
+		window.localStorage.setItem(ADOPTED_KEY, JSON.stringify({ ...adopted, [key]: "1" }));
+	} catch {
+		return;
+	}
+	if (!useStore.getState().models[harness]) rememberLastModel(harness, model);
+}
+
 /** Remembers the effort just picked for an agent, so a switch to it starts at that effort. */
 export function rememberLastEffort(harness: string, effort: string) {
 	remember("efforts", EFFORTS_KEY, harness, effort);
@@ -58,5 +75,6 @@ export function forgetLastModels() {
 	try {
 		window.localStorage.removeItem(MODELS_KEY);
 		window.localStorage.removeItem(EFFORTS_KEY);
+		window.localStorage.removeItem(ADOPTED_KEY);
 	} catch {}
 }

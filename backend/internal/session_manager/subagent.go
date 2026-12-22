@@ -524,6 +524,8 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 			settings.PlanMode = saved.PlanMode
 			if saved.Model != "" {
 				settings.Model, settings.ReasoningEffort = saved.Model, saved.ReasoningEffort
+			} else if saved.ReasoningEffort != "" {
+				settings.ReasoningEffort = saved.ReasoningEffort
 			}
 			mode, err := m.savedApprovalMode(ctx, conversation)
 			if err != nil {

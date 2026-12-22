@@ -1326,6 +1326,8 @@ export type AgentModelCatalog = {
 	selectionMode: "catalog" | "text" | "mode";
 	allowCustom: boolean;
 	models: AgentModelInfo[];
+	/** What the machine starts a session on when nobody chose a model; absent on older ones. */
+	newSessionDefault?: { model: string; effort?: string };
 	source: string;
 	stale: boolean;
 	fetchedAt: string;
@@ -1338,6 +1340,9 @@ export type AgentModelCatalog = {
 export type AOSettings = {
 	defaultSessionMode: SessionMode;
 	chatHarnesses: string[];
+	/** The model and effort the person saved for each agent, and for a task without a project. */
+	harnessDefaults?: Record<string, { defaultModel?: string; defaultEffort?: string } | undefined>;
+	standaloneDefault?: { agent?: string; model?: string; effort?: string };
 };
 
 export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
@@ -1346,6 +1351,8 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	return {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
+		...(data?.harnessDefaults ? { harnessDefaults: data.harnessDefaults } : {}),
+		...(data?.standaloneDefault ? { standaloneDefault: data.standaloneDefault } : {}),
 	};
 }
 

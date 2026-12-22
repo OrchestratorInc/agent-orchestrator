@@ -510,6 +510,12 @@ type AgentModelInfo struct {
 	UnavailableReason string `json:"unavailableReason,omitempty"`
 }
 
+// NewSessionModelDefault is AO's own default model and effort for an agent.
+type NewSessionModelDefault struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
+}
+
 // AgentModelCatalog is AO's normalized model-picker response.
 type AgentModelCatalog struct {
 	// Providers includes reported provider IDs even when they currently have no models.
@@ -521,11 +527,15 @@ type AgentModelCatalog struct {
 	// RunnableModels names the models the agent itself lists as ones it can run
 	// now, when the rest of Models come from a local catalog of every provider
 	// it knows (OpenCode's), there to browse. Empty means not known.
-	RunnableModels   []string             `json:"runnableModels,omitempty"`
-	AgentID          string               `json:"agentId"`
-	SelectionMode    ModelSelectionMode   `json:"selectionMode" enum:"catalog,text,mode"`
-	Models           []AgentModelInfo     `json:"models"`
-	CustomModelEntry CustomModelEntryMode `json:"customModelEntry" enum:"none,direct,configured"`
+	RunnableModels []string           `json:"runnableModels,omitempty"`
+	AgentID        string             `json:"agentId"`
+	SelectionMode  ModelSelectionMode `json:"selectionMode" enum:"catalog,text,mode"`
+	Models         []AgentModelInfo   `json:"models"`
+	// NewSessionDefault is what AO starts a new session on when nobody chose a
+	// model. Absent when the user configured one in the agent itself, or when
+	// the account or the installed agent cannot run it.
+	NewSessionDefault *NewSessionModelDefault `json:"newSessionDefault,omitempty"`
+	CustomModelEntry  CustomModelEntryMode    `json:"customModelEntry" enum:"none,direct,configured"`
 	// AllowCustom is retained for compatibility and is true only for direct entry.
 	AllowCustom bool   `json:"allowCustom"`
 	Source      string `json:"source"`

@@ -42,7 +42,7 @@ import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
-import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
+import { cloudEntryFor, cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
@@ -55,7 +55,9 @@ import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
 import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
-import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
+import { rememberLastModel } from "../lib/last-models";
+import { useLastPickedModel } from "../hooks/useLastPickedModel";
+import { agentDefaultModel, cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withNewSessionDefault, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
@@ -999,7 +1001,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	useModelCatalogAuthRecovery(selectedAgent, hostId, modelAuthIssue);
 	// Settings → Harness → Models picks the models a picker offers, for Cloud
 	// tasks too: a switched-off model is left out of the Cloud catalog as well.
-	const { models: localOfferedModels } = useOfferedModels(selectedAgent, localCatalog?.models, {
+	const newSessionModels = useMemo(() => withNewSessionDefault(localCatalog), [localCatalog]);
+	const { models: localOfferedModels } = useOfferedModels(selectedAgent, newSessionModels, {
 		hostId,
 		keep: [model, mode, projectModelForSelectedAgent, projectModeForSelectedAgent],
 	});
@@ -1080,8 +1083,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const catalogDefaultOption =
 		isCloudProject ? "" : selectableModels.find((item) => item.isDefault)?.id ?? "";
 	const catalogUsesModes = modelCatalog?.selectionMode === "mode";
-	// The model this user ran most recently. Cloud reports no last use per
-	// model; the newest Cloud session of this agent that named one stands in.
+	// Releases before picks were remembered per agent only know the model last run.
+	// Cloud reports no last use per model; its newest session that named one stands in.
 	const cloudSessions = queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloudBaseUrl, cloudOrg?.id ?? ""]);
 	// Only a model the control plane's catalog lists is picked for a Cloud task:
 	// this computer's models, listed for an older control plane, are suggestions.
@@ -1091,7 +1094,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: selectableModels
 			.filter((item) => item.lastUsedAt)
 			.sort((a, b) => Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? ""))[0]?.id ?? "";
-	// With nothing remembered, run, or configured, Claude Code opens on the newest Opus.
+	const lastPicked = useLastPickedModel({
+		agent: selectedAgent,
+		scope: isCloudProject ? "cloud" : hostId ?? "",
+		models: selectableModels,
+		ready: isCloudProject ? cloudCatalog !== undefined && cloudSessions !== undefined : localCatalog !== undefined,
+		lastRun: lastUsedOption,
+		agentDefault: isCloudProject
+			? cloudCatalog && cloudDefaultModel(cloudCatalog.models, selectableModels)?.id
+			: agentDefaultModel(selectedAgent, localCatalog?.models)?.id,
+		newSessionDefault: localCatalog?.newSessionDefault?.model,
+	});
+	const lastPickedOption = cloudPicksAllowed ? lastPicked : "";
+	// With nothing picked, configured, or set by AO, Claude Code opens on the newest Opus.
 	// A Cloud task opens on the model Cloud's catalog marks as its default, as its Chat
 	// does, rather than on whichever Opus row sorts first.
 	const claudeFallbackOption =
@@ -1113,14 +1128,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Settings → Agents: the standalone default or the agent's default model. It
 	// applies only where the project names no model for this agent, and comes
 	// before the last pick. One the picker lists as unavailable, or does not list
-	// at all, falls through to the last pick and the agent's own default.
-	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent, isStandalone);
+	// at all, falls through to the last pick and the agent's own default. A Cloud
+	// list can offer the saved model under an alias, which is what it runs there.
+	const savedDefault = settingsDefaultModel(settings, selectedAgent, isStandalone);
+	const settingsDefault = isCloudProject && savedDefault.model
+		? { ...savedDefault, model: cloudEntryFor(cloudCatalog?.models, savedDefault.model)?.id ?? savedDefault.model }
+		: savedDefault;
 	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
 	// Judged on the agent's own catalog before picker filtering: the catalog must
 	// list it, selectable and still offered (not switched off). Custom entry is a
 	// pick made here, never an automatic default, so an unlisted saved model falls
 	// back to the agent's default as Settings says.
-	const settingsCatalogEntry = localCatalog?.models?.find((item) => item.id === settingsDefault.model);
+	const settingsCatalogEntry = (isCloudProject ? cloudModels : localCatalog?.models)?.find((item) => item.id === settingsDefault.model);
 	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && settingsCatalogEntry !== undefined &&
 		isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsDefault.model);
 	// A mode catalog (Amp) saves its mode as the default model.
@@ -1134,30 +1153,37 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A model is always selected: the provider's default, else the first one listed.
 	// A cloud task starts on the project's or the agent's default unless one is chosen.
 	const catalogPick = isCloudProject ? "" : catalogDefaultOption || selectableModels[0]?.id || "";
-	// The user's pick for this project and agent, else the project's worker
-	// model, else the model its Cloud orchestrator runs now.
-	const defaultModelForSelectedAgent =
-		(settingsModelIsValid ? settingsDefault.model : "") ||
-		(rememberedModelIsValid ? rememberedModel : "") ||
-		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
-		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
-		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
-		(catalogUsesModes ? "" : catalogDefaultOption) ||
-		endpointDefaultOption ||
-		claudeFallbackOption ||
-		(catalogUsesModes ? "" : catalogPick);
-	const defaultModeForSelectedAgent =
-		(settingsModeIsValid ? settingsDefault.model : "") ||
-		(rememberedModeIsValid ? rememberedMode : "") ||
-		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
-		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
-		(catalogUsesModes ? catalogPick : "");
+	// The first that names a model is what an untouched composer starts on. The
+	// daemon orders what it knows the same way (withDefaultModel).
+	const defaultModelChoices = ([
+		["project", projectModelIsValid ? projectModelForSelectedAgent : ""],
+		["settings", settingsModelIsValid ? settingsDefault.model : ""],
+		["remembered", rememberedModelIsValid ? rememberedModel : ""],
+		["orchestrator", orchestratorModelIsValid ? orchestratorModelForSelectedAgent : ""],
+		["lastPicked", lastPickedOption],
+		["catalog", catalogDefaultOption],
+		["endpoint", endpointDefaultOption],
+		["claude", claudeFallbackOption],
+		["first", catalogPick],
+	] as const).filter(([, id]) => id !== "" && !catalogUsesModes);
+	const defaultModeChoices = ([
+		["project", isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : ""],
+		["settings", settingsModeIsValid ? settingsDefault.model : ""],
+		["remembered", rememberedModeIsValid ? rememberedMode : ""],
+		["lastPicked", lastPickedOption],
+		["first", catalogPick],
+	] as const).filter(([, id]) => id !== "" && catalogUsesModes);
+	const [defaultModelSource, defaultModelForSelectedAgent] = defaultModelChoices[0] ?? [undefined, ""];
+	const [, defaultModeForSelectedAgent] = defaultModeChoices[0] ?? [undefined, ""];
 	const selectedModel = model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
 	// An untouched Settings default is left for the daemon to apply, so one the
 	// agent refuses at launch falls back to its own default instead of failing.
+	// AO's own default is left to it the same way.
+	const ownDefaultShown = !modelTouched && !isCloudProject && defaultModelSource === "catalog" &&
+		defaultModelForSelectedAgent === localCatalog?.newSessionDefault?.model;
 	const settingsModelShown = !modelTouched &&
 		((settingsModelIsValid && selectedModel === settingsDefault.model) || (settingsModeIsValid && selectedMode === settingsDefault.model));
 	// The daemon gives every agent the project's base model, mode and effort, and
@@ -1168,8 +1194,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isStandalone || isCloudProject ? "" : (workerRoleApplies ? projectConfig?.worker?.agentConfig?.[key] : "") || projectConfig?.agentConfig?.[key] || "";
 	const daemonSeesProjectModel = daemonProjectValue("model") !== "" || daemonProjectValue("mode") !== "";
 	const daemonSeesProjectEffort = daemonProjectValue("effort") !== "";
-	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
-	const requestedModel = modelFromSettings ? undefined : isCloudProject
+	const modelLeftToDaemon = !isCloudProject && (settingsModelShown || ownDefaultShown) && !daemonSeesProjectModel;
+	const requestedModel = modelLeftToDaemon ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1218,13 +1244,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// when Settings names an effort alone. A project's own effort or model wins.
 	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
 		(settingsDefault.model ? settingsModelShown : !modelTouched);
+	const projectEffortApplies = !settingsEffortApplies && projectEffortForSelectedAgent !== "" && effortWithSelectedModel === projectEffortForSelectedAgent;
 	const defaultEffortForSelectedAgent = settingsEffortApplies
 		? settingsDefault.effort
+		: projectEffortApplies
+		? projectEffortForSelectedAgent
 		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
 	// The effort shown comes from Settings or what this project remembers, so a launch sends it as a choice.
-	const effortFromPreference = settingsEffortApplies || rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
+	const effortFromPreference = settingsEffortApplies || (rememberedEffortIsExplicit && !projectEffortApplies) || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
 	// A model Cloud's catalog lists takes only the levels it reports: Claude
 	// refuses a turn whose effort its model does not offer (Haiku offers none).
 	// Any other model that reports no levels, such as one the catalog does not
@@ -1309,7 +1338,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
 		// only with the model: the daemon applies a saved effort only to a request
 		// that names no model, so beside a sent model it is sent too.
-		: !effortTouched && settingsEffortApplies && modelFromSettings && !daemonSeesProjectEffort
+		: !effortTouched && modelLeftToDaemon && !daemonSeesProjectEffort && (settingsEffortApplies || (ownDefaultShown && !rememberedEffortIsExplicit))
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
@@ -1321,7 +1350,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: effortTouched || effortFromPreference
 			// With the model left to the daemon, a picked effort is sent even at the
 			// catalog default, or the daemon would put the Settings effort in its place.
-			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
+			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelLeftToDaemon) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"
@@ -1470,18 +1499,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
 	// What the composer remembers for the selected agent, on a launch or on a
-	// switch to another agent. A Cloud project keeps only what the user chose,
-	// now or before: a model or effort shown because nothing was chosen is not
-	// a preference, and remembering it would freeze it over the project's and
-	// the orchestrator's from then on. A local project saves what it always did.
-	const rememberedPreference = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
-		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
+	// switch to another agent: only what the user chose, now or before. A model
+	// or effort shown because nothing was chosen is not a preference, and
+	// remembering it would freeze it over every default from then on.
+	const rememberedPreference = (): TaskComposerAgentPreference => {
+		const keptModel = modelTouched ? (selectedModel ? requestedModel ?? "" : "") : rememberedModelIsValid ? rememberedModel : "";
+		const keptMode = modelTouched ? (selectedMode ? requestedModel ?? "" : "") : rememberedModeIsValid ? rememberedMode : "";
+		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		if (!isCloudProject) {
-			const keepModel = on === "agent-switch" || modelChosen;
 			return {
-				model: selectedModel && keepModel ? requestedModel ?? "" : "",
-				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
-				...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
+				model: keptModel,
+				mode: keptMode,
+				...(keptEffort !== undefined ? { effort: keptEffort } : {}),
 			};
 		}
 		// A level the user picked, as the task sends it; one the task does not
@@ -1489,10 +1518,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const effortChosen = effortTouched
 			? requestedEffort !== undefined && requestedEffort === (effort ?? "")
 			: rememberedEffortIsExplicit;
-		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		return {
-			model: selectedModel && modelChosen ? requestedModel ?? "" : "",
-			mode: selectedMode && modelChosen ? requestedModel ?? "" : "",
+			model: keptModel,
+			mode: keptMode,
 			...(effortChosen && keptEffort !== undefined
 				? { effort: keptEffort, effortChosen: true as const }
 				: !effortTouched && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
@@ -1605,7 +1633,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				cancelTaskPreparation(preparationAfterSubmit, hostId);
 			}
 			if (selectedAgent) {
-				const preference = rememberedPreference("launch");
+				if (modelTouched && isConcreteModelID(selectedModelOrMode)) rememberLastModel(selectedAgent, selectedModelOrMode);
+				const preference = rememberedPreference();
 				setAgentDrafts((current) => {
 					const prev = current[selectedAgent];
 					if (
@@ -1728,7 +1757,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setErrorAction(undefined);
 		setBranchOverride("");
 		if (selectedAgent) {
-			const preference = rememberedPreference("agent-switch");
+			const preference = rememberedPreference();
 			setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
 		}
 		setAgent(value);

@@ -24860,6 +24860,8 @@ components:
           items:
             $ref: '#/components/schemas/AgentModelInfo'
           type: array
+        newSessionDefault:
+          $ref: '#/components/schemas/NewSessionModelDefault'
         providers:
           items:
             type: string
@@ -33554,6 +33556,15 @@ components:
           $ref: '#/components/schemas/MoveRequest'
       required:
       - request
+      type: object
+    NewSessionModelDefault:
+      properties:
+        effort:
+          type: string
+        model:
+          type: string
+      required:
+      - model
       type: object
     NotificationEnvelope:
       properties:

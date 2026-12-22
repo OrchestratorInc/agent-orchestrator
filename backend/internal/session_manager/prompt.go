@@ -494,6 +494,7 @@ var (
 		`- Before running ` + "`" + `ao spawn` + "`" + `, count the ` + "`" + `--name` + "`" + ` label yourself. It must be 100 characters or fewer. If your first label is longer, shorten it before executing the command.`,
 		`- Add ` + "`" + `--agent <name>` + "`" + ` when a worker must use a specific agent.`,
 		`- Add ` + "`" + `--model <id>` + "`" + ` when the human or task explicitly requests a specific model.`,
+		`- Without ` + "`" + `--model` + "`" + `, a worker uses the project's worker model. When the project sets none, a worker on your own agent starts on the model and effort you are on at that moment, and a worker on another agent on that agent's default.`,
 		`- Never drop an explicitly requested ` + "`" + `--model` + "`" + ` or substitute another model automatically. If ` + "`" + `ao spawn --model ...` + "`" + ` fails because the model is unsupported, report the error and ask the human to choose an alternative; model access, credits, and cost may differ.`,
 		`- ` + "`" + `ao send --session <session-id> --message "<message>"` + "`" + ` - message a worker.`,
 	}
