@@ -290,7 +290,7 @@ export function repairStreamingInline(text: string): string {
 	for (let dropped = true; dropped;) {
 		dropped = false;
 		for (const marker of INLINE_MARKERS) {
-			if (body.endsWith(marker) && body[body.length - marker.length - 1] !== "\\" && unmatched(body, marker)) {
+			if (body.endsWith(marker) && body[body.length - marker.length - 1] !== "\\" && justOpened(body, marker)) {
 				body = body.slice(0, -marker.length);
 				dropped = true;
 			}
@@ -301,10 +301,11 @@ export function repairStreamingInline(text: string): string {
 	const prose = outsideCode(body + closeCode);
 	const closers = (["**", "~~"] as const)
 		.filter((marker) => {
-			// A synthetic closer would show up as extra literal text if the
-			// remaining run cannot open emphasis.
-			const start = prose.lastIndexOf(marker);
-			return start >= 0 && prose[start - 1] !== marker[0] && /\S/.test(prose[start + marker.length] ?? "") && countUnescaped(prose, marker) % 2 === 1;
+			// A synthetic closer would show up as extra literal text unless a run can take it.
+			const at = openedAt(prose, marker);
+			if (at === -1) return false;
+			// A run of three is bold only once the italics it starts with have closed.
+			return prose[at + 2] !== marker[0] || /^\*\*\*[^*\n]*[^*\s]\*(?!\*)/.test(prose.slice(at));
 		})
 		.sort((a, b) => prose.lastIndexOf(b) - prose.lastIndexOf(a));
 	return text.slice(0, start) + body + closeCode + closers.join("") + trailing;
@@ -313,6 +314,29 @@ export function repairStreamingInline(text: string): string {
 /** Whether `marker` is left open in `text`; markers inside code, closed or still open, do not count. */
 function unmatched(text: string, marker: string): boolean {
 	return countUnescaped(marker === "`" ? text : outsideCode(text), marker) % 2 === 1;
+}
+
+/** Whether the marker ending `text` has just arrived, rather than closing a span. */
+function justOpened(text: string, marker: string): boolean {
+	if (marker.length === 1) return unmatched(text, marker);
+	const prose = outsideCode(text);
+	if (!prose.endsWith(marker)) return false;
+	const before = prose.slice(0, -marker.length);
+	return openedAt(before, marker) === -1 || !/\S$/.test(before);
+}
+
+/**
+ * Where a two-character marker is still open in `prose`, or -1. As the renderer
+ * reads it, a run beside a space cannot open or close on that side.
+ */
+function openedAt(prose: string, marker: string): number {
+	let open = -1;
+	for (let at = prose.indexOf(marker); at !== -1; at = prose.indexOf(marker, at + marker.length)) {
+		if (prose[at - 1] === "\\") continue;
+		if (open !== -1 && /\S/.test(prose[at - 1])) open = -1;
+		else open = /\S/.test(prose[at + marker.length] ?? "") ? at : -1;
+	}
+	return open;
 }
 
 /** Mask closed code spans and omit any still open at the end. */

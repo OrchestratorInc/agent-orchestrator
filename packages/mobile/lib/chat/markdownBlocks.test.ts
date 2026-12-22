@@ -183,6 +183,16 @@ describe("repairStreamingInline", () => {
 		expect(repairStreamingInline("Literal ~~ a")).toBe("Literal ~~ a");
 	});
 
+	it("does not count a marker beside a space when a later span streams", () => {
+		for (const done of ["**hello **world**", "~~hello ~~world~~", "__hello __world__", "2 ** 3 is **big**"]) {
+			expect(repairStreamingInline(done)).toBe(done);
+		}
+		expect(repairStreamingInline("Literal ** a **bold")).toBe("Literal ** a **bold**");
+		expect(repairStreamingInline("Literal ~~ a ~~struck")).toBe("Literal ~~ a ~~struck~~");
+		expect(repairStreamingInline("***italic* bold")).toBe("***italic* bold**");
+		expect(repairStreamingInline("***both")).toBe("***both");
+	});
+
 	it("leaves finished text, escaped markers, and an open code fence alone", () => {
 		expect(repairStreamingInline("**done**")).toBe("**done**");
 		expect(repairStreamingInline("2 \\** 3")).toBe("2 \\** 3");

@@ -495,7 +495,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 	// that could both take the same `*` backtrack exponentially on an unclosed `**`.
 	// Emphasis cannot open before or close after whitespace. Skip an unmatched
 	// delimiter run whole so a shorter delimiter cannot start inside it.
-	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strong>(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?![_\s])(?<underStrong>(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
+	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^[\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?!\s)(?<strong>\*(?![*\s])[^*\n]*[^*\s]\*(?!\*)(?:[^*]|\*(?!\*))*|(?!\*)(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?!\s)(?<underStrong>_(?![_\s])[^_\n]*[^_\s]_(?!_)(?:[^_]|_(?!_))*|(?!_)(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
 	const nodes: ReactNode[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;
