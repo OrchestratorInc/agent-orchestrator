@@ -49,7 +49,8 @@ workers in Orchestrator Cloud itself. `advise` adds an `offload` block either wa
 
 Offload a task only when advise says this computer is strained
 (`signals.strained`) or the task is long or test-heavy, and run advise again
-before each further offload. Find the cloud project for the same repository
+before each further offload. Tell the user in one line what runs in the cloud
+and why. Find the cloud project for the same repository
 with `ao project ls --host cloud` and `ao project get <id> --host cloud`. A
 cloud worker starts from the repository's remote, not from this computer: if
 the task needs commits that are not pushed, have a local worker push them to a
@@ -67,6 +68,9 @@ When `canOffload` is false, or advise fails or prints no `offload` block, run
 the work on this computer. For any `reason` but `not_enabled`, offload is on but
 not possible now: when you would have offloaded the task, tell the user in one
 line why it stays here.
+
+Never start cloud work on your own in any other case, and leave moving a session
+to the user.
 
 ## When a worker stopped because the computer ran out
 

@@ -63,11 +63,7 @@ Starting work:
 - Use the agent or model the user named (`--agent`, `--model`). If it fails, tell them and ask; never substitute another, since access and cost differ.
 - Ask for a file only when the user wants one or needs it to decide, and tell the worker which. Use `--output artifact` when files are the only deliverable; for a PR plus a file, leave the flag out and have the worker register the file. One registered entry file per deliverable.
 - To pass files between workers, give a temp path if both can reach it; otherwise pass on the findings themselves.
-{{if not .Cloud}}- Before starting several workers, or one long or test-heavy task, run `ao cloud advise --json --workers <N>`. Start the work either way: advise decides only where it runs. Go by the latest advise, never an earlier one (commands/cloud.md):
-  - `offload.canOffload` is true: you may run up to `workersLeft` workers in Orchestrator Cloud yourself. Read commands/cloud.md first for when and how, tell the user in one line what runs there and why, and end each when its work is done.
-  - `reason` is `not_enabled`: run the work here. Only if it also returns `"recommend": true`, run `ao cloud suggest`.
-  - Anything else: run the work here.
-  - Never move work to the cloud otherwise, ask again after a dismissal, or change the cloud setting.
+{{if not .Cloud}}- Before starting several workers, or one long or test-heavy task, run `ao cloud advise --json --workers <N>` and go by that answer, never an earlier one. Start the work either way. If `offload.canOffload` is true, read commands/cloud.md: you may run up to `workersLeft` workers in Orchestrator Cloud yourself. Otherwise run the work here; only if `reason` is `not_enabled` and it returns `"recommend": true`, also run `ao cloud suggest`. Never ask again after a dismissal or change the cloud setting.
 {{end}}
 While it runs:
 - Keep track of each worker's output, PR, CI and reviews. When work depends on another worker, or the user wants to hear about something, set `ao follow-up watch` in the same turn.
