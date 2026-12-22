@@ -2044,6 +2044,22 @@ function isWorkerOperationFailed(error: unknown): boolean {
 // The list changes when the agent restarts (terminalGeneration is in the key)
 // or the worker refreshes the owner's skills, every five minutes.
 const CLOUD_SKILLS_POLL_MS = 5 * 60_000;
+// A worker that is busy (its request queue full, a slow answer) or between
+// states is asked again over about two minutes of backoff before the `/` menu
+// says so; a timeout also waits out the control plane's request timeout each
+// time, so a worker that never answers shows "Loading skills…" for 3 to 4 minutes.
+const SKILLS_BUSY_RETRIES = 8;
+const WORKER_BUSY_CODES: ReadonlySet<string> = new Set([
+	"WORKER_TIMEOUT", "TRANSPORT_TIMEOUT", "TOO_MANY_WORKER_REQUESTS", "INTERFACE_TRANSITION_IN_PROGRESS",
+	"WORKER_UNAVAILABLE", WORKER_STARTING_CODE,
+]);
+function isWorkerBusy(error: unknown): boolean {
+	return error instanceof CloudCpError && WORKER_BUSY_CODES.has(error.code ?? "");
+}
+function cloudSkillsFailureReason(error: unknown): string {
+	if (isWorkerBusy(error)) return appI18n.t("chat.composer.skillsWorkerBusy");
+	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
+}
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -2369,13 +2385,14 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch };
 		},
 	});
+	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true),
+		enabled: skillsEnabled,
 		staleTime: CLOUD_SKILLS_POLL_MS,
 		refetchInterval: CLOUD_SKILLS_POLL_MS,
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
-			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < 3),
+			(isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || failures < (isWorkerBusy(error) ? SKILLS_BUSY_RETRIES : 3)),
 		retryDelay: (failures, error) => isWorkerStarting(error) && cloudWorkerStartingWaits(error)
 			? cloudWorkerStartingRetryDelay(cloud?.orgId ?? "", session.id, failures, error)
 			: modelsRetryDelay(failures, error),
@@ -2386,6 +2403,11 @@ export function CloudSessionChatSurface({
 		() => (skillsQuery.data ?? []).map((skill) => ({ ...skill, displayName: skill.displayName || skill.name })),
 		[skillsQuery.data],
 	);
+	// A failure from a worker that has since gone is not shown: the query waits
+	// for the next one, and asks again once it connects.
+	const skillsFailed = skillsEnabled && skillsQuery.isError && skillsQuery.data === undefined && !skillsQuery.isFetching;
+	const refetchSkills = skillsQuery.refetch;
+	const retrySkills = useCallback(() => { void refetchSkills(); }, [refetchSkills]);
 	const streaming = useCloudChatEventStream(cloud?.orgId, session.id, Boolean(cloud && ready));
 	const eventsQuery = useQuery({
 		queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id],
@@ -3657,8 +3679,10 @@ export function CloudSessionChatSurface({
 			models={models}
 			subagentPanel={subagentPanel}
 			skills={sideEnabled && sideBackend ? [{ name: "btw", displayName: "btw", description: "Open a new side chat", source: "AO" }, ...skills.filter((skill) => skill.name !== "btw")] : skills}
-			skillsLoading={skillsQuery.isLoading && skillsQuery.fetchStatus === "fetching"}
-			skillsFailed={skillsQuery.isError && skillsQuery.data === undefined}
+			skillsLoading={skillsQuery.data === undefined && skillsQuery.isFetching}
+			skillsFailed={skillsFailed}
+			skillsError={skillsFailed ? cloudSkillsFailureReason(skillsQuery.error) : undefined}
+			onRetrySkills={retrySkills}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
 				if (id === "fast" && "enabled" in choice) {
