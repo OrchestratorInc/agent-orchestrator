@@ -54,6 +54,9 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 				t.Errorf("%s rules are missing %q", id, want)
 			}
 		}
+		if id != "pr-reviewer" && !strings.Contains(rules, "--repo <name>") {
+			t.Errorf("%s does not scope its search before the limit", id)
+		}
 		if id != "pr-reviewer" && !strings.Contains(rules, "set the watch again") {
 			t.Errorf("%s does not set its watch again", id)
 		}
@@ -66,7 +69,7 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s routines = %+v", id, cfg.Routines)
 		}
 	}
-	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit"} {
+	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "only while its checks are still running"} {
 		if rules, _ := OrchestratorObjectiveTemplateRules(id); !strings.Contains(strings.ToLower(rules), strings.ToLower(promise)) {
 			t.Errorf("%s rules lost %q", id, promise)
 		}

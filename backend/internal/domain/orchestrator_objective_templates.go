@@ -43,12 +43,14 @@ var orchestratorObjectiveTemplateRules = map[string]string{
 	"android-engineer": mobileRules("Android", "emulator"),
 }
 
+var findOwnOpenPRs = findAllOpenPRs("--author=@me --repo <name>") + " Repeat `--repo <name>` once for each of your repos, so other repos cannot use up the limit."
+
 const prCapAsk = "When more than 5 wait, tell the user how many and ask whether to go ahead; start none until they answer."
 
 // ownPRQueueRules is for a ready objective that checks each PR the user opened.
 func ownPRQueueRules(done, doing, work, watch string) string {
 	return `- Each morning, and whenever the user asks, find every open PR in your repos that the user opened, drafts included.
-- ` + findAllOpenPRs("--author=@me") + `
+- ` + findOwnOpenPRs + `
 - A PR waits to be ` + done + ` unless you already ` + done + ` its latest commit or the user declined it. Note both for each PR, and compare with ` + "`gh pr view <url> --json headRefOid`" + `.
 - When 5 or fewer PRs wait, start ` + doing + ` each right away, without asking. ` + prCapAsk + `
 ` + work + `
@@ -59,12 +61,12 @@ func ownPRQueueRules(done, doing, work, watch string) string {
 // ownWorkRules is for a ready objective whose workers open the PRs.
 func ownWorkRules(morning, toActOn, work string) string {
 	return `- ` + morning + `
-- ` + findAllOpenPRs("--author=@me") + `
+- ` + findOwnOpenPRs + `
 - ` + toActOn + `
 - When 5 or fewer PRs wait to be acted on, start on each right away, without asking. ` + prCapAsk + `
 ` + work + `
 - Merge or release only after the user agrees.
-` + watchRule("each PR your morning check picked out or your workers opened", `"ci_finished", "addressed" or "new_commits"`, "check what changed and act on it within these rules") + `
+` + watchRule("each PR your morning check picked out or your workers opened", `"new_commits" or "addressed", or with "ci_finished" only while its checks are still running (on finished checks it fires at once, every time)`, "check what changed and act on it within these rules") + `
 - Stay quiet if nothing changed and nothing needs the user.`
 }
 
