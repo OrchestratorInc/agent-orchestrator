@@ -25,21 +25,22 @@ describe("Computer use", () => {
 
 	it("shows newest first and keeps the last available screenshot when a later call fails", () => {
 		const steps = computerUseSteps([entry, { ...entry, id: "2", tool: "run_steps", arguments: { app: "Safari", steps: [{}, {}] }, ok: false, error: "Window closed", screenshots: [] }]);
-		expect(steps[0]).toMatchObject({ label: "Run 2 actions in Safari", error: "Window closed" });
+		expect(steps[0]).toMatchObject({ label: "Stopped in Safari", error: "Window closed" });
 		expect(steps.find((step) => step.screenshot)?.screenshot).toBe("two.png");
 	});
 
-	it("names an app opened by bundle id and keeps a shortcut's modifiers", () => {
+	it("names steps as the chat does, with an app's bundle id and a shortcut's modifiers", () => {
 		const labels = computerUseSteps([
 			{ ...entry, id: "a", tool: "launch_app", arguments: { bundle_id: "com.apple.calculator" } },
 			{ ...entry, id: "b", tool: "launch_app", arguments: { name: "/Applications/TextEdit.app" } },
 			{ ...entry, id: "c", tool: "press_key", arguments: { key: "q", modifiers: ["cmd"] } },
 			{ ...entry, id: "d", tool: "press_key", arguments: { key: "return" } },
+			{ ...entry, id: "e", tool: "click", arguments: { x: 1, y: 2, modifier: ["cmd"] } },
 		]).map((step) => step.label);
-		expect(labels).toEqual(["Press Return", "Press ⌘Q", "Open TextEdit", "Open Calculator"]);
+		expect(labels).toEqual(["⌘-clicked", "Pressed Return", "Pressed ⌘Q", "Opened TextEdit", "Opened Calculator"]);
 	});
 
 	it("never displays typed text, including in an error with no message", () => {
-		expect(computerUseSteps([{ ...entry, tool: "type_text", arguments: { text: "private" }, ok: false }])[0]).toMatchObject({ label: "Type text", error: "Action failed" });
+		expect(computerUseSteps([{ ...entry, tool: "type_text", arguments: { text: "private" }, ok: false }])[0]).toMatchObject({ label: "Couldn't type", error: "Action failed" });
 	});
 });

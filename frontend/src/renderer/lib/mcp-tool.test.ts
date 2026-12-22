@@ -179,7 +179,8 @@ describe("aoToolView: computer use", () => {
 	it.each([
 		["launch_app", { name: "Calculator" }, "Opened Calculator"],
 		["launch_app", { name: "/Applications/Xcode.app" }, "Opened Xcode"],
-		["launch_app", { bundle_id: "com.apple.calculator" }, "Opened com.apple.calculator"],
+		["launch_app", { bundle_id: "com.apple.calculator" }, "Opened Calculator"],
+		["launch_app", { bundle_id: "com.microsoft.VSCode" }, "Opened VSCode"],
 		["list_windows", { app: "Calculator" }, "Looked at Calculator windows"],
 		["list_windows", {}, "Looked at open windows"],
 		["get_window_state", { pid: 1, window_id: 2 }, "Looked at a window"],

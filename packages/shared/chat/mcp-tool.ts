@@ -369,10 +369,13 @@ function computerUseCopy(tool: string, args: Record<string, unknown>): Copy | un
 	}
 }
 
+/** "Calculator" for a path, a name or a bundle id alone (com.apple.calculator). */
 function appName(args: Record<string, unknown>): string | undefined {
 	const name = text(args.name);
 	if (name) return name.replace(/\/+$/, "").split("/").pop()?.replace(/\.app$/i, "") || name;
-	return text(args.bundle_id);
+	const id = text(args.bundle_id);
+	const last = id?.split(".").filter(Boolean).pop();
+	return last ? last.charAt(0).toUpperCase() + last.slice(1) : id;
 }
 
 const MODIFIER_SYMBOLS: Record<string, string> = {
