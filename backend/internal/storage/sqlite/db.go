@@ -2756,7 +2756,7 @@ WHERE type = 'table' AND name = 'sessions'`,
 		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
 	}
 	if !strings.Contains(schema, "'zcode'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing zcode and did not match known pre-ZCode schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing zcode and did not match known pre-ZCode schema")
 	}
 	return nil
 }
