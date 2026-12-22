@@ -1,7 +1,6 @@
 package attachmentstore
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -61,7 +60,7 @@ func (s *Store) SpillAgentText(ctx context.Context, id domain.SessionID, workspa
 		if err := s.Put(ctx, id, workspacePath, name, []byte(text)); err != nil {
 			return "", err
 		}
-	} else if !WorkspaceFileHolds(ctx, workspacePath, name, []byte(text)) {
+	} else if !workspaceFileHolds(ctx, workspacePath, name, text) {
 		if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, strings.NewReader(text), true); err != nil {
 			return "", errors.Errorf("restore workspace attachment: %w", err)
 		}
@@ -109,30 +108,7 @@ func ignoreWorkspaceAttachments(ctx context.Context, workspacePath string) error
 	return nil
 }
 
-// PutImage stores an image that reached AO only as bytes and returns the
-// worktree-relative path an agent reads it from. The name is the digest of the
-// image, so storing the same image again reuses the file.
-func (s *Store) PutImage(ctx context.Context, id domain.SessionID, workspacePath, mimeType string, data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	name := "image-" + hex.EncodeToString(sum[:8]) + "." + strings.TrimPrefix(mimeType, "image/")
-	if err := validateName(name); err != nil {
-		return "", err
-	}
-	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
-		return "", err
-	}
-	if err := s.PutCanonical(ctx, id, name, data); err != nil && !errors.Is(err, ErrExists) {
-		return "", errors.Errorf("store image: %w", err)
-	}
-	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, bytes.NewReader(data), true); err != nil {
-		return "", errors.Errorf("write workspace image: %w", err)
-	}
-	return path.Join(WorkspaceDir, name), nil
-}
-
-// WorkspaceFileHolds reports whether the worktree copy of an attachment is
-// exactly data.
-func WorkspaceFileHolds(ctx context.Context, workspacePath, name string, data []byte) bool {
+func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) bool {
 	if strings.TrimSpace(workspacePath) == "" {
 		return false
 	}
@@ -141,16 +117,16 @@ func WorkspaceFileHolds(ctx context.Context, workspacePath, name string, data []
 		return false
 	}
 	defer func() { _ = root.Close() }()
-	file, info, err := openRegularFile(ctx, root, name, int64(len(data)))
+	file, info, err := openRegularFile(ctx, root, name, int64(len(text)))
 	if err != nil {
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	if info.Size() != int64(len(data)) {
+	if info.Size() != int64(len(text)) {
 		return false
 	}
-	held, err := io.ReadAll(file)
-	return err == nil && bytes.Equal(held, data)
+	data, err := io.ReadAll(file)
+	return err == nil && string(data) == text
 }
 
 // overflowPointer lists each item's first line, stopping before the limit with

@@ -2004,6 +2004,7 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	const takesCloudFiles = Boolean(cloudAttachments);
 	const steer = useCallback(
 		async (
 			text: string,
@@ -2022,7 +2023,7 @@ function ChatWorkspaceContent({
 			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
 			const steerText = carried ? carried.text : text;
 			// A Cloud steer with files goes through the queue, which shows it.
-			const target = recoverOnly || splitCloudAttachmentReferences(text).attachmentIds.length ? undefined : steerEchoTarget();
+			const target = recoverOnly || (takesCloudFiles && splitCloudAttachmentReferences(text).attachmentIds.length) ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
@@ -2057,12 +2058,12 @@ function ChatWorkspaceContent({
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
 					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
-					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
 						try {
-							await sendWithRoute(undefined, text, attachments, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
+							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
 							if (!code || !SEND_REJECTIONS.has(code)) throw error;
@@ -2087,7 +2088,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId, takesCloudFiles],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>

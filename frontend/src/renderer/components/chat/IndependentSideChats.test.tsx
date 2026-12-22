@@ -54,11 +54,10 @@ function renderSideComposer(
 	const onCompact = vi.fn();
 	const onNavigate = vi.fn();
 	const onRemoveAllReferences = vi.fn();
-	const onChange = vi.fn();
-	const composer = (shown: typeof draft) => (
+	render(
 		<SideComposer
-			draft={shown}
-			onChange={onChange}
+			draft={draft}
+			onChange={vi.fn()}
 			onSend={onSend}
 			onInterrupt={vi.fn()}
 			onAttach={onAttach}
@@ -78,12 +77,9 @@ function renderSideComposer(
 			onCompact={onCompact}
 			onNavigate={onNavigate}
 			focusKey={0}
-		/>
+		/>,
 	);
-	const view = render(composer(draft));
 	return {
-		onChange,
-		showDraft: (text: string) => view.rerender(composer({ ...draft, text })),
 		onSend,
 		onAttach,
 		onFocusSide,
@@ -291,22 +287,6 @@ describe("side composer slash menu", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
 		expect(onRemoveAllReferences).toHaveBeenCalledOnce();
 		expect(onNavigate).not.toHaveBeenCalled();
-	});
-
-	it("keeps what was typed while its earlier drafts come back late, and still takes a new draft", async () => {
-		const { field, onChange, showDraft } = renderSideComposer();
-		for (const text of ["one", " two", " three"]) {
-			const reports = onChange.mock.calls.length;
-			await typeInLexicalEditor(field, text);
-			await waitFor(() => expect(onChange.mock.calls.length).toBeGreaterThan(reports));
-		}
-		const typed = lexicalEditorText(field);
-		for (const [text] of [...onChange.mock.calls]) {
-			showDraft(text);
-			expect(lexicalEditorText(field)).toBe(typed);
-		}
-		showDraft("");
-		expect(lexicalEditorText(field)).toBe("");
 	});
 
 	it("keeps a typed bare /btw in this side without sending", async () => {

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestFitAgentText(t *testing.T) {
@@ -82,41 +80,5 @@ func TestOverflowPointerStopsBeforeTheLimit(t *testing.T) {
 	got := overflowPointer(".ao/attachments/x.md", items, AgentTextLimit)
 	if len(got) > AgentTextLimit || !strings.HasSuffix(got, "more in the file") {
 		t.Fatalf("pointer is %d chars, tail %q", len(got), got[len(got)-40:])
-	}
-}
-
-func TestPutImageKeepsBothCopiesWhateverOneAlreadyExists(t *testing.T) {
-	ctx, id, data := context.Background(), domain.SessionID("mer-1"), []byte("image")
-	for _, existing := range []string{"none", "workspace", "canonical"} {
-		t.Run(existing, func(t *testing.T) {
-			store, workspace := New(t.TempDir()), t.TempDir()
-			put := func() string {
-				ref, err := store.PutImage(ctx, id, workspace, "image/png", data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return ref
-			}
-			name, _ := NameFromWorkspacePath(put())
-			switch existing {
-			case "workspace":
-				if err := store.RemoveSession(ctx, id); err != nil {
-					t.Fatal(err)
-				}
-			case "canonical":
-				if err := os.Remove(filepath.Join(workspace, filepath.FromSlash(WorkspaceDir), name)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			put()
-			if !WorkspaceFileHolds(ctx, workspace, name, data) {
-				t.Fatal("the worktree copy is missing")
-			}
-			file, _, err := store.Open(ctx, id, name)
-			if err != nil {
-				t.Fatalf("the canonical copy is missing: %v", err)
-			}
-			_ = file.Close()
-		})
 	}
 }

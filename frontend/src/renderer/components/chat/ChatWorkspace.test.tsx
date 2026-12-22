@@ -2708,21 +2708,32 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /api/ })).toBeEnabled();
 	});
 
-	it("sends a steer that came as the turn ended as a message with its attachments", async () => {
+	it("keeps a local steer with an image in the composer when the turn ended first", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
-		const onSend = vi.fn().mockResolvedValue(undefined);
-		openQuestionChat({ onSteer, onSend, onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/shot.png"]), nativeImages: true });
+		const onSend = vi.fn();
+		openQuestionChat({ onSteer, onSend, onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/shot.png"]), nativeImages: true, snapshot: { ...chatFixtureEmpty, sessionId: "local-steer-image", latestSequence: 2, turns: [{ id: "asking", state: "running", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] } });
 		const field = screen.getByRole("combobox", { name: "Message the agent" });
 		await typeInLexicalEditor(field, "Use this");
 		fireEvent.paste(field, { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [], getData: () => "", setData: () => undefined } });
 		await screen.findByRole("button", { name: /remove.*shot\.png/i });
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
-		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-		expect(onSend.mock.calls[0]!.slice(0, 3)).toEqual([
-			"Use this\n\nAttached files (read these files in the workspace):\n- .ao/attachments/shot.png",
-			[{ mimeType: "image/png", data: expect.any(String) }],
-			onSteer.mock.calls[0]![2],
-		]);
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
+		expect(onSteer).toHaveBeenCalledTimes(1);
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field).toHaveTextContent("Use this");
+		expect(screen.getByRole("button", { name: /remove.*shot\.png/i })).toBeInTheDocument();
+	});
+
+	it.each([[true, 0], [false, 1]])("shows a steer that names Cloud files at once unless Cloud queues it (Cloud: %s)", async (cloud, shown) => {
+		let accept: (outcome: { status: "accepted" }) => void = () => undefined;
+		const onSteer = vi.fn(() => new Promise<{ status: "accepted" }>((resolve) => { accept = resolve; }));
+		openQuestionChat({ onSteer, ...(cloud ? { cloudAttachments: { maxBytes: 1024 } } : {}) });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }),
+			"Use this\n\nAttached files (read these files in the workspace):\n- ao-cloud-attachment:file-1/shot.png");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		expect([...document.querySelectorAll("[data-chat-focus-bubble]")].filter((bubble) => bubble.textContent?.includes("Use this"))).toHaveLength(shown);
+		await act(async () => { accept({ status: "accepted" }); });
 	});
 
 	it("steers a message a Cloud steer with files queued", async () => {
