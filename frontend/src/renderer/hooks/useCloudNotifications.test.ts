@@ -503,7 +503,8 @@ describe("a notification stream the control plane refuses", () => {
 		subscribeNotificationsMock.mockImplementation(impl);
 		const hook = render({ listNotifications: vi.fn(async () => listPage(0)), listMyNotifications: noInbox(), listNotificationEvents });
 		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
-		await advanceTo(at.refused + 1_000 - 1);
+		// 1 s doubled by the failure, as on the /me stream.
+		await advanceTo(at.refused + 2_000 - 1);
 		expect(subscribeNotificationsMock).toHaveBeenCalledOnce();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(subscribeNotificationsMock).toHaveBeenCalledTimes(2);
