@@ -22,7 +22,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMes
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -3905,6 +3905,87 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.chatProps.mock.lastCall?.[0].onInterrupt();
 		await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledWith("org-1", session.id, "turn-1"));
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe("cancel failed"));
+	});
+
+	// The turn ended on the control plane before the chat read its end: a Stop,
+	// steer or answer that lost the race is answered TURN_FINISHED (409).
+	describe("a turn that ended before the chat heard", () => {
+		const turnFinished = () => new CloudCpError("The turn is already finished.", { status: 409, code: "TURN_FINISHED", requestId: "req-1" });
+		const running: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Run", turnId: "turn-1" }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 3, type: "chat.turn_capabilities", payload: { turnId: "turn-1", steering: true }, createdAt: session.updatedAt },
+		];
+		const mount = async (events = running) => {
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: events.length });
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onInterrupt).toBeTypeOf("function"));
+		};
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const runningTurn = () => props().snapshot.turns.find((turn: { state: string }) => turn.state === "running");
+
+		it("takes a Stop answered TURN_FINISHED as stopped: no error, and the turn reads ended", async () => {
+			await mount();
+			cloudMocks.cancelTurn.mockReset().mockRejectedValue(turnFinished());
+			const reads = cloudMocks.listChatEvents.mock.calls.length;
+			act(() => props().onInterrupt());
+			await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledWith("org-1", session.id, "turn-1"));
+			await waitFor(() => expect(props().onInterrupt).toBeUndefined());
+			expect(runningTurn()).toBeUndefined();
+			expect(props().commandError).toBeUndefined();
+			expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(reads);
+		});
+
+		it("hands a steer answered TURN_FINISHED back to be sent as a new message, and the turn reads ended", async () => {
+			await mount();
+			await waitFor(() => expect(props().onSteer).toBeTypeOf("function"));
+			cloudMocks.steerTurn.mockReset().mockRejectedValue(turnFinished());
+			let outcome: unknown;
+			await act(async () => { outcome = await props().onSteer("also update the docs", undefined, "steer-1"); });
+			expect(outcome).toEqual({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+			await waitFor(() => expect(runningTurn()).toBeUndefined());
+			expect(props().commandError).toBeUndefined();
+		});
+
+		it("says calmly that a question's turn ended when its answer comes too late", async () => {
+			await mount([...running, { sessionId: session.id, sequence: 4, type: "chat.input_requested", payload: { turnId: "turn-1", requestId: "input-1", attempt: 1, mode: "form", message: "Pick one", schema: { type: "object", properties: {} } }, createdAt: session.updatedAt }]);
+			cloudMocks.resolveChatInput.mockReset().mockRejectedValue(turnFinished());
+			await expect(props().onResolveInput("input-1", "accept", {})).rejects.toThrow("The agent stopped waiting for this answer because its turn ended.");
+		});
+
+		it("keeps a turn ended once its own end arrives, and running again when a later attempt starts it", () => {
+			const at = (sequence: number, type: string) => ({ sessionId: session.id, sequence, type, payload: { turnId: "turn-1" }, createdAt: session.updatedAt });
+			const ended = { "turn-1": 3 };
+			const state = (events: CloudCpClientEvent[]) => toSnapshot(session, withEndedTurns(events, ended)).turns.find((turn) => turn.id === "turn-1")?.state;
+			// Ended, its outcome still to be read: not shown as completed (no failure or Retry would show).
+			expect(state(running)).toBe("recovered");
+			expect(state([...running, at(4, "chat.turn_aborted")])).toBe("failed");
+			expect(state([...running, at(4, "chat.turn_aborted"), at(5, "chat.turn_started")])).toBe("running");
+			expect(withEndedTurns(running, {})).toBe(running);
+		});
+
+		it("retires a marker once the turn's real end or a later start is read, so a page that starts inside a re-run keeps it running", () => {
+			const at = (sequence: number, type: string) => ({ sessionId: session.id, sequence, type, payload: { turnId: "turn-1" }, createdAt: session.updatedAt });
+			const markers = { "turn-1": { at: 3 } };
+			expect(retireEndedTurns(running, markers)).toBe(markers);
+			const restarted = retireEndedTurns([...running, at(5, "chat.turn_started")], markers);
+			expect(restarted).toEqual({ "turn-1": { at: 3, retired: true, retiredAt: 5 } });
+			expect(retireEndedTurns([...running, at(4, "chat.turn_completed")], markers)).toEqual({ "turn-1": { at: 3, retired: true, retiredAt: 4 } });
+			// A later read starts inside the re-run: no start on the page, only its output.
+			const insideRerun = [at(6, "chat.assistant_delta")];
+			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(restarted)), undefined, { partial: true }).turns[0]?.state).toBe("running");
+			expect(toSnapshot(session, withEndedTurns(insideRerun, activeEndedTurns(markers)), undefined, { partial: true }).turns[0]?.state).toBe("recovered");
+		});
+
+		it("keeps a marker retired by a restart when a refusal sent before that restart arrives late", () => {
+			const retired = { "turn-1": { at: 10, retired: true, retiredAt: 20 } };
+			expect(markEndedTurn(retired, "turn-1", 15)).toBe(retired);
+			expect(markEndedTurn(retired, "turn-1", 25)).toEqual({ "turn-1": { at: 25 } });
+			const active = { "turn-1": { at: 20 } };
+			expect(markEndedTurn(active, "turn-1", 10)).toBe(active);
+		});
 	});
 
 	// Stop cancels a turn; cancelling one the control plane still has queued ends

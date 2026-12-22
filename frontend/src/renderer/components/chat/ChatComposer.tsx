@@ -2953,9 +2953,9 @@ export const ChatComposer = memo(function ChatComposer({
 		// draft no longer holds is finished, so this Enter is a new message and not a
 		// retry that would resend the old id and clear the new text with it.
 		const savedDraft = durableDelivery && draftScope ? loadChatSessionDraft(draftScope) : undefined;
-		const recoveringDelivery = savedDraft?.ok &&
-			savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId
-			? undefined
+		// The saved delivery is the authority: a steer that went out as a message is retried as one.
+		const recoveringDelivery = savedDraft?.ok
+			? savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId ? undefined : savedDraft.draft.composer.delivery
 			: durableDelivery;
 		const sendResetContext = recoveringDelivery?.resetContext ?? Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext);
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
