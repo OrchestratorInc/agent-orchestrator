@@ -270,12 +270,12 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 		if err != nil {
 			return err
 		}
-		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
-			return err
-		}
 		storedConfig, err := unmarshalProjectConfigStrict(stored.Config)
 		if err != nil {
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
+		}
+		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), storedConfig.Orchestrator, &config); err != nil {
+			return err
 		}
 		config.Identity = storedConfig.Identity
 		encodedConfig, err := encodeConfigOver(stored.Config, config)

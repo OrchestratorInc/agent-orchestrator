@@ -20,7 +20,8 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, newTaskCatalog, savedModelDefault, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { newSessionCatalog } from "../../shared/models/agent-model-choices";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, savedModelDefault, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -288,9 +289,9 @@ function SpawnPage() {
 	const [loadedModelLists, setAgentModelLists] = useState<Record<string, AgentModelInfo[]>>({});
 	const standalone = projectId === STANDALONE_PROJECT;
 	const modelCatalog = useMemo(() => loadedCatalog && !cloudSelected
-		? newTaskCatalog(loadedCatalog, savedModelDefault(savedDefaults, loadedCatalog.agentId, standalone)) : loadedCatalog, [cloudSelected, loadedCatalog, savedDefaults, standalone]);
+		? newSessionCatalog(loadedCatalog, savedModelDefault(savedDefaults, loadedCatalog.agentId, standalone)) : loadedCatalog, [cloudSelected, loadedCatalog, savedDefaults, standalone]);
 	const agentModelLists = useMemo(() => cloudSelected ? loadedModelLists : Object.fromEntries(Object.entries(loadedModelLists)
-		.map(([id, models]) => [id, newTaskCatalog({ models }, savedModelDefault(savedDefaults, id, standalone)).models])), [cloudSelected, loadedModelLists, savedDefaults, standalone]);
+		.map(([id, models]) => [id, newSessionCatalog({ models }, savedModelDefault(savedDefaults, id, standalone)).models])), [cloudSelected, loadedModelLists, savedDefaults, standalone]);
 	const currentModels = modelCatalog?.models.length ? modelCatalog.models : agentModelLists[harness] ?? [];
 	const model = availableSpawnModel(savedModel, currentModels);
 	const modelTouched = Boolean(model);
@@ -814,7 +815,7 @@ function SpawnPage() {
 		const polling = new AbortController();
 		void Promise.all(missing.map(async (id) => {
 			try {
-				return [id, newTaskCatalog(await getAgentModels(config, id, undefined, polling.signal)).models ?? []] as const;
+				return [id, newSessionCatalog(await getAgentModels(config, id, undefined, polling.signal)).models ?? []] as const;
 			} catch {
 				return [id, undefined] as const;
 			}

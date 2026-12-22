@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, newTaskCatalog, resolveSpawnAgent, resolveSpawnModel, savedModelDefault, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
+import { newSessionCatalog } from "../../shared/models/agent-model-choices";
+import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, savedModelDefault, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
 	it("prefers the project's worker agent when it is available", () => {
@@ -146,24 +147,24 @@ describe("the default a paired machine starts a new task on", () => {
 		catalog.models.filter((model) => model.isDefault).map((model) => [model.id, model.defaultEffort]);
 
 	it("shows the machine's default and leaves it to the machine", () => {
-		const catalog = newTaskCatalog(machine);
+		const catalog = newSessionCatalog(machine);
 		expect(shown(catalog)).toEqual([["claude-opus-5-6", "high"]]);
 		expect(defaultRowModelToSend({ catalog })).toBeUndefined();
 	});
 
 	it("shows the person's Settings default instead of sending the catalog's over it", () => {
 		const settings = { harnessDefaults: { "claude-code": { defaultModel: "claude-sonnet-5-6", defaultEffort: "high" } }, standaloneDefault: { agent: "claude-code", model: "claude-opus-5-6", effort: "medium" } };
-		const inProject = newTaskCatalog(machine, savedModelDefault(settings, "claude-code", false));
+		const inProject = newSessionCatalog(machine, savedModelDefault(settings, "claude-code", false));
 		expect(shown(inProject)).toEqual([["claude-sonnet-5-6", "high"]]);
 		expect(defaultRowModelToSend({ catalog: inProject })).toBeUndefined();
-		expect(shown(newTaskCatalog(machine, savedModelDefault(settings, "claude-code", true)))).toEqual([["claude-opus-5-6", "medium"]]);
+		expect(shown(newSessionCatalog(machine, savedModelDefault(settings, "claude-code", true)))).toEqual([["claude-opus-5-6", "medium"]]);
 	});
 
 	it("skips a saved model the machine can't run, and leaves an older machine's catalog as it was", () => {
-		const gone = { defaultModel: "claude-opus-4-1" };
-		expect(shown(newTaskCatalog(machine, gone))).toEqual([["claude-opus-5-6", "high"]]);
+		const gone = { model: "claude-opus-4-1" };
+		expect(shown(newSessionCatalog(machine, gone))).toEqual([["claude-opus-5-6", "high"]]);
 		const older = { selectionMode: machine.selectionMode, models: machine.models };
-		expect(defaultRowModelToSend({ catalog: newTaskCatalog(older) })).toBe("claude-sonnet-5-6");
+		expect(defaultRowModelToSend({ catalog: newSessionCatalog(older) })).toBe("claude-sonnet-5-6");
 	});
 });
 

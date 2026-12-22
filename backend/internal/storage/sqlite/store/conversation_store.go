@@ -613,7 +613,7 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
 			return errors.Errorf("update switched session: %w", err)
 		}
-		if err := syncOrchestratorDefaults(ctx, q, rec.ID, settings.Model); err != nil {
+		if err := syncOrchestratorDefaults(ctx, q, rec.ID, settings.Model, true); err != nil {
 			return errors.Errorf("save switched orchestrator defaults: %w", err)
 		}
 		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
@@ -2469,7 +2469,7 @@ func (s *Store) SetConversationSettings(
 		if conversation.CurrentSessionID == nil {
 			return nil
 		}
-		return syncOrchestratorDefaults(ctx, q, *conversation.CurrentSessionID, settings.Model)
+		return syncOrchestratorDefaults(ctx, q, *conversation.CurrentSessionID, settings.Model, false)
 	})
 }
 

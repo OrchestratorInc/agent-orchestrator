@@ -255,6 +255,63 @@ func TestUnknownAgentFieldsDoNotDiscardStoredProjectSettings(t *testing.T) {
 	}
 }
 
+func TestOrchestratorDefaultRunIsNotAProjectChoice(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "default-run")
+	rec := sampleRecord("default-run")
+	rec.Kind = domain.KindOrchestrator
+	rec.Mode = domain.SessionModeChat
+	rec.Metadata.Model = "default-model"
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "default-run", domain.ConversationScopeProject, "default-run", session.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(model, effort string) {
+		t.Helper()
+		if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: model, ReasoningEffort: effort}, rec.UpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func() domain.ProjectConfig {
+		t.Helper()
+		project, _, err := s.GetProject(ctx, "default-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return project.Config
+	}
+	want := func(step, model string) {
+		t.Helper()
+		got := saved().Orchestrator
+		if got.Harness != session.Harness || got.AgentConfig.Model != model || got.AgentConfig.DefaultModel {
+			t.Fatalf("%s: project orchestrator = %+v, want model %q", step, got, model)
+		}
+	}
+	save := func(model string) {
+		t.Helper()
+		config := saved()
+		config.Orchestrator.AgentConfig.Model = model
+		if ok, err := s.UpdateProjectSettings(ctx, "default-run", "Default run", config); err != nil || !ok {
+			t.Fatalf("save: ok=%v err=%v", ok, err)
+		}
+	}
+	set("default-model", "high")
+	want("start on a default", "")
+	set("default-model", "low")
+	want("effort-only change", "")
+	save("")
+	want("an unrelated Settings save", "")
+	set("picked-model", "low")
+	want("a pick in the chat", "picked-model")
+	save("stale-model")
+	want("a stale Settings save", "picked-model")
+}
+
 func TestOrchestratorSelectionPreservesUnpinnedTuning(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

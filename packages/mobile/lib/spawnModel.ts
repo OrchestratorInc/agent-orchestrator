@@ -1,6 +1,5 @@
 import { findModelVariant, listsModelVariants, pickModelVariant } from "../../shared/models/model-variants";
 import { splitModelChoices, type TurnSettingChoice } from "./chat/turnSettingsModel";
-import { withNewSessionDefault } from "../../shared/models/agent-model-choices";
 import type { AgentModelCatalog, AgentModelInfo, AOSettings } from "./api";
 import { modelFamilies } from "./modelAvailability";
 
@@ -102,24 +101,11 @@ export function defaultRowModelToSend(input: { catalog: Pick<AgentModelCatalog, 
 	return input.catalog.models.find((model) => model.isDefault)?.id;
 }
 
-type SavedModelDefault = { defaultModel?: string; defaultEffort?: string };
-
 /** The Settings default for an agent on a paired machine: the no-project one first, each field on its own, as the machine reads it. */
-export function savedModelDefault(settings: Pick<AOSettings, "harnessDefaults" | "standaloneDefault"> | undefined, agent: string, standalone: boolean): SavedModelDefault {
+export function savedModelDefault(settings: Pick<AOSettings, "harnessDefaults" | "standaloneDefault"> | undefined, agent: string, standalone: boolean): { model?: string; effort?: string } {
 	const saved = settings?.harnessDefaults?.[agent];
 	const own = standalone && settings?.standaloneDefault?.agent === agent ? settings.standaloneDefault : undefined;
-	return { defaultModel: own?.model || saved?.defaultModel, defaultEffort: own?.effort || saved?.defaultEffort };
-}
-
-/**
- * A paired machine's catalog as New task shows it: the default row is the model the machine starts a
- * session on when none is sent, the Settings default it can run, else AO's own (withDefaultModel).
- */
-export function newTaskCatalog<T extends Pick<AgentModelCatalog, "models" | "newSessionDefault">>(catalog: T, saved?: SavedModelDefault): T {
-	const listed = catalog.models?.find((model) => model.id === saved?.defaultModel && !model.unavailableReason);
-	const newSessionDefault = listed ? { model: listed.id, effort: saved?.defaultEffort || undefined }
-		: catalog.newSessionDefault && { ...catalog.newSessionDefault, effort: saved?.defaultEffort || catalog.newSessionDefault.effort };
-	return newSessionDefault ? { ...catalog, newSessionDefault, models: withNewSessionDefault({ ...catalog, newSessionDefault }) ?? [] } : catalog;
+	return { model: own?.model || saved?.defaultModel, effort: own?.effort || saved?.defaultEffort };
 }
 
 /** How many of a catalog's models an agent's menu lists before "All models". */

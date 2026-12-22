@@ -45,7 +45,7 @@ func (m *Manager) withDefaultModel(ctx context.Context, cfg ports.SpawnConfig, p
 		return cfg, nil
 	}
 	base := effectiveAgentConfig(harness, cfg.Kind, project.Config)
-	if base.Model != "" || base.DefaultModel || base.Mode != "" {
+	if base.Model != "" || base.Mode != "" {
 		return cfg, nil
 	}
 	inherited, ok, err := m.withOrchestratorModel(ctx, cfg, harness)

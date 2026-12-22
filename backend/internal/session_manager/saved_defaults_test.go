@@ -321,8 +321,9 @@ func TestNewSessionDefaultAppliesOnlyWhenNobodyChose(t *testing.T) {
 		{name: "switched off in Settings",
 			saved: map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessClaudeCode: {DisabledModels: []string{own}}}},
 		{name: "a project effort", project: domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "medium"}}}, wantModel: own, wantEffort: "medium"},
-		{name: "the project asks for the agent's default",
-			project: domain.ProjectRecord{Config: domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{DefaultModel: true}}}}},
+		{name: "a project left on the default, over its shared model",
+			project:   domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "shared"}, Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{DefaultModel: true}}}},
+			wantModel: own, wantEffort: "high"},
 		{name: "the repository's Claude settings name a model", project: domain.ProjectRecord{Path: repo}},
 		{name: "the catalog cannot prove it runs", noDefault: true},
 	}

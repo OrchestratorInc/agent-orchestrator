@@ -4,11 +4,13 @@ import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
-import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel, withNewSessionDefault } from "../../lib/agent-model-choices";
+import { useSettings } from "../../hooks/useSettings";
+import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel, newSessionCatalog } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
+import { settingsDefaultModel } from "../../lib/settings-defaults";
 import { TaskModelSelection } from "../TaskModelControls";
 import type { AgentSwitchProps } from "../chat/AgentSwitchPicker";
 import { AgentModelCombobox } from "./AgentModelCombobox";
@@ -96,14 +98,14 @@ export function AgentModelField({
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
 	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
-	// A role's sessions start on AO's default when it names no model; a reviewer runs its agent's.
-	const newSessionCatalog = useMemo(() => {
-		const models = role === "reviewer" || cloudOrgId ? undefined : withNewSessionDefault(query.data);
-		return query.data && models ? { ...query.data, models } : query.data;
-	}, [cloudOrgId, query.data, role]);
+	const { settings } = useSettings(hostId);
+	// What a session starts on when this names no model. A reviewer runs its agent's own default.
+	const localCatalog = useMemo(() => !query.data || role === "reviewer" || cloudOrgId ? query.data
+		: newSessionCatalog(query.data, role === "default" ? undefined : settingsDefaultModel(settings, agentId, projectId === "")),
+	[agentId, cloudOrgId, projectId, query.data, role, settings]);
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
-		: localWanted ? newSessionCatalog : undefined;
+		: localWanted ? localCatalog : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;

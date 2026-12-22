@@ -209,6 +209,19 @@ export function withNewSessionDefault<T extends { id: string; isDefault?: boolea
 		: model.isDefault ? { ...model, isDefault: false } : model);
 }
 
+/**
+ * A local catalog as the pickers of a new session show it: the default row is the model the daemon
+ * starts on when none is sent, the person's Settings default it can run, else AO's own (withDefaultModel).
+ */
+export function newSessionCatalog<T extends { models?: { id: string; isDefault?: boolean; defaultEffort?: string; unavailableReason?: string }[]; newSessionDefault?: NewSessionDefault }>(
+	catalog: T, saved?: { model?: string; effort?: string },
+): T {
+	const listed = catalog.models?.find((model) => model.id === saved?.model && !model.unavailableReason);
+	const newSessionDefault = listed ? { model: listed.id, effort: saved?.effort || undefined }
+		: catalog.newSessionDefault && { ...catalog.newSessionDefault, effort: saved?.effort || catalog.newSessionDefault.effort };
+	return newSessionDefault ? { ...catalog, newSessionDefault, models: withNewSessionDefault({ models: catalog.models, newSessionDefault }) } : catalog;
+}
+
 /** The model an agent runs when told none: the one its catalog marks, else the newest Sonnet for Claude Code, which marks none. */
 export function agentDefaultModel<T extends { id: string; label: string; isDefault?: boolean }>(agentId: string, models: T[] | undefined): T | undefined {
 	return models?.find((model) => model.isDefault && isConcreteModelID(model.id)) ??
