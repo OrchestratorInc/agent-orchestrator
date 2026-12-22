@@ -477,6 +477,13 @@ describe("mentioning another orchestrator", () => {
 		expect(menuOutline().join("\n")).not.toContain("Bo");
 	});
 
+	it("offers a bot whose name has a dot beside the files that match", async () => {
+		const { field } = renderComposer({ bots: [{ id: "api", name: "api.v2", look: "blue" }], filePaths: ["docs/api.v2.md"] });
+		await typeInLexicalEditor(field, "ask @api.v2");
+		await waitFor(() => expect(menuOutline().join("\n")).toContain("api.v2.md"));
+		expect(menuOutline()[0]).toBe("api.v2");
+	});
+
 	it("sends a picked bot beside the text, and nothing for a name that was only typed or pasted", async () => {
 		const { field, onSend } = renderComposer({ bots: BOTS });
 		await typeInLexicalEditor(field, "ask @Bo");

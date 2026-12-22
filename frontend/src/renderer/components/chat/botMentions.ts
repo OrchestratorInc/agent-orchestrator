@@ -1,10 +1,9 @@
-import { isPathQuery, type ComposerMention } from "../../lib/cloud-mentions";
+import type { ComposerMention } from "../../lib/cloud-mentions";
 import { MAX_SUGGESTIONS, type Suggestion } from "./composerSuggest";
 
 export type ComposerBot = Pick<ComposerMention, "id" | "name" | "look">;
 
 export function botSuggestions(bots: readonly ComposerBot[], query: string, section: string): Suggestion[] {
-	if (isPathQuery(query)) return [];
 	const needle = query.trim().toLowerCase();
 	return bots
 		.filter((bot) => bot.name.toLowerCase().includes(needle))
