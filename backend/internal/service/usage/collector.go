@@ -1528,8 +1528,13 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now, scannedFolders); err != nil {
-			return err
+		// One scan covers all of a session's bindings; a finishing one still scans, as it may get no later pass.
+		folder := string(session.ID) + "\x00" + filepath.Dir(path)
+		if _, scanned := scannedFolders[folder]; !scanned || targetState == domain.UsageBindingFinalizing {
+			if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+				return err
+			}
+			scannedFolders[folder] = struct{}{}
 		}
 	case domain.HarnessCodex:
 		if err := c.registerDiscoveredCodexChildren(ctx, binding, now); err != nil {
@@ -2079,19 +2084,11 @@ func (c *Collector) discoverClaudeContinuations(
 	session domain.SessionRecord,
 	mainPath string,
 	now time.Time,
-	scannedFolders map[string]struct{},
 ) error {
 	workspace := strings.TrimSpace(session.Metadata.WorkspacePath)
 	if workspace == "" {
 		return nil
 	}
-	// Every binding of a session shares this folder; one scan per pass finds
-	// the same files as one scan per binding.
-	folder := string(session.ID) + "\x00" + filepath.Dir(mainPath)
-	if _, scanned := scannedFolders[folder]; scanned {
-		return nil
-	}
-	scannedFolders[folder] = struct{}{}
 	candidates, err := filepath.Glob(filepath.Join(filepath.Dir(mainPath), "*.jsonl"))
 	if err != nil {
 		return err
