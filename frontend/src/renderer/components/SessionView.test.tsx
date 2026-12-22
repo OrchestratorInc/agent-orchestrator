@@ -2366,6 +2366,29 @@ describe("SessionView", () => {
 		expect(cloudResumeMock).toHaveBeenCalledTimes(1);
 	});
 
+	it("wakes a session opened again after a plan-held one was shown in between", async () => {
+		const opened = workerSession("sess-2");
+		opened.runtimeConnected = false;
+		opened.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
+		const held = workerSession("sess-1");
+		const heldCloud = held.cloud;
+		held.cloud = {
+			orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped",
+			pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true,
+		};
+		try {
+			const view = render(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
+			view.rerender(<SessionView sessionId="sess-1" />);
+			view.rerender(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledTimes(2));
+			// The plan-held session itself is never woken: the control plane resumes it.
+			expect(cloudResumeMock.mock.calls).toEqual([["cloud-org", "sess-2"], ["cloud-org", "sess-2"]]);
+		} finally {
+			held.cloud = heldCloud;
+		}
+	});
+
 	it("does not ask a waking session's absent worker to prepare its workspace", async () => {
 		const checkout = cloudCpClientMock.requestWorkspaceCheckout;
 		checkout.mockClear();
