@@ -2274,6 +2274,9 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	stopPendingQuestion(staleQuestion)
 
 	err := c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+	if err != nil {
+		err = errors.Errorf("%w: %w", ports.ErrChatInterruptRefused, err)
+	}
 	c.mu.Lock()
 	attempt.err = err
 	close(attempt.done)

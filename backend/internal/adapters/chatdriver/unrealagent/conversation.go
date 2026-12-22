@@ -97,7 +97,12 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 }
 
 func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) error {
-	return c.request(ctx, command{Type: "interrupt", ProviderTurnID: strings.TrimSpace(providerTurnID)})
+	err := c.request(ctx, command{Type: "interrupt", ProviderTurnID: strings.TrimSpace(providerTurnID)})
+	var refused requestRefusedError
+	if errors.As(err, &refused) {
+		return errors.Errorf("%w: %w", ports.ErrChatInterruptRefused, err)
+	}
+	return err
 }
 
 func (*conversation) ResolveRequest(context.Context, string, ports.ChatDecision) error {
@@ -119,6 +124,11 @@ func (c *conversation) waitReady(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// requestRefusedError is the agent's own answer that it did not carry out a request.
+type requestRefusedError string
+
+func (e requestRefusedError) Error() string { return string(e) }
 
 func (c *conversation) request(ctx context.Context, cmd command) error {
 	cmd.Version = protocolVersion
@@ -185,7 +195,7 @@ func (c *conversation) pump() {
 				case "result":
 					var resultErr error
 					if incoming.Error != "" {
-						resultErr = errors.New(incoming.Error)
+						resultErr = requestRefusedError(incoming.Error)
 					}
 					c.finishRequest(incoming.RequestID, resultErr)
 				case "event":

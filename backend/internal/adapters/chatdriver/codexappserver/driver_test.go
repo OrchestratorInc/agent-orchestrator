@@ -877,6 +877,39 @@ func TestNestedThreadDoesNotReplaceRootActiveTurn(t *testing.T) {
 	}
 }
 
+func TestInterruptSaysWhetherTheProviderRefusedIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message string
+		want    error
+	}{
+		"nothing to stop": {"no active turn to interrupt", ports.ErrChatNoActiveTurn},
+		"refused":         {"shutting down", ports.ErrChatInterruptRefused},
+		"no answer":       {"", context.DeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conv.Close() }()
+			if tc.message != "" {
+				srv.replyError("turn/interrupt", -32600, tc.message)
+			} else {
+				srv.mu.Lock()
+				delete(srv.responses, "turn/interrupt")
+				srv.mu.Unlock()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			err = conv.Interrupt(ctx, "turn-1")
+			if !errors.Is(err, tc.want) || errors.Is(err, ports.ErrChatInterruptRefused) != (name == "refused") {
+				t.Fatalf("Interrupt = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 // Resume must not quietly become a fresh thread: that would present unrelated
 // history as continuous.
 func TestResumeFailureDoesNotFallBackToStart(t *testing.T) {

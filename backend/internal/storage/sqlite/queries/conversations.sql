@@ -1568,6 +1568,12 @@ WHERE id = sqlc.arg(id)
   AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued';
 
+-- name: SetConversationTurnStopKeepsQueue :exec
+UPDATE conversation_turns
+SET stop_keeps_queue = sqlc.arg(stop_keeps_queue)
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND provider_turn_id = sqlc.arg(provider_turn_id);
+
 -- name: SetQueuedComposerSwitch :execrows
 UPDATE conversation_turns
 SET provider_switch_json = sqlc.arg(provider_switch_json)

@@ -3071,6 +3071,17 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 	}, nil
 }
 
+// SetTurnStopKeepsQueue records whether a running turn is being stopped by AO, which lets its queue go on.
+func (s *Store) SetTurnStopKeepsQueue(ctx context.Context, conversationID, providerTurnID string, keeps bool) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	params := gen.SetConversationTurnStopKeepsQueueParams{ConversationID: conversationID, ProviderTurnID: providerTurnID}
+	if keeps {
+		params.StopKeepsQueue = 1
+	}
+	return q.SetConversationTurnStopKeepsQueue(ctx, params)
+}
+
 // SetQueuedComposerSwitch updates waiting human messages without changing explicit context resets.
 func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error) {
 	q, unlock := s.conversationWriter(ctx)
@@ -5558,6 +5569,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
 		ProviderSwitchJSON: row.ProviderSwitchJson,
+		StopKeepsQueue:     row.StopKeepsQueue != 0,
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String

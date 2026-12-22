@@ -5342,6 +5342,92 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	}
 }
 
+func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
+	ctx := context.Background()
+	stop := func(c *chatsvc.Controller) error { return c.Interrupt(ctx) }
+	keep := func(c *chatsvc.Controller) error { return c.InterruptKeepingQueue(ctx) }
+	refused := fmt.Errorf("%w: busy", ports.ErrChatInterruptRefused)
+	type call struct {
+		do  func(*chatsvc.Controller) error
+		err error
+	}
+	for name, tc := range map[string]struct {
+		calls      []call
+		sent, held bool
+		// A user's Stop that has not taken effect is forgotten by a restart, so the queue waits for the user.
+		heldAfterRestart bool
+	}{
+		"interrupted by AO":                      {calls: []call{{keep, nil}}, sent: true},
+		"AO's interrupt got no answer":           {calls: []call{{keep, context.DeadlineExceeded}}, sent: true},
+		"AO's interrupt was refused":             {calls: []call{{keep, refused}}, held: true},
+		"AO's second interrupt was refused":      {calls: []call{{keep, nil}, {keep, refused}}, sent: true},
+		"user stops after AO":                    {calls: []call{{keep, nil}, {stop, nil}}, heldAfterRestart: true},
+		"user stops before AO":                   {calls: []call{{stop, nil}, {keep, nil}}, heldAfterRestart: true},
+		"user's Stop after AO was refused":       {calls: []call{{keep, nil}, {stop, refused}}, sent: true},
+		"nobody interrupted the turn through AO": {held: true},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart=%v", name, restart), func(t *testing.T) {
+				st := openStore(t)
+				var ids atomic.Int32
+				start := func(conv ports.ChatConversation, thread string) *chatsvc.Controller {
+					svc := chatsvc.New(chatsvc.Options{
+						Store: st, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+						Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("id-%d", ids.Add(1)) },
+					})
+					t.Cleanup(func() { svc.StopAll(ctx) })
+					ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+						SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: thread,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return ctrl
+				}
+				first := &lateCompletionConversation{newFakeConversation(), nil}
+				ctrl, provider := start(first, ""), first.fakeConversation
+				for _, text := range []string{"running", "typed"} {
+					if _, err := ctrl.Send(ctx, ports.ChatUserMessage{Text: text}); err != nil {
+						t.Fatal(err)
+					}
+					if text == "running" {
+						provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+					}
+				}
+				for _, call := range tc.calls {
+					first.interruptErr = call.err
+					if err := call.do(ctrl); !errors.Is(err, call.err) {
+						t.Fatalf("interrupt = %v, want %v", err, call.err)
+					}
+				}
+				if restart {
+					provider = newFakeConversation()
+					provider.turnSeq = 1
+					start(&liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: provider}}, first.ProviderConversationID())
+				}
+				before := len(provider.sentTexts())
+				provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+				want := domain.TurnStateInterrupted
+				switch {
+				case tc.sent:
+					want = domain.TurnStateRunning
+				case tc.held || restart && tc.heldAfterRestart:
+					want = domain.TurnStateQueued
+				}
+				h := &harness{st: st, ctrl: ctrl}
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+					return s.Turns[0].State == domain.TurnStateInterrupted && s.Turns[1].State == want
+				})
+				time.Sleep(20 * time.Millisecond)
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Turns[1].State == want })
+				if got := provider.sentTexts(); tc.sent != (len(got) == before+1) {
+					t.Fatalf("sent %q, want the typed message sent: %v", got, tc.sent)
+				}
+			})
+		}
+	}
+}
+
 type lateCompletionConversation struct {
 	*fakeConversation
 	interruptErr error
@@ -6812,6 +6898,22 @@ func TestInterruptReconcilesStaleRunningTurnOnDisk(t *testing.T) {
 	})
 	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, "chat.interrupt.reconciled") {
 		t.Errorf("no idle signal after reconciliation; signals = %v", h.activity.snapshot())
+	}
+}
+
+func TestInterruptKeepingQueueReconcilesStaleRunningTurnOnDisk(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	relayParked(t, h, "waiting", "waiting")
+	if err := h.st.AdoptProviderTurn(ctx, h.ctrl.ConversationID(), testSession,
+		h.ctrl.Generation(), "stale-turn-id", "stale-running-turn", h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptKeepingQueue(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "waiting") {
+		t.Fatalf("sent %q, want the waiting message", got)
 	}
 }
 

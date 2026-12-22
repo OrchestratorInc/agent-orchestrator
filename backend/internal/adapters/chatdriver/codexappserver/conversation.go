@@ -1017,6 +1017,10 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		if isNoActiveTurn(err) {
 			return ports.ErrChatNoActiveTurn
 		}
+		var refused *rpcError
+		if errors.As(err, &refused) {
+			return errors.Errorf("turn/interrupt: %w: %w", ports.ErrChatInterruptRefused, err)
+		}
 		return errors.Errorf("turn/interrupt: %w", err)
 	}
 	return nil
