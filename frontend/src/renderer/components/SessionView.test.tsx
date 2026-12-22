@@ -7752,6 +7752,28 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(true);
 	});
 
+	it("keeps Browser closed for the same message's browser_run after visiting another session or page", () => {
+		workerSession("sess-1").lastUserMessageAt = "2026-06-10T00:02:00Z";
+		let view = render(<SessionView sessionId="sess-1" />);
+		const run = (commandId: string) => {
+			browserViewState.agentBrowserActive = true;
+			browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId, startObserved: true };
+			view.rerender(<SessionView sessionId="sess-1" />);
+		};
+		run("run-1");
+		expect(inspectorOpen("sess-1")).toBe(true);
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+
+		view.rerender(<SessionView sessionId="sess-2" />);
+		run("run-2");
+		expect(inspectorOpen("sess-1")).toBe(false);
+
+		view.unmount();
+		view = render(<SessionView sessionId="sess-1" />);
+		run("run-3");
+		expect(inspectorOpen("sess-1")).toBe(false);
+	});
+
 	it("only badges Browser for a browser_run that started before the user switched in", () => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		browserViewState.agentBrowserActive = true;

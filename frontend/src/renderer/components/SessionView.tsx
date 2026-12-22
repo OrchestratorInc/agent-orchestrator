@@ -282,6 +282,9 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 }
 
 const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run", "handoff"]);
+// The user message browser_run last opened Browser for, by session. Kept outside
+// the view so leaving the session does not open a panel the user closed.
+const browserRunRevealedTurns = new Map<string, string>();
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -1009,7 +1012,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		openedSession.current = { key: "", checked: true };
 	}, []);
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
-	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string>; runTurn?: string }>({ sessionId: uiSessionId, commands: new Set() });
+	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
@@ -3462,8 +3465,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
 			const turn = session?.lastUserMessageAt ?? "";
 			const isRun = activity.action === "run";
-			if (!isRun || revealedBrowserCommandsRef.current.runTurn !== turn) {
-				if (isRun) revealedBrowserCommandsRef.current.runTurn = turn;
+			if (!isRun || browserRunRevealedTurns.get(uiSessionId) !== turn) {
+				if (isRun) browserRunRevealedTurns.set(uiSessionId, turn);
 				revealBrowserPanel();
 				return;
 			}
