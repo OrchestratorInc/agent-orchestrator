@@ -1413,6 +1413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-spawns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a session a Cloud session asked for */
+        post: operations["cloudSpawnSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/computer-use/agent-tools": {
         parameters: {
             query?: never;
@@ -7457,6 +7474,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/task-preparations/{token}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Start the selected agent in a prepared task's worktree before it is sent */
+        put: operations["setTaskAgent"];
+        post?: never;
+        /** Stop the agent started for an unsent task and keep its worktree */
+        delete: operations["stopTaskAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/telemetry/identity": {
         parameters: {
             query?: never;
@@ -8332,6 +8367,11 @@ export interface components {
             partSize: number;
             parts: components["schemas"]["ArtifactSnapshotPart"][];
         };
+        ArtifactTotals: {
+            /** Format: int64 */
+            bytes: number;
+            files: number;
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -8897,6 +8937,27 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudSpawnOrigin: {
+            name: string;
+            projectName: string;
+            sessionId: string;
+        };
+        CloudSpawnRequest: {
+            branch?: string;
+            clientRequestId?: string;
+            displayName?: string;
+            effort?: string;
+            harness?: string;
+            /** @enum {string} */
+            kind?: "worker" | "orchestrator";
+            /** @enum {string} */
+            mode?: "chat" | "tui";
+            model?: string;
+            origin: components["schemas"]["CloudSpawnOrigin"];
+            projectId: string;
+            prompt?: string;
+            walled: boolean;
         };
         CloudSuggestionConfig: {
             batteryLowPct: number;
@@ -9938,6 +9999,7 @@ export interface components {
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
             chatProviderPreserved: boolean;
+            cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
             createdAt: string;
             displayName?: string;
@@ -10597,6 +10659,7 @@ export interface components {
         DelegateTaskResponse: {
             ok: boolean;
             orchestratorId?: string;
+            session?: components["schemas"]["ControllersSessionView"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {
@@ -10716,6 +10779,7 @@ export interface components {
             downloadBytes: number;
             id: string;
             installed: boolean;
+            languageControl: boolean;
             languages?: string[];
             license?: string;
             name: string;
@@ -10723,13 +10787,18 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel";
+            action: "install" | "select" | "delete" | "cancel" | "unload";
             model?: string;
         };
         DictationStatus: {
+            arch: string;
+            compute: string;
             error: string;
             installing: string;
+            loaded: boolean;
             models: components["schemas"]["DictationModel"][];
+            platform: string;
+            platformReason: string;
             preparing: boolean;
             /** Format: int64 */
             progressDone: number;
@@ -10738,11 +10807,18 @@ export interface components {
             recording: boolean;
             selected: string;
             stage: string;
+            supported: boolean;
         };
         DomainActivity: {
             /** Format: date-time */
             lastActivityAt: string;
             state: string;
+        };
+        DomainCloudOrigin: {
+            name: string;
+            projectName: string;
+            sessionId: string;
+            walled: boolean;
         };
         DomainConversationBatchedDelivery: {
             deliveredWithTurnId: string;
@@ -11525,6 +11601,8 @@ export interface components {
             sourceLabel?: string;
         };
         MoveExportResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             changes: number;
             handoffNote: string;
             manifest: components["schemas"]["MoveManifest"];
@@ -11565,6 +11643,8 @@ export interface components {
             wip: boolean;
         };
         MovePreviewResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
@@ -11920,6 +12000,7 @@ export interface components {
         };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
+            currentRepoKey?: string;
             folderMissing: boolean;
             id: string;
             identity?: components["schemas"]["OrchestratorIdentityView"];
@@ -12587,6 +12668,7 @@ export interface components {
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
             chatProviderPreserved: boolean;
+            cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
             createdAt: string;
             displayName?: string;
@@ -13112,8 +13194,10 @@ export interface components {
         };
         SessionTransfer: {
             archive?: components["schemas"]["DomainSessionTransferArchive"];
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             bundle?: boolean;
+            currentRepoKey?: string;
             displayName?: string;
             effort?: string;
             effortPinned?: boolean;
@@ -13357,6 +13441,19 @@ export interface components {
             from?: string;
             key: string;
             record: components["schemas"]["ShareLinkRecord"];
+        };
+        SetTaskAgentRequest: {
+            accountId?: string;
+            agent?: string;
+            /** @enum {string} */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /** @enum {string} */
+            autoCompactWindow?: "200k" | "500k" | "1m" | "off";
+            effort?: null | string;
+            fastMode?: boolean;
+            /** @enum {string} */
+            mode?: "tui" | "chat";
+            model?: string;
         };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
@@ -19965,6 +20062,66 @@ export interface operations {
             };
         };
     };
+    cloudSpawnSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSpawnRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listComputerUseAgentTools: {
         parameters: {
             query?: never;
@@ -22780,7 +22937,10 @@ export interface operations {
     };
     streamDictation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                language?: null | string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -43152,6 +43312,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setTaskAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque speculative task-worktree token. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    stopTaskAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque speculative task-worktree token. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Implemented */
             501: {

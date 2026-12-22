@@ -34,7 +34,7 @@ const fixtures = vi.hoisted(() => {
 		freshInterfaceSwitch: interfaceSwitch,
 		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
-		navigation: { setOptions: vi.fn() },
+		navigation: { setOptions: vi.fn(), addListener: () => () => {}, getState: () => undefined },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 		alert: vi.fn(),
 		backOr: vi.fn(),
@@ -79,6 +79,7 @@ vi.mock("expo-router", async () => {
 		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
+		useRoute: () => ({ key: "terminal" }),
 		useRouter: () => fixtures.router,
 	};
 });
@@ -194,6 +195,9 @@ import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { INTERFACE_HANDOFF_WAIT_MS } from "./useInterfaceHandoff";
 import { TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
+import { sendMessage } from "../api";
+import { MOBILE_EVENTS } from "../telemetry/events";
+import { setMessageSentSink } from "../telemetry/messagesSent";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -527,4 +531,32 @@ it("keeps the text for a terminal that closed while the field settled", async ()
 	await act(async () => send("ls"));
 	expect(fixtures.mux!.sendInput).not.toHaveBeenCalled();
 	expect(composer().value).toBe("ls");
+});
+
+describe("messages sent from the terminal's composer", () => {
+	const sink = vi.fn();
+	const composer = () => find("Composer")[0].props as { onTargetChange(target: string): void; onSend(text: string): Promise<void> };
+	const counted = (outcome: "succeeded" | "failed") => [MOBILE_EVENTS.messageSent, { mode: "tui", outcome }];
+	beforeEach(() => { sink.mockReset(); setMessageSentSink(sink); });
+	afterEach(() => setMessageSentSink(null));
+
+	it("counts one delivered to the agent, and one the machine refused", async () => {
+		await mount();
+		await act(async () => composer().onSend("run the tests"));
+		vi.mocked(sendMessage).mockRejectedValueOnce(new Error("refused"));
+		await act(async () => composer().onSend("run the tests"));
+		expect(sink.mock.calls).toEqual([counted("succeeded"), counted("failed")]);
+		expect(JSON.stringify(sink.mock.calls)).not.toContain("run the tests");
+	});
+
+	it("counts one typed into the terminal, and one with no terminal open to take it", async () => {
+		await mount();
+		await act(async () => fixtures.mux!.handlers.onStatus("open"));
+		await act(async () => composer().onTargetChange("terminal"));
+		await act(async () => composer().onSend("ls"));
+		expect(fixtures.mux!.sendInput).toHaveBeenCalledTimes(1);
+		await act(async () => fixtures.mux!.handlers.onStatus("closed"));
+		await act(async () => composer().onSend("ls"));
+		expect(sink.mock.calls).toEqual([counted("succeeded"), counted("failed")]);
+	});
 });
