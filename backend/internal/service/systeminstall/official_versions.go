@@ -18,6 +18,8 @@ import (
 // not pick an update method from it.
 const officialReleaseSource = "official-release"
 
+const grokUnifiedFeed Target = "grok-unified"
+
 // errNoOfficialSource means AO knows no vendor release channel for a harness.
 var errNoOfficialSource = errors.New("systeminstall: no official release source")
 
@@ -64,6 +66,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		return officialSource{kind: officialText, ref: "https://downloads.claude.ai/claude-code-releases/latest"}, true
 	case TargetCodex:
 		return officialSource{kind: officialJSON, ref: "https://releases.openai.com/codex/channels/latest", field: "tag_name"}, true
+	case grokUnifiedFeed:
+		return officialSource{kind: officialText, ref: "https://x.ai/cli/unified/latest"}, true
 	case TargetGrok:
 		return officialSource{kind: officialText, ref: "https://x.ai/cli/stable"}, true
 	case TargetKimi:

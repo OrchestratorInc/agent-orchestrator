@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // When a wake counts as ended. A wake whose turn is known ends with that turn; these cover the rest.
@@ -166,11 +167,11 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		b.WriteString(" nothing else since your last wake.")
 	}
 	if in.UserTurn {
-		b.WriteString("\n\nThis is background for you, not for your reply: answer what the user wrote, and mention any of it only if they have to act on it.")
+		b.WriteString("\n\n" + orchestratorv2.UserTurnNote)
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\nWhat you write after your last command reaches the user in your chat. Lead with what is ready or what you need, with a link, then add what they should know before acting on it, such as a reviewer's comment or a risk. Leave routine detail behind the link. If work is stuck until they answer, ask with your ask-the-user question tool (for example AskUserQuestion), which notifies them. End with any other question in plain text; it only shows in the chat. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
+	b.WriteString("\n\n" + orchestratorv2.WakeEnding)
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
@@ -179,7 +180,7 @@ func (o *Outcomes) SubagentNote(ctx context.Context) string {
 	if !o.v2(ctx) {
 		return ""
 	}
-	return "The user doesn't see this message or your subagents. If other parts of this work are still running, end with no text. Otherwise give them the answer itself, without saying how it was found."
+	return orchestratorv2.SubagentNote
 }
 
 func (o *Outcomes) why(in reportsvc.WakeInput) string {
@@ -325,6 +326,8 @@ func followUpSummary(f domain.OrchestratorFollowUp) string {
 		due = " at " + f.DueAt.Local().Format("15:04 Jan 2")
 	}
 	switch {
+	case f.ForPR():
+		return fmt.Sprintf("%s: PR watch on %s for %s: %s", f.ID, f.RelatedRef, f.MatchEvent, f.Instruction)
 	case f.ForUser() && f.FireMode == domain.FollowUpUnlessEventBy:
 		return fmt.Sprintf("%s: with the user, unless they have %s by%s: %s", f.ID, userEventText(f.MatchEvent), due, f.Instruction)
 	case f.ForUser() && f.Kind == domain.FollowUpEventWatch:
@@ -1025,7 +1028,7 @@ func (o *Outcomes) wakeEnded(ctx context.Context, w openWake, sessions map[domai
 }
 
 // DigestMarker starts a final reply the orchestrator wants in the user's digest rather than shown now.
-const DigestMarker = "[digest]"
+const DigestMarker = orchestratorv2.DigestMarker
 
 // endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
 // DigestMarker becomes a digest line (dropped while the user's digest is off), and no reply keeps the wake silent.

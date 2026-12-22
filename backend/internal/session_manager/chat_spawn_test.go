@@ -52,6 +52,7 @@ func newChatManager(t testing.TB, chat ChatLauncher) (*Manager, *fakeStore, *fak
 		DataDir:   t.TempDir(),
 		LookPath:  lookPath,
 	})
+	m.taskNamingDelay = 0
 	return m, st, rt
 }
 
@@ -1771,6 +1772,67 @@ func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 	}
 	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, launcher.started[0].Env); got != nil {
 		t.Fatalf("unreal agent got tool servers %+v; its driver refuses them", got)
+	}
+}
+
+func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
+	launcher := &recordingLauncher{}
+	mgr, _, _ := newChatManager(t, launcher)
+	mgr.executable = func() (string, error) { return "/opt/ao/bin/ao", nil }
+	mgr.runFilePath = "/ao-test/running.json"
+	mgr.SetCanvasEnabled(func(context.Context) bool { return true })
+	var minted []string
+	mgr.SetAOMCP(func(sessionID, _ string) (ports.ChatMCPServerConfig, bool) {
+		minted = append(minted, sessionID)
+		return ports.ChatMCPServerConfig{
+			Name:    "ao",
+			Type:    "http",
+			URL:     "http://127.0.0.1:4321/mcp/s/" + sessionID + "/ao",
+			Headers: map[string]string{"Authorization": "Bearer hmac-" + sessionID},
+		}, true
+	})
+
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir, EnvRunFile: "/ao-test/running.json"}
+		got := mgr.aoMCPServers(context.Background(), harness, env)
+		if len(got) != 1 {
+			t.Fatalf("%s: servers = %+v", harness, got)
+		}
+		if got[0].Name != "ao" || got[0].Type != "http" || got[0].URL != "http://127.0.0.1:4321/mcp/s/"+env[EnvSessionID]+"/ao" ||
+			got[0].Headers["Authorization"] != "Bearer hmac-"+env[EnvSessionID] || got[0].Headers["X-AO-Browser-Capability"] != "" {
+			t.Fatalf("%s: http server = %+v", harness, got[0])
+		}
+		if got[0].Relay == nil || got[0].Relay.Type != "stdio" || got[0].Relay.Command != "/opt/ao/bin/ao" ||
+			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] || got[0].Relay.Env[envCanvas] != "1" ||
+			got[0].Relay.Env[EnvBrowserCapability] != "" {
+			t.Fatalf("%s: relay = %+v", harness, got[0].Relay)
+		}
+	}
+
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessGemini, domain.HarnessCursor} {
+		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir}
+		got := mgr.aoMCPServers(context.Background(), harness, env)
+		if len(got) != 1 || got[0].Type != "stdio" || got[0].Relay != nil {
+			t.Fatalf("%s: expected stdio ao-mcp without HTTP, got %+v", harness, got)
+		}
+	}
+
+	if len(minted) != 2 {
+		t.Fatalf("minted = %v, want only claude-code and codex", minted)
+	}
+
+	// Non-absolute or missing executable must not emit a relay-less HTTP config.
+	for name, execFn := range map[string]func() (string, error){
+		"relative executable": func() (string, error) { return "bin/ao", nil },
+		"executable error":    func() (string, error) { return "", errors.New("not found") },
+	} {
+		mgr.executable = execFn
+		for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+			env := map[string]string{EnvSessionID: "no-exec-" + string(harness)}
+			if got := mgr.aoMCPServers(context.Background(), harness, env); got != nil {
+				t.Fatalf("%s (%s): got %+v, want nil", name, harness, got)
+			}
+		}
 	}
 }
 

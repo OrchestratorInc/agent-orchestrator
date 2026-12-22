@@ -224,14 +224,41 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 					return fmt.Errorf("check review run before posting: %w", err)
 				}
 			}
+			review, err := markReviewBody(fields, request.RunID)
+			if err != nil {
+				return fmt.Errorf("read GitHub review: %w", err)
+			}
 			post := aoprocess.CommandContext(cmd.Context(), "gh", "api", "--method", "POST", request.Endpoint, "--input", "-", "--jq", ".id")
-			post.Stdin = bytes.NewReader(request.Review)
+			post.Stdin = bytes.NewReader(review)
 			post.Stdout, post.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 			return post.Run()
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", "Worker session ID for the review run")
 	return cmd
+}
+
+// markReviewBody appends AO's reviewer marker to the review body, so the
+// worker's feedback relay can tell this review from a person's.
+func markReviewBody(fields map[string]json.RawMessage, runID string) ([]byte, error) {
+	var body string
+	if raw, ok := fields["body"]; ok {
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, err
+		}
+	}
+	if !domain.HasReviewRunMarker(body) {
+		if body != "" {
+			body += "\n\n"
+		}
+		body += domain.ReviewRunMarker(runID)
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	fields["body"] = encoded
+	return json.Marshal(fields)
 }
 
 // checkReviewPostRun rejects work left in a persistent reviewer's chat after
