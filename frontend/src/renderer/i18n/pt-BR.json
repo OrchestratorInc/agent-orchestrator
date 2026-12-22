@@ -7758,7 +7758,6 @@
 	"projectBots.switchMarker.label": "Trocado para bot",
 	"projectBots.switchMarker.named": "Trocado para {{name}}",
 	"projectBots.switchMarker.back": "Trocado de volta para Orchestrator",
-	"projectBots.chat.switching": "Mudando o orquestrador para o Chat…",
 	"projectBots.chat.waiting": "Aguardando o orquestrador terminar antes de mudá-lo para o Chat…",
 	"projectBots.chat.failed": "Não foi possível mudar o orquestrador para o Chat.",
 	"projectBots.chat.retry": "Tentar novamente",

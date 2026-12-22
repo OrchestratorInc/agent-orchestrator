@@ -7758,7 +7758,6 @@
 	"projectBots.switchMarker.label": "Passé en bot",
 	"projectBots.switchMarker.named": "Passé à {{name}}",
 	"projectBots.switchMarker.back": "Retour à Orchestrator",
-	"projectBots.chat.switching": "Passage de l'orchestrateur en Chat…",
 	"projectBots.chat.waiting": "En attente de la fin de l'orchestrateur avant de le passer en Chat…",
 	"projectBots.chat.failed": "L'orchestrateur n'a pas pu passer en Chat.",
 	"projectBots.chat.retry": "Réessayer",

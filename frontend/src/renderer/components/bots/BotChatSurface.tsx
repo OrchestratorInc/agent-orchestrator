@@ -34,6 +34,17 @@ export function BotNotice({ children, alert, action }: { children: ReactNode; al
 	);
 }
 
+/** The orchestrator's mascot in the middle of its page while it is being set up. */
+export function BotSettingUp({ bot }: { bot: Pick<BotView, "name" | "color"> }) {
+	const { t } = useTranslation();
+	return (
+		<div role="status" className="flex h-full flex-col items-center justify-center gap-5 p-6 text-center">
+			<BotMascot color={bot.color} working className="h-28 w-32" />
+			<p className="max-w-md text-subtitle font-semibold text-foreground">{t("projectBots.chat.settingUp", { name: bot.name })}</p>
+		</div>
+	);
+}
+
 /**
  * A bot's page, the same for a standalone bot and for a project Orchestrator
  * V2 shows as its orchestrator: the ordinary chat view on the bot's home
@@ -139,7 +150,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						<div className="h-full min-h-0" inert={settingUp}>
 							{!homeSessionId ? (
-								noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
+								settingUp ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 							) : (setupActive && !setupRecord) || setupUnknown ? (
 								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 							) : home && historyHold !== "none" ? (
@@ -196,9 +207,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							)}
 						</div>
 						{settingUp ? (
-							<div role="status" className="absolute inset-0 z-chrome flex flex-col items-center justify-center gap-5 bg-background p-6 text-center">
-								<BotMascot color={bot.color} working className="h-28 w-32" />
-								<p className="max-w-md text-subtitle font-semibold text-foreground">{t("projectBots.chat.settingUp", { name: bot.name })}</p>
+							<div className="absolute inset-0 z-chrome bg-background">
+								<BotSettingUp bot={bot} />
 							</div>
 						) : null}
 					</div>

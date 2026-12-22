@@ -7484,7 +7484,6 @@
 	"projectBots.switchMarker.label": "Bota geçiş yapıldı",
 	"projectBots.switchMarker.named": "{{name}} öğesine geçildi",
 	"projectBots.switchMarker.back": "Orchestrator öğesine geri dönüldü",
-	"projectBots.chat.switching": "Orkestratör Sohbet'e geçiriliyor…",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
 	"projectBots.chat.retry": "Yeniden dene",

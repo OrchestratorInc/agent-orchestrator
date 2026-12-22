@@ -7594,7 +7594,6 @@
 	"projectBots.switchMarker.label": "Switched to bot",
 	"projectBots.switchMarker.named": "Switched to {{name}}",
 	"projectBots.switchMarker.back": "Switched back to Orchestrator",
-	"projectBots.chat.switching": "Switching the orchestrator to Chat…",
 	"projectBots.chat.waiting": "Waiting for the orchestrator to finish before switching it to Chat…",
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",
 	"projectBots.chat.ownerStarts": "The orchestrator isn't running. It starts when the project's owner opens it.",

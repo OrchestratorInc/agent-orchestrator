@@ -7504,7 +7504,6 @@
 	"projectBots.switchMarker.label": "Zum Bot gewechselt",
 	"projectBots.switchMarker.named": "Zu {{name}} gewechselt",
 	"projectBots.switchMarker.back": "Zurück zu Orchestrator gewechselt",
-	"projectBots.chat.switching": "Orchestrator wird auf Chat umgestellt…",
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.failed": "Der Orchestrator konnte nicht auf Chat umgestellt werden.",
 	"projectBots.chat.retry": "Erneut versuchen",
