@@ -1,10 +1,13 @@
 package sessionmanager
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -21,6 +24,33 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 		"{{PATH}}", projectValue(project.Path),
 	).Replace(strings.TrimSpace(orchestratorV2Prompt))
 }
+
+// builtInV2PromptHash identifies the text this build ships for V2 orchestrators. Fixed placeholders stand in for the
+// user's values and settings, so only an app update changes it.
+var builtInV2PromptHash = sync.OnceValue(func() string {
+	const user = "-"
+	placeholder := &Manager{dataDir: user}
+	remoteBrowser := &Manager{dataDir: user, agentBrowserURL: user}
+	cfg := systemPromptConfig{
+		Role: sessionPromptRoleOrchestrator, V2: true, Chat: true,
+		Project:  promptProject{ID: user, Name: user, Repo: user, DefaultBranch: user, Path: user},
+		Identity: user, IdentityFile: user, OrchestratorRules: user,
+		Objective: user, ObjectiveFile: user, ObjectiveRules: user, PRWatch: true, TimeZone: user,
+		AdditionalSections: []string{
+			workspaceOrchestratorPrompt(nil),
+			ownedRootPrompt(domain.KindOrchestrator, nil),
+			placeholder.orchestratorV2SkillPointer(true),
+			remoteBrowser.orchestratorV2SkillPointer(true),
+			computerUsePrompt(user, ""),
+			computerUsePrompt(user, user),
+			placeholder.artifactPrompt(user, true),
+		},
+	}
+	withRules := buildSystemPromptText(cfg)
+	cfg.ObjectiveRules = ""
+	sum := sha256.Sum256([]byte(withRules + "\n" + objectiveV2Prompt(cfg)))
+	return hex.EncodeToString(sum[:])
+})
 
 func identityPrompt(identity, file string) string {
 	identity = strings.TrimRight(identity, "\n")

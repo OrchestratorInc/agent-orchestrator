@@ -74,3 +74,10 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	writeSnapshotRefs = fn
 	return func() { writeSnapshotRefs = previous }
 }
+
+// SetPromptWakeRetryDelaysForTest shortens the waits between starts on a new prompt.
+func SetPromptWakeRetryDelaysForTest(delays ...time.Duration) (restore func()) {
+	previous := promptWakeRetryDelays
+	promptWakeRetryDelays = delays
+	return func() { promptWakeRetryDelays = previous }
+}

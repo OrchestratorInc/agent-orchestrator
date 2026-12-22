@@ -595,6 +595,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		}
 		return false, err
 	}
+	if opts.promptRefresh {
+		s.noteStoppedForPrompt(id)
+	}
 	controller.mu.Lock()
 	controller.handoff = controllerHandoffHibernate
 	controller.suppressStoppedActivity = true
@@ -664,6 +667,7 @@ func (s *Service) clearHibernation(ctx context.Context, id domain.SessionID) err
 	s.wakeMu.Lock()
 	delete(s.updateStops, id)
 	delete(s.launchStops, id)
+	delete(s.promptStops, id)
 	s.wakeMu.Unlock()
 	if s.sessions == nil {
 		return nil
@@ -903,6 +907,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Lock()
 		run.err = resultErr
 		delete(s.wakeRuns, id)
+		delete(s.promptStops, id)
 		s.waking[id]--
 		if s.waking[id] == 0 {
 			delete(s.waking, id)
@@ -911,7 +916,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	if err := s.wakeWithRetry(ctx, id); err != nil {
+	if err := s.wakeStopped(ctx, id); err != nil {
 		return finish(err)
 	}
 	if !s.HasLiveChatController(id) {
