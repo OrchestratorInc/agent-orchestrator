@@ -1,5 +1,6 @@
 import dagre, { type GraphEdge, type Node } from "@dagrejs/dagre";
 import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { canPlan, canSplit, type PilotTask } from "../../shared/pilot-tree";
 import type { PlanTarget } from "./PilotPlan";
 
@@ -36,6 +37,7 @@ export function dependencyLayout(tasks: PilotTask[]) {
 }
 
 export function DependencyGraph({ tasks, actor, plan }: { tasks: PilotTask[]; actor: string; plan: (target: PlanTarget) => void }) {
+	const { t } = useTranslation();
 	const [path, setPath] = useState<string[]>([]);
 	const cluster = path.reduce<PilotTask | undefined>((parent, id, index) =>
 		graphItems(index === 0 ? tasks : parent?.children ?? []).find(task => task.id === id), undefined);
@@ -46,7 +48,7 @@ export function DependencyGraph({ tasks, actor, plan }: { tasks: PilotTask[]; ac
 	if (!nodes.length) return tasks.length ? <p>No individual tasks in these groups.</p> : null;
 	return <>
 		<div className="pilot-graph-tools">
-			{cluster && <button onClick={() => { setPath(path.slice(0, -1)); select(cluster.id); }}>Back to parent graph</button>}
+			{cluster && <button onClick={() => { setPath(path.slice(0, -1)); select(cluster.id); }}>{t("pilot.split.back")}</button>}
 			<span>Prerequisite → Dependent</span>
 			<button aria-label="Zoom out" disabled={zoom <= .5} onClick={() => setZoom(zoom - .25)}>−</button>
 			<button aria-label="Reset zoom" onClick={() => setZoom(1)}>{zoom * 100}%</button>
@@ -64,14 +66,14 @@ export function DependencyGraph({ tasks, actor, plan }: { tasks: PilotTask[]; ac
 					onClick={() => select(selected === task.id ? "" : task.id)}>
 					<span><small>{task.id} · {task.priority}</small><small className={task.state === "done" ? "pilot-green" : ""}>{task.state}</small></span>
 					<strong>{task.title}</strong>
-					{task.split && task.progress && <small>Subtasks · {task.progress.done} / {task.progress.total} done</small>}
+					{task.split && task.progress && <small>{t("pilot.split.progress", task.progress)}</small>}
 				</button>)}
 			</div>
 		</div>
 		{current && <div className="pilot-graph-tools">
 			<span>{current.id} · {current.title}<br />Depends on {current.dependencies?.join(", ") || "no tasks"}</span>
-			{current.split && <button onClick={() => { setPath([...path, current.id]); select(""); }}>Show subtasks</button>}
-			{canSplit(current, actor) && <button onClick={() => plan({ split: current })}>Split into subtasks</button>}
+			{current.split && <button onClick={() => { setPath([...path, current.id]); select(""); }}>{t("pilot.split.show")}</button>}
+			{canSplit(current, actor) && <button onClick={() => plan({ split: current })}>{t("pilot.split.action")}</button>}
 			{canPlan(current, actor) && <button onClick={() => plan({ edit: current })}>Edit task</button>}
 		</div>}
 	</>;

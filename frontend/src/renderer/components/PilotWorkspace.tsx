@@ -116,6 +116,7 @@ export function filterTasks(tasks: PilotTask[], search: string, state: string): 
 }
 
 function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
+	const { t } = useTranslation();
 	const [open, setOpen] = useState(Boolean(task.progress));
 	const done = task.summary ? !!task.progress?.total && task.progress.done === task.progress.total : task.state === "done";
 	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : Circle;
@@ -124,8 +125,9 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 	const details = !task.summary && <dl>
 		<Definition definition={task.definition} />
 		{Object.entries({ Owner: task.split ? null : task.owner ?? "Unassigned", Reviewer: task.reviewer,
-			"Parent specification": task.split_level && task.split_level > 1 ? task.parent : null,
-			"Pull request base": task.split_level && task.split_level > 1 && !task.split ? task.stacked_on ? "Branch of " + task.stacked_on : "main" : null,
+			[t("pilot.split.parent")]: task.split_level && task.split_level > 1 ? task.parent : null,
+			[t("pilot.split.base")]: task.split_level && task.split_level > 1 && !task.split ?
+				task.stacked_on ? t("pilot.split.stackOn", { title: task.stacked_on }) : t("pilot.split.defaultBase") : null,
 			[task.state === "done" ? "Review notes" : "Requested changes"]: task.feedback,
 			"Original brief": task.brief, Source: task.source, "Original criteria": task.acceptance,
 			[task.feedback && task.state !== "done" ? "Previous result" : "Result"]: task.result, Evidence: task.evidence })
@@ -141,7 +143,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 				<span className="pilot-title">{task.title}</span>
 				<small>{task.id} · {task.priority}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
-			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}{task.state === "cancelled" && " · Cancelled"}</span> :
+			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}{task.state === "cancelled" && " · " + t("pilot.split.cancelled")}</span> :
 				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
 		</button>
 		{!task.archived_at && task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
@@ -149,11 +151,11 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 			<button aria-label={"Review " + task.id} onClick={() => plan({ edit: task })}>Review</button>}
 		{actor === "principal" && archiveAllowed(task.id) && <button disabled={busy} aria-label={(task.archived_at ? "Restore " : "Archive ") + task.id} onClick={() => archive(task)}>{task.archived_at ? "Restore" : "Archive"}</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
-		{canSplit(task, actor) && <button title="Split into subtasks" aria-label={"Split " + task.id + " into subtasks"} onClick={() => plan({ split: task })}>Split</button>}
+		{canSplit(task, actor) && <button title={t("pilot.split.action")} aria-label={t("pilot.split.title", { id: task.id })} onClick={() => plan({ split: task })}>{t("pilot.split.split")}</button>}
 		{task.split && task.state === "open" && actor === "principal" &&
-			<button aria-label={"Cancel " + task.id} onClick={() => plan({ cancel: task })}>Cancel</button>}
+			<button aria-label={t("pilot.split.cancelTitle", { id: task.id })} onClick={() => plan({ cancel: task })}>{t("pilot.split.cancel")}</button>}
 		</div>
-		{open && (task.split ? <details><summary>Parent specification</summary>{details}</details> : details)}
+		{open && (task.split ? <details><summary>{t("pilot.split.parent")}</summary>{details}</details> : details)}
 		{open && task.progress && <ul>{task.children?.map(child =>
 			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
 	</li>;

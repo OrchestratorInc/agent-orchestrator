@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { taskSections, type TaskDefinition, canPlan, type PilotTask, type PilotTree, type PlanChange, type TaskDetails } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
@@ -31,6 +32,7 @@ export function PlanDialog(props: Props) {
 function PlanForm({ project, tree, target, details, saved, close, busy, setBusy }: Props & {
 	details?: TaskDetails; busy: boolean; setBusy: (busy: boolean) => void;
 }) {
+	const { t } = useTranslation();
 	const [current, setCurrent] = useState(details?.task);
 	const [title, setTitle] = useState(current?.title ?? "");
 	const [brief, setBrief] = useState(current?.brief ?? "");
@@ -166,7 +168,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 					<option value="pc,the-closet">PC and the-closet only</option>
 				</select></label>}
 			</div>
-			{fixedParent ? <p>Parent specification · {current?.parent}</p> : <div className="plan-parent">
+			{fixedParent ? <p>{t("pilot.split.parent")} · {current?.parent}</p> : <div className="plan-parent">
 				<label>Parent group<select value={parent} onChange={e => setParent(e.target.value)}>
 					<option value="">Top level</option>
 					{groups.map(g => <option key={g.id} value={g.id}>{g.id} · {g.title}</option>)}
@@ -175,7 +177,7 @@ function PlanForm({ project, tree, target, details, saved, close, busy, setBusy 
 					id: current.id, revision: current.revision, requestId: crypto.randomUUID() })}>Move now</button>}
 			</div>}
 			{!summary && <div>
-				{!!details?.inherited_dependencies?.length && <p>Inherited prerequisites · {details.inherited_dependencies.join(", ")}</p>}
+				{!!details?.inherited_dependencies?.length && <p>{t("pilot.split.inherited", { ids: details.inherited_dependencies.join(", ") })}</p>}
 				<label>Depends on ({after.length})<input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a prerequisite by ID or title" /></label>
 				<p>{current ? "Add and remove save immediately. " : ""}All prerequisites must finish before a claim.</p>
 				<div className="plan-deps">
