@@ -60,8 +60,16 @@ function sameBrowserURL(left: string, right: string): boolean {
 	}
 }
 
+function tabMatchesUrl(tab: BrowserTabState, url: string): boolean {
+	if (tab.remote) return false;
+	if (!isBlankTabUrl(tab.url)) return sameBrowserURL(tab.url, url);
+	return Boolean(tab.pendingUrl && sameBrowserURL(tab.pendingUrl, url));
+}
+
+const EXPLICIT_URL_SCHEME_RE = /^(?:[a-zA-Z][a-zA-Z\d+\-.]*:\/\/|about:|data:|blob:|javascript:|mailto:)/i;
+
 function matchesOpeningLink(state: BrowserNavState, targetUrl: string): boolean {
-	const candidates = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(targetUrl)
+	const candidates = EXPLICIT_URL_SCHEME_RE.test(targetUrl)
 		? [targetUrl]
 		: [targetUrl, `https://${targetUrl}`, `http://${targetUrl}`];
 	return candidates.some(
@@ -407,10 +415,10 @@ export function useBrowserView({
 	const [closedTabs, setClosedTabs] = useState<ClosedBrowserTab[]>([]);
 	const [agentBrowserActive, setAgentBrowserActive] = useState(false);
 	const [agentBrowserActivity, setAgentBrowserActivity] = useState<ObservedBrowserAgentActivity | null>(null);
-	const [openingLink, setOpeningLink] = useState<{ token: number; url: string; dispatched: boolean } | null>(null);
+	const [openingLink, setOpeningLink] = useState<{ token: number; url: string; dispatched: boolean; tabId?: string } | null>(null);
 	const openingLinkTokenRef = useRef(0);
 	const openLinkCancelGenerationRef = useRef(0);
-	const claimedBlankTabRef = useRef<{ tabId: string } | null>(null);
+	const claimedBlankTabRef = useRef<{ tabId: string; url: string } | null>(null);
 	const cancelPendingOpenLinks = useCallback(() => {
 		openingLinkTokenRef.current += 1;
 		openLinkCancelGenerationRef.current += 1;
@@ -1340,7 +1348,7 @@ export function useBrowserView({
 		[hasNativeBrowser],
 	);
 
-	const openTab = useCallback(
+	const openTabInternal = useCallback(
 		async (url?: string, preview?: boolean) => {
 			if (!hasNativeBrowser || transientClosedRef.current) return;
 			let viewId = viewIdRef.current;
@@ -1356,16 +1364,27 @@ export function useBrowserView({
 				setNavState(ensured);
 			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
-			if (viewIdRef.current === state.viewId) setTabsState(state);
+			if (viewIdRef.current === state.viewId) {
+				tabsStateRef.current = state;
+				setTabsState(state);
+			}
 		},
 		[hasNativeBrowser, sessionId],
+	);
+	const openTab = useCallback(
+		async (url?: string, preview?: boolean) => {
+			openingLinkTokenRef.current += 1;
+			setOpeningLink(null);
+			return openTabInternal(url, preview);
+		},
+		[openTabInternal],
 	);
 	const openLink = useCallback(
 		async (url: string) => {
 			if (!hasNativeBrowser || transientClosedRef.current) return;
-			const hasMatchingCachedTab = tabsStateRef.current.tabs.some(
-				(tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url),
-			);
+			const hasMatchingCachedTab =
+				tabsStateRef.current.tabs.some((tab) => tabMatchesUrl(tab, url)) ||
+				Boolean(claimedBlankTabRef.current && sameBrowserURL(claimedBlankTabRef.current.url, url));
 			const token = ++openingLinkTokenRef.current;
 			const cancelGeneration = openLinkCancelGenerationRef.current;
 			const isCancelled = () =>
@@ -1406,26 +1425,29 @@ export function useBrowserView({
 					tabsStateRef.current = refreshedTabs;
 					setTabsState(refreshedTabs);
 				}
+				const currentTabs = tabsChangedDuringLookup ? tabsStateRef.current.tabs : tabs;
 				// A link is the person's: it never selects or loads into an agent tab.
-				const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
+				const existingTab = currentTabs.find((tab) => tabMatchesUrl(tab, url));
 				if (existingTab) {
 					await selectTabInternal(existingTab.id, false);
 					return;
 				}
-				const activeTab = tabs.find((tab) => tab.active);
-				const liveActiveTab =
-					tabsChangedDuringLookup && activeTab
-						? tabsStateRef.current.tabs.find((tab) => tab.id === activeTab.id)
-						: activeTab;
+				const claimedBlankTab = claimedBlankTabRef.current;
 				if (
-					isIdleBlankTab(activeTab) &&
-					isIdleBlankTab(liveActiveTab) &&
-					claimedBlankTabRef.current?.tabId !== activeTab!.id &&
-					(!tabsChangedDuringLookup || tabsStateRef.current.activeTabId === activeTab!.id)
+					claimedBlankTab &&
+					sameBrowserURL(claimedBlankTab.url, url) &&
+					currentTabs.some((tab) => tab.id === claimedBlankTab.tabId && !tab.remote)
 				) {
-					const claim = { tabId: activeTab!.id };
+					await selectTabInternal(claimedBlankTab.tabId, false);
+					return;
+				}
+				const activeTab = currentTabs.find((tab) => tab.active);
+				if (isIdleBlankTab(activeTab) && claimedBlankTabRef.current?.tabId !== activeTab!.id) {
+					const claim = { tabId: activeTab!.id, url };
 					claimedBlankTabRef.current = claim;
-					setOpeningLink((current) => (current?.token === token ? { ...current, dispatched: true } : current));
+					setOpeningLink((current) =>
+						current?.token === token ? { ...current, dispatched: true, tabId: activeTab!.id } : current,
+					);
 					try {
 						const state = await window.ao!.browser.navigate({ viewId: id, url });
 						if (isBlankTabUrl(state.url) && claimedBlankTabRef.current === claim) {
@@ -1441,12 +1463,12 @@ export function useBrowserView({
 					return;
 				}
 				setOpeningLink((current) => (current?.token === token ? { ...current, dispatched: true } : current));
-				await openTab(url);
+				await openTabInternal(url);
 			} finally {
 				setOpeningLink((current) => (current?.token === token ? null : current));
 			}
 		},
-		[hasNativeBrowser, openTab, selectTabInternal, sessionId],
+		[hasNativeBrowser, openTabInternal, selectTabInternal, sessionId],
 	);
 
 	const reopenClosedTab = useCallback(
@@ -1530,7 +1552,8 @@ export function useBrowserView({
 			}
 			const trimmed = url.trim();
 			const token = trimmed ? ++openingLinkTokenRef.current : 0;
-			if (token) setOpeningLink({ token, url: trimmed, dispatched: true });
+			const tabId = tabsStateRef.current.activeTabId || undefined;
+			if (token) setOpeningLink({ token, url: trimmed, dispatched: true, tabId });
 			return withView((id) => window.ao!.browser.navigate({ viewId: id, url, ...(preview ? { preview } : {}) })).finally(() => {
 				if (token) setOpeningLink((current) => (current?.token === token ? null : current));
 			});
@@ -1762,13 +1785,19 @@ export function useBrowserView({
 	const baseNavState = stateBelongsToSession ? navState : (switchingTo?.navState ?? EMPTY_NAV_STATE);
 	const modelNavState = useMemo<BrowserNavState>(() => {
 		const pending = stateBelongsToSession ? openingLink : null;
-		if (!pending || baseNavState.isLoading) return baseNavState;
+		if (
+			!pending ||
+			baseNavState.isLoading ||
+			(pending.tabId && tabsState.activeTabId && tabsState.activeTabId !== pending.tabId)
+		) {
+			return baseNavState;
+		}
 		return {
 			...baseNavState,
 			isLoading: true,
 			...(!baseNavState.url ? { pendingUrl: pending.url } : {}),
 		};
-	}, [baseNavState, openingLink, stateBelongsToSession]);
+	}, [baseNavState, openingLink, stateBelongsToSession, tabsState.activeTabId]);
 	const modelFindState = stateBelongsToSession ? findState : EMPTY_FIND_STATE;
 	const modelFindOpenRequest = stateBelongsToSession ? findOpenRequest : 0;
 	const modelTabs = stateBelongsToSession ? tabs : (switchingTo?.tabsState.tabs ?? EMPTY_TABS);

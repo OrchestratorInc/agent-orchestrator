@@ -3608,4 +3608,148 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		});
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);
 	});
+
+	it("reuses a loading or claimed blank tab when the same slow link is clicked twice", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		const pendingSameLinkTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", pendingUrl: "https://slow.example.test/docs", title: "", active: true, isLoading: true }],
+		};
+		bridge.getTabs.mockResolvedValueOnce(pendingSameLinkTabs);
+
+		await act(async () => {
+			await result.current.openLink("https://slow.example.test/docs");
+		});
+		expect(bridge.selectTab).toHaveBeenCalledWith({ viewId: "42:sess-1", tabId: "t1" });
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+
+		bridge.selectTab.mockClear();
+		const blankTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
+		};
+		let resolveFirstTabs!: (value: BrowserTabsState) => void;
+		let resolveSecondTabs!: (value: BrowserTabsState) => void;
+		let resolveNavigate!: (state: BrowserNavState) => void;
+		bridge.getTabs
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveFirstTabs = resolve; }))
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveSecondTabs = resolve; }));
+		bridge.navigate.mockImplementationOnce(() => new Promise<BrowserNavState>((resolve) => { resolveNavigate = resolve; }));
+
+		let first!: Promise<void>;
+		let second!: Promise<void>;
+		act(() => {
+			first = result.current.openLink("https://slow.example.test/same");
+			second = result.current.openLink("https://slow.example.test/same");
+		});
+
+		await act(async () => {
+			resolveFirstTabs(blankTabs);
+			await Promise.resolve();
+			resolveSecondTabs(blankTabs);
+			await second;
+		});
+
+		expect(bridge.navigate).toHaveBeenCalledTimes(1);
+		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://slow.example.test/same" });
+		expect(bridge.selectTab).toHaveBeenCalledWith({ viewId: "42:sess-1", tabId: "t1" });
+		expect(bridge.openTab).not.toHaveBeenCalled();
+
+		await act(async () => {
+			resolveNavigate({ ...bridge.stateFor("42:sess-1"), url: "https://slow.example.test/same" });
+			await first;
+		});
+	});
+
+	it("does not leak optimistic navigation state onto a newly opened blank tab", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		let resolveHostPortNavigate!: (state: BrowserNavState) => void;
+		bridge.navigate.mockImplementationOnce(
+			() => new Promise<BrowserNavState>((resolve) => { resolveHostPortNavigate = resolve; }),
+		);
+
+		let hostPortNav!: Promise<void>;
+		act(() => {
+			hostPortNav = result.current.navigate("localhost:3000");
+		});
+		expect(result.current.navState.isLoading).toBe(true);
+		expect(result.current.navState.pendingUrl).toBe("localhost:3000");
+
+		act(() => {
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "",
+				pendingUrl: "http://localhost:3000/",
+				title: "",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: true,
+			});
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "",
+				title: "",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: false,
+			});
+		});
+		expect(result.current.navState.isLoading).toBe(false);
+		expect(result.current.navState.pendingUrl).toBeUndefined();
+
+		await act(async () => {
+			resolveHostPortNavigate({ ...bridge.stateFor("42:sess-1"), url: "http://localhost:3000/" });
+			await hostPortNav;
+		});
+
+		let resolveSearchNavigate!: (state: BrowserNavState) => void;
+		bridge.navigate.mockImplementationOnce(
+			() => new Promise<BrowserNavState>((resolve) => { resolveSearchNavigate = resolve; }),
+		);
+		const openedBlankTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "", pendingUrl: "https://www.google.com/search?q=foo+bar", title: "", active: false, isLoading: true },
+				{ id: "t2", url: "", title: "", active: true },
+			],
+		};
+		bridge.openTab.mockResolvedValueOnce(openedBlankTabs);
+
+		let searchNav!: Promise<void>;
+		act(() => {
+			searchNav = result.current.navigate("foo bar");
+		});
+		expect(result.current.navState.isLoading).toBe(true);
+
+		await act(async () => {
+			await result.current.openTab();
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "",
+				title: "",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: false,
+			});
+		});
+
+		expect(result.current.navState.isLoading).toBe(false);
+		expect(result.current.navState.pendingUrl).toBeUndefined();
+		expect(bridge.stop).not.toHaveBeenCalled();
+
+		await act(async () => {
+			resolveSearchNavigate({ ...bridge.stateFor("42:sess-1"), url: "" });
+			await searchNav;
+		});
+	});
 });
