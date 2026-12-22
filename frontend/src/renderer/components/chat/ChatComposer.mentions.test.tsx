@@ -495,6 +495,19 @@ describe("mentioning another orchestrator", () => {
 		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
 	});
 
+	it("saves a picked bot when picking it leaves the text as it was", async () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-pick", incarnation: "session-bot-pick" });
+		const { field, view } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-pick" });
+		await typeInLexicalEditor(field, "@Bo ");
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("@Bo "));
+		await placeLexicalCaret(field, 3);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		expect(lexicalEditorText(field)).toBe("@Bo ");
+		view.unmount();
+		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
+	});
+
 	it("queues rather than steers a message that mentions a bot", async () => {
 		const onSteer = vi.fn();
 		const { field, onSend } = renderComposer({ bots: BOTS, onSteer, willQueue: true, canSteer: true });
