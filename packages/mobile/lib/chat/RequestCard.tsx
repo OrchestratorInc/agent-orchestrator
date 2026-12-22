@@ -20,7 +20,7 @@ import { COMPOSER_DISC, stopDiscFill } from "./composerStyles";
 import { ElicitationInputField } from "./ElicitationInputField";
 import { initialInputValue, inputProblem, toggleInputValue, validateInput } from "./elicitationModel";
 import { CardButton, ChoiceMark } from "./request-card-controls";
-import { CHOICE_MARK, useCardFontScale } from "./requestCardMetrics";
+import { cardButtonFits, CHOICE_MARK, useCardFontScale } from "./requestCardMetrics";
 import { RequestCardFrame } from "./RequestCardFrame";
 import { approvalLayout, type RequestDockModel, type RequestDockOption, type RequestDockPage } from "./requestDockModel";
 
@@ -259,6 +259,8 @@ function ApprovalRequest({ model, growth, glide, onDecide, onDismiss }: RequestC
 	const styles = useThemedStyles(makeStyles);
 	const { busy, sending, error, run } = useAnswer(model.busy);
 	const { rows, deny, allow } = approvalLayout(model.pages[0].options);
+	const scale = useCardFontScale();
+	const cutShort = model.pages[0].options.filter((option) => !cardButtonFits(option.label, scale));
 	const paired = [deny, allow].every((option) => (option?.label.length ?? 0) <= PAIR_LABEL_LENGTH);
 	const button = (option: RequestDockOption, primary = false) => <CardButton
 		key={option.id}
@@ -285,12 +287,20 @@ function ApprovalRequest({ model, growth, glide, onDecide, onDismiss }: RequestC
 				</View> : null}
 			</View>}
 		>
-			{model.reason || model.command ? <>
-				{model.reason ? <Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason}>{model.reason}</Text> : null}
-				{model.command ? <CodeBlock>{model.command}</CodeBlock> : null}
+			{model.reason || model.command || cutShort.length ? <>
+				<ApprovalSubject model={model} />
+				{cutShort.map((option) => <Text key={option.id} selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason}>{option.label}</Text>)}
 			</> : null}
 		</RequestCardFrame>
 	);
+}
+
+function ApprovalSubject({ model }: { model: RequestDockModel }) {
+	const styles = useThemedStyles(makeStyles);
+	return <>
+		{model.reason ? <Text selectable maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason}>{model.reason}</Text> : null}
+		{model.command ? <CodeBlock>{model.command}</CodeBlock> : null}
+	</>;
 }
 
 function LinkRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
@@ -384,7 +394,9 @@ function DeferredRequest({ model, growth, glide, onShow, onDismiss }: RequestCar
 				<AppSymbol name={towardCard} size={iconSize.sm} color={t.accent} />
 				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.openFormText}>Open the full request</Text>
 			</Pressable>}
-		/>
+		>
+			{model.reason || model.command ? <ApprovalSubject model={model} /> : null}
+		</RequestCardFrame>
 	);
 }
 

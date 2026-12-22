@@ -1,4 +1,3 @@
-import { primaryDecisionId } from "./approvalDecisions";
 import { requestPresentation } from "./chatPresentation";
 import { elicitationPromptCopy, groupedQuestionInputs, humanizeInputName, inputOptions, safeHttpURL } from "./elicitationModel";
 import { pendingApproval, pendingInput, type ConversationActivity, type ConversationSnapshot, type InputProperty } from "./types";
@@ -185,7 +184,7 @@ function approvalCopy(approval: ConversationActivity, options: RequestDockOption
  */
 export function approvalLayout(options: RequestDockOption[]): { rows: RequestDockOption[]; deny?: RequestDockOption; allow?: RequestDockOption } {
 	const deny = options.find((option) => option.kind === "reject_once") ?? options.find((option) => option.kind?.startsWith("reject"));
-	const allow = options.find((option) => option.id === primaryDecisionId(options) && option.kind && !option.kind.startsWith("reject"));
+	const allow = options.find((option) => option.kind === "allow_once");
 	if (!deny || !allow) return { rows: options };
 	return { rows: options.filter((option) => option !== deny && option !== allow), deny, allow };
 }

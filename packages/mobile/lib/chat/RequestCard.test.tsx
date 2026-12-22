@@ -137,6 +137,19 @@ it("keeps an approval's decisions as buttons", () => {
 	expect(props.onDecide).toHaveBeenCalledWith("req-1", "allow");
 });
 
+it("shows all of an approval's scope: a choice its button would cut short, and a command it cannot answer", () => {
+	const scope = `Always allow npm install in ${"/garden/notes".repeat(8)}`;
+	const shown = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text").map((node) => node.props.children);
+	const approval = (over: Partial<RequestDockModel>) => model({ kind: "approval", title: "Approval needed", pages: [page({ question: "Allow this command?", propertyName: undefined, options: [{ id: "always", label: scope }, { id: "deny", label: "Deny" }] })], ...over });
+	render({ model: approval({}) });
+	expect(shown()).toContain(scope);
+	expect(shown()).not.toContain("Deny");
+	act(() => renderer!.unmount());
+	render({ model: approval({ command: "npm install", reason: "Adds a library", canAnswerInline: false }) });
+	expect(shown()).toContain("Adds a library");
+	expect(JSON.stringify(renderer!.toJSON())).toContain("npm install");
+});
+
 it("fires one haptic for an answer, when it lands", async () => {
 	render();
 	await act(async () => byLabel("main").props.onPress());

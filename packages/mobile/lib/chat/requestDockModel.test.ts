@@ -184,6 +184,7 @@ describe("requestDockModel", () => {
 		const always = { id: "2", label: "Always", kind: "allow_always" };
 		const once = { id: "3", label: "Allow", kind: "allow_once" };
 		expect(approvalLayout([deny, always, once])).toEqual({ rows: [always], deny, allow: once });
+		expect(approvalLayout([deny, always])).toEqual({ rows: [deny, always] });
 		const unnamed = [{ id: "a", label: "Approve plan" }, { id: "b", label: "Reject plan" }];
 		expect(approvalLayout(unnamed)).toEqual({ rows: unnamed });
 	});
