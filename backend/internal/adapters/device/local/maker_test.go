@@ -336,6 +336,7 @@ func TestAVDsGoWhereTheEmulatorLooks(t *testing.T) {
 	box := &toolbox{answers: map[string]string{"env ANDROID_AVD_HOME=": "", "ps ": ""}}
 	p := newMaker(t, box)
 	home := os.Getenv("HOME")
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ANDROID_AVD_HOME", "")
 	t.Setenv("ANDROID_PREFS_ROOT", "")
 	t.Setenv("ANDROID_SDK_HOME", "")
