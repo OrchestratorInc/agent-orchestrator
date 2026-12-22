@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // deviceCallTimeout outlasts the daemon's own limits for a device call (a
-// cold boot, an install, a launch, a shutdown: up to 4 minutes), so the CLI
-// never gives up first and cancels one halfway.
-const deviceCallTimeout = 5 * time.Minute
+// new device made and then its cold boot: up to 8 minutes), so the CLI never
+// gives up first and cancels one halfway.
+const deviceCallTimeout = 10 * time.Minute
 
 // The CLI mirrors the daemon's device DTOs instead of importing controllers.
 type devicePlatformDTO struct {
@@ -158,7 +160,11 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 				body["deviceId"] = deviceID
 			}
 			if own || model != "" {
-				if err := ctx.requireDeviceMaking(cmd.Context(), platform); err != nil {
+				on := platform
+				if on == "" && model != "" {
+					on = string(ports.DeviceModelPlatform(model))
+				}
+				if err := ctx.requireDeviceMaking(cmd.Context(), on); err != nil {
 					return err
 				}
 			}

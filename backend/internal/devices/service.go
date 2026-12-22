@@ -68,7 +68,9 @@ type Status struct {
 	Error     string
 	Platforms []ports.DevicePlatformAvailability
 	Devices   []ports.DeviceInfo
-	Leases    []Lease
+	// MadeFor names the session a device was made for, by device id.
+	MadeFor map[string]domain.SessionID
+	Leases  []Lease
 }
 
 // OpenRequest narrows what a session wants; every field is optional.
@@ -986,6 +988,7 @@ func (s *Service) Status(ctx context.Context) Status {
 	if out.State == SetupReady {
 		if devices, err := s.cfg.Provider.List(ctx); err == nil {
 			out.Devices = onePerPhone(devices, out.Leases)
+			out.MadeFor = s.madeForSessions(out.Devices)
 		} else {
 			out.Error = err.Error()
 		}

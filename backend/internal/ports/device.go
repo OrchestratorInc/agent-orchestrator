@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -269,6 +270,17 @@ type DeviceSpec struct {
 	ModelID string
 	Image   string
 	Version string
+}
+
+// DeviceModelPlatform is the platform a model runs, told by its name.
+func DeviceModelPlatform(model string) DevicePlatform {
+	model = strings.ToLower(strings.TrimSpace(model))
+	for _, apple := range []string{"iphone", "ipad", "ipod"} {
+		if strings.HasPrefix(model, apple) {
+			return DevicePlatformIOS
+		}
+	}
+	return DevicePlatformAndroid
 }
 
 // MadeDevice is a simulator or emulator a DeviceMaker made, as recorded to

@@ -397,6 +397,19 @@ func TestDeviceOpen_OwnNeedsADaemonThatMakesDevices(t *testing.T) {
 	}
 }
 
+func TestDeviceOpen_ModelIsCheckedOnItsOwnPlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"platforms":[{"platform":"ios","available":true,"canCreate":true},{"platform":"android","available":false,"phones":true,"reason":"no emulator"}]}`)
+	writeRunFileFor(t, cfg, srv)
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "open", "--model", "Pixel 9"); err == nil || !strings.Contains(err.Error(), "android: no emulator") {
+		t.Fatalf("err = %v", err)
+	}
+	if slices.ContainsFunc(capture.requests, func(r string) bool { return strings.HasPrefix(r, "POST") }) {
+		t.Fatalf("requests = %q", capture.requests)
+	}
+}
+
 func TestDeviceOpen_OwnOutsideASessionIsAUsageError(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	setConfigEnv(t)
