@@ -655,17 +655,69 @@ describe("CloudDesktopPanel", () => {
 			]);
 
 			ws.sent = [];
-			fireEvent.keyDown(canvas, { code: "MetaLeft", key: "Meta" });
 			fireEvent.keyDown(canvas, { code: "KeyC", key: "c" });
+			fireEvent.keyDown(canvas, { code: "MetaLeft", key: "Meta", metaKey: true });
 			fireEvent.keyUp(canvas, { code: "MetaLeft", key: "Meta" });
 			expect(keys()).toEqual([
-				{ type: "key", key: "Meta", down: true },
 				{ type: "key", key: "c", down: true },
+				{ type: "key", key: "Meta", down: true },
 				{ type: "key", key: "Meta", down: false },
 				{ type: "key", key: "c", down: false },
 			]);
-			fireEvent.keyDown(canvas, { code: "KeyC", key: "c" });
-			expect(keys().at(-1)).toEqual({ type: "key", key: "c", down: true });
+		});
+
+		it("taps each key pressed while Cmd is held, so Cmd+Z three times undoes three times and a held Cmd+C doesn't repeat", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-cmd");
+			const canvas = screen.getByTestId("cloud-desktop-canvas");
+			const keys = () => sentMessages(ws).filter((m) => m.type === "key");
+			const tap = (key: string) => [
+				{ type: "key", key, down: true },
+				{ type: "key", key, down: false },
+			];
+
+			fireEvent.keyDown(canvas, { code: "MetaLeft", key: "Meta", metaKey: true });
+			for (let i = 0; i < 3; i++) fireEvent.keyDown(canvas, { code: "KeyZ", key: "z", metaKey: true });
+			fireEvent.keyDown(canvas, { code: "KeyC", key: "c", metaKey: true });
+			fireEvent.keyDown(canvas, { code: "KeyC", key: "c", metaKey: true, repeat: true });
+			fireEvent.keyDown(canvas, { code: "KeyC", key: "c", metaKey: true, repeat: true });
+			fireEvent.keyUp(canvas, { code: "MetaLeft", key: "Meta" });
+
+			expect(keys()).toEqual([{ type: "key", key: "Meta", down: true }, ...tap("z"), ...tap("z"), ...tap("z"), ...tap("c"), { type: "key", key: "Meta", down: false }]);
+		});
+
+		it("doesn't blame another viewer for control it lost when the stream dropped", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-drop-owner");
+
+			act(() => ws.onclose?.());
+			expect(screen.getByTestId("cloud-desktop-status")).toHaveTextContent("Offline");
+			await advance(1_000);
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+			await waitFor(() => expect(screen.getByTestId("cloud-desktop-status")).toHaveTextContent("View-only"));
+			expect(screen.getByTestId("cloud-desktop-control-btn")).toBeEnabled();
+		});
+
+		it("reconnects a paused session's desktop by itself once the session wakes and its desktop runs", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const fetchMock = vi.fn()
+				.mockResolvedValueOnce(cpError(409, "SESSION_PAUSED", "The session is paused."))
+				.mockResolvedValue(running());
+			vi.stubGlobal("fetch", fetchMock);
+			const panel = (detectedRunning: boolean) => (
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={detectedRunning} isActive orgId="org-1" sessionId="ses-wake" />
+				</TooltipProvider>
+			);
+			const { rerender } = render(panel(false));
+			await screen.findByText(paused);
+			await advance(RETRY_MAX_MS * 2);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+
+			rerender(panel(true));
+			await screen.findByTestId("cloud-desktop-canvas");
+			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
 
 		it("captures the pointer while a button is held and lifts it when capture is lost outside", async () => {

@@ -380,6 +380,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (wsRef.current !== ws) return;
 			wsRef.current = null;
 			setHolding(false);
+			setOwner("none");
 			setRetryToken(++retrySeqRef.current);
 			setStatus((prev) => (prev === "idle" ? prev : "unavailable"));
 		};
@@ -501,6 +502,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			releaseHeldInput();
 			closeSocket();
 			setHolding(false);
+			setOwner("none");
 			setStatus("ended");
 			return;
 		}
@@ -542,9 +544,14 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	}, [connectStream, detectedRunning, ended, probeDesktop, status]);
 
+	const statusRef = useRef(status);
+	statusRef.current = status;
 	useEffect(() => {
-		if (detectedRunning) retryRef.current.attempt = 0;
-	}, [detectedRunning]);
+		if (!detectedRunning) return;
+		retryRef.current.attempt = 0;
+		if (ended || wsRef.current) return;
+		if (statusRef.current === "unavailable" || statusRef.current === "error") void probeDesktop();
+	}, [detectedRunning, ended, probeDesktop]);
 
 	useEffect(() => {
 		if (ended || !shown || status !== "unavailable" || retryToken === 0) return;
@@ -587,6 +594,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			opIdRef.current += 1;
 			closeSocket();
 			setHolding(false);
+			setOwner("none");
 			setStatus("loading");
 		}, HIDDEN_DISCONNECT_MS);
 		return () => window.clearTimeout(timer);
@@ -601,6 +609,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				pressedButtonsRef.current.clear();
 				closeSocket();
 				setHolding(false);
+				setOwner("none");
 				setRetryToken(++retrySeqRef.current);
 				setErrorText(t("cloudDesktop.error.interrupted"));
 				setStatus("unavailable");
@@ -799,8 +808,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
+		if (event.repeat) return;
+		// macOS sends no key-up for a key pressed while Cmd is held, so it is tapped.
+		if (event.metaKey && !MODIFIER_KEYS.has(event.key)) {
+			sendMessage({ type: "key", key: event.key, down: true });
+			sendMessage({ type: "key", key: event.key, down: false });
+			return;
+		}
 		const code = event.code || event.key;
-		if (event.repeat || pressedKeysRef.current.has(code)) return;
+		if (pressedKeysRef.current.has(code)) return;
 		pressedKeysRef.current.set(code, event.key);
 		sendMessage({ type: "key", key: event.key, down: true });
 	};
@@ -810,7 +826,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		event.preventDefault();
 		const pressed = pressedKeysRef.current;
 		const code = event.code || event.key;
-		const key = pressed.get(code) ?? event.key;
+		const key = pressed.get(code);
+		if (key === undefined) return;
 		pressed.delete(code);
 		sendMessage({ type: "key", key, down: false });
 		// macOS swallows the key-up of any key pressed while Cmd is held.
@@ -895,14 +912,15 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	};
 
-	const statusLabel = status === "ended"
-		? t("cloudDesktop.status.ended")
-		: holding
-		? t("cloudDesktop.status.controlling")
-		: owner === "person"
-			? t("cloudDesktop.status.otherViewer")
+	const statusLabel =
+		status === "ended"
+			? t("cloudDesktop.status.ended")
 			: status === "connected"
-				? t("cloudDesktop.status.viewOnly")
+				? holding
+					? t("cloudDesktop.status.controlling")
+					: owner === "person"
+						? t("cloudDesktop.status.otherViewer")
+						: t("cloudDesktop.status.viewOnly")
 				: status === "starting"
 					? t("cloudDesktop.status.starting")
 					: status === "connecting"
