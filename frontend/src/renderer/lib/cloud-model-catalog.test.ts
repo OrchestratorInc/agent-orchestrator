@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { claudeModelName, cloudCatalogOffers, cloudModelVerdict } from "./cloud-model-catalog";
+import { claudeModelName, cloudCatalogOffers, cloudModelVerdict, sameCloudModel } from "./cloud-model-catalog";
 
 // The same cases as the control plane's modelcatalog TestOffersMatchesWhatTheHarnessWouldRun,
 // so the desktop and the server agree on what a list offers.
@@ -115,6 +115,16 @@ describe("cloudCatalogOffers on a list carrying the provider's models", () => {
 		["legacy list, unknown model", staging, "claude-opus-6-0", false],
 	] as const)("%s: %s", (_name, models, id, want) => {
 		expect(cloudCatalogOffers(models, id)).toBe(want);
+	});
+
+	it("finds the entry the provider confirmed, not an alias only described as the model", () => {
+		const models = [{ id: "opus", description: "Opus 5.5 · Most capable" }, { id: "claude-opus-5-5-20260101", providerId: "claude-opus-5-5-20260101" }];
+		expect(cloudCatalogModel(models, "claude-opus-5-5")?.id).toBe("claude-opus-5-5-20260101");
+	});
+
+	it("tells two older models with the same upgrade note apart, and still matches an alias to its model", () => {
+		expect(sameCloudModel(staging, "claude-opus-5", "claude-opus-4-6")).toBe(false);
+		expect(sameCloudModel(staging, "opus", "claude-opus-5-5")).toBe(true);
 	});
 
 	it("says the prod case's model is unavailable on the account's own list", () => {

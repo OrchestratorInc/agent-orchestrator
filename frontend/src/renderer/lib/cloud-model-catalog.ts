@@ -40,55 +40,70 @@ export function listsLocalModelsForCloud(gap: CloudModelCatalogGap | undefined, 
  * ("sonnet[1m]" of "sonnet"); a listed dated release named without its date
  * ("claude-opus-4-5" of "claude-opus-4-5-20251101") and a dated release of a
  * listed undated ID; a Claude model the list offers through an alias
- * (claudeOffersThroughAlias); and "opusplan" when the list offers opus. An
+ * (claudeAliasFor); and "opusplan" when the list offers opus. An
  * empty id is the agent's own default, which every list offers.
  */
 export function cloudCatalogOffers(models: ReadonlyArray<CatalogEntry>, id: string): boolean {
 	const wanted = id.trim();
-	if (!wanted) return true;
-	const open = wanted.indexOf("[");
-	const base = open > 0 && wanted.endsWith("]") ? wanted.slice(0, open) : wanted;
-	const datedReleaseOf = (listed: string, undated: string) =>
-		listed.length === undated.length + 9 && sameID(listed.slice(0, undated.length), undated) && /^-\d{8}$/.test(listed.slice(undated.length));
-	const listedByID = models.some((model) => {
-		const listed = model.id.trim();
-		if (!listed) return false;
-		return sameID(listed, wanted) || sameID(listed, base) || datedReleaseOf(listed, base) || datedReleaseOf(base, listed);
-	});
-	if (listedByID || claudeOffersThroughAlias(models, base)) return true;
-	return sameID(base, "opusplan") && cloudCatalogOffers(models, "opus");
+	if (!wanted || cloudCatalogModel(models, wanted)) return true;
+	return sameID(withoutVariant(wanted), "opusplan") && cloudCatalogOffers(models, "opus");
 }
 
-/** The entry that offers the model id, as cloudCatalogOffers reads it; one listed by that very id first. */
-export function cloudEntryFor<T extends CatalogEntry>(models: readonly T[] | undefined, id: string): T | undefined {
-	return models?.find((model) => sameID(model.id, id)) ?? (id ? cloudCatalogOffers(models ?? [], id) ? models?.find((model) => cloudCatalogOffers([model], id)) : undefined : undefined);
+/** The entry of a model list that offers the model id as cloudCatalogOffers reads it: the control plane's modelcatalog.Find. */
+export function cloudCatalogModel<T extends CatalogEntry>(models: ReadonlyArray<T>, id: string | undefined): T | undefined {
+	const wanted = id?.trim();
+	if (!wanted) return undefined;
+	const base = withoutVariant(wanted);
+	const datedReleaseOf = (listed: string, undated: string) =>
+		listed.length === undated.length + 9 && sameID(listed.slice(0, undated.length), undated) && /^-\d{8}$/.test(listed.slice(undated.length));
+	return models.find((model) => sameID(model.id.trim(), wanted)) ?? models.find((model) => {
+		const listed = model.id.trim();
+		return listed !== "" && (sameID(listed, base) || datedReleaseOf(listed, base) || datedReleaseOf(base, listed));
+	}) ?? claudeAliasFor(models, base);
 }
+
+/**
+ * Whether two ids name one model in a list: an alias and the full ID it runs
+ * ("opus" and "claude-opus-5-6"), a dated release, or a context variant.
+ */
+export function sameCloudModel(models: ReadonlyArray<CatalogEntry>, a: string, b: string): boolean {
+	const names = (id: string) => {
+		const entry = cloudCatalogModel(models, id);
+		const base = withoutReleaseDate(withoutVariant(id.trim()));
+		return [base, claudeModelName(base), withoutReleaseDate(entry?.providerId?.trim() ?? ""), describedModel(entry?.description)]
+			.flatMap((name) => name ? [name.toLowerCase().replace(/^claude /, "").replace(/ with 1m context$/, "")] : []);
+	};
+	const second = new Set(names(b));
+	return names(a).some((name) => second.has(name));
+}
+
+const withoutVariant = (id: string) => id.indexOf("[") > 0 && id.endsWith("]") ? id.slice(0, id.indexOf("[")) : id;
 
 type CatalogEntry = { id: string; description?: string; providerId?: string };
 
 const sameID = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
- * Whether a list offers a full Claude ID (base, without a bracketed suffix)
- * that it does not name, through an alias: the control plane's
- * claudeOffersThroughAlias. On a list whose entries carry the provider's model
+ * The entry through which a list offers a full Claude ID (base, without a
+ * bracketed suffix) that it does not name, an alias: the control plane's
+ * claudeAliasFor. On a list whose entries carry the provider's model
  * (any entry has providerId), only a model the provider confirmed counts: the
  * request without its release date is some entry's providerId, or that ID
  * without its date. Claude Code describes an alias with the model it would run
  * whether or not the account can. A list from before entries carried it is
  * matched by the descriptions ("Opus 5.5 · ...").
  */
-function claudeOffersThroughAlias(models: ReadonlyArray<CatalogEntry>, base: string): boolean {
+function claudeAliasFor<T extends CatalogEntry>(models: ReadonlyArray<T>, base: string): T | undefined {
 	const name = claudeModelName(base);
-	if (!name) return false;
+	if (!name) return undefined;
 	if (models.some((model) => model.providerId?.trim())) {
 		const wanted = withoutReleaseDate(base);
-		return models.some((model) => {
+		return models.find((model) => {
 			const provided = model.providerId?.trim();
 			return Boolean(provided) && (sameID(provided!, wanted) || sameID(withoutReleaseDate(provided!), wanted));
 		});
 	}
-	return models.some((model) => {
+	return models.find((model) => {
 		const described = describedModel(model.description);
 		return described !== "" && (sameID(described, name) || sameID(described, `Claude ${name}`));
 	});
@@ -121,10 +136,11 @@ export function claudeModelName(id: string): string | undefined {
 	return `${family[0].toUpperCase()}${family.slice(1)} ${version.join(".")}`;
 }
 
-/** The model a Claude Code entry says it runs: its description before "·". */
+/** The model a Claude Code entry says it runs: its description before "·", unless that is a note ("Newer version available"). */
 function describedModel(description: string | undefined): string {
 	const at = description?.indexOf("·") ?? -1;
-	return at < 0 || !description ? "" : description.slice(0, at).trim();
+	const name = at < 0 || !description ? "" : description.slice(0, at).trim();
+	return /^(claude )?\p{L}+ \d/iu.test(name) ? name : "";
 }
 
 /**

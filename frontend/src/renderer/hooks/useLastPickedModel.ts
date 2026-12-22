@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { claudeChoiceModel } from "../lib/agent-model-choices";
-import { cloudEntryFor } from "../lib/cloud-model-catalog";
+import { cloudCatalogModel } from "../lib/cloud-model-catalog";
 import { adoptLastRunModel, useLastModels } from "../lib/last-models";
 
 /**
@@ -24,7 +24,7 @@ export function useLastPickedModel({ agent, scope, models, ready, lastRun, agent
 	}, [agent, lastRun, ranByDefault, ready, scope]);
 	if (!picked) return "";
 	const listed = scope === "cloud"
-		? cloudEntryFor(models, picked)
+		? cloudCatalogModel(models, picked)
 		: models.find((model) => model.id === picked) ?? (agent === "claude-code" ? claudeChoiceModel(models)?.(picked) : undefined);
 	return listed?.id ?? "";
 }

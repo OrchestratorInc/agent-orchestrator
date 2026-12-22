@@ -42,7 +42,7 @@ import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
-import { cloudEntryFor, cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
+import { cloudCatalogModel, cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
@@ -1132,7 +1132,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// list can offer the saved model under an alias, which is what it runs there.
 	const savedDefault = settingsDefaultModel(settings, selectedAgent, isStandalone);
 	const settingsDefault = isCloudProject && savedDefault.model
-		? { ...savedDefault, model: cloudEntryFor(cloudCatalog?.models, savedDefault.model)?.id ?? savedDefault.model }
+		? { ...savedDefault, model: cloudCatalogModel(cloudCatalog?.models ?? [], savedDefault.model)?.id ?? savedDefault.model }
 		: savedDefault;
 	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
 	// Judged on the agent's own catalog before picker filtering: the catalog must
