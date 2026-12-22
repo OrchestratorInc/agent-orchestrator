@@ -10,7 +10,7 @@ the Automations page); they are refused to it.
 ## Syntax
 
 ```text
-ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] <instruction>
+ao routine add <project> --name <name> --schedule "<cron>" [--run-as worker|orchestrator] [--only-if-changed] [--delivers-digest] <instruction>
 ao routine list [project] [--json]
 ao routine remove <id> [--project <project>]
 ao routine pause <id> [--project <project>]
@@ -79,17 +79,16 @@ characters.
 
 ## Briefs that deliver the digest
 
-A routine with `deliversDigest: true` in the project's config, such as a morning
-brief, first sends the user their waiting background updates, then
-runs. It sends nothing extra when the digest is off or empty.
-
-`ao routine add` cannot set `deliversDigest`. Removing such a routine and adding
-it again loses the setting, so tell the user before you change one that way.
+A routine added with `--delivers-digest` (`deliversDigest: true` in the
+project's config), such as a morning brief, first sends the user their waiting
+background updates, then runs. It sends nothing extra when the digest is off or
+empty. Removing such a routine and adding it again keeps the setting only when
+you pass `--delivers-digest` again.
 
 ## Example
 
 ```bash
-ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" \
+ao routine add my-project --name "Morning brief" --schedule "0 9 * * *" --delivers-digest \
   "Summarize what each worker did overnight and what needs me"
 ao routine list my-project
 ao routine remove rt_3f9a2c1d7e

@@ -47,7 +47,7 @@ var (
 	// ErrTransferUnconfirmed reports a receive whose session may still run here.
 	ErrTransferUnconfirmed = errors.New("the session may have started on that computer")
 	// ErrTransferDefaultBranch refuses a session working on the default branch.
-	ErrTransferDefaultBranch = errors.New("the session works on the project's default branch; moving it would push that branch to origin")
+	ErrTransferDefaultBranch = errors.New("the session works on the project's default branch, which the project folder on that computer normally uses; switch the session to a new branch, then move it")
 )
 
 // transferStaleAfter is when an unfinished transfer's files are swept.
