@@ -8378,7 +8378,7 @@ describe("SessionInspector Cloud reviews", () => {
     it("reads a session's reviews again with the list while a review runs", async () => {
       cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("running"));
       renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
-      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await openPanel("reviews");
       await waitFor(() => expect(lastFollow("cloud-session-reviews")?.following).toBe(true));
       expect(lastFollow("cloud-session-reviews")).toEqual({
         orgId: "org-1",
@@ -8397,7 +8397,7 @@ describe("SessionInspector Cloud reviews", () => {
       renderWithQuery(<SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "org-1" } })} />, undefined, (client) => {
         client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "org-1", "sess-1"], { prs: [readyPR], linkedPrs: [] });
       });
-      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await openPanel("reviews");
       await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalled());
       await waitFor(() => expect(lastFollow("cloud-session-reviews")?.following).toBe(true));
     });
@@ -8405,7 +8405,7 @@ describe("SessionInspector Cloud reviews", () => {
     it("leaves the reviews of a session with no pull request and no review running to their timer", async () => {
       cloudCpMock.getSessionReviewState.mockResolvedValue(reviewState("needs_review"));
       renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
-      await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+      await openPanel("reviews");
       await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalled());
       // Its answer, a review waiting on nobody, has landed.
       await new Promise((resolve) => setTimeout(resolve, 50));

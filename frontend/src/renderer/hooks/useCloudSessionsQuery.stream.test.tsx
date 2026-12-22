@@ -41,9 +41,10 @@ vi.mock("./useCloudCp", async () => {
 	// One session's read, an orchestrator's children and a session's chat
 	// events are answered too; anything else (projects) is an empty page.
 	const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+		const { pathname: path, searchParams } = new URL(input instanceof Request ? input.url : String(input));
 		if (path.endsWith("/chat-events")) {
-			cp.chatAt.push(Date.now());
+			// A read of the chat's end; one that shows nothing asks for the first message as well.
+			if (searchParams.has("before")) cp.chatAt.push(Date.now());
 			const events = [...cp.chatEvents];
 			await new Promise((resolve) => setTimeout(resolve, 100));
 			return json({ events, hasMore: false, nextAfter: events.length });

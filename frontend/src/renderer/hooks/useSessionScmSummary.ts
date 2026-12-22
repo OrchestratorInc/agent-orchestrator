@@ -8,6 +8,7 @@ import { LOCAL_HOST } from "../lib/hosts";
 import { noPRDetails } from "../lib/pr-display";
 import type { CloudCpPullRequestMergeAccess, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
+import { cloudPoll } from "../lib/cloud-poll";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 import { useSettings } from "./useSettings";
 
@@ -185,6 +186,10 @@ export function useSessionScmSummary(
 			};
 		},
 		retry: 1,
-		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
+		refetchInterval: (query) => {
+			const failed = query.state.status === "error";
+			if (cloudOrgId) return cloudPoll(query, failed ? 30_000 : false);
+			return hostId ? 15_000 : failed ? 5_000 : false;
+		},
 	});
 }
