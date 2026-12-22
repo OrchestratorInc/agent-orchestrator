@@ -364,6 +364,35 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(cp.reads[before]).toBeNull();
 	});
 
+	it("closes the stream and reads nothing more once no view of the list is left, as after signing out", async () => {
+		const view = await mount();
+		expect(stream.opens).toBe(1);
+		view.unmount();
+		await advance(2 * SECOND);
+		expect(stream.closes).toBe(1);
+		// A change the closing stream still sends reads nothing.
+		cp.version = 2;
+		send("v2");
+		expect(await readsDuring(HOUR)).toBe(0);
+		expect(stream.opens).toBe(1);
+	});
+
+	it("closes one organization's stream and opens the other's when the organization changes", async () => {
+		const view = await mount();
+		const openStream = vi.mocked(aoBridge.cloudCp.openStream);
+		const first = cp.orgId;
+		cp.orgId = `org-${++orgCounter}`;
+		cp.items = [session("s-other")];
+		view.rerender();
+		await advance(10 * SECOND);
+		expect(stream.opens).toBe(2);
+		expect(stream.closes).toBe(1);
+		expect(JSON.stringify(openStream.mock.calls[0])).toContain(first);
+		expect(JSON.stringify(openStream.mock.calls[1])).toContain(cp.orgId);
+		expect(view.result.current.data?.map((item) => item.id)).toEqual(["s-other"]);
+		expect(await readsDuring(HOUR)).toBe(0);
+	});
+
 	it("reads every 60 s while the stream fails, and retries the stream with backoff", async () => {
 		stream.mode = "failing";
 		await mount();
