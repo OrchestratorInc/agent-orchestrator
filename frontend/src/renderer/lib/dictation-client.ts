@@ -76,6 +76,12 @@ export const dictationClient = {
 		const preflight = await checkDictationInput();
 		if (started !== generation) return;
 		if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
+		// The engine can change while the microphone is checked, so only open the
+		// stream when it is still the engine whose language capability was read.
+		const latest = await apiClient.GET("/api/v1/dictation");
+		if (started !== generation) return;
+		if (!latest.data || latest.data.selected !== data.selected)
+			throw new AoError("DICTATION_ENGINE_CHANGED", "The dictation engine changed. Try again.");
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";

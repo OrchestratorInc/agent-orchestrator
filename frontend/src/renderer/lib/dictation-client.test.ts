@@ -118,6 +118,18 @@ it("leaves a saved language out when the selected engine detects it automaticall
 	expect(Socket.instances[0].url).not.toContain("language=");
 	await dictationClient.cancel();
 });
+it("does not open a stream when the engine changes while the microphone is checked", async () => {
+	localStorage.setItem("ao.dictation.language", "fr");
+	mocks.get
+		.mockResolvedValueOnce({
+			data: { selected: "handy-computer/whisper-small-gguf", models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true }] },
+		})
+		.mockResolvedValueOnce({
+			data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
+		});
+	await expect(dictationClient.start()).rejects.toThrow("The dictation engine changed");
+	expect(Socket.instances).toHaveLength(0);
+});
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];
 	const off = dictationClient.onEvent((event) => events.push(event));
