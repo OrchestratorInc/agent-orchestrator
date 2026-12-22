@@ -15,10 +15,12 @@ export type PhotoPickOptions = {
 };
 
 /**
- * Picks saved photos to attach. On iOS, with access to the library, that is
- * the app's own recent photos panel (see ./PhotoPanel), which grows out of the
- * attach menu as the camera does; its All Photos, or no access, opens the
- * system picker. Android always uses the system picker: Google Play keeps a
+ * Picks saved photos to attach. On iOS, with access to the whole library, that
+ * is the app's own recent photos panel (see ./PhotoPanel), which grows out of
+ * the attach menu as the camera does; its All Photos opens the system picker.
+ * With limited or no access the system picker opens straight away: it shows
+ * every photo without needing access, where the panel would only ever have the
+ * few that were shared once. Android always uses the system picker: Google Play keeps a
  * chat app out of the library itself. Resolves to null when nothing is picked.
  */
 export async function pickAttachmentPhotos(options: PhotoPickOptions): Promise<PickedPhoto[] | null> {
@@ -27,7 +29,7 @@ export async function pickAttachmentPhotos(options: PhotoPickOptions): Promise<P
 	try {
 		if (PHOTO_PANEL_AVAILABLE && hasAttachPanelHost()) {
 			const access = await askForPhotoLibrary().catch(() => "none" as const);
-			if (access !== "none") {
+			if (access === "all") {
 				const choice = await openPhotoPanel({ base64: options.base64 });
 				if (choice !== "library") return choice ? [choice] : null;
 			}

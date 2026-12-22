@@ -10,6 +10,11 @@ export const PHOTO_PANEL_AVAILABLE = true;
 export const LIBRARY_PAGE_SIZE = 60;
 /** The JPEG quality the system picker is asked for, so both send alike. */
 const JPEG_QUALITY = 0.82;
+/**
+ * The longest side a photo is read at, in pixels. A 48 MP original would take
+ * about 200 MB to decode, and its JPEG is often over what an attachment may be.
+ */
+export const MAX_PHOTO_SIDE = 4096;
 
 /**
  * Asks for the photo library, read only, prompting the first time. "limited"
@@ -37,10 +42,11 @@ export async function recentPhotos(after?: string | null): Promise<LibraryPage> 
 
 /**
  * Reads a library photo to attach: upright, as a JPEG (the library keeps
- * HEIC, which most agents can't open), downloaded from iCloud when it has to be.
+ * HEIC, which most agents can't open), no larger than MAX_PHOTO_SIDE, downloaded
+ * from iCloud when it has to be.
  */
 export async function readLibraryPhoto(photo: LibraryPhoto, { base64 }: { base64: boolean }): Promise<CapturedPhoto> {
-	const context = ImageManipulator.manipulate(photo.uri);
+	const context = ImageManipulator.manipulate(photo.uri, { maxWidth: MAX_PHOTO_SIDE, maxHeight: MAX_PHOTO_SIDE });
 	try {
 		const image = await context.renderAsync();
 		try {

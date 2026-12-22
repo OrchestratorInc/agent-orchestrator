@@ -3,8 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	requestCameraPermissionsAsync: vi.fn(),
 	getCameraPermissionsAsync: vi.fn(),
+	alert: vi.fn(),
+	openSettings: vi.fn(),
 }));
+vi.mock("react-native", () => ({ Alert: { alert: fixtures.alert }, Linking: { openSettings: fixtures.openSettings } }));
 vi.mock("expo-image-picker", () => ({
+	PermissionStatus: { DENIED: "denied" },
 	requestCameraPermissionsAsync: fixtures.requestCameraPermissionsAsync,
 	getCameraPermissionsAsync: fixtures.getCameraPermissionsAsync,
 }));
@@ -13,6 +17,9 @@ import { currentAttachPanel, isAskingForPanel, registerAttachPanelHost } from ".
 import { CAMERA_CAPTURE_FAILED, CAMERA_DENIED, CAMERA_UNAVAILABLE, takeAttachmentPhoto } from "./takePhoto";
 
 const photo = { uri: "file:///photo.jpg", width: 3024, height: 4032, mimeType: "image/jpeg", base64: "aGVsbG8=" };
+
+/** Refused, and the system won't ask again. */
+const REFUSED = { granted: false, status: "denied", canAskAgain: false };
 
 /** Stands in for the mounted AttachPanelHost. */
 let unsubscribeHost: (() => void) | undefined;
@@ -24,8 +31,10 @@ async function openedPanel() {
 }
 
 beforeEach(() => {
-	fixtures.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
-	fixtures.getCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: false });
+	fixtures.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true, status: "granted", canAskAgain: true });
+	fixtures.getCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: false, status: "undetermined", canAskAgain: true });
+	fixtures.alert.mockReset();
+	fixtures.openSettings.mockReset().mockResolvedValue(undefined);
 	unsubscribeHost = registerAttachPanelHost();
 });
 afterEach(() => {
@@ -63,7 +72,7 @@ describe("takeAttachmentPhoto", () => {
 	});
 
 	it("stops asking when access is refused", async () => {
-		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue(REFUSED);
 		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
 		expect(isAskingForPanel()).toBe(false);
 	});
@@ -83,9 +92,32 @@ describe("takeAttachmentPhoto", () => {
 	});
 
 	it("says camera access is off, without opening the panel, when access is refused", async () => {
-		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue(REFUSED);
 		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
 		expect(currentAttachPanel()).toBeNull();
+	});
+
+	it("offers Settings, rather than a notice, once the system no longer asks", async () => {
+		fixtures.getCameraPermissionsAsync.mockResolvedValue(REFUSED);
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue(REFUSED);
+		await expect(takeAttachmentPhoto({ base64: true })).resolves.toBeNull();
+		expect(currentAttachPanel()).toBeNull();
+		expect(isAskingForPanel()).toBe(false);
+		expect(fixtures.alert).toHaveBeenCalledOnce();
+		const buttons = fixtures.alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+		expect(fixtures.openSettings).not.toHaveBeenCalled();
+		buttons.find((button) => button.text === "Open Settings")!.onPress!();
+		expect(fixtures.openSettings).toHaveBeenCalledOnce();
+	});
+
+	it("leaves Settings out of it when the person has only just refused", async () => {
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue(REFUSED);
+		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
+		// Android reads as refused for good once an "Only this time" runs out, yet still asks.
+		fixtures.getCameraPermissionsAsync.mockResolvedValue(REFUSED);
+		fixtures.requestCameraPermissionsAsync.mockResolvedValue({ ...REFUSED, canAskAgain: true });
+		await expect(takeAttachmentPhoto({ base64: true })).rejects.toThrow(CAMERA_DENIED);
+		expect(fixtures.alert).not.toHaveBeenCalled();
 	});
 
 	it("passes on why the panel couldn't take a photo", async () => {
