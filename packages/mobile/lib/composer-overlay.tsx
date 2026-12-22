@@ -50,7 +50,7 @@ const REVEAL_OUT = { duration: 170, easing: easeInOutCubic };
 // before starting anyway.
 const FIRST_LAYOUT_WAIT_MS = 120;
 // iOS: how long an overlay opened with the keyboard down waits for it before opening without one.
-const KEYS_WAIT_MS = 700;
+const KEYS_WAIT_MS = 500;
 // The wait once one has ended with no keyboard, as with a hardware one, until a keyboard shows again.
 const NO_KEYS_WAIT_MS = 150;
 let keysStayedDown = false;
@@ -59,6 +59,8 @@ function rememberNoKeys(): void {
 	keysStayedDown = true;
 	const shown = Keyboard.addListener("keyboardDidShow", () => { keysStayedDown = false; shown.remove(); });
 }
+// Down and up again closer together than this can reach the native view as no change.
+const REATTACH_GAP_MS = 60;
 const FLOAT_GAP = space.sm;
 // Over the keyboard: how far the content reaches down over the keys' top edge,
 // across the suggestion strip, as ChatGPT's slider does.
@@ -109,9 +111,11 @@ function whenKeysCome(waitMs: number, attach: (waited: boolean, withKeys: boolea
 	}
 	const stop = () => { for (const event of events) event.remove(); clearTimeout(fallback); };
 	const came = () => { stop(); attach(true, true); };
+	const none = () => { stop(); rememberNoKeys(); attach(true, false); };
 	// didShow too: opened while the keys were already on their way, willShow has passed.
-	const events = [Keyboard.addListener("keyboardWillShow", came), Keyboard.addListener("keyboardDidShow", came)];
-	const fallback = setTimeout(() => { stop(); rememberNoKeys(); attach(true, false); }, waitMs);
+	// didHide: iOS's word, on focus, that a hardware keyboard keeps them down.
+	const events = [Keyboard.addListener("keyboardWillShow", came), Keyboard.addListener("keyboardDidShow", came), Keyboard.addListener("keyboardDidHide", none)];
+	const fallback = setTimeout(none, waitMs);
 	return stop;
 }
 
@@ -238,11 +242,24 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	}, [visible, reduceMotion, shown, overKeyboard, reveal, takeWindowDown]);
 	const dismissed = useRef(onDismiss);
 	dismissed.current = onDismiss;
-	// iOS: the keyboard's window hides with it, taking the overlay off the screen while still open.
+	// iOS: the keyboard's window hides with it, taking the overlay off the screen
+	// while still open; and keys that come after the overlay attached without them
+	// cover it, until it attaches again.
 	useEffect(() => {
 		if (!overKeyboard || !visible || Platform.OS !== "ios") return;
-		const hidden = Keyboard.addListener("keyboardDidHide", () => { if (openedWithKeys.current) dismissed.current?.(); });
-		return () => hidden.remove();
+		const hidden = Keyboard.addListener("keyboardDidHide", () => { if (openedWithKeys.current && windowUpRef.current) dismissed.current?.(); });
+		let again: ReturnType<typeof setTimeout> | undefined;
+		const late = Keyboard.addListener("keyboardWillShow", () => {
+			if (openedWithKeys.current || !windowUpRef.current) return;
+			openedWithKeys.current = true;
+			setWindowUp(false);
+			again = setTimeout(() => setWindowUp(true), REATTACH_GAP_MS);
+		});
+		return () => {
+			hidden.remove();
+			late.remove();
+			clearTimeout(again);
+		};
 	}, [overKeyboard, visible]);
 	const veilStyle = useAnimatedStyle(() => ({ opacity: overlayStages(shown.value).veil }));
 	const contentStyle = useAnimatedStyle(() => {
