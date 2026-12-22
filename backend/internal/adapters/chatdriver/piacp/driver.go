@@ -103,16 +103,13 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 			// prevents one project's first-start environment (notably
 			// PI_CODING_AGENT_DIR and provider keys) leaking into another.
 			env["PI_ACP_SOCKET_DIR"] = sessionRunDir(cfg)
-			if err := installSteerExtension(cfg.WorkspacePath); err == nil {
-				if runtime.GOOS != "windows" {
-					// AO's steering extension listens here (see steer.go).
+			if runtime.GOOS != "windows" {
+				// AO's steering extension listens here (see steer.go).
+				if err := installSteerExtension(cfg.WorkspacePath); err == nil {
 					env[steerDirEnv] = sessionRunDir(cfg)
+				} else if log != nil {
+					log.Warn("Pi chat cannot steer a running turn", "session", cfg.SessionID, "error", err)
 				}
-				if err := offerBrowserTools(cfg, env); err != nil && log != nil {
-					log.Warn("Pi chat gets no browser tools", "session", cfg.SessionID, "error", err)
-				}
-			} else if log != nil {
-				log.Warn("Pi chat cannot steer a running turn or use the browser tools", "session", cfg.SessionID, "error", err)
 			}
 			if err := prepareStandingInstructions(ctx, cfg); err != nil {
 				return acpdriver.Launch{}, err

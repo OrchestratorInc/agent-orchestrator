@@ -6515,30 +6515,6 @@ func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.
 	if err != nil || len(fallback) != 1 || fallback[0].Stdio == nil || fallback[0].Http != nil || fallback[0].Stdio.Command != "/opt/ao-mcp" {
 		t.Fatalf("ao without HTTP support = %+v, %v", fallback, err)
 	}
-	stdioCapability := func(name string, env map[string]string) string {
-		t.Helper()
-		servers, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{{
-			Name: name, Type: "stdio", Command: "/opt/ao-mcp", Env: env,
-		}}, acpsdk.McpCapabilities{}, "cap-1")
-		if err != nil || env["AO_BROWSER_CAPABILITY"] != "" {
-			t.Fatalf("stdio %s: err %v, caller env %v", name, err, env)
-		}
-		for _, variable := range servers[0].Stdio.Env {
-			if variable.Name == "AO_BROWSER_CAPABILITY" {
-				return variable.Value
-			}
-		}
-		return ""
-	}
-	if got := stdioCapability("ao", map[string]string{"AO_SESSION_ID": "mer-1"}); got != "cap-1" {
-		t.Fatalf("ao stdio server capability = %q", got)
-	}
-	if got := stdioCapability("linear", map[string]string{"AO_SESSION_ID": "mer-1"}); got != "" {
-		t.Fatalf("another server got the capability %q", got)
-	}
-	if got := stdioCapability("ao", map[string]string{"AO_SESSION_ID": "btw-1", "AO_SIDE_CONVERSATION_ID": "side-1"}); got != "" {
-		t.Fatalf("a side chat got the capability %q", got)
-	}
 	withCap, err := normalizeMCPServersWithBrowserCapability([]ports.ChatMCPServerConfig{aoHTTP, config}, acpsdk.McpCapabilities{Http: true}, "cap-1")
 	if err != nil || len(withCap) != 2 {
 		t.Fatalf("withCap = %+v, %v", withCap, err)

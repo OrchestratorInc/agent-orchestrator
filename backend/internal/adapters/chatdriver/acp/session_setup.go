@@ -116,18 +116,6 @@ func aoHTTPMCPURL(configs []ports.ChatMCPServerConfig) string {
 	return ""
 }
 
-// withBrowserCapability adds the session's browser capability to AO's own stdio
-// server: not every agent passes its own environment on to a tool server. A
-// side chat never gets it.
-func withBrowserCapability(name string, env map[string]string, capability string) map[string]string {
-	if name != "ao" || capability == "" || env["AO_SESSION_ID"] == "" || env["AO_SIDE_CONVERSATION_ID"] != "" {
-		return env
-	}
-	env = maps.Clone(env)
-	env["AO_BROWSER_CAPABILITY"] = capability
-	return env
-}
-
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
 	return normalizeMCPServersWithBrowserCapability(configs, caps, "")
 }
@@ -150,13 +138,13 @@ func normalizeMCPServersWithBrowserCapability(configs []ports.ChatMCPServerConfi
 			// Claude Code skips a server whose args is null rather than [].
 			servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
 				Name: name, Command: config.Command, Args: append([]string{}, config.Args...),
-				Env: environmentVariables(withBrowserCapability(name, config.Env, browserCapability)),
+				Env: environmentVariables(config.Env),
 			}})
 		case "http":
 			if !caps.Http && config.Relay != nil && strings.TrimSpace(config.Relay.Command) != "" {
 				servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
 					Name: name, Command: config.Relay.Command, Args: append([]string{}, config.Relay.Args...),
-					Env: environmentVariables(withBrowserCapability(name, config.Relay.Env, browserCapability)),
+					Env: environmentVariables(config.Relay.Env),
 				}})
 				continue
 			}

@@ -36,7 +36,7 @@ conversation files remain in Pi's own session directory.
 | Images and attachments | Images are sent as native ACP image blocks. Text resources are sent as embedded context. Audio is not supported by pi-acp. |
 | Load/resume | AO stores the pi-acp session id and uses ACP `session/load`, including structured history replay. |
 | Models | pi-acp's live `model` config option drives AO's model selector; `thought_level` carries effort. |
-| MCP | pi-acp 0.17.1 accepts MCP fields but does not connect them to Pi. AO therefore does not claim MCP support; a session configured with per-session MCP servers is rejected during ACP setup instead of silently ignoring them. AO's workspace extension starts `ao mcp` itself and registers only `browser_run` and `browser` (`piacp/browser.go`). |
+| MCP | pi-acp 0.17.1 accepts MCP fields but does not connect them to Pi. AO therefore does not claim MCP support; a session configured with per-session MCP servers is rejected during ACP setup instead of silently ignoring them. |
 
 For project instructions, AO uses pi-acp's resource-composition metadata to
 append the same generated AO standing prompt passed to `pi

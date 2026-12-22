@@ -70,7 +70,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	targetRec := rec
 	targetRec.Harness = target
 	launch := launchSource{env: project.Config.Env}
-	systemPrompt, err := m.launchSystemPrompt(ctx, targetRec, launch, true)
+	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, true)
 	if err != nil {
 		return errors.Errorf("switch %s: system prompt: %w", id, err)
 	}

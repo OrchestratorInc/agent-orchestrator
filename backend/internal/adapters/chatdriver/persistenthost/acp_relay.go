@@ -897,25 +897,13 @@ func acpAOMCPState(params json.RawMessage) (aoURL, browserCapability string, has
 				Name  string `json:"name"`
 				Value string `json:"value"`
 			} `json:"headers"`
-			Env []struct {
-				Name  string `json:"name"`
-				Value string `json:"value"`
-			} `json:"env"`
 		} `json:"mcpServers"`
 	}
 	if json.Unmarshal(params, &payload) != nil || payload.MCPServers == nil {
 		return "", "", false
 	}
 	for _, srv := range payload.MCPServers {
-		if srv.Name != "ao" {
-			continue
-		}
-		if !strings.EqualFold(srv.Type, "http") {
-			for _, e := range srv.Env {
-				if e.Name == "AO_BROWSER_CAPABILITY" {
-					return "", e.Value, true
-				}
-			}
+		if srv.Name != "ao" || !strings.EqualFold(srv.Type, "http") {
 			continue
 		}
 		aoURL = strings.TrimSpace(srv.URL)

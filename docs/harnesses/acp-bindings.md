@@ -222,8 +222,6 @@ HTML render, computer use) nor the project's connectors (`sessionMCPServers` in
 `session_manager/session_connectors.go`) reach the provider CLI, and the Chat
 UI does not say so. For example, a project with a Linear connector gets no
 Linear tools in an Amp Chat. Only the CLI's own MCP configuration applies.
-Their prompts point them at `ao browser` instead of `browser_run`; Aider's names
-no browser, because Aider declines the shell commands it suggests.
 Passing stdio servers through to CLIs that accept an MCP config is a follow-up.
 
 Every recipe's argv was run against the real CLI with the prompt on stdin and
