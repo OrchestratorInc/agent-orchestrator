@@ -320,6 +320,7 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 
 	t.Run("a link that will not close is reported and can be closed later", func(t *testing.T) {
 		f, cloud, daemon := setup(t)
+		t.Setenv("AO_SESSION_ID", "w2")
 		inner, broken := f.extra, true
 		f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
 			if broken && r.Method == http.MethodDelete && path == sharesPath+"s-page" {
@@ -333,8 +334,9 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 			t.Fatalf("out = %s, err = %v; want the delete done and the live link reported", out, err)
 		}
 		wantOutput(t, out, `"liveLinks"`)
-		wantOutput(t, err.Error(), "https://share.example/v/s-page", "ao artifact unshare w1 s-page")
+		wantOutput(t, err.Error(), "https://share.example/v/s-page", "outside this agent session", "ao artifact unshare w1 s-page")
 
+		t.Setenv("AO_SESSION_ID", "")
 		daemon.sessionGone, broken = true, false
 		if _, err := runShare(t, "artifact", "unshare", "w1", "s-page"); err != nil || cloud.shares["s-page"]["revokedAt"] == nil {
 			t.Fatalf("the named command did not close the link: %v", err)
@@ -344,11 +346,12 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 
 func TestSessionDelete_DeleteArtifactsOnAnotherMachine(t *testing.T) {
 	for name, tc := range map[string]struct {
-		localRecord, localDown, remoteRefuses, want bool
+		localRecord, localEmpty, localDown, remoteRefuses, want bool
 	}{
 		"published from this computer":           {localRecord: true, want: true},
 		"nothing published":                      {},
 		"no app or links on this computer":       {localDown: true},
+		"no app, and every link here closed":     {localEmpty: true, localDown: true},
 		"that machine cannot list its links":     {remoteRefuses: true, want: true},
 		"this computer's links cannot be listed": {localRecord: true, localDown: true, want: true},
 	} {
@@ -388,6 +391,15 @@ func TestSessionDelete_DeleteArtifactsOnAnotherMachine(t *testing.T) {
 			}
 			if tc.localRecord {
 				daemon.records[sessionartifacts.ShareRecordKey(f.url, "host:h_b/w1", "report.md")] = json.RawMessage(`{"shareId":"theirs","url":"https://share.example/v/theirs"}`)
+				saved, err := json.Marshal(daemon.records)
+				if err == nil {
+					err = os.WriteFile(shareLinksPath(t), saved, 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.localEmpty {
 				if err := os.WriteFile(shareLinksPath(t), []byte(`{}`), 0o600); err != nil {
 					t.Fatal(err)
 				}

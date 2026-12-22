@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -141,8 +142,12 @@ func linksRecordedHere() bool {
 	if err != nil {
 		return true
 	}
-	_, err = os.Stat(filepath.Join(cfg.DataDir, sessionartifacts.ShareLinksFile))
-	return !errors.Is(err, fs.ErrNotExist)
+	data, err := os.ReadFile(filepath.Join(cfg.DataDir, sessionartifacts.ShareLinksFile))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	var records map[string]json.RawMessage
+	return json.Unmarshal(data, &records) != nil || len(records) > 0
 }
 
 func (c *commandContext) retryLink(ctx context.Context, do func() error) error {
@@ -180,5 +185,9 @@ func (c *commandContext) closeLinks(ctx context.Context, session string, links [
 	if len(live) == 0 {
 		return closed, nil, nil
 	}
-	return closed, live, fmt.Errorf("session %s was deleted, but these published links still open: %w%s\nClose them with:%s", session, lastErr, listLinks(live), commands.String())
+	where := ""
+	if c.fromSession != "" {
+		where = " outside this agent session"
+	}
+	return closed, live, fmt.Errorf("session %s was deleted, but these published links still open: %w%s\nClose them%s with:%s", session, lastErr, listLinks(live), where, commands.String())
 }
