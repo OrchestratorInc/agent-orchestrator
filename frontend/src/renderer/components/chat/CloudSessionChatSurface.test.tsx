@@ -1741,7 +1741,7 @@ describe("CloudSessionChatSurface", () => {
 		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-files" } } });
-		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3 })}`;
+		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
 		const steer = async (features: string[]) => {
 			cloudSetup.features = features;
 			cloudMocks.chatProps.mockClear();
