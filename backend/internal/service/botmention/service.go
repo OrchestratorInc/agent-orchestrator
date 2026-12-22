@@ -31,6 +31,7 @@ const (
 // Store is what the service reads and records.
 type Store interface {
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+	ListProjects(context.Context) ([]domain.ProjectRecord, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	InsertBotMention(context.Context, domain.BotMention) (bool, error)
@@ -108,10 +109,11 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 	if !found || session.Kind != domain.KindOrchestrator {
 		return Plan{}, apierr.Invalid("BOT_MENTIONS_ORCHESTRATOR_ONLY", "Only an orchestrator chat can mention another orchestrator.", nil)
 	}
-	project, _, err := s.store.GetProject(ctx, string(session.ProjectID))
+	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
-		return Plan{}, errors.Errorf("read mentioning project: %w", err)
+		return Plan{}, errors.Errorf("list projects: %w", err)
 	}
+	shown := domain.OrchestratorNames(projects)
 	seen := map[domain.ProjectID]bool{}
 	mentions = slices.DeleteFunc(slices.Clone(mentions), func(m Mention) bool {
 		again := seen[m.ProjectID]
@@ -127,14 +129,15 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 		if mention.ProjectID == session.ProjectID {
 			return Plan{}, apierr.Invalid("BOT_MENTION_SELF", "This chat already is the orchestrator you mentioned. Remove the mention and send again.", nil)
 		}
-		target, name, err := s.available(ctx, mention)
+		name := shown[string(mention.ProjectID)]
+		target, err := s.available(ctx, mention, name)
 		if err != nil {
 			return Plan{}, err
 		}
 		names = append(names, name)
 		plan.mentions = append(plan.mentions, domain.BotMention{
 			OriginSessionID: origin, OriginProjectID: session.ProjectID, ClientMessageID: clientMessageID,
-			OriginName: senderName(project.OrchestratorName()), TargetProjectID: mention.ProjectID,
+			OriginName: senderName(shown[string(session.ProjectID)]), TargetProjectID: mention.ProjectID,
 			TargetSessionID: target.ID, TargetName: name,
 		})
 	}
@@ -143,26 +146,25 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 	return plan, nil
 }
 
-func (s *Service) available(ctx context.Context, mention Mention) (domain.SessionRecord, string, error) {
+func (s *Service) available(ctx context.Context, mention Mention, name string) (domain.SessionRecord, error) {
 	project, found, err := s.store.GetProject(ctx, string(mention.ProjectID))
 	if err != nil {
-		return domain.SessionRecord{}, "", errors.Errorf("read mentioned project: %w", err)
+		return domain.SessionRecord{}, errors.Errorf("read mentioned project: %w", err)
 	}
 	if !found || !project.ArchivedAt.IsZero() {
-		return domain.SessionRecord{}, "", apierr.NotFound("BOT_REMOVED", fmt.Sprintf("%s was removed. Remove the mention and send again.", orElse(mention.Name, "That orchestrator")))
+		return domain.SessionRecord{}, apierr.NotFound("BOT_REMOVED", fmt.Sprintf("%s was removed. Remove the mention and send again.", orElse(mention.Name, "That orchestrator")))
 	}
-	name := project.OrchestratorName()
 	if project.Config.Paused {
-		return domain.SessionRecord{}, "", apierr.Conflict("BOT_PAUSED", name+" is paused. Unpause it, or remove the mention and send again.", nil)
+		return domain.SessionRecord{}, apierr.Conflict("BOT_PAUSED", name+" is paused. Unpause it, or remove the mention and send again.", nil)
 	}
 	session, running, err := s.orchestrator(ctx, mention.ProjectID)
 	if err != nil {
-		return domain.SessionRecord{}, "", err
+		return domain.SessionRecord{}, err
 	}
 	if !running || session.ProvisionState == domain.SessionProvisionFailed || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
-		return domain.SessionRecord{}, "", apierr.Conflict("BOT_UNAVAILABLE", name+" is not available. Open its chat to start it, or remove the mention and send again.", nil)
+		return domain.SessionRecord{}, apierr.Conflict("BOT_UNAVAILABLE", name+" is not available. Open its chat to start it, or remove the mention and send again.", nil)
 	}
-	return session, name, nil
+	return session, nil
 }
 
 func (s *Service) orchestrator(ctx context.Context, project domain.ProjectID) (domain.SessionRecord, bool, error) {

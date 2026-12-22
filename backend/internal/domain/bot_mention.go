@@ -1,8 +1,6 @@
 package domain
 
 import (
-	"cmp"
-	"strings"
 	"time"
 )
 
@@ -47,13 +45,4 @@ type BotReply struct {
 	SessionID SessionID      `json:"sessionId"`
 	Status    BotReplyStatus `json:"status"`
 	Text      string         `json:"text"`
-}
-
-// OrchestratorName is the name the user knows a project's orchestrator by.
-func (r ProjectRecord) OrchestratorName() string {
-	name := ""
-	if r.Config.Identity != nil {
-		name = r.Config.Identity.Name
-	}
-	return cmp.Or(name, strings.TrimSpace(r.DisplayName), r.ID)
 }

@@ -180,6 +180,23 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 	})
 }
 
+func TestMentionUsesTheNameTheUserSees(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	project, _, err := f.store.GetProject(ctx, "web")
+	must(t, err)
+	project.Config.Identity.Name = "Ada"
+	must(t, f.store.UpsertProject(ctx, project))
+	_, err = f.store.SetProjectIdentity(ctx, "web", *project.Config.Identity, nil)
+	must(t, err)
+	f.share(t, "m1")
+	f.chat.finish(f.target, domain.TurnStateCompleted, "Done.")
+	f.service.RunPending(ctx)
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Name != "Ada-2" {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}
+
 func TestUnreachableBotRefusesTheWholeMessage(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
