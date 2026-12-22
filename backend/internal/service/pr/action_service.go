@@ -46,10 +46,12 @@ type actionReader interface {
 }
 
 type actionLifecycle interface {
+	HoldMergeArchive(domain.SessionID) func()
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
 type mergeStateWriter interface {
+	RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error
 	MarkPRMerged(ctx context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error
 }
 
@@ -325,23 +327,33 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if err != nil {
 		return MergeResult{}, err
 	}
+	refuse := func(err error) (MergeResult, error) {
+		s.requestRefresh(tracked.URL)
+		return MergeResult{}, err
+	}
 	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
-		return MergeResult{}, ErrPRHeadChanged
+		return refuse(ErrPRHeadChanged)
 	}
 	if fresh.PR.MergeQueue != nil {
-		return MergeResult{}, ErrPRQueued
+		return refuse(ErrPRQueued)
 	}
 	// An admin merge skips the guard and the queue; the provider refuses it
 	// when this account cannot bypass the branch's protection.
 	if !request.Admin {
 		if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-			return MergeResult{}, ErrPRPreconditions
+			return refuse(ErrPRPreconditions)
 		}
 		if fresh.PR.MergeQueueRequired {
 			return s.enqueue(ctx, tracked, ref, fresh, expectedHead, method)
 		}
 	}
 
+	surface, known := telemetrymeta.SurfaceFromContext(ctx)
+	desktopMerge := known && surface == domain.RequestSurfaceDesktop && tracked.SessionID != ""
+	if desktopMerge && s.lifecycle != nil {
+		release := s.lifecycle.HoldMergeArchive(tracked.SessionID)
+		defer release()
+	}
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
 	if err != nil {
 		switch {
@@ -350,15 +362,21 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		case errors.Is(err, ports.ErrSCMNotFound):
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotFound, err)
 		case errors.Is(err, ports.ErrSCMHeadChanged):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRHeadChanged, err))
 		case errors.Is(err, ports.ErrSCMNotMergeable):
-			return MergeResult{}, errors.Errorf("%w: %w", ErrPRNotMergeable, err)
+			return refuse(errors.Errorf("%w: %w", ErrPRNotMergeable, err))
 		default:
 			return MergeResult{}, errors.Errorf("merge pull request: %w", err)
 		}
 	}
 	mergedAt := s.clock().UTC()
-	s.recordMerge(context.WithoutCancel(ctx), tracked, fresh, out.MergeCommitSHA, mergedAt)
+	persistCtx := context.WithoutCancel(ctx)
+	if desktopMerge && s.mergeWriter != nil {
+		if err := s.mergeWriter.RecordSessionEngaged(persistCtx, tracked.SessionID, mergedAt); err != nil {
+			s.logger.Warn("record manual merge engagement", "session", tracked.SessionID, "err", err)
+		}
+	}
+	s.recordMerge(persistCtx, tracked, fresh, out.MergeCommitSHA, mergedAt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),
@@ -382,6 +400,7 @@ func (s *ActionService) enqueue(ctx context.Context, tracked domain.PullRequest,
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrSCMHeadChanged):
+			s.requestRefresh(tracked.URL)
 			return MergeResult{}, errors.Errorf("%w: %w", ErrPRHeadChanged, err)
 		default:
 			return MergeResult{}, mapMutationError("add pull request to merge queue", err)
@@ -463,6 +482,10 @@ func (s *ActionService) recordQueue(ctx context.Context, prURL string, entry *do
 			s.logger.Warn("pr merge queue change succeeded but local persistence failed", "pr", prURL, "err", err)
 		}
 	}
+	s.requestRefresh(prURL)
+}
+
+func (s *ActionService) requestRefresh(prURL string) {
 	if s.refresher != nil {
 		s.refresher.RequestReviewRefresh(prURL)
 	}
@@ -1111,9 +1134,7 @@ func (s *ActionService) PostComment(ctx context.Context, request CommentRequest)
 		createdAt = s.clock().UTC()
 	}
 	s.storePostedComment(ctx, tracked, thread, posted, createdAt)
-	if s.refresher != nil {
-		s.refresher.RequestReviewRefresh(tracked.URL)
-	}
+	s.requestRefresh(tracked.URL)
 	return CommentResult{ID: posted.ID, URL: posted.URL, CreatedAt: createdAt}, nil
 }
 

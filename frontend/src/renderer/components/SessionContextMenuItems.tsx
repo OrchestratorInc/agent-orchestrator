@@ -13,7 +13,6 @@ import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { isBotSession } from "../lib/bots";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -62,7 +61,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { mutate: unpinSession } = useUnpinSession();
 	const developerMode = useUiStore((state) => state.developerMode);
 	const canMoveToHost = developerMode && session && sessionIsActive(session) && !session.cloud && !session.movedTo && !session.moveStarted &&
-		!isOrchestratorSession(session) && !isBotSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+		!isOrchestratorSession(session) && session.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID;
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
@@ -78,7 +77,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = useSessionForkSupported(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.

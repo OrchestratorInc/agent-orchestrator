@@ -103,8 +103,7 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
-	// BotID and ParentSessionID are set on a bot's sessions.
-	BotID           string `json:"botId,omitempty"`
+	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
@@ -333,7 +332,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(cmd, &opts.json)
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
-	f.BoolVar(&opts.mine, "mine", false, "Inside a bot's session: only the sessions this session started")
+	f.BoolVar(&opts.mine, "mine", false, "Inside a session: only the sessions this session started")
 	return cmd
 }
 
@@ -796,7 +795,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	parent := ""
 	if opts.mine {
-		if parent, err = c.mineParent(ctx, opts.project); err != nil {
+		if parent, err = mineParent(opts.project); err != nil {
 			return err
 		}
 	}
@@ -874,22 +873,15 @@ func sessionListParams(project, parent string) url.Values {
 	return params
 }
 
-// mineParent is the calling session for --mine. Only a bot's sessions record
-// the sessions they start, so --mine works only inside one.
-func (c *commandContext) mineParent(ctx context.Context, project string) (string, error) {
+// mineParent is the calling session for --mine, which lists the sessions it
+// started.
+func mineParent(project string) (string, error) {
 	if project != "" {
 		return "", usageError{fmt.Errorf("--mine cannot be used with --project")}
 	}
 	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if id == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session (AO_SESSION_ID is not set)")}
-	}
-	self, err := c.fetchScopedSession(ctx, id, "")
-	if err != nil {
-		return "", err
-	}
-	if self.BotID == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session")}
+		return "", usageError{fmt.Errorf("--mine works only inside a session (AO_SESSION_ID is not set)")}
 	}
 	return id, nil
 }
@@ -949,6 +941,39 @@ func (c *commandContext) countHiddenTerminated(ctx context.Context, project, par
 	return len(filterAndSortSessions(res.Sessions, includeOrchestrators)), hiddenOrchestratorCount, nil
 }
 
+// sessionReportDTO is a worker's report as `ao session get` shows it.
+type sessionReportDTO struct {
+	State     string    `json:"state,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	Outputs   []struct {
+		Kind      string `json:"kind"`
+		Reference string `json:"reference"`
+	} `json:"outputs,omitempty"`
+}
+
+type sessionDetailsResponse struct {
+	Session      sessionDTO        `json:"session"`
+	LatestReport *sessionReportDTO `json:"latestReport,omitempty"`
+}
+
+// latestReport is a worker's newest report, or nil. The session's own details do not depend on it, so a failed read
+// only leaves it out.
+func (c *commandContext) latestReport(ctx context.Context, sess sessionDTO) *sessionReportDTO {
+	if sess.Kind != "worker" || sess.ProjectID == "" {
+		return nil
+	}
+	var got struct {
+		Reports []sessionReportDTO `json:"reports"`
+	}
+	query := url.Values{"projectId": {sess.ProjectID}, "sessionId": {sess.ID}}
+	if err := c.getJSON(ctx, "reports?"+query.Encode(), &got); err != nil || len(got.Reports) == 0 {
+		return nil
+	}
+	return &got.Reports[len(got.Reports)-1]
+}
+
 func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
 	req, err := transcriptRequestFrom(cmd)
 	if err != nil {
@@ -960,9 +985,9 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	}
 	if !req.enabled {
 		if opts.json {
-			return writeJSON(cmd.OutOrStdout(), sessionResponse{Session: sess})
+			return writeJSON(cmd.OutOrStdout(), sessionDetailsResponse{Session: sess, LatestReport: c.latestReport(ctx, sess)})
 		}
-		return writeSessionDetails(cmd, sess)
+		return writeSessionDetails(cmd, sess, c.latestReport(ctx, sess))
 	}
 	if sess.Mode == sessionModeTUI {
 		return transcriptUnavailable(id)
@@ -980,7 +1005,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
-	if err := writeSessionDetails(cmd, sess); err != nil {
+	if err := writeSessionDetails(cmd, sess, nil); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
@@ -1614,7 +1639,7 @@ func sessionAge(now, at time.Time) string {
 	return formatSessionAge(now.Sub(at)) + " ago"
 }
 
-func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
+func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionReportDTO) error {
 	out := cmd.OutOrStdout()
 	model := sess.Model
 	if sess.ModelPending {
@@ -1659,6 +1684,16 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	if !sess.UpdatedAt.IsZero() {
 		if _, err := fmt.Fprintf(out, "updated: %s\n", sess.UpdatedAt.Format(time.RFC3339)); err != nil {
 			return err
+		}
+	}
+	if report != nil {
+		if _, err := fmt.Fprintf(out, "latest report: %s at %s: %s\n", cmp.Or(report.State, "information"), report.CreatedAt.Format(time.RFC3339), cmp.Or(report.Note, report.Message)); err != nil {
+			return err
+		}
+		for _, output := range report.Outputs {
+			if _, err := fmt.Fprintf(out, "  %s: %s\n", output.Kind, output.Reference); err != nil {
+				return err
+			}
 		}
 	}
 	if len(sess.ArtifactFiles) > 0 {

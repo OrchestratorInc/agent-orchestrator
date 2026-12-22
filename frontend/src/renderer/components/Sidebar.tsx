@@ -4,9 +4,8 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	DndContext,
 	KeyboardSensor,
@@ -42,7 +41,6 @@ import {
 	Smartphone,
 	Trash2,
 	TriangleAlert,
-	User,
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
@@ -164,8 +162,10 @@ import { cn } from "../lib/utils";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { SidebarToastSlot } from "./SidebarToastSlot";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
+import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
@@ -179,21 +179,21 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { AccountAvatar, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
-import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
-import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorDialog";
-import { useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
+import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
+import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
-import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
+import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -979,6 +979,7 @@ export const Sidebar = memo(function Sidebar({
 		storageKey: "ao-sidebar-w",
 		defaultWidth: SIDEBAR_DEFAULT_WIDTH,
 		min: getSidebarMinWidth,
+		cacheMinDuringDrag: true,
 		max: SIDEBAR_MAX_WIDTH,
 		edge: "right",
 		reclampOnWindowResize: true,
@@ -1388,16 +1389,18 @@ export const Sidebar = memo(function Sidebar({
 						</SidebarMenuItem>
 					) : null}
 				</SidebarMenu>
-				{/* At the collapsed rail the bots list fades out with the sections, so
-				    each bot stays reachable here as its face. */}
-				{/* Bounded and scrolling, so many bots never push the rail past the window. */}
+				{/* At the collapsed rail the project list is hidden, so in V2 each
+				    orchestrator stays reachable here as its face. Bounded and
+				    scrolling, so many never push the rail past the window. */}
 				{isCollapsed && collapsible === "rail" ? (
-					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
-						<BotsSidebarRail
-							renderBot={({ bot, active, open }) => (
-								<SidebarMenuItem key={bot.id}>
+					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-orchestrators-rail="">
+						<ProjectOrchestratorsRail
+							workspaces={workspaces}
+							remoteWorkspaces={remoteWorkspaces}
+							renderOrchestrator={({ orchestrator, active, working, open }) => (
+								<SidebarMenuItem key={orchestrator.id}>
 									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
-									<SidebarTopNavRow active={active} icon={<BotMascot color={bot.color} size="xs" className="!size-[18px]" />} label={bot.name} onClick={open} tooltip={bot.name} />
+									<SidebarTopNavRow active={active} icon={<BotMascot sidebar working={working} color={orchestrator.color} size="xs" className="!size-[18px]" />} label={orchestrator.name} onClick={open} tooltip={orchestrator.name} />
 								</SidebarMenuItem>
 							)}
 						/>
@@ -1416,7 +1419,6 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarGroupContent
 						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
-						<BotsSidebarSection renderHeader={(header) => <SectionDisclosure {...header} />} />
 						{/* Sessions (projectless agents) sit above Projects so standalone
 						    agents are easy to find and start. */}
 						{!workspaceError ? (
@@ -1516,6 +1518,7 @@ export const Sidebar = memo(function Sidebar({
 			</>
 			)}
 
+			{(footerBell || railBell) && <SidebarToastSlot rail={Boolean(railBell)} />}
 			{/* Footer: update rows on top, then one row with the account on the
 			    left and the Mobile menu (Connect mobile, Stay Awake) and Settings
 			    as icons. No divider. Bottom spacing stays inside the footer so
@@ -1546,6 +1549,7 @@ export const Sidebar = memo(function Sidebar({
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
 							tabIndex={isCollapsed ? -1 : 0}
+							trailing={(shared) => <SidebarHarnessUpdateBadge enabled={daemonStatus?.state === "ready"} shared={shared} tabIndex={isCollapsed ? -1 : 0} />}
 						/>
 					</div>
 					{settingsPage ? (
@@ -1585,6 +1589,7 @@ export const Sidebar = memo(function Sidebar({
 						data-sidebar-rail-footer=""
 						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
 					>
+						<SidebarHarnessUpdateRail enabled={daemonStatus?.state === "ready"} tabIndex={isCollapsed ? 0 : -1} />
 						<SidebarUpdateRail
 							onRequestInstall={openUpdateInstallPrompt}
 							status={updateStatus}
@@ -1615,7 +1620,6 @@ export const Sidebar = memo(function Sidebar({
 							<TooltipTrigger asChild>
 								<Pressable
 									data-telemetry-id="sidebar.connect_mobile"
-									data-ao-target="mobile-pair"
 									aria-label={t("settings.connectMobile")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
 									onClick={() => selection.goConnectMobile()}
@@ -1803,6 +1807,17 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openProjectNewTask = () =>
+		openNewTask({
+			projectId: workspace.id,
+			hostId: workspace.hostId,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			localWorkspaces: [workspace],
+			navigate,
+			requestNewTask,
+		});
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	// Keep completed PR sessions reachable while their runtime still exists.
 	// Only termination removes a worker from the sidebar; archived sessions stay
@@ -1865,28 +1880,47 @@ const ProjectItem = memo(function ProjectItem({
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
 	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	const hasSessions = sessions.length > 0;
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
 		const scroller = header?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!activeProjectMatches || !expanded || !header || !content || !scroller) return;
+		if (!activeProjectMatches || !expanded || !hasSessions || !header || !content || !scroller) return;
 		// Keep the sticky header clear while preventing session rows from painting
 		// through it. Scroll/resize only changes the clip, not the list's layout.
+		const wrapper = scroller.parentElement;
+		let lastFadeOffset: number | null = null;
+		const setFadeOffset = (next: number | null) => {
+			if (next === lastFadeOffset) return;
+			lastFadeOffset = next;
+			if (next === null) {
+				wrapper?.style.removeProperty("--edge-fade-start-offset");
+				scroller.removeAttribute("data-fade-start-offset");
+			} else {
+				wrapper?.style.setProperty("--edge-fade-start-offset", `${next}px`);
+				scroller.setAttribute("data-fade-start-offset", "");
+			}
+		};
 		const updateClip = () => {
-			const covered = Math.max(0, header.getBoundingClientRect().bottom - content.getBoundingClientRect().top);
+			const headerRect = header.getBoundingClientRect();
+			const scrollerRect = scroller.getBoundingClientRect();
+			const covered = Math.max(0, headerRect.bottom - content.getBoundingClientRect().top);
 			content.style.clipPath = `inset(${covered}px 0 0 0)`;
+			setFadeOffset(covered > 0 && headerRect.top >= scrollerRect.top - 1 ? Math.round(headerRect.bottom - scrollerRect.top) : null);
 		};
 		updateClip();
 		scroller.addEventListener("scroll", updateClip, { passive: true });
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateClip);
 		observer?.observe(header);
 		observer?.observe(content);
+		if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
 		return () => {
 			scroller.removeEventListener("scroll", updateClip);
 			observer?.disconnect();
 			content.style.removeProperty("clip-path");
+			setFadeOffset(null);
 		};
-	}, [activeProjectMatches, expanded, showAllSessions]);
+	}, [activeProjectMatches, expanded, hasSessions, showAllSessions]);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	const commitSessionOrder = useCallback(
@@ -2323,7 +2357,7 @@ const ProjectItem = memo(function ProjectItem({
 											{!expanded && projectActivity === "input" ? (
 												<SessionMarkerIcon data-project-marker="input" marker="input" />
 											) : v2Bot
-												? <BotMascot color={v2Bot.color} baton={false} size="xs" className="size-icon-sm" />
+												? <BotMascot color={v2Bot.color} size="xs" className="size-icon-sm" />
 												: <ProjectIcon avatarUrl={avatarUrl} expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 											{!(!expanded && projectActivity === "input") && folderReply ? (
 												<ReplyBadge
@@ -2353,7 +2387,7 @@ const ProjectItem = memo(function ProjectItem({
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
 										{v2Bot
-											? <BotMascot color={v2Bot.color} baton={false} size="sm" />
+											? <BotMascot color={v2Bot.color} size="sm" />
 											: <ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
@@ -2442,7 +2476,7 @@ const ProjectItem = memo(function ProjectItem({
 														aria-label={t("shell.openNewAgent")}
 														className={ROW_ACTION_BUTTON_CLASS}
 														disabled={isProjectRestarting}
-														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+														onClick={openProjectNewTask}
 														type="button"
 													>
 														<Plus aria-hidden="true" />
@@ -2737,12 +2771,12 @@ const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, valid
 
 /** Whether the Scratchpad section lists the session: a worker that is not archived. */
 function scratchpadListsSession(session: WorkspaceSession): boolean {
-	return !isOrchestratorSession(session) && !isBotSession(session) && session.isTerminated !== true;
+	return !isOrchestratorSession(session) && session.isTerminated !== true;
 }
 
 /** Whether the session is in the Scratchpad's archive (the /sessions page). */
 function scratchpadArchivesSession(session: WorkspaceSession): boolean {
-	return !isOrchestratorSession(session) && !isBotSession(session) && isArchivedSession(session);
+	return !isOrchestratorSession(session) && isArchivedSession(session);
 }
 
 /** The Scratchpad section's own fields, for when it holds Cloud standalone agents alone. */
@@ -2768,6 +2802,15 @@ function ScratchpadSection({
 }) {
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openStandaloneNewTask = () =>
+		openNewTask({
+			projectId: STANDALONE_WORKSPACE_ID,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			navigate,
+			requestNewTask,
+		});
 	const visibleSessions = useMemo(
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
@@ -2875,10 +2918,9 @@ function ScratchpadSection({
 													size="icon-xs"
 													variant="quiet"
 													data-telemetry-id="sidebar.project_new_session"
-													data-ao-target="new-session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
-													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+													onClick={openStandaloneNewTask}
 													type="button"
 												>
 													<Plus aria-hidden="true" />
@@ -2893,7 +2935,7 @@ function ScratchpadSection({
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent className="min-w-44">
-					<ContextMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
+					<ContextMenuItem onSelect={openStandaloneNewTask}>
 						<Plus aria-hidden="true" />
 						{t("shell.openNewAgent")}
 					</ContextMenuItem>
@@ -3727,7 +3769,6 @@ function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
 	return (
 		<Pressable
 			aria-label={t("shell.signIn")}
-			data-ao-target="cloud-sign-in"
 			className={FOOTER_NAV_BUTTON_CLASS}
 			onClick={onSignIn}
 			tabIndex={tabIndex}
@@ -3757,7 +3798,6 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 			<TooltipTrigger asChild>
 				<Pressable
 					aria-label={t("shell.signIn")}
-					data-ao-target="cloud-sign-in"
 					className={FOOTER_RAIL_BUTTON_CLASS}
 					onClick={onSignIn}
 					tabIndex={tabIndex}
@@ -3903,7 +3943,6 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={label}
-						data-ao-target="mobile-pair"
 						onClick={onConnectMobile}
 						tabIndex={tabIndex}
 						className={FOOTER_ICON_BUTTON_SIZE}
@@ -3926,7 +3965,6 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 						<Button
 							aria-label={label}
 							data-testid="footer-mobile-menu"
-							data-ao-target="mobile-pair"
 							tabIndex={tabIndex}
 							className={FOOTER_ICON_BUTTON_SIZE}
 							size="none"
@@ -3952,35 +3990,13 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 
 /**
  * The signed-in account's menu; shared by the footer row and the icon rail.
- * The header carries the full name, email and plan, which the one-line footer
- * row leaves out so nothing there has to truncate.
+ * The header (picture, first name, plan) opens the Profile page.
  */
 function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
 	const { t } = useTranslation();
-	const { session } = useCloudSession();
-	// The plan badge is self-serve billing only; a contract org has no plan to show.
-	const billing = useCloudBilling();
-	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
-	const name = accountName(session?.user);
-	const email = session?.user.email;
 	return (
 		<DropdownMenuContent side={side} align={side === "top" ? "start" : "end"} sideOffset={8} collisionPadding={8} className="w-56">
-			<div className="flex items-center gap-2.5 px-2 py-1.5">
-				<AccountAvatar size="lg" user={session?.user} />
-				<div className="flex min-w-0 flex-1 flex-col leading-tight">
-					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-						<span className="break-words">{name}</span>
-						{plan ? (
-							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
-								{plan}
-							</span>
-						) : null}
-					</span>
-					{email && email !== name ? (
-						<span className="break-all text-caption text-muted-foreground">{email}</span>
-					) : null}
-				</div>
-			</div>
+			<CloudAccountMenuHeader />
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onSelect={onSignOut} variant="destructive">
 				<LogOut aria-hidden="true" />
@@ -4035,6 +4051,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const email = session?.user.email;
 
@@ -4051,7 +4068,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 					tabIndex={tabIndex}
 					variant="quiet"
 				>
-					<AccountAvatar size="sm" user={session?.user} />
+					<AccountAvatar size="sm" user={user} />
 				</Button>
 			</DropdownMenuTrigger>
 			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
@@ -4060,101 +4077,12 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	);
 }
 
-/** The signed-in person's name, falling back to their email. */
-function accountName(user: { displayName?: string; email?: string } | undefined): string {
-	const display = user?.displayName?.trim();
-	if (display && display !== user?.email) return display;
-	return user?.email ?? "Orchestrator Cloud";
-}
-
-// Every account avatar shows the same picture, so one that loads tells the
-// others to retry a load that failed: the footer's avatar lives as long as the
-// window, and opening the account menu draws the picture again.
-const accountAvatarLoads = new EventTarget();
-
-/**
- * The profile picture from the sign-in provider, over the person's initials,
- * which stay while the picture loads and when it cannot. A failed load is
- * retried when the network comes back or another copy of the picture loads.
- */
-function AccountAvatar({
-	size = "md",
-	user,
-}: {
-	size?: "md" | "sm" | "lg";
-	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
-}) {
-	const url = user?.avatarUrl;
-	const [loadedUrl, setLoadedUrl] = useState<string>();
-	const [failedUrl, setFailedUrl] = useState<string>();
-	useEffect(() => {
-		if (!failedUrl) return;
-		const retry = () => setFailedUrl(undefined);
-		window.addEventListener("online", retry);
-		accountAvatarLoads.addEventListener(failedUrl, retry);
-		return () => {
-			window.removeEventListener("online", retry);
-			accountAvatarLoads.removeEventListener(failedUrl, retry);
-		};
-	}, [failedUrl]);
-	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
-	const showImage = Boolean(url) && failedUrl !== url;
-	const loaded = showImage && loadedUrl === url;
-	const markLoaded = (loadedSrc: string) => {
-		setLoadedUrl(loadedSrc);
-		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
-	};
-	const image = showImage && url ? (
-		<img
-			key={url}
-			src={url}
-			alt=""
-			aria-hidden="true"
-			referrerPolicy="no-referrer"
-			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
-			onLoad={() => markLoaded(url)}
-			onError={() => {
-				setLoadedUrl(undefined);
-				setFailedUrl(url);
-			}}
-			// A cached picture can finish before React attaches onLoad.
-			ref={(node) => {
-				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
-			}}
-		/>
-	) : null;
-	return (
-		<span className="relative inline-grid shrink-0 place-items-center">
-			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
-			{image}
-		</span>
-	);
-}
-
-function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
-	const source = accountName(user);
-	const initials = source.includes("@")
-		? source.charAt(0).toUpperCase()
-		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
-	if (!initials) {
-		return size === "lg" ? (
-			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-sm">
-				<User />
-			</span>
-		) : <User aria-hidden="true" />;
-	}
-	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
-			{initials}
-		</span>
-	);
-}
-
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -4173,7 +4101,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={session?.user} />
+								<AccountAvatar user={user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>
@@ -4464,7 +4392,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 						{!searching ? (
 							<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
 								{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-									<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : undefined}>
+									<SidebarMenuItem key={id}>
 										<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
 									</SidebarMenuItem>
 								))}
@@ -4627,7 +4555,6 @@ function CreateProjectButton({
 								size="icon-xs"
 								variant="quiet"
 								data-telemetry-id="sidebar.new_project"
-								data-ao-target="add-project"
 								aria-label={orchestratorMode === "v2" ? t("projectBots.create.title") : t("shell.newProject")}
 								className={ROW_ACTION_BUTTON_CLASS}
 								disabled={disabled}
@@ -4642,7 +4569,6 @@ function CreateProjectButton({
 				</Tooltip>
 			)}
 		</CreateProjectFlow>
-		{newOrchestrator.dialog}
 		</>
 	);
 }
@@ -4656,7 +4582,6 @@ function CreateProjectListItem() {
 				<TooltipTrigger asChild>
 					<Button
 						data-telemetry-id="sidebar.new_project"
-								data-ao-target="add-project"
 						aria-label={t("shell.newProject")}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}
@@ -4721,7 +4646,7 @@ function AddToComputerMenuItems({ workspace }: { workspace: WorkspaceSummary }) 
 	const remote = remoteQuery.data ?? [];
 	const requestCloneElsewhere = useUiStore((state) => state.requestCloneElsewhere);
 	if (!workspace.repoKey || !workspace.repo) return null;
-	const present = new Set(hostsWithRepo(local, remote, workspace.repoKey).map((host) => host.hostId));
+	const present = new Set(hostsWithRepo(local, remote, workspace).map((host) => host.hostId));
 	const candidates = [LOCAL_HOST, ...connected].filter((host) => !present.has(host) && (
 		host === LOCAL_HOST ? localQuery.isSuccess : remoteQuery.loadedProjectHostIds.includes(host) && !remoteQuery.failedHostIds.includes(host)
 	));

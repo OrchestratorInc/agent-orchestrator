@@ -6,6 +6,7 @@ import type { ComposerMention } from "./cloud-mentions";
 // still carries them as typed tokens.
 
 const PREFIX = "ao.chatDraftMentions:";
+const writtenCache = new WeakMap<Storage, Map<string, string | null>>();
 
 function storage(): Storage | undefined {
 	try {
@@ -13,6 +14,15 @@ function storage(): Storage | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function cacheFor(store: Storage): Map<string, string | null> {
+	let cache = writtenCache.get(store);
+	if (!cache) {
+		cache = new Map();
+		writtenCache.set(store, cache);
+	}
+	return cache;
 }
 
 function valid(value: unknown): value is ComposerMention {
@@ -23,7 +33,12 @@ function valid(value: unknown): value is ComposerMention {
 
 export function readDraftMentions(scopeKey: string): ComposerMention[] {
 	try {
-		const saved = JSON.parse(storage()?.getItem(PREFIX + scopeKey) ?? "[]") as unknown;
+		const store = storage();
+		if (!store) return [];
+		const raw = store.getItem(PREFIX + scopeKey);
+		cacheFor(store).set(scopeKey, raw);
+		if (!raw) return [];
+		const saved = JSON.parse(raw) as unknown;
 		return Array.isArray(saved) ? saved.filter(valid).map(({ kind, id, name }) => ({ kind, id, name })) : [];
 	} catch {
 		return [];
@@ -32,8 +47,19 @@ export function readDraftMentions(scopeKey: string): ComposerMention[] {
 
 export function writeDraftMentions(scopeKey: string, mentions: readonly ComposerMention[]): void {
 	try {
-		if (mentions.length === 0) storage()?.removeItem(PREFIX + scopeKey);
-		else storage()?.setItem(PREFIX + scopeKey, JSON.stringify(mentions));
+		const store = storage();
+		if (!store) return;
+		const cache = cacheFor(store);
+		const serialized = mentions.length === 0 ? null : JSON.stringify(mentions);
+		if (serialized === null) {
+			if (cache.has(scopeKey) && cache.get(scopeKey) === null) return;
+			store.removeItem(PREFIX + scopeKey);
+			cache.set(scopeKey, null);
+			return;
+		}
+		if (cache.get(scopeKey) === serialized && store.getItem(PREFIX + scopeKey) === serialized) return;
+		store.setItem(PREFIX + scopeKey, serialized);
+		cache.set(scopeKey, serialized);
 	} catch {
 		// Without it a restored draft keeps its text; its chips read as text.
 	}

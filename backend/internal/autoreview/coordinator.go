@@ -411,25 +411,12 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 	return ""
 }
 
-// botGetter is the optional bot read boundary. A store without bots has no
-// bot workers.
-type botGetter interface {
-	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
-}
-
 // reviewerConfig is the reviewer config a worker's review resolves from: its
-// project's, or for a bot's worker, its bot's.
+// project's, or an empty config for standalone workers so explicit session
+// reviewer settings still apply.
 func (c *Coordinator) reviewerConfig(ctx context.Context, session domain.SessionRecord) (domain.ProjectConfig, bool, error) {
-	if session.ProjectID == "" && session.BotID != "" {
-		bots, ok := c.store.(botGetter)
-		if !ok {
-			return domain.ProjectConfig{}, false, nil
-		}
-		bot, found, err := bots.GetBot(ctx, session.BotID)
-		if err != nil || !found {
-			return domain.ProjectConfig{}, false, err
-		}
-		return bot.Settings.ReviewerConfig(), true, nil
+	if session.ProjectID == "" {
+		return domain.ProjectConfig{}, true, nil
 	}
 	project, found, err := c.store.GetProject(ctx, string(session.ProjectID))
 	if err != nil || !found {

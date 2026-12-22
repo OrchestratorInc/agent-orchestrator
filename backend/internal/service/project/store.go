@@ -26,6 +26,7 @@ type Store interface {
 	UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name string, setup domain.WorkspaceRepoSetup) (bool, error)
 	ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error)
 	ReplaceProjectConfigAt(ctx context.Context, id, baseRevision string, config domain.ProjectConfig) (bool, error)
-	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity) (bool, error)
+	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error)
 	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }
