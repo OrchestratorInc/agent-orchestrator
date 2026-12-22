@@ -49,15 +49,9 @@ export function frostStops(barHeight: number, tail = FROST_TAIL): FrostStop[] {
 	];
 }
 
-/** How far a bar's blur, and the frost over it, run past the bar into the page. */
 export const BLUR_TAIL = 32;
 
-/**
- * The frost over a bar that also blurs what passes under it (see `HeaderEdge`).
- * The blur takes the shapes out of the text behind the title, so the wash only
- * has to lower its contrast, and stays light enough to show that the page goes
- * on underneath.
- */
+/** Lighter than `frostStops`: the blur already takes the shapes out of the text. */
 export function blurFrostStops(barHeight: number, tail = BLUR_TAIL): FrostStop[] {
 	const bar = barHeight / (barHeight + tail);
 	const fade = (at: number) => bar + (1 - bar) * at;
