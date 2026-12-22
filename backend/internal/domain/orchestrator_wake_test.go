@@ -48,6 +48,11 @@ func TestSplitTellNeverCutsALink(t *testing.T) {
 	if tell, rest := SplitTell(wrapped); tell != wrapped || rest != "" {
 		t.Fatalf("tell = %q, rest = %q", tell, rest)
 	}
+	// A link too long to fit that opens the message is the tell, not an empty one.
+	opening := "[" + strings.Repeat("word ", 50) + "ready](ao://sessions/p/s/artifacts/a.png)"
+	if tell, rest := SplitTell(opening + ". More."); tell != opening+"…" || rest != ". More." {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
 }
 
 func TestWakeOutcomeConfigDefaultsAndLimits(t *testing.T) {

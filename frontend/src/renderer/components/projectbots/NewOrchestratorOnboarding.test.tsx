@@ -341,7 +341,9 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
 		expect(await screen.findByRole("img", { name: "It holds other repos." })).toBeInTheDocument();
 		expect(await screen.findByRole("img", { name: "It holds more repos." })).toBeInTheDocument();
-		expect(screen.queryByRole("alert")).toBeNull();
+		// Said aloud once, never shown a second time under the list.
+		expect(screen.getByRole("alert")).toHaveClass("sr-only");
+		expect(screen.getByRole("alert")).toHaveTextContent("It holds other repos.");
 		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "web-app"]);
 		// Cancelling the folder dialog changes nothing.
 		chooseDirectories.mockResolvedValue([]);

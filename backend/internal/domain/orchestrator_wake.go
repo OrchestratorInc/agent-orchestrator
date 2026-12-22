@@ -201,7 +201,10 @@ func SplitTell(message string) (string, string) {
 			if link := linkOver(i); link != nil {
 				i = link[0]
 			}
-			cut = i
+			// A link that opens the message stays in the tell.
+			if i > 0 {
+				cut = i
+			}
 		}
 	}
 	tell := strings.TrimSpace(message[:cut])

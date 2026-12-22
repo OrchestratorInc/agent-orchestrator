@@ -1453,6 +1453,8 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		if (fresh.length === 0) return;
 		for (const href of fresh) artifactListsAsked.add(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`);
 		void queryClient.invalidateQueries({ queryKey: remoteHostId ? remoteWorkspaceQueryKey(remoteHostId) : sessionLinkSourceKind === "cloud" ? cloudSessionsQueryKey : workspaceQueryKey });
+		// A Cloud session's file list is its own read: one that failed is asked again too.
+		if (!remoteHostId && sessionLinkSourceKind === "cloud") void queryClient.invalidateQueries({ queryKey: ["cloud-artifact-files"] });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
 	if (cards.length === 0) return null;
 	return (

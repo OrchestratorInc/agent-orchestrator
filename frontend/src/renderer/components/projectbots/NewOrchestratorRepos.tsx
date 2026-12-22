@@ -98,7 +98,7 @@ function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle
 			{blocked ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
-						<span role="img" aria-label={blocked} tabIndex={0} data-repo-blocked="" className="flex shrink-0 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+						<span role="img" aria-label={blocked} tabIndex={0} data-repo-blocked="" onClick={(event) => event.preventDefault()} className="flex shrink-0 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
 							<TriangleAlert aria-hidden="true" className="size-icon-sm text-error" />
 						</span>
 					</TooltipTrigger>
@@ -419,6 +419,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (path && !picked.some((repo) => repo.path === path)) picked.push({ path, name: row.name });
 			}
 			// A folder joins only once it's a Git repo on a remote: those that aren't are set up first.
+			// This check is now each folder's latest: a tick's check still out can't clear what it finds.
+			for (const repo of picked) checkSeq.current[repo.path] = (checkSeq.current[repo.path] ?? 0) + 1;
 			const { checks, failures } = await checkRepos(picked.map((repo) => repo.path), hostId);
 			if (failures.length) {
 				const refused = failures.filter((failure) => isRepoFolderRefusal(apiErrorCode(failure.error)));
@@ -642,6 +644,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const anyError = stepError ?? error ?? urlError;
 	// A reason already on its repo's row is not said again under the list.
 	const shownError = !cloud && localRows.some((row) => row.path && blocked[row.path] === anyError) ? undefined : anyError;
+	// Shown once, on the row; said aloud here, since the row's mark is only read on focus.
+	const blockedSpoken = cloud ? [] : localRows.flatMap((row) => (row.path && blocked[row.path] ? [`${row.name}: ${blocked[row.path]}`] : []));
 	return (
 		<OnboardingDialog
 			step="repos"
@@ -750,6 +754,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				/>
 			) : null}
 			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
+			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
 		</OnboardingDialog>
 	);
 }
