@@ -493,6 +493,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionTransferStateResponse":             "SessionTransferStateResponse",
 	"DomainSessionTransfer":                               "SessionTransfer",
 	"DomainSessionTransferSource":                         "SessionTransferSource",
+	"DomainArtifactTotals":                                "ArtifactTotals",
 	"DomainSessionTransferNative":                         "SessionTransferNative",
 	"DomainSessionTransferDestination":                    "SessionTransferDestination",
 	"DomainSessionMovedTo":                                "SessionMovedTo",

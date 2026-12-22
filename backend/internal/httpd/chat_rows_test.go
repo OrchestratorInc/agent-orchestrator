@@ -894,3 +894,66 @@ func TestChatRowsDropFramesReadAsTheCredentialIsRevoked(t *testing.T) {
 		}
 	}
 }
+
+// A stream that carries live deltas leaves out the notices the deltas stand
+// for, but a chat change next to them still reaches the client as a frame, and
+// the stream goes on.
+func TestChatRowsAlongsideLiveDeltas(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	model := newChatRowsModel()
+	feed := &chatRowsTestFeed{}
+	deltas := make(chan domain.ChatDeltaEvent)
+	router := chi.NewRouter()
+	(&EventsController{
+		Source: feed, Live: feed, ChatPages: model,
+		ChatDeltas: func() (<-chan domain.ChatDeltaEvent, func()) { return deltas, func() {} },
+	}).Register(router)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	page, err := model.ReadPage(context.Background(), chatRowsTestSession, 0, 0, 6, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newChatRowsClient(t, page)
+	frames, stop := openChatRowsStream(t, ts, "after=latest&chatRows=1&chatSessions=chat-1&chatPageSize=6&outputLimit=512&deltas=1")
+	defer stop()
+	if ready := nextChatRowsFrame(t, frames); ready.event != "chat_rows_ready" {
+		t.Fatalf("first frame %q, want chat_rows_ready", ready.event)
+	}
+	if mode := client.apply(t, nextChatRowsFrame(t, frames).data); mode != "sync" {
+		t.Fatalf("first chat frame %q, want sync", mode)
+	}
+	for round := 0; round < 20; round++ {
+		for {
+			if op, conversation := model.step(rng); op != "" && conversation {
+				break
+			}
+		}
+		changed := feed.publish(chatRowsTestSession, true)
+		delta := feed.publishPayload(chatRowsTestSession, fmt.Sprintf(`{"id":%q,"sessionId":%q,"conversationId":"conv","chatDelta":true}`, chatRowsTestSession, chatRowsTestSession))
+		after := feed.publish(chatRowsTestSession, false)
+		sawFrame := false
+		for last := int64(0); last < after; {
+			frame := nextChatRowsFrame(t, frames)
+			if frame.id > 0 {
+				last = frame.id
+			}
+			switch frame.event {
+			case "chat_rows":
+				client.apply(t, frame.data)
+				sawFrame = true
+			case "session_updated":
+				if frame.id == changed || frame.id == delta {
+					t.Fatalf("round %d: notice %d was sent", round, frame.id)
+				}
+			}
+		}
+		if !sawFrame {
+			t.Fatalf("round %d: no chat frame for change %d", round, changed)
+		}
+		if got, want := client.view(t), freshChatRowsView(t, model, client.oldest(t), 512); got != want {
+			t.Fatalf("round %d: client differs from a fresh read\nclient:\n%s\nfresh:\n%s", round, got, want)
+		}
+	}
+}
