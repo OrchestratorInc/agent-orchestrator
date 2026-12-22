@@ -516,6 +516,8 @@ export const ChatComposer = memo(function ChatComposer({
 	skills = [],
 	skillsLoading = false,
 	skillsFailed = false,
+	skillsError,
+	onRetrySkills,
 	filePathsLoading = false,
 	filePaths = [],
 	filePathsTruncated,
@@ -668,6 +670,10 @@ export const ChatComposer = memo(function ChatComposer({
 	skillsLoading?: boolean;
 	/** The agent's skills could not be read; the `/` menu says so instead of looking empty. */
 	skillsFailed?: boolean;
+	/** Why the skills could not be read, shown after the failure note. */
+	skillsError?: string;
+	/** Asks for the skills again from the failure note. */
+	onRetrySkills?: () => void;
 	filePathsLoading?: boolean;
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
@@ -3020,9 +3026,9 @@ export const ChatComposer = memo(function ChatComposer({
 		// draft no longer holds is finished, so this Enter is a new message and not a
 		// retry that would resend the old id and clear the new text with it.
 		const savedDraft = durableDelivery && draftScope ? loadChatSessionDraft(draftScope) : undefined;
-		const recoveringDelivery = savedDraft?.ok &&
-			savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId
-			? undefined
+		// The saved delivery is the authority: a steer that went out as a message is retried as one.
+		const recoveringDelivery = savedDraft?.ok
+			? savedDraft.draft.composer.delivery?.clientMessageId !== durableDelivery?.clientMessageId ? undefined : savedDraft.draft.composer.delivery
 			: durableDelivery;
 		const sendResetContext = recoveringDelivery?.resetContext ?? Boolean(draftScope && readChatSessionDraft(draftScope).composer.resetContext);
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
@@ -4097,7 +4103,12 @@ export const ChatComposer = memo(function ChatComposer({
 						items={suggestions}
 						highlighted={activeIndex}
 						onPick={pick}
-						loadingNote={skillsNote ? (skillsLoading ? "Loading skills…" : "Couldn't load this session's skills.") : filesNote ? "Loading files…" : undefined}
+						loadingNote={skillsNote && skillsLoading ? t("chat.composer.skillsLoading") : filesNote ? t("chat.composer.filesLoading") : undefined}
+						failedNote={skillsNote && !skillsLoading ? {
+							text: skillsError ? t("chat.composer.skillsFailedReason", { reason: skillsError }) : t("chat.composer.skillsFailed"),
+							retryLabel: t("chat.composer.skillsRetry"),
+							onRetry: onRetrySkills,
+						} : undefined}
 					/>
 				) : null}
 				{artifactPicker && trigger?.kind === "file" && trigger.key !== dismissedKey ? (
