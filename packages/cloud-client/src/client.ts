@@ -1236,26 +1236,27 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     kind: TerminalKind = "workspace",
-    options: RequestOptions = {},
+    options: RequestOptions & { terminalId?: string } = {},
   ): Promise<TerminalTicket> {
     return this.request(
       this.orgPath(
         orgId,
         `/sessions/${encodeURIComponent(sessionId)}/terminal-ticket`,
       ),
-      { method: "POST", body: { kind }, signal: options.signal },
+      { method: "POST", body: { kind, terminalId: options.terminalId }, signal: options.signal },
     );
   }
 
   terminalUrl(
     ticket: string,
-    options: { after?: number; kind?: TerminalKind } = {},
+    options: { after?: number; kind?: TerminalKind; terminalId?: string } = {},
   ): string {
     const url = new URL(`${this.baseUrl}/api/cloud/v1/terminal`);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     url.searchParams.set("after", String(options.after ?? 0));
     url.searchParams.set("kind", options.kind ?? "workspace");
+    if (options.terminalId) url.searchParams.set("terminalId", options.terminalId);
     return url.toString();
   }
 
