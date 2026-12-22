@@ -148,7 +148,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -232,6 +232,7 @@ import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
+import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
@@ -572,6 +573,8 @@ let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
 let desktopAgentShutdownAccepted = false;
 let createWindowPromise: Promise<void> | null = null;
+// Every guarded request type waits for this process, so until the first frame loads only frame loads are guarded.
+let sessionLoadedFrame = false;
 const desktopQuit = createDesktopQuitController({
 	platform: process.platform,
 	hasTray: () => trayController !== null && !browserQuitRequested,
@@ -1074,6 +1077,7 @@ function showWhenRendererLoaded(
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible() || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
 		window.show();
+		contents.focus();
 		// Apply maximize/fullscreen only on first show: calling maximize() on a
 		// hidden BaseWindow shows it prematurely before the renderer has loaded.
 		if (restore?.maximized) window.maximize();
@@ -1568,7 +1572,7 @@ async function createWindowInternal(): Promise<void> {
 	// cannot start workers (their CSP has worker-src 'none'), whose requests
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
-	shellWebContents.session.webRequest.onBeforeRequest((details, callback) => {
+	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
 		// Loading an agent page into a frame is always allowed: the page's own
 		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
 		// cloud render page: that route is matched on any origin, so a page
@@ -1595,6 +1599,13 @@ async function createWindowInternal(): Promise<void> {
 			},
 			() => callback({ cancel: true }),
 		);
+	};
+	const { webRequest } = shellWebContents.session;
+	if (sessionLoadedFrame) webRequest.onBeforeRequest(guardAgentPageRequest);
+	else webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["subFrame"] }, (details, callback) => {
+		sessionLoadedFrame = true;
+		webRequest.onBeforeRequest(guardAgentPageRequest);
+		guardAgentPageRequest(details, callback);
 	});
 
 	shellWebContents.on("will-prevent-unload", (event) => {
@@ -4520,6 +4531,13 @@ async function chooseDirectory(title: string, defaultPath?: string): Promise<str
 	return chosen;
 }
 
+async function chooseDirectories(title: string): Promise<string[]> {
+	const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory", "multiSelections"], title });
+	if (result.canceled) return [];
+	for (const folder of result.filePaths) rememberChosenFolder(folder);
+	return result.filePaths;
+}
+
 const remoteRegistry = new RemoteRegistry((entry) => {
 	// Node reports "null" for the custom app:// origin; only Vite's HTTP URL
 	// needs parsing. Never reflect an arbitrary request Origin here.
@@ -4635,6 +4653,8 @@ ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: 
 		: "";
 	return chooseDirectory(title?.trim() || "Choose a git repository", defaultPath === "~/ao/projects" ? path.join(os.homedir(), "ao", "projects") : undefined);
 });
+ipcMain.handle("app:chooseDirectories", async (_event, title?: string) =>
+	chooseDirectories((typeof title === "string" && title.trim()) || "Choose git repositories"));
 ipcMain.handle("app:chooseZipFile", async (_event, title?: string) => {
 	const result = await dialog.showOpenDialog({
 		title: typeof title === "string" && title.trim() ? title.trim() : "Choose a .zip file",
@@ -5295,6 +5315,9 @@ const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
 
 // Cloud sessions' agent browsers, served to the Browser panel's agent tabs.
 const cloudAgentProxy = createCloudAgentProxy(cloudDataDir, cloudControlPlaneUrl);
+// Cloud sessions' virtual desktops, served to the Cloud-only Desktop inspector tab.
+// Only the app's renderer may use the desktop proxy (Origin and CORS).
+const cloudDesktopProxy = createCloudDesktopProxy(cloudDataDir, cloudControlPlaneUrl, { rendererOrigin: rendererOriginOf(rendererUrl()) });
 
 // A sign-in completed through the website's return page also hands over that
 // visit's id (see CloudSignInContext). It waits here until the renderer takes
@@ -5344,6 +5367,7 @@ function notifyRenderersOfCloudSession(
 	if (!account) {
 		void remoteRegistry.disconnectAll();
 		void cloudAgentProxy.close();
+		void cloudDesktopProxy.close();
 	}
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
@@ -5433,6 +5457,8 @@ registerCloudSigninsIpc(ipcMain, {
 });
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
+	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
@@ -5575,7 +5601,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// the scheme and strips query/hash/trailing slashes the ao:// parser would
 	// reject. Queue it while the renderer is still mounting (cold start) —
 	// flushed on renderer ready, same handshake as pendingFolderPath below.
-	const normalized = normalizeSessionDeepLink(url);
+	const normalized = normalizeSessionDeepLink(url) ?? normalizeProjectDeepLink(url);
 	if (normalized) {
 		const contents = getShellWebContents()?.isDestroyed() ? null : getShellWebContents();
 		// The newest link wins: one queued for the readiness handshake is stale
@@ -6184,6 +6210,7 @@ app.on("before-quit", (event) => {
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
+				cloudDesktopProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
 			]);
 			const finishQuit = () => {

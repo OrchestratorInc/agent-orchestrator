@@ -55,7 +55,7 @@ import { Sidebar } from "../components/Sidebar";
 import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
-import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -74,7 +74,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
@@ -113,6 +113,8 @@ import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
+import { parseAppLink } from "../lib/app-links";
+import { LinkNoAccessDialog, type LinkNoAccess } from "../components/LinkNoAccessDialog";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
@@ -170,6 +172,11 @@ function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
+}
+
+/** The control plane hides what isn't shared with you: a link to it answers 404, or 403. */
+function isNoAccess(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
 }
 
 export const Route = createFileRoute("/_shell")({
@@ -420,14 +427,14 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	const orchestratorV2 = useOrchestratorMode() === "v2";
+	const sidebarV2 = useLeftSidebarV2Enabled();
 	const settingsPage = useSettingsPage();
-	const onBrandHome = orchestratorV2 ? () => {
+	const onBrandHome = sidebarV2 ? () => {
 		const goHome = () => void navigate({ to: "/" });
 		if (settingsPage) settingsPage.closeForHome(goHome);
 		else goHome();
 	} : undefined;
-	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
+	const LeftSidebar = sidebarV2 ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
@@ -450,7 +457,7 @@ function ShellLayout() {
 		evictArtifactFramesForCloud();
 		keepArtifactFrameHosts([]);
 	}, [cloudScopeKey]);
-	const { loading: cloudGateLoading } = useCloudGate();
+	const { loading: cloudGateLoading, cloudEnabled } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
 	// startup run past the update helper's budget and surface its window.
@@ -1461,7 +1468,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
 		if (index === undefined) return;
-		if (orchestratorV2) {
+		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
@@ -1649,12 +1656,63 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const cloudLookupPending = cloudGateLoading || accountStatus === "loading" || cloudOrgLoading || sharedCloudLoading;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const sessionDeepLinkRequestRef = useRef(0);
+	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
+	// Another account's lookup must not answer for this one.
+	useEffect(() => {
+		sessionDeepLinkRequestRef.current += 1;
+		setLinkNoAccess(null);
+	}, [cloudScopeKey]);
+	// Someone just added by the sender is told no until the shared list's next read, so read it now.
+	const sharedListHas = useCallback(async (found: (entry: WorkspaceSummary) => boolean) => {
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).catch(() => undefined);
+		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }).some(([, data]) => data?.some(found) === true);
+	}, [queryClient]);
+	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
+	const handleProjectDeepLink = useCallback(
+		(rawUrl: string, projectId: string, request: number) => {
+			const local = workspacesRef.current.find((entry) => entry.id === projectId);
+			const remote = local ? undefined : remoteWorkspacesRef.current.find((entry) => entry.id === projectId);
+			const open = (hostId?: string) => {
+				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
+				void navigate(projectNavigateTarget(projectId, hostId));
+			};
+			if (local || remote) return open(remote?.hostId);
+			if (cloudLookupPending) {
+				pendingSessionDeepLinkRef.current = rawUrl;
+				return;
+			}
+			const showMiss = () => useUiStore.getState().showGlobalToast(t("deepLink.projectUnavailable"));
+			if (!cloudReady) return cloudEnabled ? setLinkNoAccess({ kind: "project", signedOut: true }) : showMiss();
+			if (!cloudOrg) return showMiss();
+			const orgId = cloudOrg.id;
+			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
+				if (request !== sessionDeepLinkRequestRef.current) return;
+				retainLinkedCloudProject(queryClient, cloudBaseUrl, cloudUserId, orgId, project);
+				open();
+			}, (error: unknown) => {
+				if (request !== sessionDeepLinkRequestRef.current) return;
+				if (!isNoAccess(error)) return showMiss();
+				void sharedListHas((entry) => entry.id === projectId).then((shared) => {
+					if (request !== sessionDeepLinkRequestRef.current) return;
+					if (shared) open();
+					else setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email });
+				});
+			});
+		},
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, sharedListHas, t],
+	);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
 			const request = ++sessionDeepLinkRequestRef.current;
 			pendingSessionDeepLinkRef.current = null;
+			setLinkNoAccess(null);
 			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
 			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
+			const place = parseAppLink(link);
+			if (place?.kind === "project") {
+				handleProjectDeepLink(rawUrl, place.projectId, request);
+				return;
+			}
 			const artifact = parseArtifactLink(link);
 			const target = parseSessionLink(link) ?? artifact;
 			const workspaces = workspacesRef.current;
@@ -1692,6 +1750,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					pendingSessionDeepLinkRef.current = rawUrl;
 					return;
 				}
+				// Signing in can't bring back a session of a project known to live on this computer or a paired one.
+				const knownElsewhere = target !== undefined && (workspaces.some((entry) => entry.id === target.projectId && entry.kind !== CLOUD_PROJECT_KIND)
+					|| remoteWorkspaces.some((entry) => entry.id === target.projectId));
+				if (target && !cloudReady && cloudEnabled && !missOnFailedHost && !knownElsewhere) return setLinkNoAccess({ kind: "session", signedOut: true });
 				if (!target || !cloudReady) return showMiss(missOnFailedHost);
 				if (!cloudOrg) return showMiss(true);
 				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
@@ -1700,18 +1762,24 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
 					if (request !== sessionDeepLinkRequestRef.current) return;
-					showMiss(missOnFailedHost || !(error instanceof CloudCpError && error.status === 404));
+					if (missOnFailedHost || !isNoAccess(error)) return showMiss(true);
+					void sharedListHas((entry) => entry.id === target.projectId && entry.sessions.some((session) => session.id === target.sessionId)).then((shared) => {
+						if (request !== sessionDeepLinkRequestRef.current) return;
+						if (shared) open(target.projectId, target.sessionId);
+						else setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email });
+					});
 				});
 				return;
 			}
 			open(resolved.projectId, resolved.sessionId, workspace.hostId);
 		},
-		[cloudClient, cloudLookupPending, cloudOrg, cloudReady, navigate, remoteFailedHostIds, t],
+		[cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, navigate, remoteFailedHostIds, sharedListHas, t],
 	);
 	useEffect(() => {
 		return aoBridge.app.onOpenSessionDeepLink((rawUrl) => {
 			if (!sessionDeepLinksReady) {
 				sessionDeepLinkRequestRef.current += 1;
+				setLinkNoAccess(null);
 				pendingSessionDeepLinkRef.current = rawUrl;
 				return;
 			}
@@ -1832,6 +1900,16 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
+				<LinkNoAccessDialog
+					noAccess={linkNoAccess}
+					onOpenChange={(next) => {
+						if (!next) setLinkNoAccess(null);
+					}}
+					onSignIn={() => {
+						setLinkNoAccess(null);
+						void aoBridge.cloud.signIn();
+					}}
+				/>
 				</>) : null}
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
@@ -1849,7 +1927,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
-					orchestratorV2={orchestratorV2}
+					orchestratorV2={sidebarV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
