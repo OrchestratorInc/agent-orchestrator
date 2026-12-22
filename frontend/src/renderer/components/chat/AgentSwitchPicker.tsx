@@ -171,6 +171,8 @@ export interface PickerSource {
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
 	onPickEffort?: (value: string) => void;
+	/** Resets a saved effort the model does not report. */
+	onClearEffort?: () => void;
 	/** Undefined when the agent has no speed setting. */
 	fast?: boolean;
 	onToggleFast?: (next: boolean) => void;
@@ -384,7 +386,7 @@ export function AgentModelPicker({
 	// Ultracode stays live: it only adds a word to the chat's next message and never touches the agent.
 	const currentSource: PickerSource = disabled || starting
 		? {
-			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
+			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onClearEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
 			ultracode: live.ultracode, onToggleUltracode: live.onToggleUltracode,
 		}
 		: live;
@@ -612,6 +614,17 @@ export function AgentModelPicker({
 							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
 						</OptionMenuItem>
 					))}
+					{source.onClearEffort ? (
+						<OptionMenuItem
+							className="text-xs text-foreground"
+							onSelect={() => {
+								markModelPick();
+								source.onClearEffort?.();
+							}}
+						>
+							{t("settings.models.clearEffort")}
+						</OptionMenuItem>
+					) : null}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>

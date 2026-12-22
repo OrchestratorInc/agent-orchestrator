@@ -18,10 +18,15 @@ export function sideChatModels(models: ChatModel[], harness?: string, options: C
 	}));
 }
 
-/** Keeps a side chat's saved effort listed when its model's levels are unknown or no longer include it. */
-export function withSavedEffort(models: ChatModel[], model?: string, effort?: string): ChatModel[] {
-	if (!effort || effort === "default") return models;
-	return models.map((entry) => (model ? entry.id === model : entry.default) && !entry.efforts?.includes(effort)
-		? { ...entry, efforts: [...(entry.efforts ?? []), effort] }
-		: entry);
+/** Keeps a side chat's saved model and effort listed when the agent's list lacks them. */
+export function withSavedSettings(models: ChatModel[], catalog: ChatModel[] = [], model?: string, effort?: string): { models: ChatModel[]; effortUnlisted: boolean } {
+	const listed = models.length === 0 || !model || models.some((entry) => entry.id === model)
+		? models
+		: [...models, { id: model, displayName: catalog.find((entry) => entry.id === model)?.displayName ?? model, default: false }];
+	const selected = listed.find((entry) => model ? entry.id === model : entry.default);
+	if (!selected || !effort || effort === "default" || selected.efforts?.includes(effort)) return { models: listed, effortUnlisted: false };
+	return {
+		models: listed.map((entry) => entry === selected ? { ...entry, efforts: [...(entry.efforts ?? []), effort] } : entry),
+		effortUnlisted: true,
+	};
 }

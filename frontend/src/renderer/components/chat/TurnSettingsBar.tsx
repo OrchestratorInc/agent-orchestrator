@@ -163,6 +163,7 @@ export function TurnSettingsBar({
 	approvalModeLimits,
 	reroute,
 	onChange,
+	onClearEffort,
 	onRememberPermissions,
 	rememberPermissionsPending,
 	rememberPermissionsError,
@@ -206,6 +207,8 @@ export function TurnSettingsBar({
 	reroute?: ModelReroute;
 	/** `picked` is set when the user chose that setting from its own menu. */
 	onChange?: (next: TurnSettings, picked?: keyof TurnSettings) => void;
+	/** Set when the saved effort is not one the model reports, to reset it. */
+	onClearEffort?: () => void;
 	/** `null` forgets the project's remembered mode. */
 	onRememberPermissions?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	rememberPermissionsPending?: boolean;
@@ -468,6 +471,7 @@ export function TurnSettingsBar({
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
+			onClearEffort,
 			...ultracodeControls,
 			...nativeFastControls,
 		}

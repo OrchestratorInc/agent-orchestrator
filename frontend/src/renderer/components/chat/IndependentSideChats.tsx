@@ -27,7 +27,7 @@ import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
-import { withSavedEffort } from "./sideChatModels";
+import { withSavedSettings } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { Button } from "../ui/button";
@@ -68,7 +68,7 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 }
 
 /** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps };
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; modelCatalog?: ChatModel[] };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
@@ -99,6 +99,7 @@ export function SideComposer({
 	pasteAsFiles = false,
 	harness,
 	agentSwitch,
+	modelCatalog,
 }: {
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
@@ -129,9 +130,14 @@ export function SideComposer({
 	pasteAsFiles?: boolean;
 	harness?: string;
 	agentSwitch?: AgentSwitchProps;
+	/** Names a saved model the agent's own list leaves out. */
+	modelCatalog?: ChatModel[];
 }) {
 	const { t } = useTranslation();
-	const pickerModels = useMemo(() => agentSwitch ? withSavedEffort(models, side.model, side.effort) : models, [agentSwitch, models, side.model, side.effort]);
+	const picker = useMemo(
+		() => agentSwitch ? withSavedSettings(models, modelCatalog, side.model, side.effort) : { models, effortUnlisted: false },
+		[agentSwitch, modelCatalog, models, side.model, side.effort],
+	);
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	const dictationEnabled = useUiStore((state) => state.dictation);
@@ -424,11 +430,12 @@ export function SideComposer({
 								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
-								models={pickerModels}
+								models={picker.models}
 								harness={harness}
 								agentSwitch={agentSwitch}
 								settings={{ model: side.model, reasoningEffort: side.effort }}
 								onChange={(next) => onSettings(next.model ?? "", next.reasoningEffort ?? "")}
+								onClearEffort={picker.effortUnlisted ? () => onSettings(side.model ?? "", "") : undefined}
 								showApprovalMode={false}
 								disabled={!ready || sending}
 							/>

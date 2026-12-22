@@ -705,7 +705,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			onPendingChange: () => undefined,
 			disabled: true,
 		},
-	} : undefined, [hasSideModels, hostId, session.workspaceId, sideHarness]);
+		modelCatalog: models,
+	} : undefined, [hasSideModels, hostId, models, session.workspaceId, sideHarness]);
 	const sideChats = useIndependentSideChats(
 		session.id, sideModels, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
