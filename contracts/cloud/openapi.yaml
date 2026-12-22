@@ -7141,12 +7141,15 @@ paths:
         A session asks for a repository when it needs to change one that is
         not among the project's repositories: GitHub writes outside the
         project are refused, apart from opening issues and posting comments
-        as the person the session works for, so pushing, opening a pull
-        request, reviewing, labelling or editing there needs the repository
-        added to the project first. The control plane records the request
-        itself when it refuses such a write (there is no route to create
-        one), once per session and repository while it is pending, and tells
-        the agent it is waiting for a decision. A private orchestrator's or
+        as the person the session works for in repositories of the project's
+        GitHub owner (never from a session an automation started), so
+        pushing, opening a pull request, reviewing, labelling or editing
+        there needs the repository added to the project first. When the
+        server's repository-request setting is on, the control plane records
+        the request itself when it refuses such a write (there is no route to
+        create one), once per session and repository while it is pending,
+        and tells the agent it is waiting for a decision; with it off, no
+        new requests are recorded. A private orchestrator's or
         standalone agent's requests are its owner's alone; anyone else gets
         404, people it was shared with included (a share reaches it through
         the /shared routes, not this one), as on every project route. For a
