@@ -219,11 +219,19 @@ function RoutinesSection() {
  * sessions it started and its repos, each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot, className }: { bot: BotView; className?: string }) {
+export function BotPanel({ bot, className, open = true }: {
+	bot: BotView;
+	className?: string;
+	/** The panel stays mounted while closed; closing it drops the Sessions filter. */
+	open?: boolean;
+}) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const sessions = ops.sessions;
 	const [filters, setFilters] = useState<WorkerFilters>(NO_WORKER_FILTERS);
+	useEffect(() => {
+		if (!open) setFilters(NO_WORKER_FILTERS);
+	}, [open]);
 	const listOptions = useSessionListOptions();
 	const repositories = useMemo(() => workerRepositories((sessions.data ?? []).map((session) => ({ prs: session.prs ?? [] }))), [sessions.data]);
 	return (
