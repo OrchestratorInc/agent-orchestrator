@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
-import { DataRetentionSection } from "./DataRetentionSection";
+import { ProfileSettingsSection } from "./ProfileSettingsSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
@@ -489,6 +489,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
+				<LegacySidebarRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -584,7 +585,7 @@ export function GeneralSettingsSection({
 
 			<DefaultCloudSandboxSection />
 
-			<DataRetentionSection />
+			<ProfileSettingsSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
@@ -724,6 +725,27 @@ function CommitAttributionRow() {
 				checked={settings?.commitAttribution ?? false}
 				disabled={saving || !settings}
 				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+function LegacySidebarRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const legacySidebar = useUiStore((state) => state.legacySidebar);
+	const setLegacySidebar = useUiStore((state) => state.setLegacySidebar);
+	if (settings?.orchestratorMode !== "v2") return null;
+	return (
+		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
 			/>
 		</SettingsRow>
 	);

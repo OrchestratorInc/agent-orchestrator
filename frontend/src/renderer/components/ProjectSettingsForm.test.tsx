@@ -473,7 +473,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("shop", undefined, "general", true);
 
 		await screen.findByRole("button", { name: "Edit Name" });
-		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Orchestrator" })).toBeInTheDocument();
 		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Session prefix", "Pull requests", "Sessions start in"]) {
 			expect(screen.queryByText(gone)).not.toBeInTheDocument();
 		}

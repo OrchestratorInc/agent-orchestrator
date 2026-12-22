@@ -31,6 +31,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -447,6 +448,7 @@ type Store interface {
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
 	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -1618,6 +1620,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	cfg.Harness = resolvedHarness
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
+	}
+	if cfg.Walled {
+		if cfg.Harness != domain.HarnessClaudeCode {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
+		}
+		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
+		}
+		if err := box.Check(ctx); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+		cfg.RequestedMode = domain.SessionModeChat
+		cfg.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
+		cfg.TaskPreparation, cfg.Fork = "", nil
 	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
@@ -2958,7 +2974,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	mode, err := m.savedApprovalMode(ctx, conversation)
+	mode, err := m.savedApprovalMode(ctx, parent.Kind, conversation)
 	if err != nil {
 		return "", "", false, false, err
 	}
@@ -3268,6 +3284,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
+			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
 			return m.createForkWorkspace(ctx, cfg.Fork, workspaceCfg)
@@ -8087,6 +8104,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		AutomationRunID:     cfg.AutomationRunID,
 		OwnerID:             cfg.AutomationOwnerID,
 		OwnerName:           cfg.AutomationOwnerName,
+		CloudOrigin:         cfg.CloudOrigin,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
 		Kind:                cfg.Kind,
@@ -8439,6 +8457,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
+		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
+			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
+		}
 	default:
 		return "", nil
 	}
@@ -9211,7 +9232,8 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent.
+// agent. A walled session gets neither links nor copies, because it could push
+// a file such as .env.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9242,10 +9264,13 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-		return err
+	walled := box.Root(workspacePath) != ""
+	if !walled {
+		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+			return err
+		}
 	}
-	if project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}
