@@ -8,10 +8,30 @@ A project represents a repository and its shared work queue. Each machine can ha
 
 - Use **+** beside **Projects** to name a project and select a Git checkout on the PC, the-closet, or both.
 - Choose the same repository on both machines. AO registers the checkouts under one project ID. It does not synchronize changes between them.
-- Select a project in the sidebar. Its tasks and agents appear together, and task numbers are scoped to that project.
+- Select a project in the sidebar. Its Tasks tab opens, and the sidebar shows its agents. Task numbers are scoped to that project.
 - If only one host is registered, use the sidebar's **Connect** action to add the other checkout. A failed registration can be retried from the same dialog.
 
 The initial **Shared tasks** project remains available for the original pilot work.
+
+## Panes and tabs
+
+The main area is a set of panes. Each pane has a row of tabs and shows one tab at a time.
+
+| Tab | What it shows |
+| --- | --- |
+| Tasks | The task tree of one project |
+| Chat | One agent. The tab shows the agent name, the project and the role. The pane header shows the machine (PC or the-closet). |
+| New agent | The form that starts an agent |
+
+- Select a project or an agent. If its tab is open, AO shows that tab. If not, AO opens the tab in the focused pane. No other pane changes.
+- The focused pane is the last pane that you used. Its active tab has a blue line.
+- Use **Split right** or **Split down** in the pane header to make a new empty pane. The new pane gets the focus, so your next selection opens there.
+- Drag the divider between two panes to change their size.
+- Select **×** on a tab to close it. When the last tab in a pane closes, the pane closes and the panes next to it fill the space.
+- AO saves the panes on this device and restores them when it starts. AO removes tabs for projects and agents that do not exist now. A chat on the-closet stays until the-closet sends its list of agents.
+- The address follows the active tab of the focused pane. A link or a notification to an agent opens its chat with the same rule.
+
+The role on a Chat tab comes from the task queue. If the queue has no role for the agent, AO shows the session kind: Worker or Orchestrator.
 
 ## Group agents
 
@@ -121,7 +141,7 @@ You can brainstorm before assigning any work. When ready, ask the agent to creat
 
 The managed session receives its own authenticated queue identity and uses the [task CLI](task-cli.md). Claiming belongs to the agent. Asking an agent to plan work does not itself claim a task.
 
-Click an existing conversation in the sidebar to return to the same native session on its original host. Resize the task and chat panes with the divider, expand chat for more space, or close the pane to return to the tasks.
+Click an existing conversation in the sidebar to return to the same native session on its original host. The chat opens as a tab. See [Panes and tabs](#panes-and-tabs) to show tasks and chats side by side.
 
 ## Agent roles
 

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
 import { PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import type { WorkspaceSummary } from "../types/workspace";
@@ -8,6 +9,9 @@ import { PilotMachinePicker, PilotWorkspace, filterTasks } from "./PilotWorkspac
 
 import { dependencyLayout } from "./PilotDependencies";
 import { useUiStore } from "../stores/ui-store";
+import { TooltipProvider } from "./ui/tooltip";
+import { PILOT_LAYOUT_STORAGE_KEY, usePilotLayoutStore } from "../stores/pilot-layout-store";
+import { initialLayout, type PilotLayout } from "../lib/pilot-layout";
 
 it("checks for desktop updates from the task workspace", async () => {
 	const check = vi.spyOn(aoBridge.updates, "check").mockResolvedValue(undefined);
@@ -34,11 +38,11 @@ it("switches project queues and scopes the chat target and details by project", 
 	}));
 	const details = vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task: leaf, dependencies: [], dependents: [] });
 	const local = [PILOT_PROJECT, "aoq-notes"].map(id => ({ id, name: id === PILOT_PROJECT ? "Shared tasks" : "Notes", sessions: [] } as unknown as WorkspaceSummary));
-	render(<QueryClientProvider client={new QueryClient()}>
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
 		<PilotWorkspace remoteId="paired" local={local} connected composing={false} sidebarOpen onRetry={vi.fn()}>{null}</PilotWorkspace>
-	</QueryClientProvider>);
+	</TooltipProvider></QueryClientProvider>);
 	await screen.findByText(PILOT_PROJECT);
-	fireEvent.click(screen.getByText("Notes"));
+	fireEvent.click(screen.getByRole("button", { name: "Notes" }));
 	fireEvent.click(await screen.findByText("aoq-notes"));
 	expect(read).toHaveBeenCalledWith("aoq-notes");
 	expect(details).toHaveBeenCalledWith("T-2", "aoq-notes");
@@ -50,9 +54,26 @@ it("switches project queues and scopes the chat target and details by project", 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("./ui/resizable", () => ({
-	ResizablePanelGroup: "div", ResizablePanel: "div", ResizableHandle: () => null,
+	ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+	ResizablePanel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+	ResizableHandle: () => null,
 }));
-afterEach(() => { localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); cleanup(); vi.restoreAllMocks(); navigate.mockReset(); });
+// The real chat views need the daemon. These stand-ins show which view a tab opened.
+vi.mock("./NewChatPage", async () => {
+	const { PilotMachinePicker: Picker } = await import("./PilotWorkspace");
+	return { NewChatPage: ({ projectId, hostId }: { projectId: string; hostId?: string }) =>
+		<div data-testid="new-chat">{projectId}<Picker host={hostId} disabled={false} fallback={null} /></div> };
+});
+vi.mock("../lib/session-view-chunk", () => ({
+	loadSessionView: async () => ({ SessionView: ({ sessionId, hostId }: { sessionId: string; hostId?: string }) =>
+		<div data-testid="session-view">{(hostId ?? "local") + "/" + sessionId}</div> }),
+}));
+vi.mock("./CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
+beforeEach(() => usePilotLayoutStore.setState({ layout: initialLayout(PILOT_PROJECT, "p1") }));
+afterEach(() => {
+	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
+	cleanup(); vi.restoreAllMocks(); navigate.mockReset();
+});
 
 const leaf: PilotTask = { id: "T-2", seq: 2, creator: "pc-worker", revision: 1, parent: "T-1", summary: false, title: "Run native check", state: "running", priority: "P2", owner: "claude", hosts: ["any"], execution_host: "the-closet" };
 const group = { ...leaf, id: "T-1", seq: 1, parent: null, summary: true, state: "open", title: "Parent", progress: { done: 1, total: 2 }, children: [leaf, { ...leaf, id: "T-3", state: "done" }] };
@@ -80,12 +101,17 @@ function mount(connected: boolean, host?: string, actor = "pc-worker", tasks: Pi
 	const project = (hostId?: string) => ({ id: PILOT_PROJECT, hostId,
 		sessions: [{ id: "same", title: hostId ? "Remote chat" : "Local chat", kind: "worker", provider: "codex" }, ...(hostId ? [] : extra)],
 	}) as WorkspaceSummary;
-	render(<QueryClientProvider client={new QueryClient()}>
+	// The task tree and the new-agent form side by side, as a user opens them.
+	usePilotLayoutStore.setState({ layout: { focused: "p2", root: { type: "split", id: "s1", dir: "row", children: [
+		{ type: "pane", id: "p1", tabs: [{ kind: "tasks", project: PILOT_PROJECT }], active: "tasks:" + PILOT_PROJECT },
+		{ type: "pane", id: "p2", tabs: [{ kind: "new", project: PILOT_PROJECT, host }], active: "new" },
+	] } } });
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
 		<PilotWorkspace remoteId="paired" local={[project()]} remote={[project("paired")]} connected={connected}
 			composing sidebarOpen activeHost={host} onRetry={vi.fn()}>
 			<PilotMachinePicker host={host} disabled={false} fallback={null} />
 		</PilotWorkspace>
-	</QueryClientProvider>);
+	</TooltipProvider></QueryClientProvider>);
 }
 
 it("permits the enrolled principal to edit another creator's open group only", async () => {
@@ -132,12 +158,12 @@ it("lists orchestrator sessions in the agent list with an Orchestrator label", a
 it("shows one project and tree with both chats, routing new agents by host", async () => {
 	mount(true);
 	expect(await screen.findByText("Parent")).toBeTruthy();
-	expect(screen.getAllByText("Shared tasks")).toHaveLength(1);
+	expect(screen.getAllByRole("button", { name: "Shared tasks" })).toHaveLength(1);
 	expect(screen.getByText("Local chat")).toBeTruthy();
 	expect(screen.getByText("Remote chat")).toBeTruthy();
 	fireEvent.click(screen.getByText("Parent"));
 	expect(screen.queryByText("Run native check")).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "the-closet" }));
+	fireEvent.click(await screen.findByRole("button", { name: "the-closet" }));
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: "paired" }, replace: true });
 });
 
@@ -161,7 +187,7 @@ it("applies and persists appearance from the pilot sidebar", async () => {
 it("disables disconnected remote launches and permits an explicit switch back to PC", async () => {
 	mount(false, "paired");
 	await screen.findByText("Parent");
-	expect(screen.getByRole("button", { name: "the-closet" }).hasAttribute("disabled")).toBe(true);
+	expect((await screen.findByRole("button", { name: "the-closet" })).hasAttribute("disabled")).toBe(true);
 	fireEvent.click(screen.getByRole("button", { name: "PC" }));
 	expect(navigate).toHaveBeenCalledWith({ to: "/new", search: { project: PILOT_PROJECT, host: undefined }, replace: true });
 });
@@ -226,4 +252,147 @@ it("reuses the request ID on an uncertain save and guards group edits by revisio
 	expect(await screen.findByText("T-1 saved")).toBeTruthy();
 	expect(change.mock.calls[0][0]).toMatchObject({ kind: "edit", id: "T-1", title: "Changed", revision: 1, hosts: [] });
 	expect(change.mock.calls[0]).toEqual(change.mock.calls[1]);
+});
+
+const workspaces = [
+	{ id: PILOT_PROJECT, name: "Shared tasks", sessions: [{ id: "s-orch", title: "Lead", kind: "orchestrator", provider: "codex" }] },
+	{ id: "aoq-notes", name: "Notes", sessions: [{ id: "s-note", title: "Note writer", kind: "worker", provider: "codex" }] },
+	{ id: "aoq-docs", name: "Docs", sessions: [] },
+] as unknown as WorkspaceSummary[];
+
+function renderPanes(props: Partial<Parameters<typeof PilotWorkspace>[0]> = {}) {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockImplementation(async id => ({ actor: "principal", progress: { done: 0, total: 0 }, tasks: [{ ...leaf, parent: null, title: "Task of " + id }] }));
+	vi.spyOn(aoBridge.remotes, "taskDetails").mockResolvedValue({ task: leaf, dependencies: [], dependents: [] });
+	const view = (extra: typeof props) => <QueryClientProvider client={client}><TooltipProvider>
+		<PilotWorkspace remoteId="paired" local={workspaces} connected={false} composing={false} sidebarOpen onRetry={vi.fn()} {...props} {...extra}>{null}</PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>;
+	const client = new QueryClient();
+	const result = render(view({}));
+	return { rerender: (extra: typeof props) => result.rerender(view(extra)) };
+}
+
+/** The tab names of each pane, in order. */
+function paneTabs() {
+	return screen.getAllByRole("tablist").map(list => Array.from(list.querySelectorAll("[role=tab]")).map(tab => tab.getAttribute("title")));
+}
+
+it("opens two projects and two chats side by side and selects a third project without a change to other panes", async () => {
+	const { rerender } = renderPanes();
+	await screen.findByText("Task of " + PILOT_PROJECT);
+	fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+	fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+	await screen.findByText("Task of aoq-notes");
+	fireEvent.click(screen.getAllByRole("button", { name: "Split right" })[1]);
+	fireEvent.click(screen.getByText("Note writer"));
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "aoq-notes", sessionId: "s-note" } });
+	fireEvent.click(screen.getAllByRole("button", { name: "Split down" })[2]);
+	// Shared tasks is open, so the project shows its agents and focuses the first pane.
+	fireEvent.click(screen.getByRole("button", { name: "Shared tasks" }));
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+	fireEvent.pointerDown(screen.getByText("Select a project or an agent to open it here."));
+	fireEvent.click(screen.getByText("Lead"));
+	expect(await screen.findAllByTestId("session-view")).toHaveLength(2);
+	expect(paneTabs()).toEqual([["Shared tasks"], ["Notes"], ["Note writer"], ["Lead"]]);
+	// The URL now names the Lead chat.
+	rerender({ routeProject: PILOT_PROJECT, activeId: "s-orch" });
+	expect(paneTabs()).toEqual([["Shared tasks"], ["Notes"], ["Note writer"], ["Lead"]]);
+
+	// Focus the second pane, then select a third project.
+	fireEvent.pointerDown(screen.getByText("Task of aoq-notes"));
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
+	fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+	expect(await screen.findByText("Task of aoq-docs")).toBeTruthy();
+	expect(paneTabs()).toEqual([["Shared tasks"], ["Notes", "Docs"], ["Note writer"], ["Lead"]]);
+	expect(screen.getByText("Task of " + PILOT_PROJECT)).toBeTruthy();
+	expect(screen.getAllByTestId("session-view").map(node => node.textContent)).toEqual(["local/s-note", "local/s-orch"]);
+
+	// A project that is open shows where it is. It does not open a copy.
+	fireEvent.click(screen.getByRole("button", { name: "Shared tasks" }));
+	expect(paneTabs()).toEqual([["Shared tasks"], ["Notes", "Docs"], ["Note writer"], ["Lead"]]);
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+});
+
+it("shows the project and role of each chat and closes a pane with its last tab", async () => {
+	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue({ actor: "principal", requests: [],
+		agents: [{ id: "codex-1", tier: "planner", role: "planner", provider: "codex", host: "pc", session: "s-note", revision: 2 }], presets: [] });
+	renderPanes();
+	fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+	fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+	fireEvent.click(await screen.findByText("Note writer"));
+	expect(await screen.findByText("Notes · Planner")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Shared tasks" }));
+	fireEvent.click(screen.getByText("Lead"));
+	expect(await screen.findByText("Shared tasks · Orchestrator")).toBeTruthy();
+	expect(screen.getAllByText("PC").length).toBeGreaterThan(0);
+
+	fireEvent.click(screen.getByRole("button", { name: "Close Notes" }));
+	fireEvent.click(screen.getByRole("button", { name: "Close Note writer" }));
+	expect(paneTabs()).toEqual([["Shared tasks", "Lead"]]);
+});
+
+it("opens the chat of a link in the focused pane and gives a started agent the place of its form", async () => {
+	const { rerender } = renderPanes();
+	rerender({ routeProject: "aoq-notes", activeId: "s-note" });
+	expect(await screen.findByTestId("session-view")).toHaveTextContent("local/s-note");
+	expect(paneTabs()).toEqual([["Shared tasks", "Note writer"]]);
+
+	fireEvent.click(screen.getByRole("button", { name: "Start a new agent" }));
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
+	rerender({ routeProject: "aoq-notes", composing: true });
+	expect(await screen.findByTestId("new-chat")).toHaveTextContent("aoq-notes");
+	expect(paneTabs()).toEqual([["Shared tasks", "Note writer", "New agent"]]);
+	rerender({ routeProject: PILOT_PROJECT, activeId: "s-orch" });
+	expect(paneTabs()).toEqual([["Shared tasks", "Note writer", "Lead"]]);
+});
+
+it("restores the saved layout and removes tabs for agents and projects that do not exist", async () => {
+	const saved: PilotLayout = { focused: "b", root: { type: "split", id: "s", dir: "column", children: [
+		{ type: "pane", id: "a", tabs: [{ kind: "tasks", project: "aoq-notes" }, { kind: "chat", project: "aoq-notes", session: "gone" }], active: "chat::gone" },
+		{ type: "pane", id: "b", tabs: [{ kind: "tasks", project: "aoq-removed" }, { kind: "chat", project: "aoq-docs", session: "remote", host: "paired" }] },
+	] } };
+	localStorage.setItem(PILOT_LAYOUT_STORAGE_KEY, JSON.stringify(saved));
+	const { readPilotLayout } = await import("../stores/pilot-layout-store");
+	usePilotLayoutStore.setState({ layout: readPilotLayout() });
+	const { rerender } = renderPanes();
+	// The local list removes the missing local chat. The remote chat waits for its host.
+	expect(paneTabs()).toEqual([["Notes"], ["aoq-removed", "remote"]]);
+	rerender({ connected: true, remoteReady: true, remote: [] });
+	expect(paneTabs()).toEqual([["Notes"]]);
+	expect(JSON.parse(localStorage.getItem(PILOT_LAYOUT_STORAGE_KEY)!).root).toEqual({ type: "pane", id: "a", tabs: [{ kind: "tasks", project: "aoq-notes" }], active: "tasks:aoq-notes" });
+});
+
+it("keeps the focused pane when a view in another pane takes the input focus", async () => {
+	renderPanes();
+	fireEvent.click(screen.getByRole("button", { name: "Split right" }));
+	fireEvent.click(screen.getByRole("button", { name: "Start a new agent" }));
+	const form = await screen.findByTestId("new-chat");
+	fireEvent.pointerDown(await screen.findByText("Task of " + PILOT_PROJECT));
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+	// The composer of the new-agent form focuses itself.
+	fireEvent.focus(form);
+	fireEvent.focusIn(form);
+	expect(usePilotLayoutStore.getState().layout.focused).toBe("p1");
+	fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+	expect(paneTabs()).toEqual([["Shared tasks", "Docs"], ["New agent"]]);
+	// A key inside a pane focuses it.
+	fireEvent.keyUp(form, { key: "a" });
+	expect(usePilotLayoutStore.getState().layout.focused).not.toBe("p1");
+});
+
+it("does not open a closed tab again when its URL arrives late", async () => {
+	usePilotLayoutStore.setState({ layout: { focused: "p1", root: { type: "split", id: "s1", dir: "row", children: [
+		{ type: "pane", id: "p1", tabs: [{ kind: "tasks", project: PILOT_PROJECT }], active: "tasks:" + PILOT_PROJECT },
+		{ type: "pane", id: "p2", tabs: [{ kind: "new", project: "aoq-notes" }], active: "new" },
+	] } } });
+	const { rerender } = renderPanes();
+	// The press on the close button focuses the pane and asks for its URL. The click closes it.
+	const close = await screen.findByRole("button", { name: "Close New agent" });
+	fireEvent.pointerDown(close);
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "aoq-notes", host: undefined } });
+	fireEvent.click(close);
+	expect(paneTabs()).toEqual([["Shared tasks"]]);
+	navigate.mockClear();
+	rerender({ routeProject: "aoq-notes", composing: true });
+	expect(paneTabs()).toEqual([["Shared tasks"]]);
+	expect(navigate).toHaveBeenLastCalledWith({ to: "/" });
 });

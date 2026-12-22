@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
-import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, Maximize2, MessageSquarePlus, Minimize2, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
+import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import "./pilot-workspace.css";
@@ -21,6 +20,9 @@ import { PilotRoleRequests } from "./PilotRoles";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
+import { PilotPanes, usePilotPrune, usePilotRouteSync, type PilotTabInfo } from "./PilotPanes";
+import { activeTab, focusedPane, type PilotTab } from "../lib/pilot-layout";
+import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 
 function PilotUpdate() {
 	const status = useUpdateStatus();
@@ -260,6 +262,8 @@ type Props = {
 	local: readonly WorkspaceSummary[];
 	remote?: readonly WorkspaceSummary[];
 	connected: boolean;
+	/** The remote host has listed its projects and sessions. */
+	remoteReady?: boolean;
 	activeId?: string;
 	activeHost?: string;
 	composing: boolean;
@@ -268,38 +272,52 @@ type Props = {
 	children: ReactNode;
 };
 
-export function PilotWorkspace({ routeProject, remoteId, local, remote, connected, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
-	const navigate = useNavigate();
-	const [expanded, setExpanded] = useState(false);
-	const [selection, setSelection] = useState(() => localStorage.getItem("ao.pilot.project") ?? PILOT_PROJECT);
+export function PilotWorkspace({ routeProject, remoteId, local, remote, connected, remoteReady, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
+	// An empty pane keeps the project of the last tab, so a split does not change the agent list.
+	const lastProject = useRef(PILOT_PROJECT);
+	const project = usePilotLayoutStore(state => activeTab(focusedPane(state.layout))?.project) ?? lastProject.current;
+	lastProject.current = project;
+	const reveal = usePilotLayoutStore(state => state.reveal);
 	const [dialog, setDialog] = useState<"add" | "link">();
-	const project = isSharedProject(routeProject) ? routeProject : isSharedProject(selection) ? selection : PILOT_PROJECT;
-	useEffect(() => {
-		if (remoteId) {
-			setSelection(project);
-			localStorage.setItem("ao.pilot.project", project);
-		}
-	}, [project, remoteId]);
-	if (!remoteId) return children;
 	const projects = new Map([[PILOT_PROJECT, "Shared tasks"]]);
 	for (const w of [...local, ...(remote ?? [])]) {
 		if ((!w.hostId || w.hostId === remoteId) && isSharedProject(w.id) && !projects.has(w.id)) projects.set(w.id, w.name);
 	}
-	const pc = local.find(w => w.id === project && !w.hostId);
-	const closet = remote?.find(w => w.id === project && w.hostId === remoteId);
+	const hostOf = (id: string) => ({
+		pc: local.find(w => w.id === id && !w.hostId),
+		closet: remote?.find(w => w.id === id && w.hostId === remoteId),
+	});
+	/** Every session of a machine, or undefined while its list is not available. */
+	const sessionsOn = (host?: string) => (host ? remote?.filter(w => w.hostId === host) : local.filter(w => !w.hostId))?.flatMap(w => w.sessions);
+	usePilotRouteSync({ project: routeProject, session: activeId, host: activeHost, composing }, !!remoteId);
+	usePilotPrune({ localReady: !!remoteId, remoteId: remoteId ?? "", remoteReady: !!remoteId && connected && !!remoteReady, known: {
+		projects: new Set(projects.keys()),
+		sessions: host => { const list = sessionsOn(host); return list && new Set(list.map(s => s.id)); },
+	} });
+	if (!remoteId) return children;
+	const { pc, closet } = hostOf(project);
 	const choose = (id: string) => {
-		setSelection(id);
-		setExpanded(false);
 		setDialog(undefined);
-		void navigate({ to: "/" });
+		reveal({ kind: "tasks", project: id });
 	};
 	const online = Boolean(connected && closet);
 	const sessions = [pc, closet].flatMap(w => w ? sortedSessions(w.sessions).filter(s => !s.isTerminated)
 		.map(s => ({ session: s, host: w.hostId })) : []);
-	const chat = composing || !!activeId;
-	const newAgent = () => {
-		setExpanded(false);
-		void navigate({ to: "/new", search: { project, host: online && (!pc || activeHost) ? remoteId : undefined } });
+	const machinesOf = (id: string) => {
+		const hosts = hostOf(id);
+		return { remoteId, project: id, pc: !!hosts.pc, online: Boolean(connected && hosts.closet) };
+	};
+	const newAgent = (id = project) => {
+		const { pc: here, online: up } = machinesOf(id);
+		reveal({ kind: "new", project: id, host: up && (!here || activeHost) ? remoteId : undefined });
+	};
+	const describe = (tab: PilotTab): PilotTabInfo => {
+		const projectName = projects.get(tab.project) ?? tab.project;
+		if (tab.kind === "tasks") return { title: projectName, projectName };
+		const machine = tab.host ? connected ? "the-closet" : "the-closet offline" : "PC";
+		if (tab.kind === "new") return { title: "New agent", projectName, machine };
+		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
+		return { title: session?.title || tab.session, projectName, machine, session };
 	};
 	return <Machines.Provider value={{ remoteId, online, project, pc: !!pc }}>
 		<ResizablePanelGroup orientation="horizontal" className="pilot-workspace">
@@ -312,10 +330,10 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					{project !== PILOT_PROJECT && connected && (!!pc !== !!closet) && <button onClick={() => setDialog("link")}>Connect {pc ? "the-closet" : "PC"}</button>}
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
 						existing={dialog === "link" ? { id: project, name: projects.get(project)!, pc: !!pc, remote: !!closet } : undefined} />}
-					<div><small>Agents</small><button disabled={!pc && !online} onClick={newAgent} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
+					<div><small>Agents</small><button disabled={!pc && !online} onClick={() => newAgent()} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
 					<PilotRoleRequests project={project} entries={sessions} />
 					<PilotAgentGroups key={project} project={project} entries={sessions} activeId={activeId} activeHost={activeHost}
-						select={({ session, host }) => void navigate(sessionNavigateTarget(project, session.id, host))} />
+						select={({ session, host }) => reveal({ kind: "chat", project, session: session.id, host })} />
 					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>
@@ -325,21 +343,14 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 				</aside>
 			</ResizablePanel>}
 			{sidebarOpen && <ResizableHandle />}
-			{(!chat || !expanded) && <ResizablePanel id="tasks" minSize="245px" defaultSize="36%">
-				<TaskTree key={project} available={!!pc || online} onNew={newAgent} />
-			</ResizablePanel>}
-			{chat && !expanded && <ResizableHandle />}
-			{chat && <ResizablePanel id="chat" minSize="350px">
-				<section className="pilot-chat" aria-label="Agent chat">
-					<header><h2>{composing ? "New agent" : "Chat"}</h2>
-						<span>{activeHost ? online ? "the-closet" : "the-closet offline" : "PC"}</span>
-						<button aria-label={expanded ? "Show tasks" : "Expand chat"} onClick={() => setExpanded(!expanded)}>
-							{expanded ? <Minimize2 width={15} /> : <Maximize2 width={15} />}</button>
-						<button aria-label="Close chat pane" onClick={() => void navigate({ to: "/" })}><X width={16} /></button>
-					</header>
-					{children}
-				</section>
-			</ResizablePanel>}
+			<ResizablePanel id="panes" minSize="350px">
+				<PilotPanes describe={describe}
+					wrap={(tab, content) => <Machines.Provider value={machinesOf(tab.project)}>{content}</Machines.Provider>}
+					renderTasks={tab => {
+						const machines = machinesOf(tab.project);
+						return <TaskTree available={machines.pc || machines.online} onNew={() => newAgent(tab.project)} />;
+					}} />
+			</ResizablePanel>
 		</ResizablePanelGroup>
 	</Machines.Provider>;
 }
