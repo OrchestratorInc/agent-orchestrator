@@ -11,10 +11,11 @@ import (
 
 // OrchestratorRoutine wakes a V2 orchestrator on a cron schedule in the machine's local time zone.
 type OrchestratorRoutine struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Schedule    string `json:"schedule"`
-	Instruction string `json:"instruction"`
+	ObjectiveManaged bool   `json:"objectiveManaged,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Schedule         string `json:"schedule"`
+	Instruction      string `json:"instruction"`
 	// OnlyIfChanged skips a run when the project has not changed since the last one; nil means false, so a routine runs every time.
 	OnlyIfChanged *bool `json:"onlyIfChanged,omitempty"`
 	// RunAs says who does the work: a hidden worker the daemon starts (the default) or the orchestrator itself.
@@ -66,6 +67,9 @@ func (r RoutineRunAs) WithDefault() RoutineRunAs {
 
 // MinRoutineInterval is the shortest time allowed between two runs of a routine.
 const MinRoutineInterval = 15 * time.Minute
+
+// RoutineWorkerNamePrefix starts the display name of a routine's hidden worker.
+const RoutineWorkerNamePrefix = "Routine: "
 
 // MaxRoutineNameCharacters bounds a routine's name.
 const MaxRoutineNameCharacters = 80

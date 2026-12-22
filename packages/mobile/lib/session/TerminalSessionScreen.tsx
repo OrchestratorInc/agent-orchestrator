@@ -63,6 +63,7 @@ import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { messageSent, type MessageOutcome } from "../telemetry/messagesSent";
 
 const FONT_SIZE = 12;
 
@@ -492,19 +493,25 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		if (routeForSend(sendTarget) === "terminal") {
 			if (muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
+				messageSent("tui", "succeeded");
 				haptics.success();
 				// No notice: the composer's toggle already shows the route.
 				setMsg("");
 			} else {
+				messageSent("tui", "failed");
 				haptics.error();
 				showNotice(TERMINAL_UNAVAILABLE_NOTICE);
 			}
 			return;
 		}
 		setSending(true);
+		// Counted once, by how it ended: delivered, typed into the terminal instead,
+		// or not sent (messagesSent.ts).
+		let outcome: MessageOutcome = "failed";
 		try {
 			if (!activeConfig) throw new Error("No active machine connection");
 			await sendMessage(activeConfig, id, text, { userAuthored: true });
+			outcome = "succeeded";
 			haptics.success();
 			setMsg("");
 		} catch (e) {
@@ -513,6 +520,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			// a no-op and we would clear the field having sent nothing.
 			if (routeForSend(sendTarget, failure) === "terminal" && muxRef.current && liveStatus.current === "open") {
 				muxRef.current.sendInput(terminalHandleId, terminalPayload(text), projectId);
+				outcome = "succeeded";
 				haptics.success();
 				setMsg("");
 				// Reroute this one send only. Leaving the toggle alone keeps later
@@ -523,6 +531,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 				showNotice(`Message not sent. ${userFacingError(e)}`);
 			}
 		} finally {
+			messageSent("tui", outcome);
 			setSending(false);
 		}
 	}, [sendTarget, activeConfig, id, terminalHandleId, projectId, showNotice]);

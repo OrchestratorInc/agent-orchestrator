@@ -329,6 +329,7 @@ function Shell() {
 				    takes this as its back button's name, which was the route's
 				    "onboarding" without one. */}
 				<Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, title: "Welcome" }} />
+				<Stack.Screen name="allow-notifications" options={{ headerShown: false, gestureEnabled: false, title: "Notifications" }} />
 				{/* Pairing is two pages pushed over whatever opened it, each with the
 				    stack's back: the scanner, then the manual form over it. */}
 				<Stack.Screen name="pair" options={{ title: "Pair a machine" }} />

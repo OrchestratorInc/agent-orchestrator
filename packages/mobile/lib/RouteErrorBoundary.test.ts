@@ -44,6 +44,7 @@ const screenRoutes = [
 	"settings/experimental.tsx",
 	"notifications/index.tsx",
 	"onboarding.tsx",
+	"allow-notifications.tsx",
 	"pair.tsx",
 	"spawn.tsx",
 	"preview/[id].tsx",

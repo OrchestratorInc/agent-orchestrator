@@ -71,20 +71,24 @@ func (m *Manager) claudeInChromeMode(ctx context.Context) domain.ClaudeInChromeM
 // daemon can call it before it serves a change. Busy chats restart once their
 // turn ends.
 func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	m.claudeInChrome.mu.Lock()
 	enabled, primed, last := m.claudeInChrome.enabled, m.claudeInChrome.primed, m.claudeInChrome.last
 	m.claudeInChrome.mu.Unlock()
 	if enabled == nil {
 		return
 	}
-	mode := m.claudeInChromeMode(ctx)
+	readCtx := context.WithoutCancel(ctx)
+	mode := m.claudeInChromeMode(readCtx)
 	if !primed {
 		m.claudeInChrome.mu.Lock()
 		m.claudeInChrome.primed, m.claudeInChrome.last = true, mode
 		m.claudeInChrome.mu.Unlock()
 		return
 	}
-	sessions, err := m.store.ListAllSessions(ctx)
+	sessions, err := m.store.ListAllSessions(readCtx)
 	if err != nil {
 		// Nothing is recorded, so the next check compares from the same point.
 		m.logger.Warn("could not list chats to apply Claude in Chrome", "error", err)

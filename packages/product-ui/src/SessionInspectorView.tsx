@@ -45,6 +45,7 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	summary: "summary",
 	reviews: "reviews",
 	browser: "browser",
+	desktop: "desktop",
 	device: "device",
 	sideChat: "side_chat",
 	subagents: "subagents",
@@ -58,7 +59,7 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 };
 
 /** The kinds of panel the inspector can show. */
-export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests";
+export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests";
 /** A tab's id: a panel, one pull request's own tab (`pr:<url>`), or one browser tab (`browser:<tabId>`). */
 export type InspectorView = InspectorPanel | `pr:${string}` | `browser:${string}`;
 
@@ -236,14 +237,14 @@ export function SessionInspectorShellView({
 	browserView,
 	closeTabLabel,
 	canvasView,
+	desktopView,
 	deviceView,
 	computerUseView,
 	sideChatView,
 	subagentsView,
 	filesView,
-	headerActions,
 	isVisible = true,
-	launcherTabs,
+	launcherTabs = [],
 	loadingText,
 	addTabLabel,
 	onCloseTab,
@@ -269,14 +270,13 @@ export function SessionInspectorShellView({
 	closeTabLabel?: (label: string) => string;
 	/** The design canvas an agent draws frames on. */
 	canvasView?: ReactNode;
+	desktopView?: ReactNode;
 	deviceView?: ReactNode;
 	computerUseView?: ReactNode;
 	sideChatView?: ReactNode;
 	subagentsView?: ReactNode;
 	filesView?: ReactNode;
-	headerActions?: ReactNode;
 	isVisible?: boolean;
-	/** Modular panels the host offers from the `+` button. Given, the strip is modular. */
 	launcherTabs?: InspectorLauncherItem[];
 	loadingText?: string;
 	/** Names the `+` button. */
@@ -306,7 +306,6 @@ export function SessionInspectorShellView({
 }) {
 	const [draggingTab, setDraggingTab] = useState(false);
 	const prefersReducedMotion = Boolean(useReducedMotion());
-	const modular = launcherTabs !== undefined;
 	const activeKind = inspectorViewKind(activeView);
 	if (loadingText) {
 		return (
@@ -346,22 +345,14 @@ export function SessionInspectorShellView({
 			?.focus();
 	};
 
-	const hasHiddenBadge = modular && launcherTabs.some((item) => item.badge && !item.isOpen);
+	const hasHiddenBadge = launcherTabs.some((item) => item.badge && !item.isOpen);
 	const showToolbar = Boolean(toolbar);
 	const resolvedAddTabLabel = addTabLabel ?? "Open a panel";
 
 	return (
 		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar">
-			<div
-				className={cn(
-					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
-					modular ? "session-inspector__topbar--modular" : "pl-1",
-					!modular && activeKind === "browser" && "session-inspector__topbar--browser",
-				)}
-			>
-				{isVisible && !modular && tabs.length === 1 ? (
-					<span className="min-w-0 flex-1 px-2 text-sm text-passive">{tabs[0].label}</span>
-				) : isVisible && modular ? (
+			<div className="session-inspector__topbar session-inspector__topbar--modular flex h-inspector-tabs shrink-0 items-center border-b border-border-strong">
+				{isVisible ? (
 					<div className="flex h-full min-w-0 flex-1 items-center">
 						<div
 							className="session-inspector__tablist session-inspector__tablist--modular edge-fade edge-fade-x flex h-full min-w-0 items-center overflow-x-auto"
@@ -528,61 +519,7 @@ export function SessionInspectorShellView({
 							</div>
 						) : null}
 					</div>
-				) : isVisible ? (
-					<div
-						className={cn(
-							"session-inspector__tablist flex min-w-0 items-center justify-start gap-1",
-							activeKind === "browser" ? "shrink-0" : "flex-1",
-						)}
-						role="tablist"
-					>
-						{tabs.map((tab, index) => (
-							<button
-								aria-label={tab.label}
-								key={tab.id}
-								type="button"
-								role="tab"
-								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
-								aria-selected={activeView === tab.id}
-								tabIndex={activeView === tab.id ? 0 : -1}
-								className={cn(
-									"session-inspector__tab-button relative inline-flex size-control-md shrink-0 items-center justify-center rounded-md border border-transparent p-0 font-medium text-passive outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
-									activeView === tab.id && "text-foreground",
-								)}
-								onClick={() => onViewChange(tab.id)}
-								onKeyDown={(event) => selectAdjacentTab(event, index)}
-								title={tab.label}
-							>
-								<span className="relative z-[1] inline-flex shrink-0 [&_svg]:size-icon-sm">
-									{tab.icon}
-									{tab.badge ? (
-										<span
-											aria-hidden="true"
-											className="absolute right-0 top-0 inline-flex size-dot-sm"
-											data-testid="browser-unseen-indicator"
-										>
-											<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-											<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
-										</span>
-									) : null}
-								</span>
-								{tab.count ? (
-									// Same corner count as the notification bell (NotificationCenter).
-									<span
-										aria-hidden="true"
-										className="pointer-events-none absolute right-px top-px z-[2] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background"
-									>
-										{tab.count > 99 ? "99+" : tab.count}
-									</span>
-								) : null}
-								<span className="sr-only">
-									{tab.displayLabel ?? tab.label}
-								</span>
-							</button>
-						))}
-					</div>
 				) : null}
-				{isVisible && !modular ? headerActions : null}
 			</div>
 
 			{isVisible && showToolbar ? (
@@ -602,11 +539,11 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "desktop" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
 					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests") && "p-0 overflow-hidden",
+					(activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "desktop" || activeKind === "device" || activeKind === "computerUse" || activeKind === "pr" || activeKind === "pullRequests") && "p-0 overflow-hidden",
 					activeKind === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
@@ -618,6 +555,7 @@ export function SessionInspectorShellView({
 				{activeView === "summary" ? summaryView : null}
 				{activeView === "reviews" ? reviewsView : null}
 				{activeKind === "browser" ? browserView : null}
+				{activeView === "desktop" ? desktopView : null}
 				{activeView === "device" ? deviceView : null}
 				{activeView === "sideChat" ? sideChatView : null}
 				{activeView === "subagents" ? subagentsView : null}
@@ -663,7 +601,7 @@ export function InspectorSection({
 					type="button"
 				>
 					<NavRowHighlight />
-					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm">
+					<span className="relative z-[1] flex w-full min-w-0 items-center justify-between gap-2 text-sm" data-inspector-section-label="">
 						<span className="min-w-0 flex-1">{title}</span>
 						{meta ? <span className="shrink-0 pr-1.5 text-xs text-passive">{meta}</span> : null}
 						<ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" direction={open ? "down" : "right"} />

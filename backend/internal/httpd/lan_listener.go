@@ -109,6 +109,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/agents/codex/account-switches",
 	"/oauth/mcp",
 	"/mcp/s",
+	"/mcp/side",
 	"/api/v1/connectors/import",
 }
 
