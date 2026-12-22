@@ -2549,8 +2549,8 @@ export function CloudSessionChatSurface({
 		});
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
-	const selectedModel = unavailablePick
-		? { id: unavailablePick, displayName: unavailablePick, default: false, unavailableReason: unavailablePickReason }
+	const selectedModel: (typeof listedModels)[number] | undefined = unavailablePick
+		? { id: unavailablePick, displayName: unavailablePick, default: false }
 		: cloudCatalogModel(listedModels, shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
