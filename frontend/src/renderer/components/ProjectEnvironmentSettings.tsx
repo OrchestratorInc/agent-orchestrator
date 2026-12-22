@@ -50,7 +50,7 @@ function parsePastedEnv(text: string): { rows: Row[]; invalidLine?: number } {
 	return { rows };
 }
 
-export function ProjectEnvironmentSettings({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
+export function ProjectEnvironmentSettings({ projectId, onSaveState, asOrchestrator = false }: { projectId: string; onSaveState?: (state: ProjectSettingsSaveState) => void; asOrchestrator?: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const query = useQuery({
@@ -58,17 +58,17 @@ export function ProjectEnvironmentSettings({ projectId, onSaveState }: { project
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
-	if (query.isLoading) return <div aria-busy="true" aria-label={t("settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
-	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
+	if (query.isLoading) return <div aria-busy="true" aria-label={t(asOrchestrator ? "settings.orchestrator.loading" : "settings.project.loading")}><section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section></div>;
+	if (query.isError || !query.data) return <div className="flex flex-col items-start gap-3 px-(--settings-row-inset)"><p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t(asOrchestrator ? "settings.orchestrator.loadFailed" : "settings.project.loadFailed")}</p><Button type="button" variant="quiet" size="sm" onClick={() => void query.refetch()}>{t("settings.project.retry")}</Button></div>;
 	const save = async (env: Record<string, string>) => {
 		// Refresh before the whole-config PUT so this page cannot erase changes made elsewhere.
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 		if (current.error) throw apiErrorException(current.error);
-		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t("settings.project.degraded"));
+		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const project = current.data.project as Project;
 		const { error: updateError } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },

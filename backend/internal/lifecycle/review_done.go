@@ -250,8 +250,10 @@ func (m *Manager) reviewNoticeRetryDue(run domain.ReviewRun) bool {
 	return !m.clock().Before(run.WorkerNoticeAttemptedAt.Add(delay))
 }
 
-// SweepReviewDoneNotices retries every worker's pending notices once.
+// SweepReviewDoneNotices retries every worker's pending notices once, and
+// re-runs the PRs whose comment-only review waited for a review pass.
 func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
+	defer m.RelayHeldFeedback(ctx)
 	store, ok := m.store.(reviewNoticeStore)
 	if !ok {
 		return
@@ -272,20 +274,30 @@ func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
 // interval (DefaultReviewNoticeSweepInterval when not positive) until ctx is
 // cancelled. The returned channel closes on exit.
 func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Duration) <-chan struct{} {
+	return m.StartReviewDoneSweepStaggered(ctx, interval, 0)
+}
+
+// StartReviewDoneSweepStaggered is StartReviewDoneSweep with startDelay added before the first periodic tick.
+func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, startDelay time.Duration) <-chan struct{} {
 	if interval <= 0 {
 		interval = DefaultReviewNoticeSweepInterval
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		firstWait := interval
+		if startDelay > 0 {
+			firstWait += startDelay
+		}
+		timer := time.NewTimer(firstWait)
+		defer timer.Stop()
 		for {
 			m.SweepReviewDoneNotices(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+				timer.Reset(interval)
 			}
 		}
 	}()

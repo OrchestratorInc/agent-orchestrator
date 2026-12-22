@@ -26,7 +26,7 @@ func (w routineWorkers) Start(ctx context.Context, projectID domain.ProjectID, o
 		ProjectID: projectID, Kind: domain.KindWorker, ParentSessionID: orchestratorID,
 		Prompt:          prompt,
 		RequestedOutput: domain.RequestedOutputRoutine, RequestedMode: domain.SessionModeChat,
-		DisplayName: "Routine: " + r.Name, DisplayNameExplicit: true,
+		DisplayName: domain.RoutineWorkerNamePrefix + r.Name, DisplayNameExplicit: true,
 		ClientRequestID: key, ClientRequestHash: hex.EncodeToString(sum[:]), Async: true,
 	})
 	return sess.ID, err

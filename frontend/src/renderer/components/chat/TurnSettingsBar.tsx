@@ -158,6 +158,7 @@ export function TurnSettingsBar({
 	settings,
 	harness,
 	showApprovalMode = true,
+	permissionsFixed = false,
 	approvalModes,
 	approvalModeLimits,
 	reroute,
@@ -187,6 +188,8 @@ export function TurnSettingsBar({
 	harness?: string;
 	/** Cloud permissions are fixed for the session, not a per-turn setting. */
 	showApprovalMode?: boolean;
+	/** The chat always runs in one permission mode (a V2 orchestrator): no permission control at all. */
+	permissionsFixed?: boolean;
 	approvalModes?: ApprovalMode[];
 	/**
 	 * Modes shown disabled, with the reason, because the selected model cannot
@@ -395,9 +398,9 @@ export function TurnSettingsBar({
 	) : null;
 	const unified = Boolean(agentSwitch && harness);
 	// The unified bar keeps the permission picker beside the Plan chip.
-	const showPermissions = unified || !planning;
+	const showPermissions = !permissionsFixed && (unified || !planning);
 	const showRightDropdown = Boolean(children || (showPermissions && ((showApprovalMode && onChange) || modeOption)));
-	const planOn = planning || Boolean(settings.planMode);
+	const showPlanPill = unified && (Boolean(settings.planMode) || (planning && !(standaloneExecutionMode && onChangeConfigOption)));
 	const planLeaveValue = planReturn ?? grouped.executionMode?.choices.find((choice) => !isPlanChoice(choice))?.value;
 	const leavePlan = () => {
 		if (settings.planMode) onChange?.({ ...settings, planMode: undefined });
@@ -413,6 +416,7 @@ export function TurnSettingsBar({
 	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
+	const showPendingPermissions = Boolean(showPermissions && pending && agentSwitch && pendingModes?.length !== 0);
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
@@ -616,10 +620,10 @@ export function TurnSettingsBar({
 					) : null}
 				</div>
 
-				{showRightDropdown || children || (unified && planOn) ? (
+				{showRightDropdown || children || showPlanPill || showPendingPermissions ? (
 					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
-						{showPermissions && pending && agentSwitch ? (
+						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
 								label={pendingCopy[pendingShown].label}
 								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
@@ -657,7 +661,7 @@ export function TurnSettingsBar({
 								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
-						) : showApprovalMode && onChange ? (
+						) : !permissionsFixed && showApprovalMode && onChange ? (
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
@@ -707,7 +711,7 @@ export function TurnSettingsBar({
 								{rememberAction}
 							</Picker>
 						) : null}
-						{unified && planOn ? (
+						{showPlanPill ? (
 							<Button
 								type="button"
 								variant="quiet"
@@ -1118,6 +1122,7 @@ function ExecutionModePicker({
 				showCaret={false}
 				disabled={disabled}
 				aria-label="Model mode for the next turn"
+				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
 				className={TRIGGER_CLASS}
 			>
@@ -1579,7 +1584,7 @@ function Picker({
 					aria-label={title}
 					title={title}
 					disabled={disabled}
-					className={cn(TRIGGER_CLASS, LeadIcon ? "px-2" : undefined, alert ? "text-destructive" : undefined)}
+					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}
