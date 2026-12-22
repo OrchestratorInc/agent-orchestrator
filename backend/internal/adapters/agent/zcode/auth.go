@@ -3,13 +3,12 @@ package zcode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -59,7 +58,7 @@ func personalProviderConfigPath() (path string, ok bool, err error) {
 	if base == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", false, fmt.Errorf("zcode: resolve home directory: %w", err)
+			return "", false, errors.Errorf("zcode: resolve home directory: %w", err)
 		}
 		base = filepath.Join(home, ".zcode")
 	}
@@ -79,7 +78,7 @@ func providerConfigHasAccess(path string) (bool, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, fmt.Errorf("zcode: read %s: %w", path, err)
+		return false, errors.Errorf("zcode: read %s: %w", path, err)
 	}
 	var config struct {
 		Config struct {

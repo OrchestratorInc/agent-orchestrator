@@ -235,9 +235,9 @@ func (c AgentConfig) validateMode(allowed []string, harness string) error {
 		}
 	}
 	if harness == "" {
-		return fmt.Errorf("invalid mode %q: want one of %s", c.Mode, strings.Join(allowed, ", "))
+		return errors.Errorf("invalid mode %q: want one of %s", c.Mode, strings.Join(allowed, ", "))
 	}
-	return fmt.Errorf("invalid mode %q for harness %q: want one of %s (or empty)", c.Mode, harness, strings.Join(allowed, ", "))
+	return errors.Errorf("invalid mode %q for harness %q: want one of %s (or empty)", c.Mode, harness, strings.Join(allowed, ", "))
 }
 
 func (c AgentConfig) validatePermissions() error {

@@ -23,7 +23,6 @@ package zcode
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -122,12 +122,12 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	// override would be silently dropped by the parser. Refuse instead of
 	// launching a session that ignores the project's configured model.
 	if cfg.Config.Model != "" || cfg.Config.Effort != "" {
-		return nil, fmt.Errorf("zcode: model/effort overrides are unsupported; the CLI documents no such flags")
+		return nil, errors.Errorf("zcode: model/effort overrides are unsupported; the CLI documents no such flags")
 	}
 	// --allowed-tools is undocumented; refusing keeps the reviewer tool
 	// guarantee honest instead of launching with the restriction dropped.
 	if len(cfg.AllowedTools) > 0 {
-		return nil, fmt.Errorf("zcode: tool allowlists are unsupported; the CLI documents no --allowed-tools flag")
+		return nil, errors.Errorf("zcode: tool allowlists are unsupported; the CLI documents no --allowed-tools flag")
 	}
 
 	binary, err := p.zcodeBinary(ctx)
@@ -230,7 +230,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, nil
 	}
 	if cfg.Config.Model != "" || cfg.Config.Effort != "" {
-		return nil, false, fmt.Errorf("zcode: model/effort overrides are unsupported; the CLI documents no such flags")
+		return nil, false, errors.Errorf("zcode: model/effort overrides are unsupported; the CLI documents no such flags")
 	}
 
 	binary, err := p.zcodeBinary(ctx)
