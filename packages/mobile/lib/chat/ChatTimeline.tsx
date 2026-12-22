@@ -111,6 +111,8 @@ const SEND_SCROLL_MS = 600;
 const ROOM_PLACE_CAP_MS = 300;
 // Longest a send that closes the keyboard waits for it to finish before its move.
 const KEYBOARD_CLOSE_CAP_MS = 600;
+/** How often a follow that waits for a gliding request card looks again. */
+const CARD_MOVING_RECHECK_MS = 100;
 import { useMessageEdit } from "./useMessageEdit";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
@@ -802,7 +804,7 @@ function Timeline({
 	useEffect(() => () => clearTimeout(cardRest.current), []);
 	const followTail = () => {
 		if (!followsTail.current || dragging.current) return;
-		const cardRests = (cardGlide?.restsAt.value ?? 0) - Date.now();
+		const cardRests = Math.max((cardGlide?.restsAt.value ?? 0) - Date.now(), cardGlide?.moving.value ? CARD_MOVING_RECHECK_MS : 0);
 		if (cardRests > 0) {
 			clearTimeout(cardRest.current);
 			cardRest.current = setTimeout(() => latestFollowTail.current(), cardRests);
