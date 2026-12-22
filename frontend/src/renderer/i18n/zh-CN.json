@@ -3300,6 +3300,8 @@
 	"deleteSession.deleteArtifactsHint_other": "它们将被永久删除。",
 	"deleteSession.published_one": "{{count}} 个已发布的链接将失效。",
 	"deleteSession.published_other": "{{count}} 个已发布的链接将失效。",
+	"deleteSession.keepsFinalVersion_one": "只保留它的最终版本。更早的版本会被删除。",
+	"deleteSession.keepsFinalVersion_other": "每个产物只保留最终版本。更早的版本会被删除。",
 	"terminal.agent": "代理",
 	"terminal.backToAgent": "返回代理终端",
 	"terminal.copiedToClipboard": "已复制到剪贴板",

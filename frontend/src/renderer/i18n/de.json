@@ -3251,6 +3251,8 @@
 	"deleteSession.deleteArtifactsHint_other": "Sie werden endgültig gelöscht.",
 	"deleteSession.published_one": "{{count}} veröffentlichter Link funktioniert dann nicht mehr.",
 	"deleteSession.published_other": "{{count}} veröffentlichte Links funktionieren dann nicht mehr.",
+	"deleteSession.keepsFinalVersion_one": "Nur die letzte Version bleibt erhalten. Frühere Versionen werden gelöscht.",
+	"deleteSession.keepsFinalVersion_other": "Von jedem bleibt nur die letzte Version erhalten. Frühere Versionen werden gelöscht.",
 	"terminal.agent": "agent",
 	"terminal.backToAgent": "Zurück zum Agent-Terminal",
 	"terminal.copiedToClipboard": "In die Zwischenablage kopiert",

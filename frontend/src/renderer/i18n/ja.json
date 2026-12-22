@@ -3251,6 +3251,8 @@
 	"deleteSession.deleteArtifactsHint_other": "完全に削除されます。",
 	"deleteSession.published_one": "公開済みリンク {{count}} 件が使えなくなります。",
 	"deleteSession.published_other": "公開済みリンク {{count}} 件が使えなくなります。",
+	"deleteSession.keepsFinalVersion_one": "残るのは最終バージョンだけです。以前のバージョンは削除されます。",
+	"deleteSession.keepsFinalVersion_other": "残るのはそれぞれの最終バージョンだけです。以前のバージョンは削除されます。",
 	"terminal.agent": "agent",
 	"terminal.backToAgent": "エージェントターミナルに戻る",
 	"terminal.copiedToClipboard": "クリップボードにコピーしました",

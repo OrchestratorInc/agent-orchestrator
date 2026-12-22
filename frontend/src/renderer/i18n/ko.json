@@ -3251,6 +3251,8 @@
 	"deleteSession.deleteArtifactsHint_other": "영구적으로 삭제됩니다.",
 	"deleteSession.published_one": "게시된 링크 {{count}}개가 더 이상 작동하지 않습니다.",
 	"deleteSession.published_other": "게시된 링크 {{count}}개가 더 이상 작동하지 않습니다.",
+	"deleteSession.keepsFinalVersion_one": "최종 버전만 남습니다. 이전 버전은 삭제됩니다.",
+	"deleteSession.keepsFinalVersion_other": "각각의 최종 버전만 남습니다. 이전 버전은 삭제됩니다.",
 	"terminal.agent": "agent",
 	"terminal.backToAgent": "에이전트 터미널로 돌아가기",
 	"terminal.copiedToClipboard": "클립보드에 복사됨",

@@ -3815,6 +3815,8 @@
 	"deleteSession.deleteArtifactsHint_other": "Kalıcı olarak silinirler.",
 	"deleteSession.published_one": "Yayımlanmış {{count}} bağlantı artık çalışmayacak.",
 	"deleteSession.published_other": "Yayımlanmış {{count}} bağlantı artık çalışmayacak.",
+	"deleteSession.keepsFinalVersion_one": "Yalnızca son sürümü saklanır. Önceki sürümler silinir.",
+	"deleteSession.keepsFinalVersion_other": "Her birinin yalnızca son sürümü saklanır. Önceki sürümler silinir.",
 	"terminal.agent": "aracı",
 	"terminal.backToAgent": "Aracı terminaline dön",
 	"terminal.copiedToClipboard": "Panoya kopyalandı",

@@ -3914,6 +3914,8 @@
 	"deleteSession.deleteArtifactsHint_other": "They are deleted for good.",
 	"deleteSession.published_one": "{{count}} published link will stop working.",
 	"deleteSession.published_other": "{{count}} published links will stop working.",
+	"deleteSession.keepsFinalVersion_one": "Only its final version is kept. Earlier versions are deleted.",
+	"deleteSession.keepsFinalVersion_other": "Only the final version of each is kept. Earlier versions are deleted.",
 	"terminal.agent": "agent",
 	"terminal.backToAgent": "Back to agent terminal",
 	"terminal.copiedToClipboard": "Copied to clipboard",

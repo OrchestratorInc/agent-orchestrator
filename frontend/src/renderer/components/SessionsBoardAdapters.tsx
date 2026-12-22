@@ -921,6 +921,7 @@ export function DeleteArchivedSessionDialog({
 								? publishedCount > 0 ? t("deleteSession.published", { count: publishedCount }) : t("deleteSession.deleteArtifactsHint", { count: artifactCount })
 								: t("deleteSession.keepArtifactsHint", { count: artifactCount })}
 						</p>
+						{keeping ? <p className="text-settings-muted">{t("deleteSession.keepsFinalVersion", { count: artifactCount })}</p> : null}
 					</div>
 				</div>
 			) : publishedCount > 0 ? (
