@@ -2851,6 +2851,24 @@ func TestTriggerStaleLaunchPolicyRestartsPassesServedByReplacedPane(t *testing.T
 	}
 }
 
+func TestTargetedTriggerSkipsSupersededSiblingDuringPolicyReplacement(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	prs.prs[1].HeadSHA = "sha3"
+	engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+	if _, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[0].URL}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	queue := launcher.gotSpec.ReviewQueue
+	if len(queue) != 1 || queue[0].PRURL != prs.prs[0].URL || queue[0].TargetSHA != "sha1" {
+		t.Fatalf("replacement queue = %+v, want only PR 1's current head", queue)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && (run.Status != domain.ReviewRunSuperseded || run.LaunchID != "launch-old") {
+			t.Fatalf("old PR 2 pass = %s on %q, want superseded on the old launch", run.Status, run.LaunchID)
+		}
+	}
+}
+
 // When the replacement fails to start after Spawn already cleared the stable
 // handle, the restarted pass must not be put back on the dead pane.
 func TestTriggerStaleLaunchPolicySpawnFailureSettlesPassesOnDeadPane(t *testing.T) {

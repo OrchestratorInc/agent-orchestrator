@@ -122,6 +122,7 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
+	// HandleID can accompany an error when the new pane still needs cleanup.
 	HandleID       string
 	LaunchID       string
 	AgentSessionID string
@@ -669,7 +670,11 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			if err := l.recordLaunchPolicy(ctx, handle.ID, strings.TrimSpace(spec.LaunchID), version); err != nil {
 				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 				defer cancel()
-				return LaunchResult{}, errors.Join(errors.Errorf("record reviewer launch policy: %w", err), l.Destroy(cleanupCtx, handle.ID))
+				policyErr := errors.Errorf("record reviewer launch policy: %w", err)
+				if cleanupErr := l.Destroy(cleanupCtx, handle.ID); cleanupErr != nil {
+					return LaunchResult{HandleID: handle.ID}, errors.Join(policyErr, errors.Errorf("destroy unstamped reviewer: %w", cleanupErr))
+				}
+				return LaunchResult{}, policyErr
 			}
 		}
 	}

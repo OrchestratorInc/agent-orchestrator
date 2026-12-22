@@ -460,7 +460,8 @@ func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (str
 		denyPrefix := `^(?:[\s\S]*?[;&|\r\n({` + "`" + `]\s*|[ \t]*)(?:&\s*)?['"]?(?:[^;&|\r\n'"<>]+[\\/])?`
 		denySuffix := `(?:[\s;&|)}<>'"][\s\S]*)?$`
 		// An option-shaped value already matches the one-token branch.
-		gitOptions := `(?:\s+-[Cc]\s+(?:[^\s-]\S*|-)|\s+-\S+)*`
+		gitOptionValue := `(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"-]\S*|-)`
+		gitOptions := `(?:\s+-[Cc]\s+` + gitOptionValue + `|\s+-\S+)*`
 		deny = []string{
 			"write_file(*)",
 			"mcp(*)",

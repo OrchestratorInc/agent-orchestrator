@@ -832,6 +832,8 @@ func TestReviewerSettingsForPlatform(t *testing.T) {
 		"git push",
 		"git push origin main",
 		"git.exe -C C:\\repo push --force",
+		`git.exe -C "C:\review workspace" push`,
+		`git.exe -C 'C:\review workspace' commit`,
 		"echo ok; git commit -m x",
 		"echo ok & gh.exe pr merge 1",
 		"cd C:\\repo\ngit commit -m x",

@@ -500,6 +500,7 @@ type fakeRuntime struct {
 	interrupts        int
 	destroyed         string
 	destroyBefore     bool
+	cleanupErr        error
 	created           bool
 	output            string
 	outputReads       int
@@ -529,6 +530,11 @@ func TestLauncherRedactsProjectEnvFromRuntimeError(t *testing.T) {
 	}
 }
 func (f *fakeRuntime) Destroy(_ context.Context, handle ports.RuntimeHandle) error {
+	if f.created && f.cleanupErr != nil {
+		err := f.cleanupErr
+		f.cleanupErr = nil
+		return err
+	}
 	f.destroyed = handle.ID
 	if !f.created {
 		f.destroyBefore = true
@@ -2190,4 +2196,24 @@ func TestLauncherDestroysUnstampedPaneWhenPolicyWriteFails(t *testing.T) {
 	if !rt.created || rt.destroyed != rt.createHandleID || l.PolicyCurrent(ctx, domain.ReviewerAgy, rt.createHandleID, "launch-new") {
 		t.Fatalf("launch created=%v destroyed=%q, want newly created unstamped native pane destroyed", rt.created, rt.destroyed)
 	}
+
+	t.Run("trigger retries cleanup after the launcher fails to destroy the pane", func(t *testing.T) {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewer := &fakeVersionedReviewer{fakeReviewer: &fakeReviewer{argv: []string{executable}}, policyVersion: "agy-settings-v1"}
+		rt := &fakeRuntime{createHandleID: "ptyhost-v1:review-mer-1", cleanupErr: errors.New("runtime busy")}
+		launcher := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithExecutable(func() (string, error) { return "/bin/ao", nil }))
+		worker := liveWorker()
+		worker.ReviewerHarness = domain.ReviewerAgy
+		store := &fakeStore{}
+		engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+		if _, err := trigger(t.Context(), engine, worker.ID, "", domain.AgentConfig{}); err == nil || !strings.Contains(err.Error(), "record reviewer launch policy") {
+			t.Fatalf("Trigger error = %v, want policy registration failure", err)
+		}
+		if rt.destroyed != rt.createHandleID || len(store.runs) != 1 || store.runs[0].Status != domain.ReviewRunFailed {
+			t.Fatalf("destroyed %q, runs=%+v, want unstamped pane destroyed and pass failed", rt.destroyed, store.runs)
+		}
+	})
 }

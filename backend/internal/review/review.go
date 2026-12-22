@@ -404,10 +404,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, errors.Errorf("%w: worker session %q has no workspace to review", ErrInvalid, workerID)
 	}
 
-	prs, err := e.prs.ListPRsBySession(ctx, workerID)
+	trackedPRs, err := e.prs.ListPRsBySession(ctx, workerID)
 	if err != nil {
 		return TriggerResult{}, err
 	}
+	prs := trackedPRs
 	if len(prs) == 0 {
 		return TriggerResult{}, errors.Errorf("%w: %s", ErrInvalid, noTrackedPRMessage(worker, opts.BranchPRLookupFoundNone))
 	}
@@ -709,12 +710,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	var supersededOnReplacement []domain.ReviewRun
 	if staleLaunchPolicy && (len(created) > 0 || len(restarted) > 0) {
-		targets := make(map[string]string, len(pendingSupersedes))
-		for _, pending := range pendingSupersedes {
-			targets[pending.prURL] = pending.targetSHA
-		}
+		tracked := pullRequestsByURL(trackedPRs)
 		for _, run := range otherRunsServedBy(runs, harness, reviewRow.ReviewerLaunchID, restarted) {
-			if target, ok := targets[run.PRURL]; ok && target != run.TargetSHA {
+			if pr, ok := tracked[run.PRURL]; ok && pr.HeadSHA != "" && pr.HeadSHA != run.TargetSHA {
 				supersededOnReplacement = append(supersededOnReplacement, run)
 				continue
 			}
@@ -781,13 +779,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	rollbackReplacement := func(cause error) error {
 		rollbackNow := e.clock()
-		if handleID != "" {
-			destroyCtx, cancelDestroy := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
-			cleanupErr := e.launcher.Destroy(destroyCtx, handleID)
-			cancelDestroy()
-			if cleanupErr != nil {
-				cause = errors.Join(cause, errors.Errorf("cleanup replacement reviewer: %w", cleanupErr))
-			}
+		if cleanupErr := e.destroyFailedLaunch(ctx, handleID); cleanupErr != nil {
+			cause = errors.Join(cause, cleanupErr)
 		}
 		rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -902,6 +895,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		launch, err := e.launcher.Spawn(ctx, launchSpec)
 		if err != nil {
+			handleID = launch.HandleID
+			previousStopped = previousStopped || (handleID != "" && launchSpec.ReplaceTerminalHandleID != "")
 			// Spawn can fail after destroying the previous terminal pane.
 			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
 				if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
@@ -954,6 +949,12 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	for _, stale := range pendingSupersedes {
 		if err := e.supersedeOlderRuns(ctx, workerID, stale.prURL, stale.targetSHA); err != nil {
+			return TriggerResult{}, failPostSpawn(err, true)
+		}
+	}
+	supersededAt := e.clock()
+	for _, run := range supersededOnReplacement {
+		if _, err := e.transitionRun(ctx, run, inFlightRunStatuses, domain.ReviewRunSuperseded, domain.ReviewRunPatch{EndedAt: &supersededAt}); err != nil {
 			return TriggerResult{}, failPostSpawn(err, true)
 		}
 	}
@@ -1466,7 +1467,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	defer releaseHarness()
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
-		return RestoreReviewerResult{}, errors.Errorf("restore reviewer: %w", err)
+		return RestoreReviewerResult{}, errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 	}
 	agentSessionID := review.AgentSessionID
 	if launch.AgentSessionID != "" {
@@ -1609,7 +1610,7 @@ func (e *Engine) restoreReviewerLocked(
 		InterfaceMode:          reviewRow.InterfaceMode,
 	})
 	if err != nil {
-		restoreErr := errors.Errorf("restore reviewer: %w", err)
+		restoreErr := errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 		if wasExited {
 			// The relaunch failed, so the reviewer is still gone.
 			if _, markErr := e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, agentSessionID, launchID, "", domain.ActivityExited, e.clock()); markErr != nil {
@@ -1636,6 +1637,18 @@ func (e *Engine) restoreReviewerLocked(
 		return RestoreReviewerResult{}, err
 	}
 	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
+}
+
+func (e *Engine) destroyFailedLaunch(ctx stdctx.Context, handleID string) error {
+	if handleID == "" {
+		return nil
+	}
+	cleanupCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := e.launcher.Destroy(cleanupCtx, handleID); err != nil {
+		return errors.Errorf("cleanup failed reviewer launch: %w", err)
+	}
+	return nil
 }
 
 // TeardownReviewerTerminal destroys reviewer panes before shutdown removes the
