@@ -3182,8 +3182,10 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 	--edge-fade-end: var(--edge-fade-end-size, var(--edge-fade-size, 24px));
 }
 
-/* Where a scroller sits as it mounts is not a change: no fade-in on open. */
-.edge-fade[data-fade-instant] {
+/* Where a scroller sits as it mounts is not a change: no fade-in on open.
+   A streaming chat flips its end fade on each new line; easing it repaints the mask every frame and delays typing. */
+.edge-fade[data-fade-instant],
+.chat-scroll-viewport.edge-fade {
 	transition: none;
 }
 
