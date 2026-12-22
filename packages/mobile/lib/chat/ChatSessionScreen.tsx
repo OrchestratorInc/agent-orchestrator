@@ -691,6 +691,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [cardShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
+	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {
@@ -701,13 +702,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						harness={headerHarness}
 						state={headerState}
 						face={orchestratorFace?.look}
+						working={faceWorking}
 						owner={headerOwner}
 					/>
 				);
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
+	}, [faceWorking, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,

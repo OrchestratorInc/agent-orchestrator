@@ -1,6 +1,8 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
+vi.mock("./WorkingOrchestratorFace", () => ({ WorkingOrchestratorFace: "WorkingOrchestratorFace" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", G: "G", Path: "Path", Rect: "Rect", Ellipse: "Ellipse", Circle: "Circle" }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888888" });

@@ -7,6 +7,14 @@ const TURN_PER_WIDTH = Math.PI;
 const NUDGE = 9;
 /** The fastest a let-go drag may leave the figure spinning, in radians a second. */
 const MAX_SPIN = 14;
+/**
+ * How often a working face is drawn. It moves for as long as the turn runs, and
+ * each frame redraws the screen on Android, so it is drawn at half the usual
+ * rate; its slow drift looks the same. Just under 1/30 s, so a 60 or 120 Hz
+ * screen lands on a whole number of its own frames.
+ */
+const THINK_FRAME_MS = 1000 / 30 - 4;
+const thinkingPose: Pose = { think: true };
 /** A frame that came late moves the figure no further than this. */
 const MAX_STEP = 0.05;
 
@@ -14,13 +22,15 @@ const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit,
 
 /**
  * A figure that moves, on the desktop's springs (packages/shared/orchestrator):
- * it plays the desktop's idle loop, turns under a finger, and swings when it is
- * nudged. It asks for animation frames only while something is moving, and
+ * it plays the desktop's idle loop, thinks while its orchestrator works, turns
+ * under a finger, and swings when it is nudged. It asks for animation frames only while something is moving, and
  * hands each one drawn to `onFrame`.
  */
 export type LiveFigure = {
 	/** Starts the idle loop, or holds the figure at rest facing front. */
 	setIdle(idle: boolean): void;
+	/** Thinks, as the desktop's working face does, until told to stop; then it settles facing front. */
+	setThinking(thinking: boolean): void;
 	/** A finger `dx`, `dy` points from where it began to drag, across a face `size` points wide. */
 	drag(dx: number, dy: number, size: number): void;
 	/** The finger let go, moving at `velocity` points a second across. */
@@ -44,14 +54,24 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let last = 0;
 	let idling = false;
+	let thinking = false;
 	/** Where the turn stood when the finger took hold; undefined while nothing holds it. */
 	let held: number | undefined;
 
-	const draw = () => onFrame(figureFrame(figure, springs, buzz.value, Date.now()));
+	let drew = false;
+	const draw = () => {
+		drew = true;
+		onFrame(figureFrame(figure, springs, buzz.value, Date.now()));
+	};
 	const step = (time: number) => {
+		if (thinking && last && time - last < THINK_FRAME_MS) {
+			request = requestAnimationFrame(step);
+			return;
+		}
+		if (thinking) aimAt(thinkingPose);
 		const seconds = last ? Math.min(MAX_STEP, (time - last) / 1000) : 1 / 60;
 		last = time;
-		const still = stepSprings(springs, seconds);
+		const still = stepSprings(springs, seconds) && !thinking;
 		request = still ? undefined : requestAnimationFrame(step);
 		if (still) last = 0;
 		draw();
@@ -59,7 +79,7 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 	const wake = () => {
 		if (request === undefined) request = requestAnimationFrame(step);
 	};
-	const aim = (pose: Pose) => {
+	const aimAt = (pose: Pose, snap = false) => {
 		let played = false;
 		const kick: Kick = (at, push) => {
 			played = true;
@@ -69,7 +89,10 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 		};
 		const targets = figureTargets(figure, pose, kick, buzz, Date.now());
 		if (!played) beat = -1;
-		aimSprings(springs, targets, false);
+		aimSprings(springs, targets, snap);
+	};
+	const aim = (pose: Pose) => {
+		aimAt(pose);
 		wake();
 	};
 	const halt = () => {
@@ -90,7 +113,8 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 		next(at.left);
 	};
 	const resume = () => {
-		if (idling) idle();
+		if (thinking) wake();
+		else if (idling) idle();
 		else aim(rest);
 	};
 
@@ -100,6 +124,17 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 			idling = next;
 			if (held !== undefined) return;
 			if (!next) halt();
+			resume();
+		},
+		setThinking(next) {
+			if (next === thinking) return;
+			thinking = next;
+			halt();
+			// A face that comes already at work is drawn mid-thought, not springing into it.
+			if (next && !drew) {
+				aimAt(thinkingPose, true);
+				draw();
+			}
 			resume();
 		},
 		drag(dx, dy, size) {
@@ -133,6 +168,7 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 		stop() {
 			halt();
 			idling = false;
+			thinking = false;
 			held = undefined;
 			if (request !== undefined) cancelAnimationFrame(request);
 			request = undefined;

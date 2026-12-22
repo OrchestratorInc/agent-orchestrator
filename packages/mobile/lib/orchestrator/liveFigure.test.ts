@@ -69,4 +69,22 @@ describe("createLiveFigure", () => {
 		vi.advanceTimersByTime(1000);
 		expect(frames.length).toBe(count);
 	});
+
+	it("starts mid-thought, keeps thinking while its orchestrator works, then settles facing front", () => {
+		vi.setSystemTime(8000);
+		const live = make();
+		live.setThinking(true);
+		expect(frames).toHaveLength(1);
+		expect(last()).not.toEqual(front);
+		vi.advanceTimersByTime(3000);
+		const count = frames.length;
+		vi.advanceTimersByTime(1000);
+		// Half the usual rate, and it never rests: about 30 of 62 frames drawn.
+		expect(frames.length - count).toBeGreaterThan(25);
+		expect(frames.length - count).toBeLessThan(36);
+		live.setThinking(false);
+		vi.advanceTimersByTime(5000);
+		expect(last()).toEqual(front);
+		expect(vi.getTimerCount()).toBe(0);
+	});
 });

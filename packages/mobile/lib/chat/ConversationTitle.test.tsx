@@ -8,6 +8,7 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
 vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
+vi.mock("../orchestrator/WorkingOrchestratorFace", () => ({ WorkingOrchestratorFace: "WorkingOrchestratorFace" }));
 vi.mock("react-native", () => ({
 	Pressable: "Pressable",
 	StyleSheet: { create: (styles: unknown) => styles },
@@ -44,8 +45,8 @@ describe("ConversationTitle", () => {
 	it("leads a V2 orchestrator's chat with its face instead of the agent's logo", () => {
 		const element = ConversationTitle({ title: "QA", subtitle: "app", harness: "claude-code", face: "teal.tuner" }) as unknown as Element;
 		const [lead] = childrenOf(element);
-		expect(lead.type).toBe("OrchestratorFace");
-		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 36 });
+		expect(lead.type).toBe("WorkingOrchestratorFace");
+		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 36, working: false });
 	});
 
 	it("names a worker's V2 orchestrator under the title, and opens it on a tap", () => {

@@ -1,4 +1,5 @@
 import { Image } from "expo-image";
+import { useIsFocused } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -16,8 +17,9 @@ import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
-import { OrchestratorFace } from "./orchestrator/OrchestratorFace";
+import { orchestratorListState } from "./orchestrator/orchestratorList";
 import { useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -572,6 +574,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const focused = useIsFocused();
 	const status = orchestratorStatus(t, row.link);
 	const running = row.action === "open";
 	const cloud = isCloudHost(row.project.hostId);
@@ -617,7 +620,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						) : face ? (
 							// A stopped or never-started orchestrator rests dimmed, as a logo does.
 							<View style={!running && !selected && styles.logoIdle}>
-								<OrchestratorFace look={face.look} size={SQUARE} />
+								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && orchestratorListState(row.link) === "working"} />
 							</View>
 						) : logo && loadedUri ? null : (
 							<Text

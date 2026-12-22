@@ -1,3 +1,4 @@
+import { useIsFocused } from "expo-router";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { relativeTime } from "../notificationView";
@@ -5,7 +6,7 @@ import { spokenAge } from "../workerRowPullRequest";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, space, type } from "../tokens";
-import { OrchestratorFace } from "./OrchestratorFace";
+import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
 import type { OrchestratorListRow as Entry } from "./orchestratorList";
 
 const FACE = 40;
@@ -21,6 +22,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	onLongPress?(entry: Entry): void;
 }) {
 	const t = useTheme();
+	const focused = useIsFocused();
 	const styles = useThemedStyles(makeStyles);
 	const time = entry.at ? relativeTime(entry.at) : "";
 	const dot = entry.state === "working" ? t.green : entry.state === "needs-you" ? t.amber : undefined;
@@ -38,7 +40,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 		>
 			<View style={[styles.face, entry.state === "off" && styles.faceOff]}>
-				<OrchestratorFace look={entry.look} character={entry.character} size={FACE} />
+				<WorkingOrchestratorFace look={entry.look} character={entry.character} size={FACE} working={focused && entry.state === "working"} />
 				{dot ? <View testID="orchestrator-row-dot" style={[styles.dot, { backgroundColor: dot }]} /> : null}
 			</View>
 			<View style={styles.body}>

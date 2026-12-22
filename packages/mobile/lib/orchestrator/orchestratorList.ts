@@ -32,8 +32,7 @@ export function previewLine(text: string): string {
 	return `${(space > PREVIEW_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-function stateOf(row: HostedProjectRow): OrchestratorListState {
-	const link = row.link;
+export function orchestratorListState(link: HostedProjectRow["link"]): OrchestratorListState {
 	if (orchestratorState(link) !== "running") return "off";
 	if (link?.status === "needs_input") return "needs-you";
 	if (link?.status === "working" || link?.status === "detecting" || link?.status === "spawning") return "working";
@@ -62,7 +61,7 @@ export function orchestratorListSections(rows: readonly HostedProjectRow[], mode
 			projects.push(row);
 			continue;
 		}
-		const state = stateOf(row);
+		const state = orchestratorListState(row.link);
 		orchestrators.push({
 			row,
 			name: presentation.name,

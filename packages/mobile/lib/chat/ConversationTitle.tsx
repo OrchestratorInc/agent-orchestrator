@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { agentLabel } from "../../../product-ui/src/agents";
 import { AgentLogo } from "../AgentLogo";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
+import { WorkingOrchestratorFace } from "../orchestrator/WorkingOrchestratorFace";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, space, type } from "../tokens";
@@ -45,6 +46,7 @@ export function ConversationTitle({
 	harness,
 	state,
 	face,
+	working = false,
 	owner,
 }: {
 	title: string;
@@ -53,6 +55,8 @@ export function ConversationTitle({
 	state?: string;
 	/** A V2 orchestrator's look token: its face leads instead of the agent's logo. */
 	face?: string;
+	/** That orchestrator is at work, not waiting on the reader, and its chat is on screen: the face moves. */
+	working?: boolean;
 	/** The V2 orchestrator that started this worker: named under the title, which then opens its chat. */
 	owner?: { name: string; look: string; onOpen(): void };
 }) {
@@ -69,7 +73,7 @@ export function ConversationTitle({
 	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state);
 	// The lead mark and the two lines, as the bar's direct children either way.
 	const body = [
-		face ? <OrchestratorFace key="mark" look={face} size={FACE} /> : <AgentLogo key="mark" harness={harness} size={22} />,
+		face ? <WorkingOrchestratorFace key="mark" look={face} size={FACE} working={working} /> : <AgentLogo key="mark" harness={harness} size={22} />,
 		<View key="copy" style={styles.copy}>
 			{/* Capped: past them the title grew out of the bar into the status bar. */}
 			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
