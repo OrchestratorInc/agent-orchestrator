@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -51,6 +52,23 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 	}
 	if got := m.sessionMCPServers(context.Background(), domain.HarnessCodex, "p1", "/work", nil); len(got) != 1 {
 		t.Fatalf("a session with no ID got connectors: %+v", got)
+	}
+}
+
+func TestSessionMCPServersGivesAWalledSessionNone(t *testing.T) {
+	st := newFakeStore()
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	m.SetSessionConnectors(func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig {
+		t.Error("a walled session asked for connectors")
+		return nil
+	})
+	workspace := filepath.Join("/work", box.Dir, "p1", "mer-1")
+	if got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, "p1", workspace, map[string]string{EnvSessionID: "mer-1"}); got != nil {
+		t.Fatalf("walled session got tool servers: %+v", got)
 	}
 }
 
