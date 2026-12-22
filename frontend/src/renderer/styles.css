@@ -4997,10 +4997,36 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 :root:root [data-bot-bubbles] [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
 /* A message sent while the bot worked is drawn by its own bubble. */
 :root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	--color-chat-user-bubble-foreground: #fff;
 	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
-	color: #fff;
+	color: var(--color-chat-user-bubble-foreground);
 	box-shadow: none;
 	border-color: transparent;
+
+	& .text-markdown-link {
+		color: inherit;
+		text-decoration-color: currentColor;
+	}
+
+	& .text-markdown-link:hover {
+		text-decoration-thickness: 2px;
+	}
+
+	& blockquote {
+		border-color: currentColor;
+	}
+
+	& blockquote,
+	& del,
+	& li::marker,
+	& .bg-chat-file > code {
+		color: inherit;
+	}
+
+	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
+		color: var(--color-chat-user-bubble-foreground);
+	}
 }
 
 /* A question card is a big round box, so at the 2px a line of bubbles sits
