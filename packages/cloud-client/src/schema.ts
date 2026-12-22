@@ -11757,7 +11757,7 @@ export interface components {
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "vm_login";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -11773,7 +11773,8 @@ export interface components {
         };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "vm_login";
+            /** @description The login or key. For vm_login (Grok only) nothing is stored: send the literal vm-login, and the user signs in with the agent's own sign-in in each session, where the login stays. */
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -11806,7 +11807,7 @@ export interface components {
             name: string;
             color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "vm_login";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -11867,7 +11868,8 @@ export interface components {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "vm_login";
+            /** @description The login or key. For vm_login (Grok only) nothing is stored: send the literal vm-login, and the user signs in with the agent's own sign-in in each session, where the login stays. */
             secret: string;
         };
         RenameAgentAccountInput: {

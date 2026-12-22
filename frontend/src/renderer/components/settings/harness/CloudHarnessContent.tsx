@@ -137,6 +137,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// How the harness is logged in, worded as the local Account card says it.
 	const loginDescription = (agentId: CloudHarness) => {
 		const credentialType = connectedCredentialType(connections, agentId);
+		if (credentialType === "vm_login") return t("cloudCredential.method.inSession");
 		if (CLOUD_SUBSCRIPTION_CREDENTIALS.has(credentialType)) return t("settings.harness.signedInWithAccount");
 		if (credentialType === "api_key" || credentialType.endsWith("_api_key")) return t("settings.harness.usingApiKey");
 		return undefined;

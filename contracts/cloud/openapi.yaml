@@ -24799,7 +24799,7 @@ components:
           enum: [us, eu]
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, vm_login]
         baseUrl:
           type: string
           format: uri
@@ -24827,9 +24827,13 @@ components:
       properties:
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, vm_login]
         secret:
           type: string
+          description: >-
+            The login or key. For vm_login (Grok only) nothing is stored: send
+            the literal vm-login, and the user signs in with the agent's own
+            sign-in in each session, where the login stays.
           minLength: 1
           maxLength: 65536
           writeOnly: true
@@ -24884,7 +24888,7 @@ components:
           $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, vm_login]
         isDefault:
           type: boolean
           description: New sessions of the agent run on it.
@@ -24983,9 +24987,13 @@ components:
           maxLength: 80
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, vm_login]
         secret:
           type: string
+          description: >-
+            The login or key. For vm_login (Grok only) nothing is stored: send
+            the literal vm-login, and the user signs in with the agent's own
+            sign-in in each session, where the login stays.
           minLength: 1
           maxLength: 65536
           writeOnly: true

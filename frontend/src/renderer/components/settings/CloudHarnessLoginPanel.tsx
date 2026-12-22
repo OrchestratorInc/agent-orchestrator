@@ -34,6 +34,8 @@ export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
 type LoginMethod =
 	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" | "Google" }
 	| { value: string; kind: "setupToken" }
+	// The user signs in inside each session with the agent's own sign-in.
+	| { value: "vm_login"; kind: "inSession" }
 	| { value: string; kind: "apiKey"; provider: string; help: { site: string; url: string } };
 
 // Where each provider's API key is made, linked under its key field.
@@ -55,6 +57,7 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	],
 	agy: [{ value: BROWSER_LOGIN, kind: "browser", provider: "Google" }],
 	grok: [
+		{ value: "vm_login", kind: "inSession" },
 		{ value: "api_key", kind: "apiKey", provider: "Grok Build", help: { site: "grok.com/dashboard", url: "https://grok.com/dashboard/api-keys" } },
 	],
 	opencode: [
@@ -64,6 +67,9 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 		{ value: "openrouter_api_key", kind: "apiKey", provider: "OpenRouter", help: { site: "openrouter.ai/keys", url: "https://openrouter.ai/keys" } },
 	],
 };
+
+// The control plane's stand-in for a secret where the login lives in the session.
+const VM_LOGIN_MARKER = "vm-login";
 
 /** Where a login goes when the harness can hold several accounts: "new" saves
  * it as another account, an account id signs that account in again. Signing
@@ -133,6 +139,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	const methodLabel = (method: LoginMethod) =>
 		method.kind === "browser"
 			? browserLoginLabel(method.provider)
+			: method.kind === "inSession" ? t("cloudCredential.method.inSession")
 			: method.kind === "setupToken" ? t("cloudCredential.method.setupToken") : t("cloudCredential.method.apiKey", { provider: method.provider });
 	// The local key form's placeholders: the key's own shape where it has one.
 	const placeholder = (method: LoginMethod) => method.kind === "setupToken" ? t("settings.harness.loginUi.setupTokenPlaceholder")
@@ -140,7 +147,8 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 		: method.kind === "apiKey" && method.provider === "OpenAI" ? t("settings.harness.loginUi.openaiKeyPlaceholder")
 		: t("cloudCredential.pasteApiKey", { provider: method.kind === "apiKey" ? method.provider : "" });
 	const browserHint = agent === "claude-code" ? t("cloudCredential.anthropicLoginDescription") : agent === "agy" ? t("cloudCredential.googleLoginDescription") : t("cloudCredential.chatgptLoginDescription");
-	const canSubmit = !busy && openMethod !== null && secret.trim() !== "";
+	const inSession = methods.some((method) => method.kind === "inSession" && method.value === openMethod);
+	const canSubmit = !busy && openMethod !== null && (inSession || secret.trim() !== "");
 
 	useEffect(() => {
 		panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -205,7 +213,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 		setBusy(true);
 		setError(null);
 		try {
-			const input = { credentialType: openMethod, secret: secret.trim() };
+			const input = { credentialType: openMethod, secret: inSession ? VM_LOGIN_MARKER : secret.trim() };
 			const { validationState } = !account
 				? (await client.putUserAgentConnection(agent, input)).providerConnection
 				: account.id === "new"
@@ -267,8 +275,8 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 
 	// Account sign-ins and keys are separate lists, as on the local panel.
 	const methodGroups = [
-		{ id: "signIn", title: t("settings.harness.loginUi.groupSignIn"), items: methods.filter((method) => method.kind === "browser" && (agent !== "agy" || agyLoginAvailable === true)) },
-		{ id: "keys", title: t("settings.harness.loginUi.groupKeys"), items: methods.filter((method) => method.kind !== "browser") },
+		{ id: "signIn", title: t("settings.harness.loginUi.groupSignIn"), items: methods.filter((method) => method.kind === "inSession" || (method.kind === "browser" && (agent !== "agy" || agyLoginAvailable === true))) },
+		{ id: "keys", title: t("settings.harness.loginUi.groupKeys"), items: methods.filter((method) => method.kind !== "browser" && method.kind !== "inSession") },
 	].filter((group) => group.items.length > 0);
 	const hintClass = "text-xs leading-4 text-settings-muted";
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
@@ -301,7 +309,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 						{group.items.map((method) => {
 							const label = methodLabel(method);
 							const open = openMethod === method.value;
-							const MethodIcon = method.kind === "browser" ? UserRound : KeyRound;
+							const MethodIcon = method.kind === "browser" || method.kind === "inSession" ? UserRound : KeyRound;
 							return <div key={method.value}>
 								<Pressable data-login-method="" aria-describedby={method.kind === "browser" ? titleId + "-" + method.value : undefined} aria-expanded={method.kind === "browser" ? undefined : open} onClick={() => choose(method)} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
 									<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
@@ -311,7 +319,13 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 										: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
 								</Pressable>
 								{method.kind === "browser" ? <span id={titleId + "-" + method.value} className="sr-only">{browserHint}</span> : null}
-								{open && method.kind !== "browser" ? <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+								{open && method.kind === "inSession" ? <div className="space-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9">
+									<p className={hintClass}>{t("cloudCredential.inSessionDescription", { agent: agentLabel(agent) })}</p>
+									<KeyWarning>{t("cloudCredential.inSessionWarning")}</KeyWarning>
+									<Button loading={busy} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={!canSubmit}>{t("cloudCredential.useInSession")}</Button>
+									{error ? <p role="alert" className="text-xs leading-4 text-error">{error}</p> : null}
+								</div> : null}
+								{open && method.kind !== "browser" && method.kind !== "inSession" ? <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
