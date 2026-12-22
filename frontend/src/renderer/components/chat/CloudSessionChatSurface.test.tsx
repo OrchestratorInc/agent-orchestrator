@@ -5495,12 +5495,13 @@ describe("what this device sends, from the keypress", () => {
 		await waitFor(() => expect(steers()).toEqual([{ id: "cloud-steer-client-1", turnId: "turn-1", text: "Keep the names", pending: true }]));
 		expect(props().steerOutcomes.has("client-1")).toBe(false);
 		const requested = { turnId: "turn-1", text: "Keep the names", clientMessageId: "client-1", authorUserId: "user-1" };
-		await deliver(at(4, "chat.turn_steer_requested", requested));
 		await act(async () => { sent[0].resolve({ event: at(4, "chat.turn_steer_requested", requested) }); });
 		expect(await outcome).toEqual({ status: "accepted", pending: true });
 		expect(steers()).toHaveLength(1);
 		expect(steers()[0].pending).toBe(true);
 		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "pending" });
+		await deliver(at(4, "chat.turn_steer_requested", requested));
+		expect(steers()).toHaveLength(1);
 		await deliver(at(5, "chat.turn_steered", requested));
 		expect(steers()).toEqual([{ id: "cloud-steer-client-1", turnId: "turn-1", text: "Keep the names", pending: false }]);
 		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "steered" });

@@ -1341,7 +1341,11 @@ export function holdSteeringChatComposerDelivery(
 	if (!loaded.ok || delivery?.kind !== "steer" || delivery.clientMessageId !== clientMessageId) return { ok: false, draft: loaded.draft };
 	const steering = [
 		...(loaded.draft.steering ?? []).filter((steer) => steer.clientMessageId !== clientMessageId),
-		{ ...delivery, sentAt: new Date().toISOString() },
+		{
+			...delivery,
+			draft: delivery.draft ?? { text: loaded.draft.composer.text, attachments: loaded.draft.composer.attachments },
+			sentAt: new Date().toISOString(),
+		},
 	];
 	const result = persistDraftProven({ ...loaded.draft, steering }, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };

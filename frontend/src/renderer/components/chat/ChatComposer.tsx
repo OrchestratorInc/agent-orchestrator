@@ -2201,7 +2201,11 @@ export const ChatComposer = memo(function ChatComposer({
 		flushPendingDraftsForScope(draftScopeKey);
 		if (unsavedText.current) return false;
 		const result = returnSteeredChatComposerDelivery(draftScope, clientMessageId, crypto.randomUUID());
-		if (!result.ok) return false;
+		if (!result.ok) {
+			if (result.draft.unsent) setSteerOutcomeNotice("chat.draft.steerWaiting");
+			else setTextDraftPersistenceError("chat.draft.saveFailed");
+			return false;
+		}
 		holdCanvasComments(result.delivery.canvasCommentIds ?? [], false);
 		setDurableDelivery(undefined);
 		setDeliveryUncertain(false);
@@ -2224,7 +2228,10 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const abandonUncertainSteer = useCallback(() => {
 		if (!draftScope || !durableDelivery || durableDelivery.kind !== "steer") return;
-		if (durableDelivery.draft && takeBackSteer(durableDelivery.clientMessageId, "chat.draft.abandonedSteer")) return;
+		if (durableDelivery.draft) {
+			takeBackSteer(durableDelivery.clientMessageId, "chat.draft.abandonedSteer");
+			return;
+		}
 		flushPendingDraftPersist();
 		const result = clearUncertainChatComposerDelivery(
 			draftScope,
@@ -2376,7 +2383,11 @@ export const ChatComposer = memo(function ChatComposer({
 		const delivery = loaded.draft.composer.delivery;
 		const recorded = delivery?.kind === "steer" && delivery.state === "dispatching" ? steerOutcomes.get(delivery.clientMessageId) : undefined;
 		if (delivery && recorded && recorded.state !== "failed") {
-			holdSteeringChatComposerDelivery(draftScope, delivery.clientMessageId);
+			if (recorded.state === "steered") confirmCanvasComments(delivery.canvasCommentIds ?? []);
+			else if (!holdSteeringChatComposerDelivery(draftScope, delivery.clientMessageId).ok) {
+				setTextDraftPersistenceError("chat.draft.saveFailed");
+				return;
+			}
 			setDeliveryUncertain(false);
 			acceptAndClearDurableDelivery(delivery);
 			return;
@@ -3508,7 +3519,11 @@ export const ChatComposer = memo(function ChatComposer({
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "accepted" && outcome.pending) {
-					holdSteeringChatComposerDelivery(draftScope, delivery.clientMessageId);
+					if (!holdSteeringChatComposerDelivery(draftScope, delivery.clientMessageId).ok) {
+						setDeliveryUncertain(true);
+						setTextDraftPersistenceError("chat.draft.saveFailed");
+						return;
+					}
 					acceptAndClearDurableDelivery(delivery, mutationToken);
 					mutationFinished = true;
 					submitAccepted.current = true;
@@ -3516,7 +3531,10 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				if (outcome?.status === "not-accepted") {
 					settleCanvasComments(false);
-					if (delivery.draft && takeBackSteer(delivery.clientMessageId, outcome.reason)) return;
+					if (delivery.draft) {
+						if (!takeBackSteer(delivery.clientMessageId, outcome.reason)) setDeliveryUncertain(true);
+						return;
+					}
 					const cleared = clearRejectedChatComposerDelivery(
 						draftScope,
 						delivery.clientMessageId,

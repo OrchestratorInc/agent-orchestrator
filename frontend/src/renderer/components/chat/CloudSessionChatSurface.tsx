@@ -3550,7 +3550,10 @@ export function CloudSessionChatSurface({
 	});
 	const queuedSteerErrors = useMemo(() => cloudQueuedSteerErrors(log.events, steerClock), [log.events, steerClock]);
 	const steeringQueuedTurnIds = useMemo(() => cloudSteeringQueuedTurns(log.events, steerClock), [log.events, steerClock]);
-	const readSteerOutcomes = useMemo(() => cloudSteerOutcomes(eventsQuery.data ?? [], steerClock), [eventsQuery.data, steerClock]);
+	const readSteerOutcomes = useMemo(() => {
+		const answered = new Set(sends.filter((sent) => sent.sequence !== undefined).map((sent) => sent.clientMessageId));
+		return cloudSteerOutcomes(log.events.filter((event) => Number.isInteger(event.sequence) || answered.has(String(eventPayload(event).clientMessageId))), steerClock);
+	}, [log.events, sends, steerClock]);
 	const steerOutcomesRef = useRef(readSteerOutcomes);
 	if (!sameOutcomes(steerOutcomesRef.current, readSteerOutcomes)) steerOutcomesRef.current = readSteerOutcomes;
 	const steerOutcomes = steerOutcomesRef.current;

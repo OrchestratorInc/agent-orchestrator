@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { CONTROLLED_TEXT_INSERTION_COMMAND, HISTORY_PUSH_TAG, type LexicalEditor, REDO_COMMAND, UNDO_COMMAND } from "lexical";
 import { describe, expect, it, vi } from "vitest";
-import { readChatSessionDraft, writeChatComposerText } from "../../lib/chat-drafts";
-import { placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
+import { parkChatComposerDelivery, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../../lib/chat-drafts";
+import { clearLexicalEditor, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
 import type { CloudSteerOutcomes, PreparedSend } from "../../lib/cloud-sent-messages";
 import { ChatComposer } from "./ChatComposer";
@@ -95,6 +95,61 @@ describe("steers AO Cloud records", () => {
 		chat.answer(id, { state: "failed" });
 		expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("keep the names");
 		expect(chat.field()).toHaveTextContent("newer words");
+	});
+
+	const fillUnsent = (sessionId: string) => {
+		const other = { kind: "send" as const, optimistic: true, composerText: "other", attachments: [], requestText: "other", clientMessageId: "other-unsent" };
+		expect(prepareChatComposerDelivery(sessionId, other).ok).toBe(true);
+		expect(parkChatComposerDelivery(sessionId, "other-unsent").ok).toBe(true);
+	};
+
+	it("says a refused steer is saved while both places are taken, then returns it", async () => {
+		const sessionId = "cloud-steer-no-place";
+		const chat = setup(sessionId);
+		const id = await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		fillUnsent(sessionId);
+		await typeInLexicalEditor(chat.field(), "newer words");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("newer words"));
+		chat.answer(id, { state: "failed", reason: "The turn ended." });
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId)).toMatchObject({ composer: { text: "newer words" }, unsent: { clientMessageId: "other-unsent" }, steering: [{ clientMessageId: id, draft: { text: "keep the names" } }] });
+		act(() => clearLexicalEditor(chat.field()));
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(screen.getByText("The turn ended.")).toBeInTheDocument();
+	});
+
+	it.each(["abandoned", "refused by its request"])("keeps a steer %s while both places are taken", async (how) => {
+		const sessionId = `cloud-steer-kept-${how}`;
+		const chat = setup(sessionId);
+		await chat.steer("first");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		fillUnsent(sessionId);
+		let finish: () => void = () => {};
+		chat.onSteer.mockReset().mockImplementation(() => new Promise((resolve, reject) => {
+			finish = () => how === "abandoned" ? reject(new TypeError("fetch failed")) : resolve({ status: "not-accepted", reason: "No." });
+		}));
+		await chat.steer("keep the names");
+		await typeInLexicalEditor(chat.field(), "newer words");
+		await act(async () => finish());
+		const abandon = await screen.findByRole("button", { name: "Abandon recovery" });
+		await userEvent.click(abandon);
+		expect(await screen.findByText(/An earlier steer that wasn’t delivered is saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId).composer).toMatchObject({ text: "newer words", delivery: { draft: { text: "keep the names" } } });
+	});
+
+	it("keeps the steer in the composer when it cannot be saved for the agent's answer", async () => {
+		const sessionId = "cloud-steer-hold-fails";
+		const chat = setup(sessionId);
+		const write = localStorage.setItem.bind(localStorage);
+		const failing = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+			if (value.includes('"steering"')) throw new DOMException("full", "QuotaExceededError");
+			write(key, value);
+		});
+		await chat.steer("keep the names");
+		expect(await screen.findByText(/Draft couldn’t be saved/)).toBeInTheDocument();
+		expect(readChatSessionDraft(sessionId).composer.delivery).toMatchObject({ draft: { text: "keep the names" } });
+		failing.mockRestore();
 	});
 
 	it.each([[true, "taken"], [false, "failed"]])("shows a message at once while its file uploads (upload %s: %s)", async (uploads, name) => {

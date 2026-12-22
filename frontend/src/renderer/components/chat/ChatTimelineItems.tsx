@@ -5328,10 +5328,10 @@ export function SteerMessage({
 						disabled={deleting}
 						onClick={() => {
 							setDeleteError(undefined);
-							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, "That action failed.")));
+							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
 						}}
-						aria-label="Delete queued message"
-						title="Delete"
+						aria-label={t("chat.steer.delete")}
+						title={t("chat.steer.delete")}
 					>
 						<Trash2 aria-hidden="true" className="size-icon-xs" />
 					</Button>
