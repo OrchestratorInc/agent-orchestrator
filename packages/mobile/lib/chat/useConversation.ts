@@ -1062,10 +1062,11 @@ export function useMobileConversation(
 		[connectionForSend, settleFailedSend, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 	// Each message from the chat composer counts once, delivered or not
-	// (messagesSent.ts). A Retry and an edit count where they happen below.
+	// (messagesSent.ts). A Retry and an edit count where they happen below. A
+	// message to a reviewer is not one into a session, here or in Cloud.
 	const send = useCallback(
-		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
-		[sendUntracked],
+		(...args: Parameters<typeof sendUntracked>) => options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args)),
+		[options?.reviewId, sendUntracked],
 	);
 
 	const retrySend = useCallback(
@@ -1074,7 +1075,7 @@ export function useMobileConversation(
 			if (pending) {
 				const key = pendingKey;
 				const stillHere = sameVisit();
-				await trackMessageSent("chat", () => deliver(pending));
+				await (options?.reviewId ? deliver(pending) : trackMessageSent("chat", () => deliver(pending)));
 				try {
 					stillHere();
 				} catch {
@@ -1084,7 +1085,7 @@ export function useMobileConversation(
 				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		},
-		[pendingSends, deliver, pendingKey, sameVisit],
+		[pendingSends, deliver, options?.reviewId, pendingKey, sameVisit],
 	);
 
 	const discardSend = useCallback(async (id: string) => {

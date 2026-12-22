@@ -34,13 +34,13 @@ let renderer: ReactTestRenderer | undefined;
 let conversation: MobileConversation;
 /** The request path the machine refuses a POST to, if any. */
 let refused: string | null;
-function Harness() { conversation = useMobileConversation(config, "qa-host", "qa-session"); return null; }
+function Harness({ reviewId }: { reviewId?: string }) { conversation = useMobileConversation(config, "qa-host", "qa-session", reviewId ? { reviewId } : undefined); return null; }
 
 const counted = () => sink.mock.calls.map(([event, properties]) => ({ event, ...properties }));
 const sent = (outcome: "succeeded" | "failed") => ({ event: MOBILE_EVENTS.messageSent, mode: "chat", outcome });
 
-async function mount() {
-	await act(async () => { renderer = create(<Harness />); });
+async function mount(reviewId?: string) {
+	await act(async () => { renderer = create(<Harness reviewId={reviewId} />); });
 	sink.mockClear();
 }
 
@@ -97,4 +97,17 @@ it("counts an edited message, delivered or refused", async () => {
 	refused = "/edit";
 	await act(async () => { await expect(conversation.editMessage("qa-turn", "Ship it", "edit-2")).rejects.toThrow(); });
 	expect(counted()).toEqual([sent("succeeded"), sent("failed")]);
+});
+
+it("does not count a message to a reviewer, or its Retry", async () => {
+	stored.set(pendingSendKey("qa-host", "review:qa-review"), JSON.stringify({ id: "lost-1", draftText: "Look again", text: "Look again", hasAttachments: false, kind: "send" }));
+	await mount("qa-review");
+	const posts = () => request.mock.calls.filter(([, , init]) => init?.method === "POST").length;
+	expect(conversation.pendingSends).toMatchObject([{ id: "lost-1", state: "failed" }]);
+	await act(async () => { await conversation.retrySend("lost-1"); });
+	expect(posts()).toBe(1);
+	await act(async () => { await conversation.acknowledgeSend("lost-1"); });
+	await act(async () => { await conversation.send("Look at the tests too"); });
+	expect(posts()).toBe(2);
+	expect(counted()).toEqual([]);
 });
