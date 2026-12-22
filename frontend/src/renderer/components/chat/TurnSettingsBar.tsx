@@ -207,7 +207,7 @@ export function TurnSettingsBar({
 	reroute?: ModelReroute;
 	/** `picked` is set when the user chose that setting from its own menu. */
 	onChange?: (next: TurnSettings, picked?: keyof TurnSettings) => void;
-	/** Set when the saved effort is not one the model reports, to reset it. */
+	/** Resets the saved effort to the agent's default. Unset where that is not offered. */
 	onClearEffort?: () => void;
 	/** `null` forgets the project's remembered mode. */
 	onRememberPermissions?: (mode: ApprovalMode | null) => Promise<unknown> | void;
@@ -315,13 +315,21 @@ export function TurnSettingsBar({
 	// selected effort. AO picks a level and sets it, so what the picker shows is
 	// what the next turn uses.
 	const acpEffortOption = grouped.effort.at(0);
+	// A cleared effort stays cleared until another model is picked.
+	const effortModel = `${harness}:${grouped.model[0]?.currentValue ?? settings.model}`;
+	const [effortClearedFor, setEffortClearedFor] = useState<string>();
+	const effortCleared = effortClearedFor === effortModel;
+	const clearEffort = onClearEffort && (() => {
+		setEffortClearedFor(effortModel);
+		onClearEffort();
+	});
 	useApplyEffortDefault(
 		`${harness}:${grouped.model.map((option) => option.currentValue).join(":")}`,
 		acpEffortOption ? acpFallbackEffort(acpEffortOption) : undefined,
 		(value) => {
 			if (acpEffortOption) applyOption(acpEffortOption.id, { value });
 		},
-		{ disabled: optionDisabled || !onChangeConfigOption, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChangeConfigOption || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const nativeEffortUnset = !settings.reasoningEffort || settings.reasoningEffort === "default";
 	useApplyEffortDefault(
@@ -330,7 +338,7 @@ export function TurnSettingsBar({
 		// the previous agent's, and saving an effort would carry its model onto the new one.
 		nativeModelMenu && nativeEffortUnset && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
 		(value) => onChange?.({ ...settings, reasoningEffort: value }),
-		{ disabled: optionDisabled || !onChange, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChange || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const modeOption = grouped.mode;
 	const inlineExecutionMode =
@@ -471,7 +479,7 @@ export function TurnSettingsBar({
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
-			onClearEffort,
+			onClearEffort: clearEffort,
 			...ultracodeControls,
 			...nativeFastControls,
 		}
@@ -498,6 +506,7 @@ export function TurnSettingsBar({
 			onPickEffort: acpEffortOption && onChangeConfigOption
 				? (value) => applyOption(acpEffortOption.id, { value })
 				: undefined,
+			onClearEffort: clearEffort,
 			// A mode beside Fast mode, not an effort level.
 			...ultracodeControls,
 			...fastControls,

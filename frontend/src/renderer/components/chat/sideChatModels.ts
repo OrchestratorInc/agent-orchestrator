@@ -1,32 +1,55 @@
-import { displayConfigOptions, partitionConfigOptions } from "../../../../../packages/shared/chat/config-options";
-import type { ChatConfigOption, ChatModel } from "../../types/conversation";
+import { isEffortOption, isModelOption } from "../../../../../packages/shared/chat/config-options";
+import type { ChatConfigChoice, ChatConfigOption, ChatModel } from "../../types/conversation";
 
-/** The main composer's models for a side chat, which stores only a model and an effort, so no Fast mode. */
-export function sideChatModels(models: ChatModel[], harness?: string, options: ChatConfigOption[] = []): ChatModel[] {
-	const grouped = partitionConfigOptions(displayConfigOptions(options, harness, models, (mode) => mode));
-	const model = grouped.model[0];
-	if (models.length === 0 || !model) return models.map((entry) => ({ ...entry, supportsFast: undefined }));
-	// The agent reports effort levels only for the model it is running.
-	const efforts = grouped.effort[0]?.choices.map((choice) => choice.value).filter((value) => value && value !== "default");
-	return model.choices.map((choice) => ({
-		id: choice.value,
-		displayName: choice.name,
-		default: choice.value === model.currentValue,
-		...(choice.value === model.currentValue ? { efforts } : {}),
-		unavailableReason: choice.unavailableReason,
-		hint: choice.hint,
-	}));
-}
-
-/** Keeps a side chat's saved model and effort listed when the agent's list lacks them. */
-export function withSavedSettings(models: ChatModel[], catalog: ChatModel[] = [], model?: string, effort?: string): { models: ChatModel[]; effortUnlisted: boolean } {
-	const listed = models.length === 0 || !model || models.some((entry) => entry.id === model)
-		? models
-		: [...models, { id: model, displayName: catalog.find((entry) => entry.id === model)?.displayName ?? model, default: false }];
-	const selected = listed.find((entry) => model ? entry.id === model : entry.default);
-	if (!selected || !effort || effort === "default" || selected.efforts?.includes(effort)) return { models: listed, effortUnlisted: false };
+/**
+ * What a side chat's picker offers: the main composer's choices with the side
+ * chat's own model and effort selected. Claude's are its provider options, as in
+ * the main composer; other agents list plain models.
+ */
+export function sideChatChoices(
+	models: ChatModel[],
+	harness: string | undefined,
+	options: ChatConfigOption[] | undefined,
+	side: { model?: string; effort?: string },
+): { models: ChatModel[]; configOptions?: ChatConfigOption[] } {
+	const effort = side.effort && side.effort !== "default" ? side.effort : undefined;
+	const modelOption = harness === "claude-code" ? options?.find(isModelOption) : undefined;
+	if (modelOption?.choices.length) {
+		const choices = !side.model || modelOption.choices.some((choice) => choice.value === side.model)
+			? modelOption.choices
+			: [...modelOption.choices, { value: side.model, name: models.find((model) => model.id === side.model)?.displayName ?? side.model }];
+		const currentValue = side.model || modelOption.currentValue;
+		// "default" and the model its description names are the same model.
+		const concrete = (value?: string) => {
+			const followed = value === "default" ? choices.find((choice) => choice.value === value)?.description?.trim().toLowerCase() : undefined;
+			return (followed && choices.find((choice) => choice.name.toLowerCase() === followed)?.value) || value;
+		};
+		const listed = models.find((model) => model.id === currentValue);
+		// A local agent reports effort levels only for the model the main chat runs.
+		const running = concrete(currentValue) === concrete(modelOption.currentValue) ? options?.find(isEffortOption)?.choices : undefined;
+		const levels: ChatConfigChoice[] = (running ?? listed?.efforts?.map((value) => ({ value, name: "" })) ?? [])
+			.filter((choice) => choice.value && choice.value !== "default");
+		if (effort && !levels.some((choice) => choice.value === effort)) levels.push({ value: effort, name: "" });
+		return {
+			models,
+			configOptions: [
+				{ ...modelOption, choices, currentValue },
+				...(levels.length > 0
+					? [{ id: "effort", name: "Effort", category: "thought_level", type: "select" as const, currentValue: effort ?? listed?.defaultEffort, choices: levels }]
+					: []),
+			],
+		};
+	}
+	// A side chat stores no Fast mode, so none is offered.
+	const offered: ChatModel[] = models.map((model) => ({ ...model, supportsFast: undefined }));
+	const saved = offered.length === 0 || !side.model || offered.some((model) => model.id === side.model)
+		? offered
+		: [...offered, { id: side.model, displayName: side.model, default: false }];
 	return {
-		models: listed.map((entry) => entry === selected ? { ...entry, efforts: [...(entry.efforts ?? []), effort] } : entry),
-		effortUnlisted: true,
+		models: effort
+			? saved.map((model) => (side.model ? model.id === side.model : model.default) && !model.efforts?.includes(effort)
+				? { ...model, efforts: [...(model.efforts ?? []), effort] }
+				: model)
+			: saved,
 	};
 }
