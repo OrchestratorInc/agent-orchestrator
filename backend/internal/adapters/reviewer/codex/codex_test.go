@@ -138,6 +138,32 @@ func TestReviewCommandUsesHiddenSystemPromptFile(t *testing.T) {
 	}
 }
 
+func TestReviewCommandKeepsSystemPromptFileOptionPair(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	const systemFile = "/ao/prompts/reviewer/system.md"
+	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{
+		SystemPromptFile: systemFile,
+	})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if slices.Contains(got.Argv, "--") {
+		t.Fatalf("empty prompt should not add an option terminator: %q", got.Argv)
+	}
+	idx := slices.Index(got.Argv, "model_instructions_file="+systemFile)
+	if idx <= 0 || got.Argv[idx-1] != "-c" {
+		t.Fatalf("model_instructions_file option split from -c: %q", got.Argv)
+	}
+	if sandbox := slices.Index(got.Argv, "--sandbox"); sandbox < 0 || sandbox+1 >= len(got.Argv) || got.Argv[sandbox+1] != "read-only" {
+		t.Fatalf("read-only sandbox missing from review command: %q", got.Argv)
+	}
+}
+
 func TestReviewRestoreCommand(t *testing.T) {
 	binDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
