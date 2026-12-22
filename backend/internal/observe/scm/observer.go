@@ -1035,7 +1035,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return err
 	}
 	sessionRepos = o.skipRenamedRepos(sessionRepos, now)
-	if len(sessionRepos) == 0 {
+	if len(subjects) == 0 && len(sessionRepos) == 0 {
 		return nil
 	}
 	proceed, err := o.checkCredentials(ctx)

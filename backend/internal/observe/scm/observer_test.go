@@ -4500,7 +4500,7 @@ func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
 // A standalone session has no project to discover PRs in, but a PR it already
 // tracks (a preserved bot worker's, say) keeps refreshing from the repo the PR
 // records.
-func TestDiscoverSubjects_StandaloneSessionKeepsItsTrackedPRs(t *testing.T) {
+func TestPoll_StandaloneSessionRefreshesOnlyTrackedPRs(t *testing.T) {
 	pr := knownPR(7)
 	pr.SessionID = "s-1"
 	if pr.Provider == "" || pr.Host == "" || pr.Repo == "" {
@@ -4512,18 +4512,22 @@ func TestDiscoverSubjects_StandaloneSessionKeepsItsTrackedPRs(t *testing.T) {
 		prs:      map[domain.SessionID][]domain.PullRequest{"s-1": {pr}},
 		checks:   map[string][]domain.PullRequestCheck{},
 	}
-	obs := newTestObserver(store, &fakeProvider{}, &fakeLifecycle{}, time.Unix(0, 0).UTC())
-	subjects, _, err := obs.discoverSubjects(context.Background())
-	if err != nil {
-		t.Fatalf("discoverSubjects: %v", err)
+	merged := testObs(7)
+	merged.PR.Merged = true
+	merged.PR.State = "merged"
+	provider := &fakeProvider{observations: map[string]ports.SCMObservation{prKey(testRepo, 7): merged}}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(100, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if len(subjects) != 1 {
-		t.Fatalf("subjects = %d, want the standalone session's tracked PR", len(subjects))
+	if provider.listCalls != 0 {
+		t.Fatalf("listed PRs for a standalone session: %v", provider.listedRepos)
 	}
-	for _, sub := range subjects {
-		if sub.session.ID != "s-1" || sub.known.Number != 7 {
-			t.Fatalf("subject = %+v, want PR 7 of s-1", sub)
-		}
+	if len(store.writes) == 0 {
+		t.Fatal("no refresh persisted for the standalone session")
+	}
+	if got := store.writes[len(store.writes)-1].pr; got.SessionID != pr.SessionID || got.Number != pr.Number || !got.Merged {
+		t.Fatalf("stored PR = %+v, want merged PR 7 of s-1", got)
 	}
 }
 
