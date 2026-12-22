@@ -488,8 +488,8 @@ export type BrowserEntry = {
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
-  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
-  focusEmulated?: boolean;
+  // Current debugger attachment's focus enable, pending or acknowledged.
+  focusEmulation?: symbol;
   // Opened via window.open / target=_blank popup flow (may legitimately
   // redirect through about:blank or blob: URLs).
   isPopup?: boolean;
