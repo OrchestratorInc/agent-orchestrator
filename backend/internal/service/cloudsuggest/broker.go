@@ -92,10 +92,14 @@ type Signals struct {
 	Entitled             *bool  `json:"entitled,omitempty"`
 	FreeCloudMinutesLeft *int   `json:"freeCloudMinutesLeft,omitempty"`
 	// Strained says this computer counts as strained under the app's rules:
-	// memory at or over the threshold, or on battery when that counts.
+	// memory at or over the threshold, a disk under its threshold, or on
+	// battery when that counts.
 	Strained      bool `json:"strained"`
 	StrainMemory  bool `json:"strainMemory"`
 	StrainBattery bool `json:"strainBattery"`
+	// DiskFreeGB is the room left, in GiB, on the tightest disk local agents use.
+	DiskFreeGB *float64 `json:"diskFreeGb,omitempty"`
+	StrainDisk bool     `json:"strainDisk"`
 }
 
 // Config is the thresholds the app applies (server values over defaults) and
@@ -112,6 +116,7 @@ type Config struct {
 	SnoozeDays          int  `json:"snoozeDays"`
 	MaxPerSession       int  `json:"maxPerSession"`
 	RequireGithubRemote bool `json:"requireGithubRemote"`
+	DiskFreeGB          int  `json:"diskFreeGb"`
 }
 
 // SessionState is the app's verdict for one local session: whether a
@@ -150,6 +155,7 @@ type Advice struct {
 // Advice reasons.
 const (
 	ReasonMemoryHigh   = "memory_high"
+	ReasonDiskLow      = "disk_low"
 	ReasonOnBattery    = "on_battery"
 	ReasonManySessions = "many_sessions"
 	ReasonBatteryLow   = "battery_low"
@@ -374,6 +380,9 @@ func (b *Broker) Advice(sessionID string, workers int) Advice {
 	signals, config := report.Signals, report.Config
 	if signals.StrainMemory {
 		advice.Reasons = append(advice.Reasons, ReasonMemoryHigh)
+	}
+	if signals.StrainDisk {
+		advice.Reasons = append(advice.Reasons, ReasonDiskLow)
 	}
 	if signals.StrainBattery {
 		advice.Reasons = append(advice.Reasons, ReasonOnBattery)

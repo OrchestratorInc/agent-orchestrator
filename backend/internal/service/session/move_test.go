@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskspace"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
@@ -805,6 +806,79 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 	}
 	if got := st.sessions["mer-2"].MoveStarted; got != "m-1" {
 		t.Fatalf("MoveStarted = %q, want m-1", got)
+	}
+}
+
+// A disk without room for the move is found by the preview, which runs before the agent is stopped: it says how much
+// is needed and how much is left, and changes nothing. Freeing the space lets the same move through.
+func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		out, err := exec.Command("git", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin, wt := root+"/origin.git", root+"/wt"
+	git(root, "init", "-q", "--bare", "-b", "main", origin)
+	git(root, "clone", "-q", origin, wt)
+	git(wt, "switch", "-q", "-c", "feat/move")
+	git(wt, "commit", "-q", "--allow-empty", "-m", "work")
+	if err := os.WriteFile(wt+"/new.txt", []byte("uncommitted\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head := git(wt, "rev-parse", "HEAD")
+
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/app"}
+	st.sessions["mer-2"] = domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
+	}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	free := uint64(300_000)
+	svc.readVolume = func(string) (diskspace.Volume, error) {
+		return diskspace.Volume{ID: "one", Total: 1 << 30, Free: free}, nil
+	}
+	refused := func(err error) *apierr.Error {
+		t.Helper()
+		var refusal *apierr.Error
+		if !errors.As(err, &refusal) || refusal.Code != "MOVE_NO_SPACE" || refusal.Kind != apierr.KindConflict {
+			t.Fatalf("err = %v, want MOVE_NO_SPACE", err)
+		}
+		return refusal
+	}
+	_, err := svc.PreviewMove(context.Background(), "mer-2")
+	if refusal := refused(err); refusal.Details["freeBytes"] != free || refusal.Details["neededBytes"].(uint64) < 2<<20 ||
+		refusal.Message != "Moving this session needs 3 MB of free disk space and 0 MB is left. Free up space, then try again." {
+		t.Fatalf("refusal = %q %v", refusal.Message, refusal.Details)
+	}
+	if got := git(wt, "rev-parse", "HEAD") + git(wt, "ls-remote", "origin"); got != head {
+		t.Fatalf("a refused move changed the branch or origin: %q", got)
+	}
+	if st.sessions["mer-2"].MoveStarted != "" {
+		t.Fatal("a refused move was recorded")
+	}
+
+	free = 100 << 20
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
+		t.Fatalf("preview with room: %v", err)
+	}
+	full := errors.New("git add -A: exit status 128: fatal: unable to write loose object file: No space left on device")
+	if refusal := refused(svc.moveCaptureError(context.Background(), sessionmove.CaptureOptions{Worktree: wt}, full)); !strings.Contains(refusal.Message, "Free up at least 3 MB") {
+		t.Fatalf("refusal = %q, want the space needed even when the disk reports room it does not give", refusal.Message)
+	}
+	var apiErr *apierr.Error
+	if err := svc.movePushError(context.Background(), sessionmove.CaptureOptions{Worktree: wt}, full); !errors.As(err, &apiErr) || apiErr.Code != "MOVE_GIT_FAILED" {
+		t.Fatalf("a full origin reads as this disk: %v", err)
+	}
+	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err != nil {
+		t.Fatalf("export with room: %v", err)
 	}
 }
 

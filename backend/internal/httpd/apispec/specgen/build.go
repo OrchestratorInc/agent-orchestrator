@@ -231,6 +231,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersResourceStop":                              "ResourceStop",
+	"ControllersResourceDisk":                              "ResourceDisk",
+	"ControllersResourceStopsResponse":                     "ResourceStopsResponse",
+	"ControllersAgentExitRequest":                          "AgentExitRequest",
 	"ControllersCloudSuggestionSignals":                    "CloudSuggestionSignals",
 	"ControllersCloudSuggestionConfig":                     "CloudSuggestionConfig",
 	"ControllersCloudSuggestionSessionState":               "CloudSuggestionSessionState",
@@ -1817,6 +1821,33 @@ func cloudSuggestionOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}, controllers.BrowserCapabilityHeader{}},
 			reqBody:    controllers.CloudSuggestionRequest{},
 			resps:      append([]respUnit{{http.StatusAccepted, controllers.CloudSuggestionSubmitResponse{}}}, agentErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/resource-stops", id: "listResourceStops", tag: "sessions",
+			summary: "List local agents that stopped because this computer ran out of disk space or memory",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ResourceStopsResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/desktop/resource-stops/{sessionId}", id: "dismissResourceStop", tag: "sessions",
+			summary:    "Dismiss the notice about a session's stop",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/resource-stops/exits", id: "reportAgentExit", tag: "sessions",
+			summary: "Report how an agent process ended, from the helper that ran it",
+			reqBody: controllers.AgentExitRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/desktop/cloud-suggestions/state", id: "reportCloudSuggestionState", tag: "sessions",

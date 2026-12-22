@@ -271,9 +271,11 @@ vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
-		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
+		// The move banner reads the agent's ask to move, the stop notice the agents out of disk; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
-			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path.endsWith("/resource-stops") ? Promise.resolve({ data: { stops: [] }, response: { status: 200 } })
+					: reviewGetMock(path, ...args)),
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
@@ -969,6 +971,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProjectKind: () => undefined,
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => workspaceQueryState.data ?? [] },
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
@@ -1434,6 +1437,28 @@ describe("SessionView", () => {
 		expect(resumeAgentPostMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
 			params: { path: { sessionId: "sess-2" } },
 		});
+	});
+
+	it("leaves an agent that ran out of disk space stopped, with the reason on screen", async () => {
+		const session = workerSession("sess-1");
+		session.status = "exited";
+		session.activity = { state: "exited", lastActivityAt: "" };
+		const { apiClient } = await import("../lib/api-client");
+		const get = vi.mocked(apiClient.GET);
+		const usual = get.getMockImplementation()!;
+		get.mockImplementation(((path: string, ...args: unknown[]) =>
+			path === "/api/v1/desktop/resource-stops"
+				? Promise.resolve({ data: { stops: [{ sessionId: "sess-1", projectId: "proj-1", name: "do the thing", cause: "out_of_disk", stoppedAt: "2026-06-10T00:00:00Z" }] }, response: { status: 200 } })
+				: (usual as (...all: unknown[]) => unknown)(path, ...args)) as never);
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(await screen.findByTestId("resource-stop-session")).toHaveTextContent("ran out of disk space");
+			await waitFor(() => expect(view.client.isMutating()).toBe(0));
+			await act(async () => {});
+			expect(resumeAgentPostMock).not.toHaveBeenCalled();
+		} finally {
+			get.mockImplementation(usual);
+		}
 	});
 
 	it("resumes only the opened stopped session once, including in StrictMode", async () => {

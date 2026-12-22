@@ -3543,7 +3543,7 @@ body.is-resizing-x [data-slot="inspector-container"] {
  * (never the topbar itself) while the rail is closed. It rides the card's
  * slide when toggled alone; across a handover with the right sidebar the rail
  * trades it for its own column frame by frame (SessionInspectorRail). */
-[data-slot="session-content"][data-quick-details-docked][data-quick-details-shown] {
+[data-session-content][data-quick-details-docked][data-quick-details-shown] {
 	padding-right: var(--quick-details-reserve);
 }
 
@@ -3554,7 +3554,7 @@ body.is-resizing-x [data-slot="inspector-container"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.session-split [data-slot="session-content"] {
+	.session-split [data-session-content] {
 		transition: none !important;
 	}
 }

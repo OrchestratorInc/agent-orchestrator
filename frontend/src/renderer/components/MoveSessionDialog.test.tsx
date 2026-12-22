@@ -493,6 +493,17 @@ it("says the plan's sessions are full when Cloud refuses the session for its slo
 	expect(screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(false);
 });
 
+it("does not say an agent that had already stopped is running again when Cloud refuses the session", async () => {
+	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/exit-agent": { error: { code: "AGENT_EXITED" } }, "/api/v1/sessions/{sessionId}/move/abandon": { data: { ended: true } } };
+	cloud.createSession.mockRejectedValue(new CloudCpError("All worker slots are in use.", { status: 409, code: "WORKER_SLOTS_FULL" }));
+	renderDialog();
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("The agent here is still stopped. Resume it from the session menu.")).toBeTruthy();
+	expect(screen.queryByText("The agent here is running again.")).toBeNull();
+	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/resume-agent");
+});
+
 it("says the move uses the organization's Cloud project for the repository", async () => {
 	renderDialog();
 	expect((await screen.findByTestId("move-summary")).textContent).toContain("to your app Cloud project");

@@ -66,6 +66,21 @@ type Pressure struct {
 	Source string
 }
 
+// Critical says the machine is out of memory for practical purposes: macOS's
+// critical level, a fifth of the last ten seconds stalled (PSI), or, where the
+// kernel gives no verdict, under 5% of RAM available.
+func (p Pressure) Critical() bool {
+	switch p.Source {
+	case PressureSourceMemoryStatus:
+		return p.Raw >= 4
+	case PressureSourcePSI:
+		return p.Raw > 20
+	case PressureSourceAvailablePct:
+		return p.Raw > 95
+	}
+	return false
+}
+
 // availablePressure stands in for PSI where the kernel has none (pre-4.20,
 // CONFIG_PSI off, some containers): 100 minus the percent of RAM available.
 func availablePressure(sys System) float64 {

@@ -286,3 +286,29 @@ func TestCaptureIsRepeatable(t *testing.T) {
 		t.Fatalf("captures = %v, want one commit twice", commits)
 	}
 }
+
+// CaptureSpace covers what a capture stores: each changed or new file once, and nothing the move leaves behind.
+func TestCaptureSpaceCountsWhatWouldBeStored(t *testing.T) {
+	f := newFixture(t)
+	opts := CaptureOptions{Worktree: f.src, Exclude: []string{"linked"}}
+	before, err := CaptureSpace(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 300_000
+	writeFile(t, filepath.Join(f.src, "README.md"), strings.Repeat("a", size), 0o644)
+	writeFile(t, filepath.Join(f.src, "new file"), strings.Repeat("b", size), 0o644)
+	writeFile(t, filepath.Join(f.src, "linked"), strings.Repeat("c", size), 0o644)
+	writeFile(t, filepath.Join(f.src, ".git", "info", "exclude"), "ignored\n", 0o644)
+	writeFile(t, filepath.Join(f.src, "ignored"), strings.Repeat("d", size), 0o644)
+	after, err := CaptureSpace(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := after.RepoBytes-before.RepoBytes, uint64(2*(size+fileOverhead)); got != want {
+		t.Fatalf("two files need %d more bytes, want %d", got, want)
+	}
+	if before.TempBytes == 0 || after.Repo != filepath.Join(f.src, ".git") {
+		t.Fatalf("space = %+v", after)
+	}
+}

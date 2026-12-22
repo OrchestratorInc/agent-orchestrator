@@ -523,6 +523,7 @@ func (r fakeRegistry) SupportsChat(domain.AgentHarness) bool                { re
 type recordingActivity struct {
 	mu      sync.Mutex
 	signals []ports.ActivitySignal
+	stops   []string
 }
 
 func (r *recordingActivity) ApplyActivitySignal(

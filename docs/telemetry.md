@@ -2668,7 +2668,8 @@ It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
 succeeds), `_dismissed` and `_snoozed`, each with only:
 
 - `rule`: `plan_workers_strain`, `parallel_sessions`, `long_task_low_battery`,
-  `lid_closed`, `agent_requested`, or `other`.
+  `lid_closed`, `agent_requested`, `agent_stopped` (an agent stopped because
+  the computer ran out of disk space or memory), or `other`.
 - `surface`: `orchestrator_chat`, `session_list`, `session_banner`,
   `lid_setting`, `session_header`, or `other`.
 - `workers` (`0`, `1`, `2_3`, `4_5`, `6_10`, `11_plus`), `memory` (`unknown`,

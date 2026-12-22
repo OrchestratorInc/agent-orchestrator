@@ -47,8 +47,8 @@ func cloudServer(t *testing.T, status int, respBody string) (*httptest.Server, *
 }
 
 const cloudAdviceBody = `{"sessionId":"aa-orchestrator","available":true,"reportedAt":"2026-12-04T01:00:00Z","recommend":true,
-"reasons":["memory_high","on_battery"],"wouldShow":true,
-"signals":{"memoryUsedPct":86,"onBattery":true,"batteryPct":41,"charging":false,"runningLocalSessions":3,"signedIn":true,"strained":true,"strainMemory":true,"strainBattery":true},
+"reasons":["memory_high","disk_low","on_battery"],"wouldShow":true,
+"signals":{"memoryUsedPct":86,"onBattery":true,"batteryPct":41,"charging":false,"runningLocalSessions":3,"signedIn":true,"strained":true,"strainMemory":true,"strainBattery":true,"diskFreeGb":1.4,"strainDisk":true},
 "config":{"enabled":true,"userEnabled":true,"workersMin":4,"memoryUsedPct":85,"onBattery":true,"parallelSessionsMin":5,"longSessionMinutes":30,"batteryLowPct":20,"snoozeDays":7,"maxPerSession":1,"requireGithubRemote":true},
 "lastRequest":{"id":"r1","sessionId":"aa-orchestrator","reason":"6 workers","workers":6,"requestedAt":"2026-12-04T00:59:00Z","outcome":"dismissed"}}`
 
@@ -110,7 +110,7 @@ func TestCloudAdviseHumanOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
-	for _, want := range []string{"Recommend: yes", "memory_high, on_battery", "Suggestion: would show", "Memory: 86% used", "Power: on battery, battery 41%", "Local sessions running: 3", "Last suggestion: dismissed"} {
+	for _, want := range []string{"Recommend: yes", "memory_high, disk_low, on_battery", "Disk: 1.4 GB free", "Suggestion: would show", "Memory: 86% used", "Power: on battery, battery 41%", "Local sessions running: 3", "Last suggestion: dismissed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}

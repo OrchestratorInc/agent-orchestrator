@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentexit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -151,6 +152,8 @@ type Config struct {
 	Protocol             Protocol
 	OwnershipFingerprint string
 	Prepare              func(context.Context) (PreparedProvider, error)
+	// providerExited hears of each session whose provider ended by itself or could no longer be served.
+	providerExited func(agentexit.Report)
 }
 
 // PreparedProvider is resolved only when no compatible live host can be
@@ -777,10 +780,13 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// The adapter's stderr is the only record of why a turn went silent. Keep it
 	// beside the descriptor instead of discarding it.
+	// The tail in memory outlives a disk too full for the log.
+	stderrTail := &agentexit.Tail{}
+	child.Stderr = stderrTail
 	if dir, dirErr := hostDir(cfg.DataDir, cfg.SessionID); dirErr == nil {
 		adapterLog := openAdapterLog(dir, adapterLogMaxBytes)
 		defer func() { _ = adapterLog.Close() }()
-		child.Stderr = adapterLog
+		child.Stderr = io.MultiWriter(adapterLog, stderrTail)
 	}
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
@@ -822,6 +828,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if cfg.Protocol == protocolCodexPool || cfg.Protocol == protocolClaudePool {
 		h.pool = newProviderPool(h, filepath.Dir(cfg.DataDir), d)
+		h.pool.failed = cfg.providerExited
 		defer h.pool.close()
 	}
 	h.cond = sync.NewCond(&h.mu)
@@ -842,12 +849,14 @@ func Run(ctx context.Context, cfg Config) error {
 	// reapProvider waits up to a second for the provider to exit once its
 	// output ended, so its zombie does not hold the process group open while
 	// the group is asked to exit. A provider still running is left to the kill.
-	reapProvider := func() {
+	reapProvider := func() bool {
 		reaped := make(chan struct{})
 		go func() { _ = wait(); close(reaped) }()
 		select {
 		case <-reaped:
+			return true
 		case <-time.After(time.Second):
+			return false
 		}
 	}
 	stopProvider := func() {
@@ -890,9 +899,16 @@ func Run(ctx context.Context, cfg Config) error {
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	}
 	var runErr error
+	unasked, endedByItself := false, false
 	select {
 	case runErr = <-providerDone:
-		reapProvider()
+		select {
+		case <-h.shutdown:
+		default:
+			unasked = ctx.Err() == nil
+		}
+		// A provider this host has to kill did not end by itself.
+		endedByItself = reapProvider() && unasked
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	case <-h.shutdown:
 		stopProvider()
@@ -910,6 +926,23 @@ func Run(ctx context.Context, cfg Config) error {
 	// goroutine after the provider exits. Reap the job before that final wait.
 	closeProviderTree()
 	waitErr := wait()
+	if unasked && cfg.providerExited != nil {
+		report, ok := agentexit.New(cfg.SessionID, "", waitErr, stderrTail.String())
+		ok = ok && endedByItself
+		if !endedByItself && !errors.Is(runErr, io.EOF) {
+			report, ok = agentexit.Failed(cfg.SessionID, runErr), true
+		}
+		if ok {
+			ids := []string{cfg.SessionID}
+			if h.pool != nil {
+				ids = h.pool.liveSessionIDs()
+			}
+			for _, id := range ids {
+				report.SessionID = id
+				cfg.providerExited(report)
+			}
+		}
+	}
 	if errors.Is(waitErr, exec.ErrWaitDelay) && child.ProcessState != nil && child.ProcessState.Success() {
 		waitErr = nil
 	}

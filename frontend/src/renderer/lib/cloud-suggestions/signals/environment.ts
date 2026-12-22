@@ -22,6 +22,8 @@ export interface SignalEnvironment {
 	readSystemLoad?: () => Promise<SystemLoadReading | undefined>;
 	/** Renderer: the Battery API. */
 	readBattery?: () => Promise<BatteryReading | undefined>;
+	/** Daemon: the tightest disk local agents use; absent when unread, or from a daemon that does not say. */
+	disk?: { freeBytes: number; totalBytes: number };
 	/** Daemon: the local daemon's projects with their sessions; undefined while loading. */
 	workspaces?: readonly WorkspaceSummary[];
 	/** Daemon: each local project's origin URL ("" when it has none); a project absent here is not known yet. */

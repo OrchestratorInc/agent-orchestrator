@@ -147,9 +147,10 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if _, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch()); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
+	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks}
+	c, err := sessionmove.CaptureWorktree(ctx, capture)
 	if err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+		return MoveExport{}, s.moveCaptureError(ctx, capture, err)
 	}
 	out := MoveExport{Changes: len(c.Changes), Submodules: c.Submodules, Artifacts: s.artifactTotals(ctx, rec)}
 
@@ -184,7 +185,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 		}
 	}
 	if err := sessionmove.PushBranch(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
-		return MoveExport{}, s.moveAPIError(ctx, err)
+		return MoveExport{}, s.movePushError(ctx, capture, err)
 	}
 	return out, nil
 }
@@ -202,6 +203,15 @@ type MovePreview struct {
 	// Artifacts counts the artifact files that stay on this computer; nil when
 	// they cannot be read.
 	Artifacts *domain.ArtifactTotals
+}
+
+// capturedPaths is exclude plus the files c already stored in git.
+func capturedPaths(c sessionmove.Capture, exclude []string) []string {
+	paths := slices.Clone(exclude)
+	for _, change := range c.Changes {
+		paths = append(paths, change.Path)
+	}
+	return paths
 }
 
 // artifactTotals counts a session's artifact files, which no move carries.
@@ -271,9 +281,16 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	if err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
+	capture := sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks}
+	c, err := sessionmove.CaptureWorktree(ctx, capture)
 	if err != nil {
-		return MovePreview{}, s.moveAPIError(ctx, err)
+		return MovePreview{}, s.moveCaptureError(ctx, capture, err)
+	}
+	// The files are in git now, so what is left to write is small; without room even for that, the move would stop the
+	// agent and then fail to record itself.
+	stored := sessionmove.CaptureOptions{Worktree: wt, Exclude: capturedPaths(c, project.Config.Symlinks)}
+	if err := s.moveSpaceRefusal(ctx, stored); err != nil {
+		return MovePreview{}, err
 	}
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
@@ -612,21 +629,39 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 const moveNoticeTimeout = 30 * time.Second
 
 func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord, d domain.SessionMove) {
-	if rec.ProjectID == "" {
-		return
+	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	if err := s.TellOrchestrators(ctx, rec.ProjectID, nil, msg); err != nil {
+		s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "session", rec.ID, "err", err)
+	}
+}
+
+// TellOrchestrators sends msg to projectID's live orchestrators other than skip. It fails only when none of them took it.
+func (s *Service) TellOrchestrators(ctx context.Context, projectID domain.ProjectID, skip []domain.SessionID, msg string) error {
+	if projectID == "" {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, moveNoticeTimeout)
 	defer cancel()
-	orchestrators, err := s.activeOrchestrators(ctx, rec.ProjectID)
+	orchestrators, err := s.activeOrchestrators(ctx, projectID)
 	if err != nil {
-		return
+		return err
 	}
-	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	var errs []error
+	told := false
 	for _, o := range orchestrators {
-		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
-			s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "orchestrator", o.ID, "err", err)
+		if slices.Contains(skip, o.ID) {
+			continue
 		}
+		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
+			errs = append(errs, errors.Errorf("orchestrator %s: %w", o.ID, err))
+			continue
+		}
+		told = true
 	}
+	if told {
+		return nil
+	}
+	return errors.Join(errs...)
 }
 
 // defaultMoveSource names this computer in a moved session's note when the

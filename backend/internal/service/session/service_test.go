@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -6683,6 +6684,10 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 	if len(sentryErrs) != 2 || !strings.Contains(sentryErrs[0].Error(), "secret-token") ||
 		sentryTags[1]["operation"] != "restore_session" || sentryTags[1]["step"] != "runtime" {
 		t.Fatalf("sentry captures = %v / %v, want the raw error for both operations", sentryErrs, sentryTags)
+	}
+	fc.restoreErr = fmt.Errorf("resume agent mer-1: %w", &sessionmanager.RelaunchError{Step: "agent hooks", Err: syscall.ENOSPC})
+	if _, err := svc.ResumeAgent(context.Background(), "mer-1"); !errors.As(err, &apiErr) || !strings.Contains(apiErr.Message, "no free disk space") {
+		t.Fatalf("resume on a full disk = %v, want the reason", err)
 	}
 }
 

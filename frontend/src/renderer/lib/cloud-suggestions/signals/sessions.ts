@@ -20,7 +20,9 @@ export function sessionFact(session: WorkspaceSession, projectId: string, moving
 		turnInProgress: state === "active" || state === "blocked",
 		startedAt: startedAt(session),
 		inCloud: Boolean(session.cloud || session.movedTo),
-		moving: Boolean(session.moveStarted) || movingSessionIds.has(session.id),
+		// A move left unfinished with its agent stopped is not in progress: Move
+		// to cloud finishes it.
+		moving: movingSessionIds.has(session.id) || (Boolean(session.moveStarted) && !sessionAgentExited(session)),
 		remoteHost: Boolean(session.hostId),
 	};
 }

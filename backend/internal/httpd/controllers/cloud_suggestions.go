@@ -42,26 +42,28 @@ type CloudAdviceQuery struct {
 
 // CloudSuggestionSignals is the app's coarse view of this computer.
 type CloudSuggestionSignals struct {
-	MemoryUsedPct        *int   `json:"memoryUsedPct,omitempty" description:"Memory used, in percent, counted like Activity Monitor on macOS."`
-	MemoryPressure       string `json:"memoryPressure,omitempty" enum:"normal,warn,critical" description:"macOS memory pressure level, when reported."`
-	OnBattery            *bool  `json:"onBattery,omitempty" description:"Running on battery power."`
-	BatteryPct           *int   `json:"batteryPct,omitempty" description:"Battery level, 0 to 100."`
-	Charging             *bool  `json:"charging,omitempty" description:"The battery is charging."`
-	Thermal              string `json:"thermal,omitempty" enum:"nominal,fair,serious,critical" description:"macOS thermal state."`
-	LidClosedKeepAwake   *bool  `json:"lidClosedKeepAwake,omitempty" description:"The user keeps this Mac awake with the lid closed."`
-	RunningLocalSessions int    `json:"runningLocalSessions" description:"Local sessions running now."`
-	SignedIn             bool   `json:"signedIn" description:"Signed in to Orchestrator Cloud."`
-	Entitled             *bool  `json:"entitled,omitempty" description:"The Cloud organization has a plan that runs cloud sessions."`
-	FreeCloudMinutesLeft *int   `json:"freeCloudMinutesLeft,omitempty" description:"Free Orchestrator Cloud minutes left, when the organization has a free allowance."`
-	Strained             bool   `json:"strained" description:"This computer counts as strained: memory at or over the threshold, or on battery when that counts."`
-	StrainMemory         bool   `json:"strainMemory" description:"Memory is at or over the threshold."`
-	StrainBattery        bool   `json:"strainBattery" description:"On battery, and running on battery counts as strain."`
+	MemoryUsedPct        *int     `json:"memoryUsedPct,omitempty" description:"Memory used, in percent, counted like Activity Monitor on macOS."`
+	MemoryPressure       string   `json:"memoryPressure,omitempty" enum:"normal,warn,critical" description:"macOS memory pressure level, when reported."`
+	OnBattery            *bool    `json:"onBattery,omitempty" description:"Running on battery power."`
+	BatteryPct           *int     `json:"batteryPct,omitempty" description:"Battery level, 0 to 100."`
+	Charging             *bool    `json:"charging,omitempty" description:"The battery is charging."`
+	Thermal              string   `json:"thermal,omitempty" enum:"nominal,fair,serious,critical" description:"macOS thermal state."`
+	LidClosedKeepAwake   *bool    `json:"lidClosedKeepAwake,omitempty" description:"The user keeps this Mac awake with the lid closed."`
+	RunningLocalSessions int      `json:"runningLocalSessions" description:"Local sessions running now."`
+	SignedIn             bool     `json:"signedIn" description:"Signed in to Orchestrator Cloud."`
+	Entitled             *bool    `json:"entitled,omitempty" description:"The Cloud organization has a plan that runs cloud sessions."`
+	FreeCloudMinutesLeft *int     `json:"freeCloudMinutesLeft,omitempty" description:"Free Orchestrator Cloud minutes left, when the organization has a free allowance."`
+	Strained             bool     `json:"strained" description:"This computer counts as strained: memory at or over the threshold, a disk under its threshold, or on battery when that counts."`
+	StrainMemory         bool     `json:"strainMemory" description:"Memory is at or over the threshold."`
+	StrainBattery        bool     `json:"strainBattery" description:"On battery, and running on battery counts as strain."`
+	DiskFreeGB           *float64 `json:"diskFreeGb,omitempty" description:"Room left, in GiB, on the tightest disk local agents use."`
+	StrainDisk           bool     `json:"strainDisk" description:"That disk is under the threshold."`
 }
 
 // CloudSuggestionConfig is the thresholds the app applies and the user's switch.
 type CloudSuggestionConfig struct {
 	Enabled             bool `json:"enabled" description:"Cloud suggestions are on for the organization."`
-	UserEnabled         bool `json:"userEnabled" description:"The user's switch: Suggest Orchestrator Cloud when this Mac is busy."`
+	UserEnabled         bool `json:"userEnabled" description:"The user's choice for when this computer is busy is not to do nothing."`
 	WorkersMin          int  `json:"workersMin"`
 	MemoryUsedPct       int  `json:"memoryUsedPct"`
 	OnBattery           bool `json:"onBattery"`
@@ -71,6 +73,7 @@ type CloudSuggestionConfig struct {
 	SnoozeDays          int  `json:"snoozeDays"`
 	MaxPerSession       int  `json:"maxPerSession"`
 	RequireGithubRemote bool `json:"requireGithubRemote"`
+	DiskFreeGB          int  `json:"diskFreeGb" description:"Free space under this many GiB, or under a tenth of a smaller disk, counts as strain."`
 }
 
 // CloudSuggestionSessionState is the app's verdict for one local session.
@@ -120,7 +123,7 @@ type CloudAdviceResponse struct {
 	Available   bool                        `json:"available" description:"The desktop app reported this computer's state recently."`
 	ReportedAt  string                      `json:"reportedAt,omitempty" format:"date-time"`
 	Recommend   bool                        `json:"recommend" description:"Moving this work to Orchestrator Cloud would help and a suggestion would show: run ao cloud suggest."`
-	Reasons     []string                    `json:"reasons" description:"Why it would help: memory_high, on_battery, many_sessions, battery_low."`
+	Reasons     []string                    `json:"reasons" description:"Why it would help: memory_high, disk_low, on_battery, many_sessions, battery_low."`
 	WouldShow   bool                        `json:"wouldShow" description:"A suggestion would show if asked now."`
 	BlockedBy   string                      `json:"blockedBy,omitempty" description:"Why a suggestion would not show: app_not_running, unknown_session, or a gate."`
 	Showing     string                      `json:"showing,omitempty" description:"Rule of a suggestion about this session on screen now."`

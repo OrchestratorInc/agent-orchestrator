@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/diskspace"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -26,6 +27,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -341,6 +343,8 @@ type Service struct {
 	// githubRepos lets ClaimPR accept a PR on the repository a github.com
 	// origin was renamed or transferred to. Nil keeps exact origin matching.
 	githubRepos ports.GitHubRepositoryResolver
+	// readVolume reads free disk space for a move; nil means diskspace.Read.
+	readVolume func(string) (diskspace.Volume, error)
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
 	// statusObserver sees every derived display status (session state
@@ -2691,6 +2695,10 @@ func mapSessionError(err error) error {
 		// CLI that changed between import and first open; the adapter's fixed
 		// message says what to do.
 		return apierr.Conflict("SESSION_IMPORT_RESUME_FAILED", importRefusedErr.Message, nil)
+	case errors.As(err, &relaunchErr) && sessionmove.NoSpace(relaunchErr.Err):
+		return apierr.Conflict("AGENT_RESUME_FAILED",
+			"The agent could not start because this computer has no free disk space. Free up space, then resume the agent.",
+			map[string]any{"step": relaunchErr.Step})
 	case errors.As(err, &relaunchErr):
 		return apierr.Conflict("AGENT_RESUME_FAILED",
 			"Orchestrator could not relaunch the agent (step: "+relaunchErr.Step+"). Check the daemon log for details.",

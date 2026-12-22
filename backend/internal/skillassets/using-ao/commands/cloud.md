@@ -14,14 +14,15 @@ ao cloud suggest --reason "6 parallel workers on a Mac short of memory" --worker
 
 `advise` prints:
 
-- `recommend`: true when moving would help (memory high, on battery, many
-  sessions or a low battery) and a suggestion would show. Only then run
+- `recommend`: true when moving would help (memory high, little disk
+  space left, on battery, many sessions or a low battery) and a suggestion would show. Only then run
   `ao cloud suggest`.
-- `reasons`: `memory_high`, `on_battery`, `many_sessions`, `battery_low`.
+- `reasons`: `memory_high`, `disk_low`, `on_battery`, `many_sessions`,
+  `battery_low`.
 - `wouldShow` and `blockedBy`: whether a suggestion would show now, and if not
   why (`app_not_running`, `user_switch_off`, `snoozed`, `session_cap`,
   `no_github_remote`, ...).
-- `signals`: memory, power and running sessions, coarse.
+- `signals`: memory, free disk space, power and running sessions, coarse.
 - `lastRequest.outcome`: what the user did with your last suggestion
   (`shown`, `accepted`, `dismissed`, `snoozed`, `blocked`, `expired`).
 
@@ -61,6 +62,15 @@ follow it with `ao session get <id> --host cloud`, and end it with
 is on, that start checks the limit and the plan again, one start at a time on
 this computer: at the limit it starts nothing and is refused (exit 5), and the
 task should run on this computer instead.
+
+## When a worker stopped because the computer ran out
+
+If AO tells you that workers stopped because this computer ran out of disk
+space or memory, do not start them again as they were: until the user has made
+room they stop the same way. Their files stay in the worktree. AO shows the
+user the reason and, where it can, offers to move the stopped worker to the
+cloud; that move is theirs to choose. New work may go to the cloud when
+`offload.canOffload` is true.
 
 `ao cloud offload status` shows the setting. Only the user turns it on or
 raises the limit (`ao cloud offload on --max N`); from inside a session both

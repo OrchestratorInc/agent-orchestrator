@@ -1660,6 +1660,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		nativeSessions, _ = codewhaleAgent.(ports.AgentNativeSessionResolver)
 	}
 
+	resourceStops, resourceStopsDone := startResourceStops(ctx, cfg.DataDir, store, runtimeAdapter, sessMgr.SessionMutationInProgress, sessionSvc, settingsSvc, log)
+	lcStack.LCM.SetResourceStops(resourceStops)
+	defer func() {
+		stop()
+		<-resourceStopsDone
+	}()
+
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
@@ -1790,6 +1797,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
+		ResourceStops:            resourceStops,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,

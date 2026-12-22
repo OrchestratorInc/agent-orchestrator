@@ -8,7 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-const maxACPJournalBytes int64 = 256 << 20
+var maxACPJournalBytes int64 = 256 << 20
 
 var errACPJournalFull = errors.New("persistent ACP prompt journal is full")
 

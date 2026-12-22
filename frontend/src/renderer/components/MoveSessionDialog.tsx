@@ -745,7 +745,7 @@ function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: 
 			: !error.rolledBack
 				? notes.notRolledBack
 				: error.pushed
-					? notes.resumed
+					? error.agentWasStopped ? notes.notRolledBack : notes.resumed
 					: notes.rolledBack;
 	return note ? <p className="text-settings-muted">{note}</p> : null;
 }

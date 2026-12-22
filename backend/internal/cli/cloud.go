@@ -34,6 +34,9 @@ type cloudSignalsDTO struct {
 	Strained             bool   `json:"strained"`
 	StrainMemory         bool   `json:"strainMemory"`
 	StrainBattery        bool   `json:"strainBattery"`
+
+	DiskFreeGB *float64 `json:"diskFreeGb,omitempty"`
+	StrainDisk bool     `json:"strainDisk"`
 }
 
 // cloudConfigDTO mirrors controllers.CloudSuggestionConfig.
@@ -49,6 +52,7 @@ type cloudConfigDTO struct {
 	SnoozeDays          int  `json:"snoozeDays"`
 	MaxPerSession       int  `json:"maxPerSession"`
 	RequireGithubRemote bool `json:"requireGithubRemote"`
+	DiskFreeGB          int  `json:"diskFreeGb"`
 }
 
 // cloudRequestDTO mirrors controllers.CloudSuggestionRequestView.
@@ -242,8 +246,8 @@ func newCloudOffloadCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "offload",
 		Short: "Show or change whether your orchestrators may start Orchestrator Cloud workers themselves",
-		Long: `Show or change "Let my orchestrators use Orchestrator Cloud when this computer is
-busy". While it is on, an orchestrator may start workers in Orchestrator Cloud
+		Long: `Show or change "Move work to the cloud", the setting for when this computer is
+busy. While it is on, an orchestrator may start workers in Orchestrator Cloud
 itself, up to --max at once and within your plan; ao cloud advise reports
 whether it may now.
 
@@ -652,6 +656,9 @@ func writeCloudAdvice(w io.Writer, out cloudAdviceDTO) error {
 	if s := out.Signals; s != nil {
 		if s.MemoryUsedPct != nil {
 			lines = append(lines, fmt.Sprintf("Memory: %d%% used", *s.MemoryUsedPct))
+		}
+		if s.DiskFreeGB != nil {
+			lines = append(lines, fmt.Sprintf("Disk: %.1f GB free", *s.DiskFreeGB))
 		}
 		if s.OnBattery != nil {
 			power := "on power adapter"

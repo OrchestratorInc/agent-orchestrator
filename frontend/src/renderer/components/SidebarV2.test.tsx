@@ -1077,3 +1077,14 @@ describe("Sessions view menu (group by, density)", () => {
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
 });
+
+it("shows agents that stopped for lack of disk space, whatever session is open", async () => {
+	const answer = getMock.getMockImplementation();
+	getMock.mockImplementation((path: string) =>
+		path === "/api/v1/desktop/resource-stops"
+			? Promise.resolve({ data: { stops: [{ sessionId: "gone", projectId: "p", name: "Fix login", cause: "out_of_disk", stoppedAt: "2026-12-22T10:00:00Z" }] } })
+			: answer?.(path) ?? Promise.resolve({ data: undefined }),
+	);
+	renderSidebar({ workspaces: [] });
+	expect(await screen.findByTestId("resource-stop-sidebar")).toHaveTextContent("Fix login");
+});

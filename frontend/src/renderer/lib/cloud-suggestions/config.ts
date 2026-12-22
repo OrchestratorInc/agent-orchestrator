@@ -13,6 +13,8 @@ export interface CloudSuggestionsConfig {
 	workersMin: number;
 	/** Memory use, in percent, at which this Mac counts as strained. */
 	memoryUsedPct: number;
+	/** Free disk space, in GiB, under which this Mac counts as strained; a tenth of the disk when that is less. */
+	diskFreeGb: number;
 	/** Running on battery counts as strain for the worker rule. */
 	onBattery: boolean;
 	/** Local sessions running at once that make the session list suggest cloud. */
@@ -35,6 +37,7 @@ export const DEFAULT_CLOUD_SUGGESTIONS_CONFIG: Readonly<CloudSuggestionsConfig> 
 	enabled: true,
 	workersMin: 4,
 	memoryUsedPct: 85,
+	diskFreeGb: 5,
 	onBattery: true,
 	parallelSessionsMin: 5,
 	longSessionMinutes: 30,
@@ -60,6 +63,7 @@ type BooleanField = {
 export const CLOUD_SUGGESTIONS_RANGES: Readonly<Record<NumericField, readonly [number, number]>> = Object.freeze({
 	workersMin: [1, 100],
 	memoryUsedPct: [1, 100],
+	diskFreeGb: [0, 1000],
 	parallelSessionsMin: [1, 100],
 	longSessionMinutes: [1, 24 * 60],
 	batteryLowPct: [1, 100],
