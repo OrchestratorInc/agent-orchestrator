@@ -24,6 +24,7 @@ const (
 type Message struct {
 	To             string         `json:"to"`
 	Title          string         `json:"title"`
+	Subtitle       string         `json:"subtitle,omitempty"`
 	Body           string         `json:"body"`
 	Data           map[string]any `json:"data,omitempty"`
 	Sound          string         `json:"sound,omitempty"`

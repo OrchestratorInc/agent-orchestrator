@@ -25,37 +25,37 @@ type orchestratorOwner struct {
 	sessionID domain.SessionID
 }
 
-// orchestratorFor is the V2 orchestrator whose session raised the notification or started the worker that did.
-func orchestratorFor(ctx context.Context, src Orchestrators, rec domain.NotificationRecord) (orchestratorOwner, bool) {
+// orchestratorFor is the V2 orchestrator whose session raised the notification or started the worker that did, or nil.
+func orchestratorFor(ctx context.Context, src Orchestrators, rec domain.NotificationRecord) *orchestratorOwner {
 	if src == nil || rec.SessionID == "" || src.OrchestratorMode(ctx).WithDefault() != domain.OrchestratorModeV2 {
-		return orchestratorOwner{}, false
+		return nil
 	}
 	sess, found, err := src.GetSession(ctx, rec.SessionID)
 	if err != nil || !found {
-		return orchestratorOwner{}, false
+		return nil
 	}
 	owner := sess
 	if sess.Kind != domain.KindOrchestrator {
 		if sess.ParentSessionID == "" {
-			return orchestratorOwner{}, false
+			return nil
 		}
 		parent, found, err := src.GetSession(ctx, sess.ParentSessionID)
 		if err != nil || !found || parent.Kind != domain.KindOrchestrator || parent.IsTerminated {
-			return orchestratorOwner{}, false
+			return nil
 		}
 		owner = parent
 	}
 	if owner.ProjectID == "" {
-		return orchestratorOwner{}, false
+		return nil
 	}
 	identity, ok := src.OrchestratorIdentity(ctx, owner.ProjectID)
 	if !ok || identity.Name == "" {
-		return orchestratorOwner{}, false
+		return nil
 	}
-	return orchestratorOwner{Orchestrator: identity, sessionID: owner.ID}, true
+	return &orchestratorOwner{Orchestrator: identity, sessionID: owner.ID}
 }
 
-func (o orchestratorOwner) apply(msg *Message) {
+func (o *orchestratorOwner) apply(msg *Message) {
 	msg.Data["orchestratorName"] = o.Name
 	if o.Look != "" {
 		msg.Data["orchestratorLook"] = o.Look

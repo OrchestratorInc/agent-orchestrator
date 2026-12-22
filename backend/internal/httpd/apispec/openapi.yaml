@@ -34842,14 +34842,17 @@ components:
           description: Human-friendly device label.
           type: string
         hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
+          description: This phone's label for the host; shown in OS push notifications.
           type: string
         installId:
           description: 'Stable per-install device id, keying the registry so a rotated
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        onlyHost:
+          description: This phone is paired with no other host, so its push notifications
+            leave the host's name out.
+          type: boolean
         platform:
           description: Device platform.
           enum:

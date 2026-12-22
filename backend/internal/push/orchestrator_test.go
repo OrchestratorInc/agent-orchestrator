@@ -68,12 +68,16 @@ func pushFor(t *testing.T, src Orchestrators, rec domain.NotificationRecord) Mes
 var orchestratorKeys = []string{"orchestratorName", "orchestratorLook", "orchestratorId", "ownerSessionId"}
 
 func TestPushNamesTheV2OrchestratorItBelongsTo(t *testing.T) {
-	for name, session := range map[string]domain.SessionID{
-		"its own session":     "rel-orch",
-		"a worker it started": "rel-1",
+	for name, tc := range map[string]struct {
+		session domain.SessionID
+		body    string
+	}{
+		"its own session":     {"rel-orch", "Needs your input\nWhich provider?\nMac"},
+		"a worker it started": {"rel-1", "Fix login needs your input\nWhich provider?\nMac"},
 	} {
+		session := tc.session
 		msg := pushFor(t, orchestratorFixture(domain.OrchestratorModeV2), domain.NotificationRecord{
-			ID: "ntf_1", SessionID: session, ProjectID: "release-app", Type: domain.NotificationNeedsInput, Title: "release-app needs your input",
+			ID: "ntf_1", SessionID: session, ProjectID: "release-app", Type: domain.NotificationNeedsInput, Title: "Fix login needs your input", Body: "Which provider?",
 		})
 		want := map[string]string{"orchestratorName": "Juno", "orchestratorLook": "violet.listener", "orchestratorId": "6f1c", "ownerSessionId": "rel-orch"}
 		for key, value := range want {
@@ -84,8 +88,8 @@ func TestPushNamesTheV2OrchestratorItBelongsTo(t *testing.T) {
 		if !msg.MutableContent {
 			t.Errorf("%s: mutableContent not set", name)
 		}
-		if msg.Data["sessionId"] != string(session) || msg.Title != "Mac · release-app needs your input" {
-			t.Errorf("%s: base push changed: %+v", name, msg)
+		if msg.Data["sessionId"] != string(session) || msg.Title != "Juno" || msg.Body != tc.body {
+			t.Errorf("%s: push = %+v", name, msg)
 		}
 	}
 }
