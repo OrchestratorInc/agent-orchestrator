@@ -80,7 +80,7 @@ const CSS_URL = /url\(\s*(["']?)([^"')]+?)\1\s*\)/gi;
 const IMAGE_TAG = /^(?:img|source|input|video)$/;
 // `data-src` too: a page's own script may load the image from it.
 const IMAGE_ATTRIBUTE = /\b(?:src|poster)$/;
-const REMOTE = /^\s*(?:https?:|data:|\/\/)/i;
+const REMOTE = /^(?:https?:|data:|\/\/)/i;
 const RAW_TEXT_TAG = /^(?:script|style|textarea|title)$/;
 const MAX_PARALLEL_LOADS = 4;
 
@@ -208,7 +208,7 @@ export async function inlineArtifactPage(html: string, pagePath: string, load: A
 					return inlined === css ? undefined : write(inlined);
 				});
 			} else if (attribute.name === "srcset") {
-				if (REMOTE.test(html.slice(valueStart, valueEnd))) continue;
+				if (srcsetIsRemote(html.slice(valueStart, valueEnd))) continue;
 				// A srcset beside an inlined src would still name files the page cannot load.
 				images.push(async () => ({ start: /\s/.test(html[start - 1] ?? "") ? start - 1 : start, end, text: "" }));
 			} else if (IMAGE_TAG.test(name) && IMAGE_ATTRIBUTE.test(attribute.name)) {
@@ -225,6 +225,20 @@ export async function inlineArtifactPage(html: string, pagePath: string, load: A
 		for (const edit of await Promise.all(rewrites.map((rewrite) => rewrite()))) if (edit) edits.push(edit);
 	}
 	return { html: applyEdits(html, edits), skipped };
+}
+
+/** Whether every file a srcset lists is remote. A comma inside an address, as in a `data:` URI, is part of it. */
+function srcsetIsRemote(srcset: string): boolean {
+	const address = /[\s,]*([^\s,]\S*)/y;
+	let found: RegExpExecArray | null;
+	while ((found = address.exec(srcset))) {
+		if (!REMOTE.test(found[1]!)) return false;
+		if (found[1]!.endsWith(",")) continue;
+		const comma = srcset.indexOf(",", address.lastIndex);
+		if (comma < 0) return true;
+		address.lastIndex = comma;
+	}
+	return true;
 }
 
 /** Text to put in place of the page's own between two offsets. */

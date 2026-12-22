@@ -138,6 +138,7 @@ describe("inlineArtifactPage", () => {
 			["a query string", "<img src=a.png?v=1&w=2>", `<img src="${A}">`],
 			["a video's poster and source", "<video poster=p.png src=v.mp4><source src=v.mp4></video>", `<video poster="${uri("p.png")}" src="${uri("v.mp4")}"><source src="${uri("v.mp4")}"></video>`],
 			["a srcset", "<img src=a.png srcset=b.png>", `<img src="${A}">`],
+			["a srcset mixing remote and local files", `<img src="a.png" srcset="https://x.test/a.png 1x, b.png 2x"><img src="a.png" srcset="data:image/gif;base64,R0 1x,b.png 2x"><img src="a.png" srcset="https://x.test/a.png, b.png 2x">`, `<img src="${A}">`.repeat(3)],
 			["a stylesheet", "<link rel=stylesheet href=a.css>", `<style>p{background:url(${uri("bg.png")})}</style>`],
 			["a script", "<script src=a.js defer></script>", "<script  defer>run()</script>"],
 			["a style", "<p style=background:url(bg.png)>", `<p style="background:url(${uri("bg.png")})">`],
@@ -160,6 +161,7 @@ describe("inlineArtifactPage", () => {
 
 		it.each([
 			"<img src=https://x.test/a.png><img src=//x.test/a.png><img src=data:image/gif;base64,R0==>",
+			`<img srcset="data:image/gif;base64,R0 1x, https://x.test/w_1,h_2/a.png 2x">`,
 			`<img srcset=https://x.test/a.png><img srcset="//x.test/a.png 1x, //x.test/b.png 2x">`,
 			`<img alt="src=a.png" title='<img src=a.png>'><p title="x srcset=a.png style=background:url(a.png)">src=a.png</p>`,
 			"<!-- <img src=a.png> --><textarea><img src=a.png></textarea><title><img src=a.png></title>",
