@@ -166,18 +166,15 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
 	}
-	if statusRollup(pr) == nil {
+	roll := statusRollup(pr)
+	if roll == nil {
 		// GitHub has no rollup for a head commit without any status or check.
 		if commits, _ := pr["commits"].(map[string]any); len(nodes(commits["nodes"])) > 0 {
 			out.CI = ports.WatchedCINone
 		}
 		return out
 	}
-	// A check list with pages left unread cannot say CI finished, even with a failure among what was read.
-	if contexts := statusContexts(pr); contexts != nil && pageInfoHasMore(contexts) {
-		return out
-	}
-	switch ciSummaryFromGraphQL(pr) {
+	switch ciSummaryFromRollup(roll, true) {
 	case domain.CIPassing:
 		out.CI = ports.WatchedCIPassed
 	case domain.CIFailing:

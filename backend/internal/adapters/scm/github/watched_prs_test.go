@@ -19,6 +19,23 @@ func TestWatchedPRCurrentChecks(t *testing.T) {
 	if got := watchedPR(pr).CI; got != ports.WatchedCIPassed {
 		t.Fatal(got)
 	}
+	oldBuild := actionsCheckRun("Go", "build", "", 1)
+	oldBuild["status"] = "IN_PROGRESS"
+	build := actionsCheckRun("Go", "build", "", 2)
+	rollup["contexts"] = map[string]any{"nodes": []any{actionsCheckRun("Go", "lint", "FAILURE", 2), oldBuild, build}}
+	for _, status := range []string{"QUEUED", "IN_PROGRESS"} {
+		build["status"] = status
+		if got := watchedPR(pr).CI; got != ports.WatchedCIPending {
+			t.Fatalf("watch with failed lint and %s build = %q, want pending", status, got)
+		}
+		if got := ciSummaryFromGraphQL(pr); got != domain.CIFailing {
+			t.Fatalf("board with failed lint and %s build = %q, want failing", status, got)
+		}
+	}
+	build["status"], build["conclusion"] = "COMPLETED", "SUCCESS"
+	if got := watchedPR(pr).CI; got != ports.WatchedCIFailed {
+		t.Fatalf("watch after current build finished = %q, want failed", got)
+	}
 	// A head commit without any check has no rollup; a PR read without its commits says nothing about CI.
 	bare := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": nil}}}}}
 	if got := watchedPR(bare).CI; got != ports.WatchedCINone {

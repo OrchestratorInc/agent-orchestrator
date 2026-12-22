@@ -421,11 +421,18 @@ func cancellationGateLog(log string) bool {
 // is not consulted there, because it still counts superseded runs. A STALE
 // check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
-	roll := statusRollup(pr)
+	return ciSummaryFromRollup(statusRollup(pr), false)
+}
+
+func ciSummaryFromRollup(roll map[string]any, waitForAll bool) domain.CIState {
 	if roll == nil {
 		return domain.CIUnknown
 	}
 	contexts, _ := roll["contexts"].(map[string]any)
+	incomplete := pageInfoHasMore(contexts)
+	if waitForAll && incomplete {
+		return domain.CIUnknown
+	}
 	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
 	if len(rawNodes) == 0 {
 		// GitHub returns a top-level "state" on the rollup even when the
@@ -433,12 +440,15 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		// rather than returning CIUnknown for an otherwise-decided PR.
 		return mapRollupState(str(roll["state"]))
 	}
-	pending, passing, skipped, unknown := false, false, false, false
-	incomplete := pageInfoHasMore(contexts)
+	var pending, failed, passing, skipped, unknown bool
 	for _, n := range rawNodes {
 		st := checkStatusFromGraphQL(n)
 		switch st {
 		case domain.PRCheckFailed, domain.PRCheckCancelled:
+			if waitForAll {
+				failed = true
+				continue
+			}
 			if !incomplete {
 				return domain.CIFailing
 			}
@@ -463,6 +473,8 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 	switch {
 	case pending:
 		return domain.CIPending
+	case failed:
+		return domain.CIFailing
 	case unknown:
 		return domain.CIUnknown
 	case passing, skipped:
