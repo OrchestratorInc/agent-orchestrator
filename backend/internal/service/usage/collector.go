@@ -1167,8 +1167,9 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
 	now := c.now().UTC()
+	scannedFolders := map[string]struct{}{}
 	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
+		if err := c.reconcileBinding(ctx, binding, now, scannedFolders); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1454,7 +1455,7 @@ func codexParserAttribution(raw string) (string, string, bool) {
 	return state.Codex.NativeSessionID, state.Codex.DirectParentID, true
 }
 
-func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
+func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time, scannedFolders map[string]struct{}) error {
 	session, ok, err := c.store.GetSession(ctx, binding.SessionID)
 	if err != nil || !ok {
 		return err
@@ -1527,7 +1528,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now, scannedFolders); err != nil {
 			return err
 		}
 	case domain.HarnessCodex:
@@ -2078,11 +2079,19 @@ func (c *Collector) discoverClaudeContinuations(
 	session domain.SessionRecord,
 	mainPath string,
 	now time.Time,
+	scannedFolders map[string]struct{},
 ) error {
 	workspace := strings.TrimSpace(session.Metadata.WorkspacePath)
 	if workspace == "" {
 		return nil
 	}
+	// Every binding of a session shares this folder; one scan per pass finds
+	// the same files as one scan per binding.
+	folder := string(session.ID) + "\x00" + filepath.Dir(mainPath)
+	if _, scanned := scannedFolders[folder]; scanned {
+		return nil
+	}
+	scannedFolders[folder] = struct{}{}
 	candidates, err := filepath.Glob(filepath.Join(filepath.Dir(mainPath), "*.jsonl"))
 	if err != nil {
 		return err
