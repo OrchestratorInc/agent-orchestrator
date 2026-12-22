@@ -8,7 +8,6 @@ import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-c
 import { cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { checkDictationInput, probeMicrophone } from "../../lib/dictation-preflight";
 import {
-	dictationLanguage,
 	dictationLanguagePreference,
 	dictationMicrophoneId,
 	dictationMode,
@@ -42,8 +41,12 @@ function languageName(code: string, uiLanguage: string): string {
 	}
 }
 
+function languageSummary(codes: string[], uiLanguage: string): string {
+	const names = codes.map((code) => languageName(code, uiLanguage)).sort((a, b) => a.localeCompare(b, uiLanguage));
+	return names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] ?? "";
+}
 export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const cache = useQueryClient();
 	const [search, setSearch] = useState("");
 	const [sounds, setSounds] = useDictationSounds();
@@ -127,14 +130,27 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	useEffect(() => () => {
 		testRequest.current += 1;
 	}, []);
-	const installed = (status.data?.models ?? []).filter(
+	const models = status.data?.models ?? [];
+	const installed = models.filter(
 		(model) => model.installed && (model.id !== "native-macos" || nativeDictationAvailable()),
 	);
-	const languages = [...new Set((status.data?.models ?? []).flatMap((model) => model.languages ?? []))].sort();
 	const compute = status.data?.compute === "mlx" ? t("dictation.computeMlx") : t("dictation.computeCpu");
-	const selectedModel = (status.data?.models ?? []).find((model) => model.id === selected);
+	const selectedModel = models.find((model) => model.id === selected);
 	// Phonon recognizes its languages on its own; the daemon refuses forcing one there.
 	const canForceLanguage = selectedModel?.languageControl !== false;
+	const uiLanguage = i18n.language || "en";
+	const displayName = (code: string) => languageName(code, uiLanguage);
+	const knownLanguages = [...new Set(models.flatMap((model) => model.languages ?? []))];
+	// Only the selected engine's languages can be forced, and a saved choice stays
+	// visible until it is changed. Engines without a list (macOS) keep the known set.
+	const languageChoices = canForceLanguage
+		? [
+				...new Set([
+					...(selectedModel?.languages?.length ? selectedModel.languages : knownLanguages),
+					...(language === "system" ? [] : [language]),
+				]),
+			].sort((a, b) => displayName(a).localeCompare(displayName(b), uiLanguage))
+		: [];
 	const startTest = async () => {
 		if (checkingMic.current) return;
 		checkingMic.current = true;
@@ -185,7 +201,18 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						{installed.map((model) => (
 							<SelectItem key={model.id} value={model.id}>
-								{model.name}
+								<span className="flex min-w-0 w-full items-center gap-3">
+									<span className="min-w-0 flex-1 truncate">{model.name}</span>
+									{model.languages?.length ? (
+										<span
+											className="shrink-0 text-caption text-muted-foreground"
+											aria-hidden="true"
+											title={model.languages.map((code) => displayName(code)).join(", ")}
+										>
+											{languageSummary(model.languages, uiLanguage)}
+										</span>
+									) : null}
+								</span>
 							</SelectItem>
 						))}
 					</SelectContent>
@@ -203,13 +230,15 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					}}
 				>
 					<SelectTrigger size="sm" className="w-56" aria-label={t("dictation.language")}>
-						<SelectValue />
+						{/* An automatic engine shows the automatic choice without changing the saved value,
+						    so selecting it still clears a language saved for another engine. */}
+						<SelectValue>{canForceLanguage ? undefined : t("dictation.systemLanguage")}</SelectValue>
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						<SelectItem value="system">{t("dictation.systemLanguage")}</SelectItem>
-						{languages.map((code) => (
-							<SelectItem key={code} value={code} disabled={!canForceLanguage}>
-								{languageName(code, language === "system" ? dictationLanguage() : language)}
+						{languageChoices.map((code) => (
+							<SelectItem key={code} value={code}>
+								{displayName(code)}
 							</SelectItem>
 						))}
 					</SelectContent>
