@@ -2573,7 +2573,7 @@ function ChatWorkspaceContent({
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
-		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
+		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running" && !stoppingTurn;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.
 	const queuedSteerFailures = useMemo(

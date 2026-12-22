@@ -1174,17 +1174,33 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 
-	it("sends a message back to the agent still running when a switch is queued ahead of it", async () => {
-		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, { ...queued, switchTo: "codex" }]);
+	it("applies a picker change while the first queued send awaits acknowledgement", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }]);
+		const send = Promise.withResolvers<{ turnId: string; state: string }>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		// No agent is picked: the composer shows Claude Code, which the queue would leave for Codex.
 		await act(async () => {
-			await sideMocks.workspaceSend?.("Stay on Claude", undefined, "for-claude");
+			void sideMocks.workspaceSend?.("First follow-up", undefined, "follow-up");
 		});
-		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
-			clientMessageId: "for-claude",
-			providerSwitch: expect.objectContaining({ targetHarness: "claude-code", queueWhenBusy: true }),
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		await act(async () => send.resolve({ turnId: "waiting", state: "queued" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
 		}));
+	});
+
+	it("updates waiting messages when the composer changes without sending another message", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
+		}));
+		await act(async () => sideMocks.agentSwitch?.onPendingChange(undefined));
+		expect(providerSwitchMock).toHaveBeenLastCalledWith(expect.objectContaining({
+			targetHarness: "claude-code", queueWhenBusy: true,
+		}));
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
