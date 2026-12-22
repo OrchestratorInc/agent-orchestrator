@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { PilotTask, PlanChange } from "../shared/pilot-tree";
-import { buildTree, planArgs } from "./pilot-plan";
+import type { PilotTask, PlanChange, RoleChange } from "../shared/pilot-tree";
+import { buildTree, planArgs, roleArgs } from "./pilot-plan";
 
 const requestId = "cab1cbf3-9e60-4506-9433-34cbbb55b66d";
 const create: PlanChange = { kind: "create", title: "--help", priority: "P1", brief: "line 1\nline 2", hosts: ["pc"],
@@ -40,4 +40,21 @@ it("assembles nested groups even when priority sorts children before parents", (
 	const result = buildTree({ tasks, actor: "pc-worker" });
 	expect(result.progress).toEqual({ done: 1, total: 2 });
 	expect(result.tasks[0].children?.[0].progress).toEqual({ done: 1, total: 1 });
+});
+
+it("builds role changes from structured values and refuses other roles and malformed targets", () => {
+	expect(roleArgs({ kind: "set", role: "planner", agent: "codex-0123456789abcdef", requestId }))
+		.toEqual(["role", "set", "planner", "--agent=codex-0123456789abcdef", "--request-id=" + requestId]);
+	expect(roleArgs({ kind: "preset", role: "orchestrator", host: "the-closet", session: "aoq-demo-7", requestId }))
+		.toEqual(["role", "set", "orchestrator", "--host=the-closet", "--session=aoq-demo-7", "--request-id=" + requestId]);
+	expect(roleArgs({ kind: "approve", request: "R-3", requestId })).toEqual(["role", "approve", "R-3", "--request-id=" + requestId]);
+	expect(roleArgs({ kind: "deny", request: "R-3", requestId })).toEqual(["role", "deny", "R-3", "--request-id=" + requestId]);
+	for (const change of [
+		{ kind: "set", role: "chief", agent: "codex-1" }, { kind: "set", role: "planner", agent: "--help" },
+		{ kind: "preset", role: "planner", host: "elsewhere", session: "ao-1" }, { kind: "preset", role: "planner", host: "pc", session: "--json" },
+		{ kind: "approve", request: "T-3" }, { kind: "request", request: "R-1" },
+	]) {
+		expect(() => roleArgs({ ...change, requestId } as RoleChange)).toThrow();
+	}
+	expect(() => roleArgs({ kind: "approve", request: "R-1", requestId: "x" })).toThrow();
 });

@@ -149,7 +149,15 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 		command("add TASK PREREQUISITE", "Require another task to finish first", "dep_add", edge, "rev", "request-id"),
 		command("remove TASK PREREQUISITE", "Remove a prerequisite", "dep_remove", edge, "rev", "request-id"),
 	)
-	root.AddCommand(deps,
+	role := &cobra.Command{Use: "role", Short: "Inspect queue roles or request a role change"}
+	role.AddCommand(
+		command("list", "List agent roles, role requests and roles set before an agent registered", "roles", nil),
+		command("request AGENT ROLE", "Ask the Principal to change an agent's role (worker, planner or orchestrator)", "role_request", []string{"agent", "role"}, "reason", "request-id"),
+		command("set ROLE", "Set an agent's role directly (Principal only)", "role_set", []string{"role"}, "agent", "host", "session", "request-id"),
+		command("approve REQUEST", "Approve a role request (Principal only)", "role_approve", []string{"request"}, "request-id"),
+		command("deny REQUEST", "Deny a role request (Principal only)", "role_deny", []string{"request"}, "reason", "request-id"),
+	)
+	root.AddCommand(deps, role,
 		command("batch JSON", "Create a plan atomically with @key references", "batch", []string{"tasks"}, "request-id"),
 		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
@@ -177,7 +185,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 
 var taskRequired = map[string][]string{
 	"move": {"parent"}, "release": {"reason"}, "submit": {"result", "evidence"},
-	"review": {"body"}, "post": {"to", "body"}, "reply": {"body"},
+	"review": {"body"}, "post": {"to", "body"}, "reply": {"body"}, "role_request": {"reason"},
 }
 
 var taskFlagHelp = map[string]string{
@@ -193,7 +201,8 @@ var taskFlagHelp = map[string]string{
 	"request-id": "Stable retry key for this mutation", "title": "New task title",
 	"state": "open, running, review, done or cancelled", "owner": "any, me, unassigned or an agent ID (list only)",
 	"reviewer": "Reviewer ID or me", "transitive": "Traverse all reachable edges", "reverse": "List tasks depending on this task",
-	"reason": "Why work is being returned", "result": "Result summary", "evidence": "Verification or artifact reference",
+	"reason": "Why you return the work, request the role or deny the request",
+	"agent":  "Queue agent ID", "host": "Enrolled host ID of a chat that has not registered yet", "session": "AO session ID of that chat", "result": "Result summary", "evidence": "Verification or artifact reference",
 	"approve": "Accept the submission", "return": "Return for changes", "body": "Message or review feedback",
 	"to": "Recipient agent ID", "root": "Root message ID", "unread": "Only messages awaiting acknowledgement",
 }

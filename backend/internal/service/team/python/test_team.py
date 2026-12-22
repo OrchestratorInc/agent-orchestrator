@@ -570,7 +570,15 @@ class TeamTests(unittest.TestCase):
         self.assertIn("You are a worker.", worker)
         self.assertIn("submit a task result with evidence (`task.submit`) when you are the task's worker", worker)
         self.assertNotIn("accept or return a task submission", worker)
-        self.assertIn("Only the Principal may:\n- enable the project team (`team.enable`)", worker)
+        principal_only = worker.split("Only the Principal may:\n", 1)[1].split("Anything not listed", 1)[0]
+        self.assertIn("- enable the project team (`team.enable`)", principal_only)
+        self.assertIn("approve or deny a role request (`queue.role_set`)", principal_only)
+        self.assertIn("request a queue role change for yourself or another agent (`queue.role_request`)", worker)
+        self.assertIn("change dependencies of open queue tasks (`queue.plan`) when you are the task creator", worker)
+        from aoteam.authority import permissions_for
+        planner = permissions_for("planner")
+        self.assertIn("change dependencies of open queue tasks (`queue.plan`)\n", planner)
+        self.assertIn("(`queue.archive`)", planner.split("Only the Principal may:")[1])
         self.assertIn("release a draft into an active mission (`draft.release`)", worker)
         chief = Team(self.request | {"operation": "instructions", "arguments": {"agent": "chief"}}).execute()["text"]
         self.assertIn("accept or return a task submission (`task.review`) when you are the mission's supervisor", chief)

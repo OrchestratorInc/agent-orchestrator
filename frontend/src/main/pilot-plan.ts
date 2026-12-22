@@ -1,4 +1,4 @@
-import type { PilotTask, PilotTree, PlanChange } from "../shared/pilot-tree";
+import { QUEUE_ROLES, type PilotTask, type PilotTree, type PlanChange, type RoleChange } from "../shared/pilot-tree";
 
 export function taskId(id: string) {
 	if (typeof id !== "string" || !/^T-[1-9]\d{0,15}$/.test(id)) throw new Error("Invalid task ID");
@@ -49,6 +49,30 @@ export function planArgs(change: PlanChange): string[] {
 	if (!Array.isArray(change.after) || change.after.length > 500 || (!hosts.length && change.after.length)) throw new Error("Invalid prerequisites");
 	if (change.after.length) flags.push("--after=" + change.after.map(taskId).join(","));
 	return ["create", ...flags, "--", title.trim()];
+}
+
+// Role changes come from structured values too. The queue home lets only the
+// Principal apply them, so an agent can never change a role through this path.
+export function roleArgs(change: RoleChange): string[] {
+	if (typeof change.requestId !== "string" || !/^[0-9a-f-]{36}$/.test(change.requestId)) throw new Error("Invalid request ID");
+	const flag = "--request-id=" + change.requestId;
+	const name = (value: unknown, pattern: RegExp) => {
+		if (typeof value !== "string" || !pattern.test(value)) throw new Error("Invalid role change");
+		return value;
+	};
+	switch (change.kind) {
+		case "approve":
+		case "deny":
+			return ["role", change.kind, name(change.request, /^R-[1-9]\d{0,15}$/), flag];
+		case "set":
+		case "preset": {
+			if (!(QUEUE_ROLES as readonly string[]).includes(change.role)) throw new Error("Invalid role");
+			const target = change.kind === "set" ? ["--agent=" + name(change.agent, /^[a-z][a-z0-9_-]{0,63}$/)] :
+				["--host=" + name(change.host, /^(pc|the-closet)$/), "--session=" + name(change.session, /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}(\.[A-Za-z0-9_-]+)*$/)];
+			return ["role", "set", change.role, ...target, flag];
+		}
+		default: throw new Error("Invalid role change");
+	}
 }
 
 // List is an unpaginated snapshot, unlike the depth- and page-limited tree

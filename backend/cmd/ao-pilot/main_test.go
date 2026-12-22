@@ -149,6 +149,27 @@ func TestEnrolledWorkerRoute(t *testing.T) {
 		t.Fatal("cross-project leak")
 	}
 	request(w.Peer, "/worker/v1/unlinked/queue", ready, planner, 404)
+	// Role changes: a chat can only ask. The Principal's desktop applies the change.
+	labeled := native + "?label=ao-7"
+	var me struct{ Result struct{ Actor string } }
+	if err := json.Unmarshal([]byte(request(w.Peer, labeled, ready, cert, 200)), &me); err != nil || me.Result.Actor == "" {
+		t.Fatalf("no chat identity: %v", err)
+	}
+	asked := request(w.Peer, labeled, `{"action":"role_request","agent":"`+me.Result.Actor+`","role":"planner","reason":"I plan the work."}`, cert, 200)
+	if !strings.Contains(asked, `"R-1"`) || !strings.Contains(asked, `"pending"`) {
+		t.Fatalf("role request: %s", asked)
+	}
+	request(w.Peer, labeled, `{"action":"role_request","agent":"`+me.Result.Actor+`","role":"orchestrator","reason":"Again."}`, cert, 409)
+	request(w.Peer, labeled, `{"action":"role_approve","request":"R-1"}`, cert, 403)
+	request(w.Peer, path, `{"action":"role_approve","request":"R-1"}`, cert, 403)
+	request(w.Peer, labeled, `{"action":"role_set","agent":"`+me.Result.Actor+`","role":"planner"}`, cert, 403)
+	request(w.Peer, path, `{"action":"role_approve","request":"R-9"}`, planner, 404)
+	request(w.Peer, path, `{"action":"role_approve","request":"R-1"}`, planner, 200)
+	request(w.Peer, path, `{"action":"role_deny","request":"R-1"}`, planner, 409)
+	roles := request(w.Peer, path, `{"action":"roles"}`, planner, 200)
+	if !strings.Contains(roles, `"session":"ao-7"`) || !strings.Contains(roles, `"tier":"planner"`) {
+		t.Fatalf("role list: %s", roles)
+	}
 	w.Agent = "someone-else"
 	if _, err = team.OpenPilot(t.Context(), dir, "demo", []team.PilotWorker{w}); err == nil {
 		t.Fatal("existing host ID changed hands")

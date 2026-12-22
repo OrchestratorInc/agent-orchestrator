@@ -4979,5 +4979,20 @@
 	"shell.deleteCloudProjectTitle": "프로젝트 삭제",
 	"shell.deleteCloudProjectLead": "{{name}}을(를) 영구적으로 삭제합니다",
 	"shell.deleteCloudProjectConfirm": "영구 삭제",
-	"shell.cloudProjectDeleted": "{{name}}을(를) 삭제했습니다"
+	"shell.cloudProjectDeleted": "{{name}}을(를) 삭제했습니다",
+	"pilot.role.worker": "작업자",
+	"pilot.role.planner": "플래너",
+	"pilot.role.orchestrator": "오케스트레이터",
+	"pilot.role.heading": "역할",
+	"pilot.role.menu": "에이전트 메뉴",
+	"pilot.role.menuFor": "{{name}} 에이전트 메뉴",
+	"pilot.role.requests": "역할 요청",
+	"pilot.role.requested": "{{role}} 요청됨",
+	"pilot.role.requestedBy": "{{name}}의 요청",
+	"pilot.role.approve": "승인",
+	"pilot.role.deny": "거부",
+	"pilot.role.approveFor": "{{name}}의 {{role}} 승인",
+	"pilot.role.denyFor": "{{name}}의 {{role}} 거부",
+	"pilot.role.picker": "에이전트 역할",
+	"pilot.role.pickerValue": "에이전트 역할: {{role}}"
 }

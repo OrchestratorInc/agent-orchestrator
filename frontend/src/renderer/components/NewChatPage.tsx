@@ -1,5 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { PilotMachinePicker } from "./PilotWorkspace";
+import { PilotMachinePicker, usePilotMachines } from "./PilotWorkspace";
+import { applyRoleChoice, PilotRolePicker } from "./PilotRoles";
+import { isSharedProject } from "../../shared/pilot-tree";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
@@ -50,6 +52,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
+	// The pilot workspace adds a role choice for agents in a shared project.
+	const pilot = usePilotMachines() !== null && isSharedProject(projectId);
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
 	const task = useTaskLaunch({ projectId, hostId });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
@@ -279,6 +283,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		interfaceMode: "chat" | "tui",
 		target: { projectId: string; hostId?: string },
 	) => {
+		// A pilot chat gets the role from the form. A failure leaves it a worker,
+		// and the agent list shows that.
+		if (pilot) void applyRoleChoice(queryClient, target.projectId, sessionId, target.hostId);
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
 		if (!taskRef.current.isCloudProject && interfaceMode === "chat") {
@@ -483,6 +490,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 						<PilotMachinePicker host={hostId} disabled={Boolean(frozen || report)} fallback={
 							<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 						} />
+						{pilot && <PilotRolePicker disabled={Boolean(frozen || report)} />}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}

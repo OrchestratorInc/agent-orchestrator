@@ -4979,5 +4979,20 @@
 	"shell.deleteCloudProjectTitle": "プロジェクトを完全に削除",
 	"shell.deleteCloudProjectLead": "{{name}} を完全に削除します",
 	"shell.deleteCloudProjectConfirm": "完全に削除",
-	"shell.cloudProjectDeleted": "{{name}} を完全に削除しました"
+	"shell.cloudProjectDeleted": "{{name}} を完全に削除しました",
+	"pilot.role.worker": "ワーカー",
+	"pilot.role.planner": "プランナー",
+	"pilot.role.orchestrator": "オーケストレーター",
+	"pilot.role.heading": "ロール",
+	"pilot.role.menu": "エージェントメニュー",
+	"pilot.role.menuFor": "{{name}} のエージェントメニュー",
+	"pilot.role.requests": "ロールのリクエスト",
+	"pilot.role.requested": "{{role}} をリクエスト中",
+	"pilot.role.requestedBy": "{{name}} がリクエスト",
+	"pilot.role.approve": "承認",
+	"pilot.role.deny": "拒否",
+	"pilot.role.approveFor": "{{name}} の {{role}} を承認",
+	"pilot.role.denyFor": "{{name}} の {{role}} を拒否",
+	"pilot.role.picker": "エージェントのロール",
+	"pilot.role.pickerValue": "エージェントのロール: {{role}}"
 }

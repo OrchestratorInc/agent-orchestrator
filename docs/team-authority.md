@@ -44,14 +44,17 @@ for example revision checks or "a chief may only create workers under itself".
 | --- | --- | --- |
 | `queue.read` | Inspect the project task queue | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
 | `queue.create` | Create tasks in the project queue | the Principal, any planner, any orchestrator, any chief, any worker, any thread |
-| `queue.plan` | Edit open queue tasks and dependencies | the Principal, the task creator |
+| `queue.plan` | Edit, move, and change dependencies of open queue tasks | the Principal, any planner, the task creator |
 | `queue.claim` | Claim eligible work from the project queue | any planner, any orchestrator, any chief, any worker, any thread |
 | `queue.submit` | Submit results for claimed work | the current task owner |
 | `queue.release` | Release a queue task | the Principal, the current task owner |
+| `queue.archive` | Archive or restore closed queue work | the Principal |
 | `queue.review` | Decide a requested queue review | the Principal, the requested reviewer |
 | `queue.cancel` | Cancel open queue tasks | the Principal |
 | `queue.message` | Post and reply in task discussions | any planner, any orchestrator, any chief, any worker, any thread |
 | `queue.inbox` | Retrieve your own task messages | any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.role_request` | Request a queue role change for yourself or another agent | any planner, any orchestrator, any chief, any worker, any thread |
+| `queue.role_set` | Set an agent's queue role, or approve or deny a role request | the Principal |
 | `team.enable` | Enable the project team | the Principal |
 | `principal.update` | Change the Principal's display name | the Principal |
 | `role.create` | Define a custom role | the Principal, any orchestrator |
@@ -80,6 +83,20 @@ for example revision checks or "a chief may only create workers under itself".
 | `mail.ack` | Acknowledge mail you received | the message's recipient |
 
 A test checks that this table lists every rule in `authority.py`.
+
+### Queue roles in shared pilot projects
+
+In a shared pilot project each agent's tier is its queue role: `worker`,
+`planner` or `orchestrator`. New and existing chat agents are workers. An agent
+can record a role request (`queue.role_request`), but the request never changes
+a tier. Only the Principal applies a role, directly or by approval
+(`queue.role_set`). The queue records `queue.role_requested`,
+`queue.role_approved`, `queue.role_denied`, `queue.role_set` and
+`queue.role_superseded` events with the actor and the time. A role that the
+Principal chose before a chat registered is recorded as `queue.role_preset` and
+applied by the system as `queue.role_applied` when that chat first uses the
+queue. Role changes apply only to agents enrolled through the pilot, so they
+never change a mission team's hierarchy.
 
 ## Principal decisions
 

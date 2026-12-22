@@ -4961,5 +4961,20 @@
 	"shell.deleteCloudProjectTitle": "删除项目",
 	"shell.deleteCloudProjectLead": "这将永久删除 {{name}}",
 	"shell.deleteCloudProjectConfirm": "永久删除",
-	"shell.cloudProjectDeleted": "已永久删除 {{name}}"
+	"shell.cloudProjectDeleted": "已永久删除 {{name}}",
+	"pilot.role.worker": "执行者",
+	"pilot.role.planner": "规划者",
+	"pilot.role.orchestrator": "编排者",
+	"pilot.role.heading": "角色",
+	"pilot.role.menu": "智能体菜单",
+	"pilot.role.menuFor": "{{name}} 的智能体菜单",
+	"pilot.role.requests": "角色请求",
+	"pilot.role.requested": "已请求 {{role}}",
+	"pilot.role.requestedBy": "由 {{name}} 请求",
+	"pilot.role.approve": "批准",
+	"pilot.role.deny": "拒绝",
+	"pilot.role.approveFor": "为 {{name}} 批准 {{role}}",
+	"pilot.role.denyFor": "为 {{name}} 拒绝 {{role}}",
+	"pilot.role.picker": "智能体角色",
+	"pilot.role.pickerValue": "智能体角色：{{role}}"
 }
