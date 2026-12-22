@@ -473,6 +473,8 @@ temporary branch it replaced: a full-row write from an older read never puts it
 back, and generic row writes never change the title. The title is applied first
 and needs no project gate; the rename's deadline starts once the gate is held, so
 another start's long setup cannot use it up.
+A Claude Code chat makes no naming call of its own: it waits up to a minute for the
+title Claude Code generates for the chat and takes the slug from that title.
 Failure, invalid output, or a full four-call naming limit uses a local prompt
 slug; prompts without usable ASCII words fall back to the session ID, which keeps
 the temporary branch. Generated slugs prefer two short words, allow at most three,
