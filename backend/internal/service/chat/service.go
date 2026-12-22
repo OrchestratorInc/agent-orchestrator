@@ -3105,9 +3105,10 @@ func capabilityAdmissionError(
 		return nil
 	}
 	var allowed []ports.PermissionMode
-	if ports.NormalizePermissionMode(permissions) != ports.PermissionModeBypassPermissions &&
-		len(ports.MissingCapabilitiesForPermissions(caps, ports.PermissionModeBypassPermissions)) == 0 {
-		allowed = []ports.PermissionMode{ports.PermissionModeBypassPermissions}
+	for _, mode := range ports.PermissionModesStrictestFirst {
+		if mode != ports.NormalizePermissionMode(permissions) && len(ports.MissingCapabilitiesForPermissions(caps, mode)) == 0 {
+			allowed = append(allowed, mode)
+		}
 	}
 	return &ports.ChatCapabilityError{
 		Harness:                harness,
