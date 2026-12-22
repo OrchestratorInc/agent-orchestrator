@@ -95,13 +95,19 @@ export function useScrollFollow(
 			const move = { from: node.scrollTop, to: top, aimedAt: now, deliberate, spring };
 			flight.current = move;
 			let previous = now;
+			let lastTop = node.scrollTop;
 			const advance = (time: number) => {
 				if (flight.current !== move) return;
+				if (node.scrollTop > lastTop) {
+					flight.current = null;
+					return;
+				}
 				const dt = Math.max(0, time - previous) / 1000;
 				previous = time;
 				move.to = endOf(node);
 				const landed = instant() || time - now > FLIGHT_MAX_MS || stepSpring(spring, move.to, dt, CLASSIC_INSPECTOR_SPRING);
 				write(node, landed ? move.to : spring.x);
+				lastTop = node.scrollTop;
 				if (landed) flight.current = null;
 				else requestAnimationFrame(advance);
 			};
@@ -159,7 +165,7 @@ export function useScrollFollow(
 	/** True when a scroll event at `top` was caused by one of our writes or animations. */
 	const isOwnScroll = useCallback((top: number) => {
 		const current = flying() ? flight.current : null;
-		if (current) {
+		if (current && !current.spring) {
 			const low = Math.min(current.from, current.to) - OWN_SCROLL_PX;
 			const high = Math.max(current.from, current.to) + OWN_SCROLL_PX;
 			if (top >= low && top <= high) return true;
