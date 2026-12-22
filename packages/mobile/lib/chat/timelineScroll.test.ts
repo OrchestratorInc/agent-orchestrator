@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createSentRoomLift } from "./sentRoomLift";
 import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, personSettles, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
@@ -174,5 +175,66 @@ describe("openingRow", () => {
 		expect(openingRow(30, 4)).toBe(26);
 		expect(openingRow(4, 4)).toBe(0);
 		expect(openingRow(2, 4)).toBe(0);
+	});
+});
+
+// 300 of keyboard less an offset of 40 lifts the list by 260.
+describe("the room the keyboard covers", () => {
+	const lift = (blank: number) => {
+		const room = createSentRoomLift();
+		room.setBlank(blank);
+		return room;
+	};
+
+	it("covers the blank below a sent message before the keyboard opens, and gives it back as the reply fills it", () => {
+		const room = lift(400);
+		expect(room.covered()).toBe(400);
+		room.setKeyboard(300);
+		expect(room.coveredBy(40)).toBe(260);
+		room.setBlank(100);
+		expect(room.covered()).toBe(100);
+		expect(room.coveredBy(40)).toBe(100);
+		room.setBlank(-20);
+		expect(room.covered()).toBe(0);
+	});
+
+	it("covers nothing for someone reading earlier messages as the keyboard opens", () => {
+		const room = lift(400);
+		room.setFollowing(false);
+		room.setKeyboard(300);
+		room.setFollowing(true);
+		expect(room.covered()).toBe(0);
+		room.setKeyboard(0);
+		expect(room.covered()).toBe(400);
+	});
+
+	it("keeps what an open keyboard covers through a scroll away, until it has closed", () => {
+		const room = lift(400);
+		room.setKeyboard(300);
+		room.setFollowing(false);
+		room.setKeyboard(340);
+		expect(room.covered()).toBe(400);
+		room.setKeyboard(0);
+		expect(room.covered()).toBe(0);
+	});
+
+	it("covers nothing once a send laid its room out above the open keyboard", () => {
+		const room = lift(400);
+		room.setKeyboard(300);
+		room.release();
+		room.setBlank(200);
+		expect(room.covered()).toBe(0);
+		expect(room.covering()).toBe(false);
+	});
+
+	it("tells its listeners only of a change", () => {
+		const room = lift(400);
+		const heard: number[] = [];
+		const stop = room.subscribe(() => heard.push(room.covered()));
+		room.setBlank(400.2);
+		room.setBlank(380);
+		stop();
+		room.setBlank(300);
+		expect(heard).toEqual([380]);
 	});
 });

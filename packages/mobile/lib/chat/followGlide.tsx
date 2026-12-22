@@ -1,12 +1,14 @@
-import { forwardRef, useCallback, useEffect, useMemo, useRef, type ComponentProps, type Ref } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps, type Ref } from "react";
 import { StyleSheet } from "react-native";
 import { KeyboardChatScrollView } from "react-native-keyboard-controller";
 import Animated, {
 	runOnJS,
+	runOnUI,
 	scrollTo,
 	useAnimatedReaction,
 	useAnimatedRef,
 	useAnimatedStyle,
+	useDerivedValue,
 	useEvent,
 	useFrameCallback,
 	useSharedValue,
@@ -14,6 +16,7 @@ import Animated, {
 	type SharedValue,
 } from "react-native-reanimated";
 import type { CardGlide } from "./cardGlide";
+import type { SentRoomLift } from "./sentRoomLift";
 import { glideStep } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
@@ -24,9 +27,14 @@ type ScrollHost = Animated.ScrollView;
  * VirtualizedList clones its scroll component with its ref, so a ref given in
  * `renderScrollComponent` would be dropped; this one takes the list's ref and
  * hands the view to both.
+ *
+ * `lift` is the room the keyboard covers rather than lifts the list by. It
+ * changes under an open keyboard as the reply fills it; keyboard-controller
+ * reads its `offset` again only on a keyboard event or as a freeze ends, so a
+ * moment's freeze has the list's room below its end follow.
  */
 export const FollowScrollView = forwardRef(function FollowScrollView(
-	{ followRef, ...props }: ChatScrollProps & { followRef: AnimatedRef<ScrollHost> },
+	{ followRef, lift, keyboardMoving, cardMoving, offset = 0, ...props }: Omit<ChatScrollProps, "freeze"> & { followRef: AnimatedRef<ScrollHost>; lift: SentRoomLift; keyboardMoving: SharedValue<boolean>; cardMoving?: SharedValue<boolean> },
 	ref: Ref<ScrollHost>,
 ) {
 	const both = useCallback((view: ScrollHost | null) => {
@@ -34,7 +42,26 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 		if (typeof ref === "function") ref(view);
 		else if (ref) (ref as { current: ScrollHost | null }).current = view;
 	}, [followRef, ref]);
-	return <KeyboardChatScrollView {...props} ref={both} />;
+	const covered = useSyncExternalStore(lift.subscribe, lift.covered);
+	const resyncing = useSharedValue(false);
+	const freeze = useDerivedValue(() => resyncing.value || (cardMoving ? cardMoving.value : false), [cardMoving]);
+	// Ended once it has been seen: a freeze put off to the next frame could start and end between two readings.
+	useAnimatedReaction(() => freeze.value, (frozen) => {
+		if (frozen && resyncing.value) resyncing.value = false;
+	});
+	const drawn = useRef(covered);
+	useEffect(() => {
+		if (drawn.current === covered) return;
+		drawn.current = covered;
+		if (!lift.keyboardOpen()) return;
+		runOnUI(() => {
+			"worklet";
+			// A keyboard on the move settles the room itself as it ends.
+			if (keyboardMoving.value) return;
+			resyncing.value = true;
+		})();
+	}, [covered, keyboardMoving, lift, resyncing]);
+	return <KeyboardChatScrollView {...props} ref={both} offset={offset + covered} freeze={freeze} />;
 });
 
 const SCROLL_EVENTS = ["onScroll", "onScrollBeginDrag", "onScrollEndDrag", "onMomentumScrollBegin", "onMomentumScrollEnd"] as const;
