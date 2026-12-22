@@ -261,7 +261,7 @@ func hostLockOwner(path string) (int, error) {
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || pid <= 0 {
-		return 0, nil
+		return 0, nil //nolint:nilerr // a malformed lock records no owner; only read failures are errors
 	}
 	return pid, nil
 }
