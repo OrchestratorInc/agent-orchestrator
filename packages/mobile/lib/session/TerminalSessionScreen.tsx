@@ -25,6 +25,7 @@ import {
 } from "./sendRoute";
 import { useApp } from "../store";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
+import { useOnScreen } from "../chat/useChatViewLease";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { closeShellTerminal } from "../chat/api";
@@ -282,9 +283,10 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	);
 	const dead = notFound || (!shellOnly && known ? isRuntimeGone(known) : false);
 	// Polled so the globe can advertise the optional App preview tab.
-	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
+	const onScreen = useOnScreen();
+	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly && onScreen);
 	// Only an agent session can hold a simulator or emulator for the menu to open.
-	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id)?.device.name;
+	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id, onScreen)?.device.name;
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
