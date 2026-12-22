@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/project"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -107,5 +108,47 @@ func TestManager_WarmCanonicalReposLooksUpOnlyGitHubOrigins(t *testing.T) {
 
 	if len(resolver.lookups) != 1 || resolver.lookups[0] != "Untrivial-ai/agent-orchestrator" {
 		t.Fatalf("lookups = %v, want only the github.com origin", resolver.lookups)
+	}
+}
+
+func TestManager_ListKeysRenamedRepoByBothNames(t *testing.T) {
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.New(store)
+	ctx := context.Background()
+	for id, origin := range map[string]string{
+		"old": "https://github.com/Untrivial-ai/agent-orchestrator.git",
+		"new": "git@github.com:OrchestratorInc/agent-orchestrator.git",
+		"web": "https://github.com/acme/web.git",
+	} {
+		if _, err := m.Add(ctx, project.AddInput{Path: gitRepoWithOrigin(t, origin), ProjectID: ptr(id)}); err != nil {
+			t.Fatalf("Add %s: %v", id, err)
+		}
+	}
+	if err := store.RecordRepositoryRename(ctx, domain.RepositoryRename{Host: "github.com", OldName: "untrivial-ai/agent-orchestrator", Name: "orchestratorinc/agent-orchestrator"}); err != nil {
+		t.Fatalf("record rename: %v", err)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string][2]string{}
+	for _, p := range list {
+		got[string(p.ID)] = [2]string{p.RepoKey, p.CurrentRepoKey}
+	}
+	want := map[string][2]string{
+		"old": {"github.com/untrivial-ai/agent-orchestrator", "github.com/orchestratorinc/agent-orchestrator"},
+		"new": {"github.com/orchestratorinc/agent-orchestrator", ""},
+		"web": {"github.com/acme/web", ""},
+	}
+	for id, keys := range want {
+		if got[id] != keys {
+			t.Fatalf("keys[%s] = %q, want %q (all: %v)", id, got[id], keys, got)
+		}
 	}
 }

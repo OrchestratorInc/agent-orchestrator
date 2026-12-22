@@ -10,7 +10,7 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQue
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { conversationQueryOptions, fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
+import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
@@ -135,14 +135,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost }, replace: true });
 	};
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
-	const [pendingOpen, setPendingOpen] = useState<{
-		sessionId: string;
-		sessionProjectId: string | undefined;
-		sessionChat: boolean;
-		target: { projectId: string; hostId?: string };
-		live?: LiveSend;
-		handled: boolean;
-	}>();
 	// A follow-up typed while the session is created goes on to the session's composer.
 	const composerRef = useRef<ChatComposerHandle | null>(null);
 	useEffect(() => {
@@ -374,48 +366,33 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
-			if (!target.hostId) void queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
 		}
 		// A Cloud task is already on the board (the launch refreshed the Cloud list).
 		if (!taskRef.current.isCloudProject) await refreshAfterCreate(queryClient, sessionId, target.hostId);
 		// A Cloud standalone agent opens in the project the control plane made for it.
 		const sessionProjectId = target.projectId === CLOUD_STANDALONE_WORKSPACE_ID ? standaloneAgentProjectId(sessionId) : target.projectId;
-		const open = { sessionId, sessionProjectId, sessionChat, target, live, handled: false };
-		const scheduleOpen = () => {
+		const finishOpen = () => {
 			if (live?.detached) {
 				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
 				return;
 			}
 			if (!mounted.current) return;
-			setPendingOpen(open);
+			const here = targetRef.current;
+			if (here.projectId === target.projectId && here.hostId === target.hostId) {
+				const followUp = sessionChat ? composerRef.current?.takeDraft() : undefined;
+				if (followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), followUp);
+				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
+				return;
+			}
+			setEcho(undefined);
+			setLaunched(undefined);
 		};
-		if (live?.settled && !live.detached) {
-			void live.settled.then(scheduleOpen);
+		if (live?.detached || !live?.settled) {
+			finishOpen();
 		} else {
-			scheduleOpen();
+			void live.settled.then(() => scheduleImmediateTask(finishOpen));
 		}
 	};
-
-	useLayoutEffect(() => {
-		if (!pendingOpen || pendingOpen.handled) return;
-		pendingOpen.handled = true;
-		if (pendingOpen.live?.detached) {
-			if (pendingOpen.sessionChat && pendingOpen.live.followUp) {
-				handOffComposerDraft(sessionUiKey(pendingOpen.sessionId, pendingOpen.target.hostId), { ...pendingOpen.live.followUp, send: false });
-			}
-			setPendingOpen(undefined);
-			return;
-		}
-		if (projectId === pendingOpen.target.projectId && hostId === pendingOpen.target.hostId) {
-			const followUp = pendingOpen.sessionChat ? composerRef.current?.takeDraft() : undefined;
-			if (followUp) handOffComposerDraft(sessionUiKey(pendingOpen.sessionId, pendingOpen.target.hostId), followUp);
-			void navigate({ ...sessionNavigateTarget(pendingOpen.sessionProjectId, pendingOpen.sessionId, pendingOpen.target.hostId), replace: true });
-			return;
-		}
-		setPendingOpen(undefined);
-		setEcho(undefined);
-		setLaunched(undefined);
-	}, [hostId, navigate, pendingOpen, projectId]);
 
 	// Files sent with the brief show in it at once, under the paths the daemon
 	// gives them, drawn from the bytes still here: on this page first, then in
@@ -519,7 +496,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			if (live.resetRequested) detach(live);
 			const sessionId = await launching;
 			opening.showInSession(sessionId);
-			resolveLaunch(clientMessageId);
+			clearPendingLaunch(hostKey, clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, live);
 		} catch (error) {
 			if (live.detached) {
@@ -635,12 +612,15 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		if (!report && !frozen) dropReportPrompt(draftScope);
 	}, [draftScope, frozen, report]);
 	pendingRef.current = pending;
+	const startingStandaloneTitle = echo && !hostId && projectId === STANDALONE_WORKSPACE_ID
+		? briefName(echo.text) || t("chat.startup.startingSession")
+		: undefined;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
 	useLayoutEffect(() => {
-		useUiStore.getState().setNewChatSending(pending);
+		useUiStore.getState().setNewChatSending(pending, startingStandaloneTitle);
 		return () => useUiStore.getState().setNewChatSending(false);
-	}, [pending]);
+	}, [pending, startingStandaloneTitle]);
 	// After a refused send the composer shows the load error itself, so the notice
 	// drops the text and keeps only the action, which the composer cannot show.
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
@@ -879,7 +859,7 @@ type LiveSend = {
 	detached: boolean;
 	followUp?: ComposerHandoff;
 	release: () => void;
-	settled?: Promise<void>;
+	settled?: Promise<unknown>;
 };
 
 function briefName(text: string): string {
@@ -1062,8 +1042,8 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 	const local = useWorkspaceQuery().data ?? [];
 	const remote = useRemoteWorkspaces().data ?? [];
 	const current = hostId ?? LOCAL_HOST;
-	const repoKey = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId)?.repoKey;
-	const hosts = hostsWithRepo(local, remote, repoKey);
+	const source = (hostId ? remote.filter((workspace) => workspace.hostId === hostId) : local).find((workspace) => workspace.id === projectId);
+	const hosts = hostsWithRepo(local, remote, source);
 	if (hosts.length < 2) return null;
 	const label = (host: string) => (host === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(host) ?? host);
 	return (
@@ -1107,6 +1087,20 @@ function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: 
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
 	);
+}
+
+function scheduleImmediateTask(task: () => void): void {
+	if (typeof MessageChannel === "function") {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = () => {
+			channel.port1.close();
+			channel.port2.close();
+			task();
+		};
+		channel.port2.postMessage(undefined);
+		return;
+	}
+	queueMicrotask(task);
 }
 
 function scheduleAfterPaint(task: () => void): () => void {

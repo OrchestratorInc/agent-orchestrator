@@ -447,6 +447,7 @@ type Store interface {
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
 	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
