@@ -431,7 +431,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A send carries the picked agent as a switch. A Resume on that agent also names the
 	// usage-limited turn and keeps one id per attempt (`resume`).
 	const sendThroughPick = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }, typed?: string) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			try {
@@ -445,7 +445,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						fastMode: pendingSwitch.fastMode && switchOffersFast(pendingSwitch, agentSwitchMenu?.fast) ? true : undefined,
 						// The mode picked for it; none keeps the chat's (desktop's switchRequest).
 						permissionMode: pendingSwitch.approvalMode,
-						...(resume ? { resumeTurnId: resume.turnId } : {}),
+						...(resume?.turnId ? { resumeTurnId: resume.turnId } : {}),
 						...(pendingSwitch.harness === ULTRACODE_HARNESS && pendingSwitch.ultracode ? { ultracode: true } : {}),
 					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
@@ -665,10 +665,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		snapshot: conversation.snapshot,
 		active: chatFocused && foreground,
 		agentBusy,
-		send: async (text) => {
-			const id = await send(text);
-			await conversation.acknowledgeSend(id);
+		send: async (text, id) => {
+			const sent = await sendThroughPick(text, undefined, undefined, undefined, { id });
+			await conversation.acknowledgeSend(sent);
 		},
+		deliveredId: conversation.completedRetry?.id,
+		messageId: clientMessageId,
 	});
 	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
 	const connectorModel = connectorShowing ? connectors.model : null;

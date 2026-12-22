@@ -31,7 +31,7 @@ const SIGN_IN_POLL_MS = 2000;
 type Step =
 	| { kind: "signIn"; connector: ConnectorSummary }
 	| { kind: "ready"; key: string; name: string }
-	| { kind: "continue"; key: string; name: string };
+	| { kind: "continue"; key: string; name: string; id: string };
 
 const steps = new Map<string, Step>();
 const listeners = new Set<() => void>();
@@ -71,6 +71,8 @@ export function useConnectorRequests({
 	active,
 	agentBusy,
 	send,
+	deliveredId,
+	messageId,
 }: {
 	config: ServerConfig | null | undefined;
 	hostId: string | undefined;
@@ -78,7 +80,9 @@ export function useConnectorRequests({
 	snapshot: ConversationSnapshot | undefined;
 	active: boolean;
 	agentBusy: boolean;
-	send(text: string): Promise<unknown>;
+	send(text: string, id: string): Promise<unknown>;
+	deliveredId: string | undefined;
+	messageId(): string;
 }): ConnectorRequests {
 	const scope = `${hostId ?? ""}|${sessionId}`;
 	const step = useSyncExternalStore(subscribe, () => steps.get(scope));
@@ -90,6 +94,8 @@ export function useConnectorRequests({
 	configRef.current = config;
 	const sendRef = useRef(send);
 	sendRef.current = send;
+	const messageIdRef = useRef(messageId);
+	messageIdRef.current = messageId;
 	const configKey = config ? JSON.stringify(config) : "";
 	const items = snapshot?.items;
 	const { asked, waiting } = useMemo(() => connectorAskIn(items ?? []), [items]);
@@ -145,6 +151,10 @@ export function useConnectorRequests({
 		if (loaded) setStep(scope, undefined);
 	}, [loaded, scope]);
 
+	useEffect(() => {
+		if (step?.kind === "continue" && step.id === deliveredId) setStep(scope, undefined);
+	}, [deliveredId, scope, step]);
+
 	const need = useCallback(() => {
 		const cfg = configRef.current;
 		if (!cfg) throw new Error("This phone is not connected to the machine.");
@@ -195,16 +205,18 @@ export function useConnectorRequests({
 			const current = steps.get(scope);
 			if (current?.kind !== "ready" && current?.kind !== "continue") return;
 			const sendHere = sendRef.current;
-			if (current.kind === "ready") {
+			let owned: Extract<Step, { kind: "continue" }>;
+			if (current.kind === "continue") owned = current;
+			else {
 				const cfg = need();
 				await exitSessionAgent(cfg, sessionId);
 				await resumeSessionAgent(cfg, sessionId);
-				setStep(scope, { kind: "continue", key: current.key, name: current.name });
+				owned = { kind: "continue", key: current.key, name: current.name, id: messageIdRef.current() };
+				setStep(scope, owned);
 			}
-			await sendHere(connectorReadyMessage(current.key));
-			if (steps.get(scope)?.kind === "continue") setStep(scope, undefined);
+			await sendHere(connectorReadyMessage(owned.key), owned.id);
+			if (steps.get(scope) === owned) setStep(scope, undefined);
 		},
-		later: () => setStep(scope, undefined),
 	}), [need, openSignIn, proposal, scope, sessionId]);
 
 	const model = useMemo<ConnectorCardModel | null>(() => {

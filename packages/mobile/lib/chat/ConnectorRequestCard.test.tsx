@@ -96,7 +96,6 @@ function render(model: ConnectorCardModel, over: Partial<ConnectorCardActions> =
 		openSignIn: vi.fn(async () => {}),
 		finishSignIn: vi.fn(async () => {}),
 		restart: vi.fn(async () => {}),
-		later: vi.fn(),
 		...over,
 	};
 	const props: Props = { model, actions, onDismiss: vi.fn() };
@@ -174,8 +173,8 @@ it("offers the restart, and holds it while the agent works", async () => {
 	expect(texts()).toContain("stripe is ready");
 	expect(pressable("Restart and continue").props.disabled).toBe(true);
 	expect(texts()).toContain("The agent is working. You can restart it when it stops.");
-	act(() => pressable("Later").props.onPress());
-	expect(props.actions.later).toHaveBeenCalledTimes(1);
+	act(() => pressable("Dismiss and type instead").props.onPress());
+	expect(props.onDismiss).toHaveBeenCalledTimes(1);
 	act(() => renderer!.update(createElement(ConnectorRequestCard, { ...props, model: { kind: "ready", name: "stripe", agentBusy: false } })));
 	await act(async () => pressable("Restart and continue").props.onPress());
 	expect(props.actions.restart).toHaveBeenCalledTimes(1);

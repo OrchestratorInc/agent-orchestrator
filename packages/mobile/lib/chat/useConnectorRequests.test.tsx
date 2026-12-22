@@ -45,8 +45,8 @@ let renderer: ReactTestRenderer | undefined;
 let latest: ConnectorRequests;
 const send = vi.fn(async () => {});
 
-function Harness(props: { snapshot: ConversationSnapshot; agentBusy?: boolean; sessionId?: string }) {
-	latest = useConnectorRequests({ config: cfg, hostId: "h1", sessionId: props.sessionId ?? "s1", snapshot: props.snapshot, active: true, agentBusy: props.agentBusy ?? false, send });
+function Harness(props: { snapshot: ConversationSnapshot; agentBusy?: boolean; sessionId?: string; deliveredId?: string }) {
+	latest = useConnectorRequests({ config: cfg, hostId: "h1", sessionId: props.sessionId ?? "s1", snapshot: props.snapshot, active: true, agentBusy: props.agentBusy ?? false, send, deliveredId: props.deliveredId, messageId: () => "m1" });
 	return null;
 }
 
@@ -111,7 +111,7 @@ it("restarts the agent before it tells it to continue", async () => {
 	send.mockImplementation(async () => { order.push("send"); });
 	await act(async () => latest.actions.restart());
 	expect(order).toEqual(["exit", "resume", "send"]);
-	expect(send).toHaveBeenCalledWith("The stripe connector is ready. Continue.");
+	expect(send).toHaveBeenCalledWith("The stripe connector is ready. Continue.", "m1");
 	expect(latest.model).toBeNull();
 });
 
@@ -156,6 +156,19 @@ it("keeps a Continue offer until the message goes, without restarting again", as
 	expect(latest.model).toMatchObject({ restarted: true });
 	await act(async () => latest.actions.restart());
 	expect(api.exitSessionAgent).toHaveBeenCalledTimes(1);
-	expect(send).toHaveBeenCalledTimes(2);
+	expect(send.mock.calls).toEqual([["The stripe connector is ready. Continue.", "m1"], ["The stripe connector is ready. Continue.", "m1"]]);
+	expect(latest.model).toBeNull();
+});
+
+it("drops the Continue offer once the banner's Retry delivers that message", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	send.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(latest.actions.restart()).rejects.toThrow("offline"); });
+	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot(), deliveredId: "other" })); });
+	expect(latest.model).toMatchObject({ restarted: true });
+	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot(), deliveredId: "m1" })); });
 	expect(latest.model).toBeNull();
 });

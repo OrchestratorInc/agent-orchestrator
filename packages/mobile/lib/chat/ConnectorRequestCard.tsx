@@ -31,7 +31,6 @@ export type ConnectorCardActions = {
 	openSignIn(): Promise<void>;
 	finishSignIn(address: string): Promise<void>;
 	restart(): Promise<void>;
-	later(): void;
 };
 
 const elsewhereNote = {
@@ -159,7 +158,7 @@ function SecretField({ name, value, editable, onChange }: { name: string; value:
 	);
 }
 
-function SignInCard({ model, actions, growth, glide }: CardProps & { model: { kind: "signIn"; name: string } }) {
+function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "signIn"; name: string } }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [address, setAddress] = useState("");
@@ -170,7 +169,7 @@ function SignInCard({ model, actions, growth, glide }: CardProps & { model: { ki
 		<RequestCardFrame
 			eyebrow={`Sign in to ${model.name}`}
 			title={`Sign in to finish adding ${model.name}.`}
-			trailing={<CloseButton label="Later" onPress={actions.later} />}
+			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
 			glide={glide}
 			error={error}
@@ -203,14 +202,14 @@ function SignInCard({ model, actions, growth, glide }: CardProps & { model: { ki
 	);
 }
 
-function ReadyCard({ model, actions, growth, glide }: CardProps & { model: { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean } }) {
+function ReadyCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean } }) {
 	const styles = useThemedStyles(makeStyles);
 	const { busy, sending, error, run } = useAnswer(false);
 	return (
 		<RequestCardFrame
 			eyebrow="Connector ready"
 			title={`${model.name} is ready`}
-			trailing={<CloseButton label="Later" onPress={actions.later} />}
+			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
 			glide={glide}
 			error={error}
