@@ -659,9 +659,28 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+/** The daemon's longest tell (MaxTellCharacters). */
+const ORCHESTRATOR_TELL_LENGTH = 240;
+
+/**
+ * A tell and its detail as one reply. A daemon before the fix could end the tell
+ * inside a Markdown link; the two halves are put back together so the link draws.
+ */
+export function orchestratorTellText(text: string, detail?: string): string {
+	if (!detail) return text;
+	const cut = text.endsWith("…");
+	const head = cut ? text.slice(0, -1) : text;
+	const inLinkText = /\[[^\]]*$/.test(head) && /^[^[\]]*\]\([^)\s]*\)/.test(detail);
+	const inLinkTarget = /\]\([^)\s]*$/.test(head) && /^[^\s()]*\)/.test(detail);
+	if (!inLinkText && !inLinkTarget) return `${text}\n\n${detail}`;
+	// The tell was cut at a space or a line break, except when it ran to the full length.
+	const gap = !cut ? "\n" : [...head].length >= ORCHESTRATOR_TELL_LENGTH ? "" : " ";
+	return `${head}${gap}${detail}`;
+}
+
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? (message.items ?? []).join("\n\n") : [message.text, message.detail].filter(Boolean).join("\n\n");
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
 
 export interface SystemEventDetail {
 	event?:

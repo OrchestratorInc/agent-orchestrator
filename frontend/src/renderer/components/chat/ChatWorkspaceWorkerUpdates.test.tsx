@@ -646,6 +646,53 @@ describe("background turns in the orchestrator chat", () => {
 		expect(within(rows[0]!).getByText("Noted.")).toBeInTheDocument();
 	});
 
+	// A worker's report often finishes the user's plan: the turn it opens shows the
+	// checklist ticked off, which is how the user sees the task is done.
+	it("keeps the worker turn that completes the plan in view", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Worker paperclip-42 is idle; close-out sent."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "in_progress", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		render(orchestratorView()(value));
+
+		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
+		expect(screen.getByText("Worker paperclip-42 is idle; close-out sent.")).toBeInTheDocument();
+		expect(screen.getByText("Strip the palette")).toBeInTheDocument();
+	});
+
+	it("folds a worker turn that only moves the plan along", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }, { text: "Update the docs", status: "pending" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
+	});
+
+	it("still folds a worker turn whose plan copy only repeats finished steps", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Done."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[0]!.plan = { spansTurns: true, superseded: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }] };
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
+	});
+
 	it("keeps a report that still needs the user in view, and folds it once that worker moves on", () => {
 		renderOrchestrator([
 			report("t1", 1, "[needs_input] [iOS pages](ao://sessions/proj/proj-286)\nTunnel or loopback?"),
@@ -1727,6 +1774,46 @@ describe("Orchestrator V2 chat", () => {
 		}
 	});
 
+	it.each([
+		["an approval", { kind: "activity", id: "t4-approval", turnId: "t4", sequence: 41, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(4) }],
+		["the user's steer", { kind: "activity", id: "t4-steer", turnId: "t4", sequence: 41, revision: 0, activityKind: "system", status: "completed", summary: "Also check the docs.", createdAt: at(4), detail: { event: "steer", text: "Also check the docs." } }],
+	] satisfies [string, ConversationActivity][])("shows the reply of a wake turn once when %s keeps the turn whole, and still shows a digest there", (_, yours) => {
+		const told = (id: string, sequence: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id, turnId: "t4", sequence, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(4),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Audit usage finished.\nWake key: wk_1"), yours,
+			reply("t4", 4, "The audit is merged. Nothing else needs you."),
+			told("t4-told", 43, { kind: "tell", text: "The audit is merged. Nothing else needs you.", wakeKey: "wk_1" }),
+			told("t4-digest", 44, { kind: "digest", text: "While you were away", items: ["C started on the API"] }),
+		]);
+		expect(screen.getAllByText("The audit is merged. Nothing else needs you.")).toHaveLength(1);
+		expect(screen.getByText("C started on the API")).toBeInTheDocument();
+	});
+
+	it("keeps a tell that says more than the reply of a whole wake turn, and one no reply matches", () => {
+		const approval = (turnId: string, minute: number): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-approval`, turnId, sequence: minute * 10 + 1, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(minute),
+		});
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Routine 'brief' is due.\nWake key: wk_1"), approval("t4", 4), reply("t4", 4, "The brief is ready."),
+			told("t4", 4, { kind: "tell", text: "The brief is ready.", detail: "Three pull requests merged overnight.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Deploy finished.\nWake key: wk_2"), approval("t5", 5), reply("t5", 5, "Checking the deploy."),
+			told("t5", 5, { kind: "tell", text: "The audit from the earlier chat is merged.", wakeKey: "wk_0" }),
+		]);
+		expect(screen.getAllByText("The brief is ready.")).toHaveLength(1);
+		expect(screen.getByText("Three pull requests merged overnight.")).toBeInTheDocument();
+		expect(screen.getByText("Checking the deploy.")).toBeInTheDocument();
+		expect(screen.getByText("The audit from the earlier chat is merged.")).toBeInTheDocument();
+	});
+
 	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
 		const turn = "t9";
 		renderInMode("v2", [
@@ -1739,6 +1826,29 @@ describe("Orchestrator V2 chat", () => {
 		], bubbles);
 		expect(screen.getByText("Seconds fix is up for review.")).toBeInTheDocument();
 		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
+	});
+
+	it("draws the link of a tell that an older daemon cut inside it", () => {
+		const turn = "t8";
+		const orchestratorMessage = { kind: "tell" as const, text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).\n\nThe V2 pickers changed." };
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: orchestratorMessage.text, detail: { event: "orchestrator_message", orchestratorMessage }, createdAt: at(8) },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const told = container.querySelector("[data-orchestrator-message]")!;
+		expect(told.textContent).toContain("before and after");
+		expect(told.textContent).not.toMatch(/\]\(|ao:\/\/|…/);
+		expect(screen.getByText("The V2 pickers changed.")).toBeInTheDocument();
 	});
 
 	it("hides a wake's reply in the orchestrator page's chat, which drops AO's prompts before grouping", () => {
