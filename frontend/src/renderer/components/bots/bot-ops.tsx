@@ -162,7 +162,9 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 				const { routines } = await cloudClient.listProjectRoutines(cloudOrgId, projectId);
 				const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
 				// Its schedule is in the zone it was set up in, named when that is not this computer's.
-				return routines.map((r) => ({ ...r, scheduleText: r.timezone === here ? r.scheduleText : `${r.scheduleText} (${r.timezone})` }));
+				return routines
+					.filter((r) => !r.objectiveManaged)
+					.map((r) => ({ ...r, scheduleText: r.timezone === here ? r.scheduleText : `${r.scheduleText} (${r.timezone})` }));
 			}
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;

@@ -66,6 +66,11 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
 /**
+ * Offering feature of a control plane that takes createOrchestrator's objectiveTemplate and the identity's objective
+ * rules and PR watch settings. Only then may a client send them: an older control plane rejects them.
+ */
+export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
+/**
  * Offering feature the control plane sends while @mentions and comment threads
  * are on for its deployment: the @ menu's people and teams, comments
  * on messages and passages, "Also send to agent", the Threads view, and the
