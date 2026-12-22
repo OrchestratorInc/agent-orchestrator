@@ -1283,13 +1283,7 @@ func agyReplayMatches(existing gen.GetModelUsageEventByKeyRow, event domain.Mode
 	}
 	delete(stored, "model")
 	delete(replay, "model")
-	if !maps.EqualFunc(stored, replay, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
-		return false
-	}
-	placeholder := "agy-model-" + string(stored["modelEnum"])
-	return (existing.ModelID == placeholder && !existing.BillingProviderID.Valid) ||
-		(event.ModelID == placeholder && event.BillingProviderID == "") ||
-		(existing.ModelID == event.ModelID && existing.BillingProviderID.String == event.BillingProviderID)
+	return maps.EqualFunc(stored, replay, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) })
 }
 
 func usageAggregateFromGen(row gen.AggregateUsageBySessionHarnessModelRow) domain.UsageModelAggregate {

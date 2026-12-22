@@ -212,6 +212,20 @@ func seedAgySource(t *testing.T, dir, path string, now time.Time) (*sqlite.Store
 	return store, session, source
 }
 
+func replaceAgySource(t *testing.T, store *sqlite.Store, source domain.UsageSourceRecord, replacementPath string) domain.UsageSourceRecord {
+	t.Helper()
+	ctx := context.Background()
+	identity, err := usagesvc.SourceIdentity(ctx, replacementPath)
+	mustNoError(t, err)
+	replacement, err := store.ReplaceUsageSource(ctx, source.ID, domain.UsageErrorArtifactReplaced, domain.UsageSourceRecord{
+		BindingID: source.BindingID, Kind: source.Kind, NativeSessionID: source.NativeSessionID,
+		ArtifactPath: replacementPath, FileIdentity: identity, Generation: source.Generation + 1,
+		State: domain.UsageSourcePending, UpdatedAt: agyTestStepAt,
+	}, agyTestStepAt)
+	mustNoError(t, err)
+	return replacement
+}
+
 func TestAgyLearnsLateNameAcrossIngestionChunks(t *testing.T) {
 	ctx := context.Background()
 	path, insert := agyFixtureDB(t)
@@ -253,14 +267,7 @@ func TestAgyLearnsLateNameAcrossIngestionChunks(t *testing.T) {
 	replacementPath, replay := agyFixtureDB(t)
 	replay(0, agyGeneration(4242, 100, 10, 20, 0, "0", ""))
 	replay(1, agyGeneration(4242, 100, 10, 20, 0, "next", "gpt-test-low"))
-	identity, err := usagesvc.SourceIdentity(ctx, replacementPath)
-	mustNoError(t, err)
-	replacement, err := store.ReplaceUsageSource(ctx, source.ID, domain.UsageErrorArtifactReplaced, domain.UsageSourceRecord{
-		BindingID: source.BindingID, Kind: source.Kind, NativeSessionID: source.NativeSessionID,
-		ArtifactPath: replacementPath, FileIdentity: identity, Generation: source.Generation + 1,
-		State: domain.UsageSourcePending, UpdatedAt: agyTestStepAt,
-	}, agyTestStepAt)
-	mustNoError(t, err)
+	replacement := replaceAgySource(t, store, source, replacementPath)
 	_, err = ingestor.Ingest(ctx, replacement.ID)
 	mustNoError(t, err)
 	assertTokenAggregate(t, store, session.ID, 13*(120+10))
@@ -330,5 +337,109 @@ func TestAgyRepairUsesStoredEnumOnRetiredSource(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing models: %v", want)
+	}
+}
+
+func seedLegacyAgySource(t *testing.T, dir string) (*sqlite.Store, domain.UsageSourceRecord, func(int64, []byte)) {
+	t.Helper()
+	ctx := context.Background()
+	path, insert := agyFixtureDB(t)
+	store, _, source := seedAgySource(t, dir, path, agyTestStepAt)
+	ingestor := NewIngestor(store, IngestorConfig{})
+	for idx := range 9 {
+		insert(int64(idx), agyGeneration(4242, 100, 10, 20, 0, fmt.Sprint(idx), ""))
+	}
+	_, err := ingestor.Ingest(ctx, source.ID)
+	mustNoError(t, err)
+	insert(9, agyGeneration(4242, 100, 10, 20, 0, "named", "gpt-test-high"))
+	_, err = ingestor.Ingest(ctx, source.ID)
+	mustNoError(t, err)
+	raw := openUsageRawDB(t, dir)
+	_, err = raw.Exec(`UPDATE usage_sources SET parser_state_json = json_remove(parser_state_json, '$.agy') WHERE id = ?`, source.ID)
+	mustNoError(t, err)
+	return store, source, insert
+}
+
+func TestAgyRepairLearnsLateNameFromCompletedConversation(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, source, _ := seedLegacyAgySource(t, dir)
+	_, err := store.MarkUsageSourceState(ctx, source.ID, domain.UsageSourceComplete, "", nil, agyTestStepAt)
+	mustNoError(t, err)
+	candidates, err := store.ListLegacyUsageEvents(ctx, source.ID)
+	mustNoError(t, err)
+	if len(candidates) != 9 || candidates[0].ModelID != "agy-model-4242" {
+		t.Fatalf("expected nine legacy placeholders, got %+v", candidates)
+	}
+	manager := pricing.NewManager(testPricingSnapshot(t, "0.000001"))
+	repairer := NewLegacyRepairer(store, manager, LegacyRepairerConfig{OnError: func(err error) { t.Error(err) }})
+	mustNoError(t, repairer.Run(ctx))
+	raw := openUsageRawDB(t, dir)
+	var repaired int
+	mustNoError(t, raw.QueryRow(`SELECT count(*) FROM model_usage_events
+WHERE provider_message_id <> 'named' AND model_id = 'gpt-test' AND billing_provider_id = 'openai'
+  AND estimated_cost_nanos = 122000 AND input_tokens = 120 AND cached_input_tokens = 20
+  AND uncached_input_tokens = 100 AND output_tokens = 10`).Scan(&repaired))
+	if repaired != 9 {
+		t.Fatalf("got %d correctly priced rows with original tokens, want 9", repaired)
+	}
+}
+
+func TestAgyUpgradeLearnsNameBeforeCursor(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, source, insert := seedLegacyAgySource(t, dir)
+	insert(10, agyGeneration(4242, 100, 10, 20, 0, "after-upgrade", ""))
+	manager := pricing.NewManager(testPricingSnapshot(t, "0.000001"))
+	_, err := NewIngestor(store, IngestorConfig{Pricing: manager}).Ingest(ctx, source.ID)
+	mustNoError(t, err)
+	raw := openUsageRawDB(t, dir)
+	var model string
+	var cost sql.NullInt64
+	mustNoError(t, raw.QueryRow(`SELECT model_id, estimated_cost_nanos FROM model_usage_events
+WHERE provider_message_id = 'after-upgrade'`).Scan(&model, &cost))
+	if model != "gpt-test" || !cost.Valid || cost.Int64 != 122_000 {
+		t.Fatalf("new call got model %q and cost %+v, want gpt-test and 122000", model, cost)
+	}
+}
+
+func TestAgyReplayPreservesPricedMixedEnumRetry(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, insert := agyFixtureDB(t)
+	store, _, source := seedAgySource(t, dir, path, agyTestStepAt)
+	manager := pricing.NewManager(testPricingSnapshot(t, "0.000001"))
+	ingestor := NewIngestor(store, IngestorConfig{Pricing: manager})
+	insert(0, agyGeneration(4242, 50, 5, 0, 0, "main", "gpt-test-high", agyUsage(4242, 100, 10, 20, 0, "retry")))
+	_, err := ingestor.Ingest(ctx, source.ID)
+	mustNoError(t, err)
+	raw := openUsageRawDB(t, dir)
+	_, err = raw.Exec(`UPDATE model_usage_events SET provider_usage_json = json_set(provider_usage_json, '$.modelEnum', 1525)
+WHERE provider_message_id = 'retry'`)
+	mustNoError(t, err)
+
+	replacementPath, replay := agyFixtureDB(t)
+	replay(0, agyGeneration(4242, 50, 5, 0, 0, "main", "gpt-test-high", agyUsage(1525, 100, 10, 20, 0, "retry")))
+	replay(1, agyGeneration(4242, 100, 10, 20, 0, "later", "gpt-test-high"))
+	replacement := replaceAgySource(t, store, source, replacementPath)
+	_, err = ingestor.Ingest(ctx, replacement.ID)
+	mustNoError(t, err)
+	var total, preserved, later int
+	mustNoError(t, raw.QueryRow(`SELECT count(*),
+    count(*) FILTER (WHERE provider_message_id = 'retry' AND usage_source_id = ?
+      AND model_id = 'gpt-test' AND billing_provider_id = 'openai' AND estimated_cost_nanos = 122000),
+    count(*) FILTER (WHERE provider_message_id = 'later' AND usage_source_id = ?)
+FROM model_usage_events`, source.ID, replacement.ID).Scan(&total, &preserved, &later))
+	if total != 3 || preserved != 1 || later != 1 {
+		t.Fatalf("got %d events, %d preserved retries, %d later calls, want 3, 1, 1", total, preserved, later)
+	}
+
+	replay(2, agyGeneration(4242, 100, 10, 20, 1, "later", "gpt-test-high"))
+	_, err = ingestor.Ingest(ctx, replacement.ID)
+	mustNoError(t, err)
+	persisted, ok, err := store.GetUsageSourceForIngestion(ctx, replacement.ID)
+	mustNoError(t, err)
+	if !ok || persisted.Source.ByteOffset != 2 || persisted.Source.LastErrorCode != domain.UsageErrorSourceEventConflict {
+		t.Fatalf("changed thinkingOutput did not stop replay: %+v", persisted.Source)
 	}
 }
