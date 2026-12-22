@@ -5526,6 +5526,58 @@ func TestOverlappingInterruptsByAODecideTheQueueTogether(t *testing.T) {
 	}
 }
 
+func TestInterruptReachesTheProviderWhileTheDatabaseIsBusy(t *testing.T) {
+	conv := &overlappingInterruptConversation{newFakeConversation(), make(chan chan error)}
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	done := make(chan error, 1)
+	go func() { done <- h.svc.InterruptKeepingQueue(ctx, testSession) }()
+	(<-conv.asked) <- nil
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := h.st.TurnByID(ctx, turn.ID); err != nil || !saved.StopKeepsQueue {
+		t.Fatalf("turn = %+v, %v, want AO's stop recorded", saved, err)
+	}
+
+	held, release, freed := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := h.st.ProjectProviderEvent(ctx, h.ctrl.ConversationID(), testSession, h.ctrl.Generation(), "writer-held", "test", "{}", time.Now(), func(context.Context) error {
+			close(held)
+			<-release
+			return nil
+		})
+		freed <- err
+	}()
+	<-held
+	go func() { done <- h.svc.Interrupt(ctx, testSession) }()
+	var asked chan error
+	select {
+	case asked = <-conv.asked:
+	case <-time.After(5 * time.Second):
+		t.Error("Stop waited for the database before it reached the provider")
+	}
+	close(release)
+	if err := <-freed; err != nil {
+		t.Fatal(err)
+	}
+	if asked == nil {
+		asked = <-conv.asked
+	}
+	asked <- nil
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := h.st.TurnByID(ctx, turn.ID); err != nil || saved.StopKeepsQueue {
+		t.Fatalf("turn = %+v, %v, want the user's Stop recorded once the database is free", saved, err)
+	}
+}
+
 type lateCompletionConversation struct {
 	*fakeConversation
 	interruptErr error

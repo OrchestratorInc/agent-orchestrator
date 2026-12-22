@@ -3636,6 +3636,9 @@ func (c *Controller) addStopKeepingQueueLocked(turn string) {
 	c.keepingQueueStops++
 }
 
+// keepQueueSaveLimit keeps a busy database from holding back a Stop.
+const keepQueueSaveLimit = time.Second
+
 // saveKeepingQueue records on the turn whether its queue goes on once it is interrupted, so a restarted
 // controller decides the same. A Stop of the user's that has not taken effect wins.
 func (c *Controller) saveKeepingQueue(ctx context.Context, turn string) (saved bool) {
@@ -3647,7 +3650,9 @@ func (c *Controller) saveKeepingQueue(ctx context.Context, turn string) (saved b
 	if keeps == (c.savedKeepingQueue == turn) {
 		return true
 	}
-	if err := c.store.SetTurnStopKeepsQueue(context.WithoutCancel(ctx), c.conversation.ID, turn, keeps); err != nil {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keepQueueSaveLimit)
+	defer cancel()
+	if err := c.store.SetTurnStopKeepsQueue(saveCtx, c.conversation.ID, turn, keeps); err != nil {
 		c.log.Error("failed to record who stops the turn", "session", c.sessionID, "turn", turn, "error", err)
 		return false
 	}
@@ -3934,7 +3939,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
 	if !saved {
-		// Retried only now, so that a busy database does not hold back the Stop.
+		// The agent has the Stop now, so the record can be tried again.
 		c.saveKeepingQueue(ctx, turn)
 	}
 	return nil
