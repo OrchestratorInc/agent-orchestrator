@@ -278,6 +278,7 @@ type MadeDevice struct {
 	ID       string         `json:"id"`
 	Name     string         `json:"name"`
 	Model    string         `json:"model"`
+	ModelID  string         `json:"modelId,omitempty"`
 	Version  string         `json:"version,omitempty"`
 	// Token is also written into an emulator's folder: unlike a UDID, an AVD
 	// name can be used again for a device someone else makes.

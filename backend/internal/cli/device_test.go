@@ -371,6 +371,23 @@ func TestWriteDeviceLease_SaysAPhoneIsTheUsers(t *testing.T) {
 	}
 }
 
+// A daemon from before it could make devices ignores own and model, and would
+// open any free device.
+func TestDeviceOpen_OwnNeedsADaemonThatMakesDevices(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready","platforms":[{"platform":"ios","available":true},{"platform":"android","available":false,"reason":"no SDK"}]}`)
+	writeRunFileFor(t, cfg, srv)
+	for _, args := range [][]string{{"--own"}, {"--model", "iPhone Duo"}, {"--own", "--platform", "ios"}} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, args...)...); err == nil || !strings.Contains(err.Error(), "Update Orchestrator") {
+			t.Errorf("%v = %v", args, err)
+		}
+	}
+	if slices.ContainsFunc(capture.requests, func(r string) bool { return strings.HasPrefix(r, "POST") }) {
+		t.Fatalf("requests = %q", capture.requests)
+	}
+}
+
 func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)

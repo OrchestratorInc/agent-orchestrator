@@ -229,7 +229,7 @@ func (p *Provider) DeviceStorageDir(platform ports.DevicePlatform) string {
 func (p *Provider) MakeDevice(ctx context.Context, spec ports.DeviceSpec, owner string) (ports.MadeDevice, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	made := ports.MadeDevice{Platform: spec.Platform, Name: spec.Model + " (" + owner + ")", Model: spec.Model, Version: spec.Version}
+	made := ports.MadeDevice{Platform: spec.Platform, Name: spec.Model + " (" + owner + ")", Model: spec.Model, ModelID: spec.ModelID, Version: spec.Version}
 	if spec.Platform == ports.DevicePlatformAndroid {
 		return p.makeEmulator(ctx, spec, made, owner)
 	}
@@ -254,14 +254,20 @@ func (p *Provider) makeEmulator(ctx context.Context, spec ports.DeviceSpec, made
 	for n := 2; avdExists(made.ID); n++ {
 		made.ID = base + "_" + strconv.Itoa(n)
 	}
+	// avdmanager passes over an ANDROID_AVD_HOME that is not there.
+	if err := os.MkdirAll(avdHome(), 0o750); err != nil {
+		return ports.MadeDevice{}, errors.Errorf("make the emulator folder: %w", err)
+	}
 	// Without --force, so a name taken since is an error rather than that
 	// emulator's data.
-	out, err := p.run(ctx, avdmanagerPath(androidSDK()), "create", "avd", "-n", made.ID, "-k", spec.Image, "-d", spec.ModelID)
+	tool, args := avdmanager("create", "avd", "-n", made.ID, "-k", spec.Image, "-d", spec.ModelID)
+	out, err := p.run(ctx, tool, args...)
 	if err != nil {
 		return ports.MadeDevice{}, errors.Errorf("avdmanager create avd: %w: %s", err, lastLines(string(out), 3))
 	}
 	if err := finishEmulator(made); err != nil {
-		if out, undo := p.run(ctx, avdmanagerPath(androidSDK()), "delete", "avd", "-n", made.ID); undo != nil {
+		tool, args := avdmanager("delete", "avd", "-n", made.ID)
+		if out, undo := p.run(ctx, tool, args...); undo != nil {
 			p.log.Warn("remove an emulator that could not be set up", "avd", made.ID, "err", undo, "output", lastLines(string(out), 3))
 		}
 		return ports.MadeDevice{}, errors.Errorf("set up emulator %s: %w", made.ID, err)
@@ -375,18 +381,38 @@ func (p *Provider) inspectEmulator(ctx context.Context, made ports.MadeDevice) (
 		}
 	}
 	token, _ := os.ReadFile(filepath.Join(dir, tokenFile))
-	state.Ours = made.Token != "" && strings.TrimSpace(string(token)) == made.Token && !avdRenamed(dir, made.Name)
+	if made.Token == "" || strings.TrimSpace(string(token)) != made.Token {
+		return state, nil
+	}
+	name, err := avdDisplayName(dir)
+	if err != nil {
+		return ports.MadeDeviceState{}, errors.Errorf("read the name of emulator %s: %w", made.ID, err)
+	}
+	state.Ours = name == made.Name
 	return state, nil
 }
 
-func avdRenamed(dir, name string) bool {
-	config, _ := os.ReadFile(filepath.Join(dir, "config.ini"))
+func avdDisplayName(dir string) (string, error) {
+	config, err := os.ReadFile(filepath.Join(dir, "config.ini"))
+	if err != nil {
+		return "", err
+	}
 	for _, line := range strings.Split(string(config), "\n") {
 		if key, value, _ := strings.Cut(line, "="); strings.TrimSpace(key) == displayNameKey {
-			return strings.TrimSpace(value) != name
+			return strings.TrimSpace(value), nil
 		}
 	}
-	return false
+	return "", errors.New("its settings have none")
+}
+
+// avdmanager is the avdmanager command, made to use the folder the emulator
+// reads: it follows ANDROID_USER_HOME, which the emulator ignores.
+func avdmanager(args ...string) (name string, all []string) {
+	tool := avdmanagerPath(androidSDK())
+	if os.Getenv("ANDROID_USER_HOME") == "" || os.Getenv("ANDROID_AVD_HOME") != "" {
+		return tool, args
+	}
+	return "env", append([]string{"ANDROID_AVD_HOME=" + avdHome(), tool}, args...)
 }
 
 // DeleteMade implements ports.DeviceMaker.
@@ -401,7 +427,8 @@ func (p *Provider) DeleteMade(ctx context.Context, made ports.MadeDevice) error 
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	if made.Platform == ports.DevicePlatformAndroid {
-		return p.runTool(ctx, avdmanagerPath(androidSDK()), "delete", "avd", "-n", made.ID)
+		tool, args := avdmanager("delete", "avd", "-n", made.ID)
+		return p.runTool(ctx, tool, args...)
 	}
 	if err := p.runTool(ctx, "xcrun", "simctl", "delete", made.ID); err != nil {
 		return err
