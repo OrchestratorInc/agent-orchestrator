@@ -8075,7 +8075,7 @@
 	"dictation.engineDescription": "Which installed speech model turns your voice into words.",
 	"dictation.noEngine": "No model installed",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "The language you speak. It picks the recommended model.",
+	"dictation.languageDescription": "При выборе «Same as the app» язык определяется автоматически. Если выбрать язык, речь будет распознаваться только на этом языке.",
 	"dictation.systemLanguage": "Same as the app",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",

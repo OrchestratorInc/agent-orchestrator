@@ -7577,7 +7577,7 @@
 	"dictation.engineDescription": "Which installed speech model turns your voice into words.",
 	"dictation.noEngine": "No model installed",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "The language you speak. It picks the recommended model.",
+	"dictation.languageDescription": "「Same as the app」では言語が自動検出されます。言語を指定すると、音声認識には指定した言語のみが使われます。",
 	"dictation.systemLanguage": "Same as the app",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",
