@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -27,6 +28,9 @@ func (m *Manager) PreflightOrchestratorStart(
 ) error {
 	if _, ok := m.agents.Agent(harness); !ok {
 		return errors.Errorf("spawn: %w: %q", ErrUnknownHarness, harness)
+	}
+	if err := m.checkGlobalOrchestratorCallerCeiling(ctx, domain.SessionID(caller.From(ctx)), harness, domain.ProjectConfig{}); err != nil {
+		return errors.Errorf("spawn: %w", err)
 	}
 	if harness.ChatOnly() {
 		if requestedMode == domain.SessionModeTUI {

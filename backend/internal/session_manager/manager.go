@@ -1640,23 +1640,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A session-owned global V2 orchestrator runs in Chat with permissions
 	// bypassed. Refuse it before any durable state when the starting session's
 	// approval ceiling is below bypass, so the fixed mode cannot exceed it.
-	if cfg.ProjectID == "" && cfg.Kind == domain.KindOrchestrator && cfg.ParentSessionID != "" &&
-		m.chatOnlyOrchestrator(ctx, cfg.Kind) &&
-		slices.Contains(m.chatPermissionModes(ctx, resolvedHarness), ports.PermissionModeBypassPermissions) {
-		parent, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
-		if err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: load parent session %s: %w", cfg.ParentSessionID, err)
-		}
-		if found {
-			settings, err := m.parentSettings(ctx, parent)
-			if err != nil {
-				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-			}
-			ceiling := m.childPermissionCeiling(settings.ApprovalMode, resolvedHarness, project.Config)
-			if permissionRank(ceiling) < permissionRank(ports.PermissionModeBypassPermissions) {
-				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: the global V2 orchestrator runs with permissions bypassed, which the starting session's %q approval mode does not allow",
-					ErrSpawnPermissionExceedsPolicy, ceiling)
-			}
+	if cfg.ProjectID == "" && cfg.Kind == domain.KindOrchestrator {
+		if err := m.checkGlobalOrchestratorCallerCeiling(ctx, cfg.ParentSessionID, resolvedHarness, project.Config); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
 	}
 	// A per-project role override picks the harness when the spawn names none,
@@ -10549,4 +10535,32 @@ func (m *Manager) logRelaunchFailure(operation string, id domain.SessionID, err 
 	if errors.As(err, &relaunchErr) {
 		m.logger.Warn(operation+": relaunch failed", "sessionID", id, "step", relaunchErr.Step, "error", err)
 	}
+}
+
+// checkGlobalOrchestratorCallerCeiling refuses a session-owned global V2
+// orchestrator whose starting session's approval ceiling is below the fixed
+// bypass mode Chat applies. It runs before retirement (PreflightOrchestratorStart)
+// and again when the spawn commits.
+func (m *Manager) checkGlobalOrchestratorCallerCeiling(ctx context.Context, parentID domain.SessionID, harness domain.AgentHarness, project domain.ProjectConfig) error {
+	if parentID == "" || !m.chatOnlyOrchestrator(ctx, domain.KindOrchestrator) ||
+		!slices.Contains(m.chatPermissionModes(ctx, harness), ports.PermissionModeBypassPermissions) {
+		return nil
+	}
+	parent, found, err := m.store.GetSession(ctx, parentID)
+	if err != nil {
+		return errors.Errorf("load parent session %s: %w", parentID, err)
+	}
+	if !found {
+		return nil
+	}
+	settings, err := m.parentSettings(ctx, parent)
+	if err != nil {
+		return err
+	}
+	ceiling := m.childPermissionCeiling(settings.ApprovalMode, harness, project)
+	if permissionRank(ceiling) < permissionRank(ports.PermissionModeBypassPermissions) {
+		return errors.Errorf("%w: the global V2 orchestrator runs with permissions bypassed, which the starting session's %q approval mode does not allow",
+			ErrSpawnPermissionExceedsPolicy, ceiling)
+	}
+	return nil
 }

@@ -3844,42 +3844,34 @@ func (s *Service) checkGlobalOrchestratorCallerCeiling(ctx context.Context, sess
 	if !ok || record.ParentSessionID == "" {
 		return nil
 	}
-	parentID := record.ParentSessionID
-	seen := map[domain.SessionID]bool{}
-	for !seen[parentID] {
-		seen[parentID] = true
-		parent, found, err := s.sessions.GetSession(ctx, parentID)
-		if err != nil {
-			return errors.Errorf("read global orchestrator caller %s: %w", parentID, err)
+	// Check the immediate session that started the orchestrator: a subagent
+	// whose own mode was lowered must not inherit its ancestor's bypass.
+	parent, found, err := s.sessions.GetSession(ctx, record.ParentSessionID)
+	if err != nil {
+		return errors.Errorf("read global orchestrator caller %s: %w", record.ParentSessionID, err)
+	}
+	if !found {
+		return errors.Errorf("%w: the global orchestrator's starting session %s cannot be read", ports.ErrChatPermissionModeUnsupported, record.ParentSessionID)
+	}
+	mode := parent.Metadata.Permissions
+	conversation, err := s.store.ConversationForSession(ctx, parent.ID)
+	if err == nil {
+		if conversation.Settings.ApprovalMode != "" {
+			mode = conversation.Settings.ApprovalMode
 		}
-		if !found {
-			return errors.Errorf("%w: the global orchestrator's starting session %s cannot be read", ports.ErrChatPermissionModeUnsupported, parentID)
-		}
-		if parent.Kind == domain.KindSubagent && parent.ParentSessionID != "" {
-			parentID = parent.ParentSessionID
-			continue
-		}
-		mode := parent.Metadata.Permissions
-		conversation, err := s.store.ConversationForSession(ctx, parentID)
-		if err == nil {
-			if conversation.Settings.ApprovalMode != "" {
-				mode = conversation.Settings.ApprovalMode
-			}
-		} else if !errors.Is(err, domain.ErrNoConversation) {
-			return errors.Errorf("read global orchestrator caller settings %s: %w", parentID, err)
-		}
-		if mode == "" {
-			mode = ports.PermissionModeAuto
-		}
-		ceiling := domain.PortablePermissionMode(parent.Harness, mode)
-		rank := func(mode domain.PermissionMode) int {
-			return slices.Index(ports.PermissionModesStrictestFirst, mode)
-		}
-		if rank(ceiling) < rank(fixedMode) {
-			return errors.Errorf("%w: the global orchestrator requires bypass permissions, which %s's %q approval mode does not allow",
-				ports.ErrChatPermissionModeUnsupported, parentID, ceiling)
-		}
-		return nil
+	} else if !errors.Is(err, domain.ErrNoConversation) {
+		return errors.Errorf("read global orchestrator caller settings %s: %w", parent.ID, err)
+	}
+	if mode == "" {
+		mode = ports.PermissionModeAuto
+	}
+	ceiling := domain.PortablePermissionMode(parent.Harness, mode)
+	rank := func(mode domain.PermissionMode) int {
+		return slices.Index(ports.PermissionModesStrictestFirst, mode)
+	}
+	if rank(ceiling) < rank(fixedMode) {
+		return errors.Errorf("%w: the global orchestrator requires bypass permissions, which %s's %q approval mode does not allow",
+			ports.ErrChatPermissionModeUnsupported, parent.ID, ceiling)
 	}
 	return nil
 }

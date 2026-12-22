@@ -1619,17 +1619,19 @@ function GlobalOrchestratorRow({
 	const label = t("shell.globalOrchestrator");
 	const indicator = session ? getSessionRowIndicator(session) : null;
 	const working = indicator === "working" || indicator === "fixing_ci";
-	const readKey = session ? sessionReadKey(session) : "";
-	const readUntil = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
-	const markRead = useSessionReadStore((state) => state.markRead);
-	const updatedAt = session ? Date.parse(session.updatedAt) : Number.NaN;
-	const unread = Boolean(session && !active && Number.isFinite(updatedAt) && updatedAt > readUntil);
+	const lastMessage = useBotLastMessage(session?.id, session?.hostId, session?.cloud?.orgId, session?.cloud?.orchestratorV2).data;
 	// Having the global chat open reads it, including anything that lands while
-	// it is open; the badge alone only hid the unread state until navigation.
-	useEffect(() => {
-		if (!active || !session || !Number.isFinite(updatedAt)) return;
-		markRead(readKey, updatedAt);
-	}, [active, markRead, readKey, session, updatedAt]);
+	// it is open; a preview's assistant replies are the same unread source as
+	// project orchestrator rows, falling back to the session timestamp.
+	useMarkBotChatRead(active ? session : undefined, lastMessage?.assistantMessageTimes);
+	const readKey = session ? sessionReadKey(session) : "";
+	const readUntil = useSessionReadStore((state) => (session ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
+	const updatedAt = session ? Date.parse(session.updatedAt) : Number.NaN;
+	const sessionUnread = Boolean(session && Number.isFinite(updatedAt) && updatedAt > readUntil);
+	const unreadCount = session
+		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread).count
+		: 0;
+	const unread = unreadCount > 0;
 	const activityText = indicator
 		? t(indicator === "attention" ? attentionLabelKey(session?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 		: null;

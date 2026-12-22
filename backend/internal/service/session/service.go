@@ -1323,8 +1323,12 @@ func (s *Service) spawnGlobalOrchestrator(
 		return domain.Session{}, apierr.Invalid("GLOBAL_ORCHESTRATOR_AGENT_UNAVAILABLE", "No agent is available to run the global orchestrator", nil)
 	}
 	if len(existing) > 0 {
+		incumbent := newestSession(existing)
 		if mode == "" {
-			mode = newestSession(existing).Mode
+			mode = incumbent.Mode
+		}
+		if approval == "" {
+			approval = s.orchestratorApprovalChoice(ctx, incumbent)
 		}
 		if err := ctx.Err(); err != nil {
 			return domain.Session{}, toSpawnAPIError(err)
@@ -1368,6 +1372,26 @@ func (s *Service) spawnGlobalOrchestrator(
 		return domain.Session{}, err
 	}
 	return sess, nil
+}
+
+// orchestratorApprovalChoice is the approval mode a clean global replacement
+// carries when the request omits one: the user's saved choice for the
+// incumbent's conversation (the mode V2 replaced, when it fixed one), else the
+// session's stored approval mode.
+func (s *Service) orchestratorApprovalChoice(ctx context.Context, incumbent domain.Session) domain.PermissionMode {
+	if conversations, ok := s.store.(interface {
+		ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	}); ok {
+		if conversation, err := conversations.ConversationForSession(ctx, incumbent.ID); err == nil {
+			if conversation.ReplacedApprovalMode != nil && *conversation.ReplacedApprovalMode != "" {
+				return *conversation.ReplacedApprovalMode
+			}
+			if conversation.Settings.ApprovalMode != "" {
+				return conversation.Settings.ApprovalMode
+			}
+		}
+	}
+	return incumbent.Metadata.Permissions
 }
 
 // spawnOrchestratorLocked is SpawnOrchestrator for a caller that already
