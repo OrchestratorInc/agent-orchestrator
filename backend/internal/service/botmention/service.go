@@ -24,6 +24,7 @@ const (
 	recheck          = 2 * time.Second
 	idle             = time.Minute
 	deliveryGrace    = time.Minute
+	deliveryTimeout  = 30 * time.Second
 	maxReplyInPrompt = 4000
 	deliveryIDPrefix = "bot-mention:"
 )
@@ -58,6 +59,8 @@ type Deps struct {
 	Mode   func(context.Context) domain.OrchestratorMode
 	Logger *slog.Logger
 	Now    func() time.Time
+	// DeliveryTimeout bounds each delivery; zero means the default.
+	DeliveryTimeout time.Duration
 }
 
 // Service shares mentions and follows them until each is answered.
@@ -68,6 +71,8 @@ type Service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	wake  chan struct{}
+
+	deliveryTimeout time.Duration
 }
 
 // New builds an idle Service.
@@ -78,7 +83,11 @@ func New(d Deps) *Service {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Service{store: d.Store, chat: d.Chat, mode: d.Mode, log: d.Logger, now: d.Now, wake: make(chan struct{}, 1)}
+	if d.DeliveryTimeout == 0 {
+		d.DeliveryTimeout = deliveryTimeout
+	}
+	return &Service{store: d.Store, chat: d.Chat, mode: d.Mode, log: d.Logger, now: d.Now, wake: make(chan struct{}, 1),
+		deliveryTimeout: d.DeliveryTimeout}
 }
 
 // Mention is an orchestrator picked in the composer.
@@ -191,13 +200,19 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		if err == nil && !recorded {
 			continue
 		}
+		failure := "Your message did not reach " + mention.TargetName + ". Send it again."
 		if err == nil {
-			err = s.chat.RelaySharedChatTurn(ctx, mention.TargetSessionID, sharedText(mention, plan.mentions, text),
+			relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
+			err = s.chat.RelaySharedChatTurn(relay, mention.TargetSessionID, sharedText(mention, plan.mentions, text),
 				deliveryIDPrefix+mention.ClientMessageID, mention.OriginName)
+			if errors.Is(relay.Err(), context.DeadlineExceeded) {
+				failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
+			}
+			cancel()
 		}
 		if err != nil {
 			s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
-			if err := s.fail(ctx, mention, "Your message did not reach "+mention.TargetName+". Send it again."); err != nil {
+			if err := s.fail(ctx, mention, failure); err != nil {
 				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
 			}
 		}

@@ -23,9 +23,14 @@ type fakeChat struct {
 	turns     map[domain.SessionID]string
 	replies   []domain.BotReply
 	refuse    error
+	silent    bool
 }
 
 func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
+	if c.silent {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if c.refuse != nil {
 		return c.refuse
 	}
@@ -104,7 +109,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.chat = &fakeChat{t: t, store: store, now: f.now, delivered: map[domain.SessionID]string{}, turns: map[domain.SessionID]string{}}
 	f.service = botmention.New(botmention.Deps{
-		Store: store, Chat: f.chat, Now: func() time.Time { return f.now },
+		Store: store, Chat: f.chat, Now: func() time.Time { return f.now }, DeliveryTimeout: 50 * time.Millisecond,
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
 	})
 	return f
@@ -170,6 +175,14 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("silent provider", func(t *testing.T) {
+		f := newFixture(t)
+		f.chat.silent = true
+		f.share(t, "m1")
+		if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed || !strings.Contains(f.chat.replies[0].Text, "in time") {
+			t.Fatalf("replies = %+v", f.chat.replies)
+		}
+	})
 	t.Run("delivery refused", func(t *testing.T) {
 		f := newFixture(t)
 		f.chat.refuse = errors.New("no controller")
