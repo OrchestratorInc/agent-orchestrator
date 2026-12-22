@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -367,6 +368,8 @@ type Controller struct {
 	// the row so the two cannot drift.
 	settings   domain.ConversationSettings
 	queueStops []*queueStop
+	// waitingStops are targeted Stops not yet decided, by the turn each names.
+	waitingStops map[*queueStop]string
 	// handoff closes source-controller intake while ownership is being changed.
 	// Interface drain keeps dispatching accepted rows, except a held queue during
 	// an account move; interface interrupt and an idle branch mutation stop
@@ -3664,6 +3667,22 @@ type queueStop struct {
 	harness domain.AgentHarness
 }
 
+// takeWaitingStops makes the user's Stops still waiting for a turn AO ended cancel its queue.
+func (c *Controller) takeWaitingStops(ctx context.Context, providerTurnID string) {
+	c.mu.Lock()
+	waiting := maps.Clone(c.waitingStops)
+	c.mu.Unlock()
+	for stop, turnID := range waiting {
+		turn, err := c.store.TurnByID(ctx, turnID)
+		if err != nil || turn.ConversationID != c.conversation.ID || turn.ProviderTurnID != providerTurnID {
+			continue
+		}
+		c.mu.Lock()
+		c.queueStops = append(c.queueStops, stop)
+		c.mu.Unlock()
+	}
+}
+
 func (c *Controller) removeQueueStop(stop *queueStop) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -3712,6 +3731,15 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, keepQueue bool) error {
 	var aimed domain.ConversationTurn
 	if expectedTurnID != "" {
+		// AO's own interrupt can end the turn, and let its queue go on, before this gets the dispatch lock.
+		waiting := &queueStop{cutoff: c.now(), harness: c.harness}
+		c.mu.Lock()
+		if c.waitingStops == nil {
+			c.waitingStops = map[*queueStop]string{}
+		}
+		c.waitingStops[waiting] = expectedTurnID
+		c.mu.Unlock()
+		defer func() { c.mu.Lock(); delete(c.waitingStops, waiting); c.mu.Unlock() }()
 		// Answer the common stale case before cancelling forks or withdrawing steers
 		// that belong to a later turn. The check is repeated under sendMu below.
 		var err error
@@ -3959,6 +3987,9 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	}
 	c.mu.Unlock()
 
+	if stop == nil {
+		c.takeWaitingStops(ctx, targetProviderTurnID)
+	}
 	c.reportActivity(ctx, domain.ActivityIdle, "chat.interrupt.reconciled", now)
 	// drainLocked consumes the Stop, cancels the affected queue entries, and
 	// dispatches the oldest surviving prompt.
@@ -5164,8 +5195,11 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		c.mu.Lock()
 		stoppedByAO := c.stoppedKeepingQueue != "" && c.stoppedKeepingQueue == event.ProviderTurnID
 		c.mu.Unlock()
-		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
-			(stoppedByAO && settledTurnState(event) == domain.TurnStateInterrupted) ||
+		stoppedByAO = stoppedByAO && settledTurnState(event) == domain.TurnStateInterrupted
+		if stoppedByAO {
+			c.takeWaitingStops(ctx, event.ProviderTurnID)
+		}
+		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted || stoppedByAO ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&

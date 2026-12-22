@@ -3,7 +3,9 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -99,6 +101,72 @@ func TestInterruptTurnStopsTheNamedRunningTurn(t *testing.T) {
 	conv.activeMu.Unlock()
 	if len(attempts) != 1 || attempts[0] != "provider-turn-1" {
 		t.Fatalf("provider interrupt attempts = %v, want [provider-turn-1]", attempts)
+	}
+}
+
+// heldStopConversation holds a targeted Stop after its first check, before it gets the dispatch lock.
+type heldStopConversation struct {
+	*fakeConversation
+	interruptErr  error
+	held, release chan struct{}
+}
+
+func (c *heldStopConversation) Interrupt(context.Context, string) error { return c.interruptErr }
+
+func (c *heldStopConversation) WithdrawPendingSteersFor(string) func() {
+	close(c.held)
+	<-c.release
+	return nil
+}
+
+func TestInterruptTurnCancelsTheQueueWhenAOStopsTheTurnFirst(t *testing.T) {
+	for name, tc := range map[string]struct {
+		interruptErr error
+		byAO         bool
+		ends         domain.TurnState
+		want         error
+		sent         []string
+	}{
+		"AO's interrupt ends the turn":       {byAO: true, ends: domain.TurnStateInterrupted, want: chatsvc.ErrTurnAlreadyStopped, sent: []string{"running", "after Stop"}},
+		"the turn had ended at the provider": {interruptErr: ports.ErrChatNoActiveTurn, byAO: true, want: chatsvc.ErrTurnAlreadyStopped, sent: []string{"running", "after Stop"}},
+		"the turn completes by itself":       {ends: domain.TurnStateCompleted, want: chatsvc.ErrNoActiveTurn, sent: []string{"running", "queued"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conv := &heldStopConversation{newFakeConversation(), tc.interruptErr, make(chan struct{}), make(chan struct{})}
+			h := newHarnessWithConversation(t, conv)
+			ctx := context.Background()
+			send := func(text string) domain.ConversationTurn {
+				turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return turn
+			}
+			running := send("running")
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			send("queued")
+			stopped := make(chan error, 1)
+			go func() { stopped <- h.svc.InterruptTurn(ctx, testSession, running.ID) }()
+			<-conv.held
+			if tc.byAO {
+				h.advance(time.Second)
+				send("after Stop")
+				if err := h.svc.InterruptKeepingQueue(ctx, testSession); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.ends != "" {
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: tc.ends})
+			}
+			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(conv.sentTexts()) == 2 })
+			close(conv.release)
+			if err := <-stopped; !errors.Is(err, tc.want) {
+				t.Fatalf("Stop = %v, want %v", err, tc.want)
+			}
+			if got := conv.sentTexts(); !slices.Equal(got, tc.sent) {
+				t.Fatalf("sent %q, want %q", got, tc.sent)
+			}
+		})
 	}
 }
 
