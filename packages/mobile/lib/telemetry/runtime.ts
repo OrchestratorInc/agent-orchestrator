@@ -25,7 +25,8 @@ import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
 import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, type StartupMarks } from "./launchTiming";
-import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
+import { inJourneySample } from "./journeys";
+import { createUiUsageTracker, UI_EVENTS, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { setConnectionWaitSink } from "./connectionWaits";
 import { setMessageSentSink } from "./messagesSent";
@@ -160,7 +161,8 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	const live = telemetry;
 	uiUsageTracker = createUiUsageTracker({
 		now: Date.now,
-		capture: (event, properties) => live.capture(event, properties),
+		capture: (event, properties, at) => (event !== UI_EVENTS.journeyStep || inJourneySample(cachedInstallId()))
+			&& live.capture(event, properties, at),
 		save: (state) => void AsyncStorage.setItem(UI_USAGE_STORAGE_KEY, JSON.stringify(state)).catch(() => {}),
 		clear: () => void AsyncStorage.removeItem(UI_USAGE_STORAGE_KEY).catch(() => {}),
 	});

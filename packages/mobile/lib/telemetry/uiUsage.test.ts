@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sanitizeMobileProperties } from "./sanitize";
 import { createUiUsageTracker, ERROR_REPEAT_MS, type PersistedUiUsage, UI_EVENTS, UI_WINDOW_MS } from "./uiUsage";
 
 const T0 = Date.UTC(2026, 10, 25, 10, 0, 0);
@@ -526,5 +527,128 @@ describe("performance", () => {
 		t.tracker.restore({ window, viewedDay: "", viewed: [] } as unknown as PersistedUiUsage);
 		expect(t.of(UI_EVENTS.summary)).toHaveLength(1);
 		expect(t.of(UI_EVENTS.performance)).toHaveLength(0);
+	});
+});
+
+describe("orchestrator and worker openings", () => {
+	function summaryAfter(run: (t: ReturnType<typeof setup>) => void) {
+		const t = setup();
+		run(t);
+		t.advance(UI_WINDOW_MS);
+		t.tracker.setForeground(false);
+		return t.of(UI_EVENTS.summary)[0].props;
+	}
+	const open = (t: ReturnType<typeof setup>, from: Parameters<typeof t.tracker.setRoute>[0], key: string, kind?: "orchestrator" | "worker") => {
+		t.tracker.setRoute(from);
+		t.advance(2_000);
+		t.tracker.setRoute("session");
+		t.tracker.sessionOpened(key, kind);
+		t.advance(2_000);
+	};
+
+	it("counts each kind by where it was opened from, with the Projects tab and a project's page apart", () => {
+		const props = summaryAfter((t) => {
+			open(t, "board", "h|o1", "orchestrator");
+			open(t, "board", "h|w1", "worker");
+			open(t, "projects", "h|o1", "orchestrator");
+			open(t, "project", "h|o1", "orchestrator");
+			open(t, "project", "h|w1", "worker");
+			// A worker opened straight from the session before it.
+			t.tracker.sessionOpened("h|w2", "worker");
+			t.tracker.setRoute("board");
+			t.advance(2_000);
+			t.tracker.openedBy("notification", { sessionId: "o1" });
+			t.tracker.setRoute("session");
+			t.tracker.sessionOpened("h|o1", "orchestrator");
+		});
+		expect(Object.fromEntries(Object.entries(props).filter(([name]) => name.includes("_open_") && !name.startsWith("surface_")))).toEqual({
+			session_open_count: 7,
+			session_open_from_board_count: 2,
+			session_open_from_project_count: 3,
+			session_open_from_session_count: 1,
+			session_open_from_notification_count: 1,
+			orchestrator_open_count: 4,
+			orchestrator_open_from_board_count: 1,
+			orchestrator_open_from_projects_count: 1,
+			orchestrator_open_from_project_count: 1,
+			orchestrator_open_from_notification_count: 1,
+			worker_open_count: 3,
+			worker_open_from_board_count: 1,
+			worker_open_from_project_count: 1,
+			worker_open_from_session_count: 1,
+		});
+		for (const [name, value] of Object.entries(props)) if (name.includes("_open_from_")) expect(sanitizeMobileProperties(UI_EVENTS.summary, { [name]: value })).toEqual({ [name]: value });
+	});
+
+	it("counts the kind once when it is known only after the opening", () => {
+		const props = summaryAfter((t) => {
+			open(t, "projects", "cloud|o1");
+			t.tracker.sessionReturned("cloud|o1", "orchestrator");
+			t.tracker.sessionReturned("cloud|o1", "orchestrator");
+			open(t, "board", "cloud|x");
+		});
+		expect(props).toMatchObject({ session_open_count: 2, orchestrator_open_count: 1, orchestrator_open_from_projects_count: 1 });
+		expect(props).not.toHaveProperty("worker_open_count");
+	});
+
+	it("carries the counts across a relaunch, and takes a window saved before they existed", () => {
+		const first = setup();
+		open(first, "board", "h|o1", "orchestrator");
+		first.tracker.setForeground(false);
+		const saved = first.saved.at(-1)!;
+		const finish = (state: PersistedUiUsage) => {
+			const next = setup();
+			next.tracker.restore(state);
+			open(next, "board", "h|o1", "orchestrator");
+			next.advance(UI_WINDOW_MS);
+			next.tracker.setForeground(false);
+			return next.of(UI_EVENTS.summary)[0].props;
+		};
+		expect(finish(saved)).toMatchObject({ session_open_count: 2, orchestrator_open_from_board_count: 2 });
+		const { sessionOpensByKind: _, ...older } = saved.window;
+		expect(finish({ ...saved, window: older as PersistedUiUsage["window"] })).toMatchObject({ session_open_count: 2, orchestrator_open_from_board_count: 1 });
+	});
+});
+
+describe("journey steps", () => {
+	it("follows the route and the session's kind, across visits", () => {
+		const t = setup();
+		t.tracker.setRoute("board");
+		t.advance(3_000);
+		t.tracker.setRoute("session");
+		t.tracker.setVariant("session", "session_chat");
+		t.tracker.sessionOpened("h|o1", "orchestrator");
+		t.advance(3_000);
+		// A worker opened over it: the route's segments and the chat stay as they were.
+		t.tracker.sessionOpened("h|w1", "worker");
+		t.advance(3_000);
+		t.tracker.setRoute("files");
+		t.advance(3_000);
+		t.tracker.setRoute("session");
+		t.tracker.sessionReturned("h|w1", "worker");
+		t.advance(3_000);
+		t.tracker.setForeground(false);
+		t.advance(60_000);
+		t.tracker.setForeground(true);
+		t.advance(3_000);
+		t.tracker.setForeground(false);
+		const steps = t.of(UI_EVENTS.journeyStep).map((c) => c.props);
+		expect(steps.map((step) => [step.step_number, step.screen])).toEqual([[1, "board"], [2, "orchestrator"], [3, "worker"], [4, "files"], [5, "worker"], [1, "worker"]]);
+		for (const step of steps) expect(sanitizeMobileProperties(UI_EVENTS.journeyStep, step)).toEqual(step);
+	});
+
+	it("sends nothing while telemetry is off, and starts afresh after", () => {
+		const t = setup();
+		t.tracker.setRoute("board");
+		t.advance(3_000);
+		t.tracker.setEnabled(false);
+		t.tracker.setRoute("projects");
+		t.advance(3_000);
+		t.tracker.setRoute("prs");
+		t.advance(3_000);
+		t.tracker.setEnabled(true);
+		t.advance(3_000);
+		t.tracker.setRoute("board");
+		expect(t.of(UI_EVENTS.journeyStep).map((c) => c.props)).toEqual([{ screen: "prs", step_number: 1 }]);
 	});
 });

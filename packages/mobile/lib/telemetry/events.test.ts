@@ -21,6 +21,7 @@ describe("mobile event names", () => {
 			surfaceViewed: "mobile.surfaces.viewed",
 			usageSummary: "mobile.ui.usage_summary",
 			errorShown: "mobile.ui.error_shown",
+			journeyStep: "mobile.journeys.step_taken",
 			launchTimed: "mobile.launches.timed",
 			uiPerformance: "mobile.usage.ui_performance",
 			experimentToggled: "mobile.app.experiment_toggled",

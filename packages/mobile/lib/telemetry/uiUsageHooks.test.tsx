@@ -84,14 +84,28 @@ describe("useSessionSurface", () => {
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", "session_chat");
 		act(() => renderer!.update(<Probe form="tui" />));
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", "session_tui");
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"]]);
-		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1");
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined]]);
+		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1", undefined);
 		// The same route showing another session is a new opening.
 		act(() => renderer!.update(<Probe form="tui" id="s2" />));
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"], ["h|s2"]]);
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined], ["h|s2", undefined]]);
 		act(() => renderer!.unmount());
 		renderer = undefined;
 		expect(tracker.setVariant).toHaveBeenLastCalledWith("session", null);
+	});
+});
+
+describe("useSessionSurface kind", () => {
+	function Probe({ kind }: { kind?: "orchestrator" | "worker" }) {
+		useSessionSurface("cloud", "cloud|s1", kind);
+		return null;
+	}
+
+	it("tells the tracker a kind known only after the opening, without a second opening", () => {
+		act(() => { renderer = create(<Probe />); });
+		act(() => renderer!.update(<Probe kind="orchestrator" />));
+		expect(tracker.sessionOpened.mock.calls).toEqual([["cloud|s1", undefined]]);
+		expect(tracker.sessionReturned.mock.calls).toEqual([["cloud|s1", "orchestrator"]]);
 	});
 });
 
@@ -109,13 +123,13 @@ describe("useSessionSurface focus", () => {
 		expect(tracker.sessionOpened).not.toHaveBeenCalled();
 		focus.focused = true;
 		act(() => renderer!.update(<Probe form="chat" />));
-		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1"]]);
+		expect(tracker.sessionOpened.mock.calls).toEqual([["h|s1", undefined]]);
 		focus.focused = false;
 		act(() => renderer!.update(<Probe form="chat" />));
 		focus.focused = true;
 		act(() => renderer!.update(<Probe form="chat" />));
 		expect(tracker.sessionOpened).toHaveBeenCalledTimes(1);
-		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1");
+		expect(tracker.sessionReturned).toHaveBeenCalledWith("h|s1", undefined);
 	});
 });
 
