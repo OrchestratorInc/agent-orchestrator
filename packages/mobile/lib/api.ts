@@ -996,17 +996,21 @@ export function previewArtifactPath(sessionId: string, entry: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/preview/artifacts/${entry.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export async function getPreview(cfg: ServerConfig, id: string): Promise<{ entry: string; url: string; authenticated: boolean } | null> {
+export type SessionPreview = { entry: string; url: string; authenticated: boolean; source: "file" | "artifact" | "url"; sourceUrl?: string };
+
+export async function getPreview(cfg: ServerConfig, id: string): Promise<SessionPreview | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/preview`);
 	const data = await res.json();
 	const entry = typeof data?.entry === "string" ? data.entry.trim() : "";
 	if (entry) {
-		const path = data?.source === "artifact" ? previewArtifactPath(id, entry) : previewFilePath(id, entry);
+		const source = data?.source === "artifact" ? "artifact" : "file";
+		const path = source === "artifact" ? previewArtifactPath(id, entry) : previewFilePath(id, entry);
 		const url = `${httpBase(cfg)}${path}`;
-		return { entry, url, authenticated: true };
+		return { entry, url, authenticated: true, source };
 	}
-	const external = mobileReachablePreviewURL(typeof data?.previewUrl === "string" ? data.previewUrl : undefined, cfg.host);
-	return external ? { entry: external.hostname, url: external.href, authenticated: false } : null;
+	const raw = typeof data?.previewUrl === "string" ? data.previewUrl : undefined;
+	const external = mobileReachablePreviewURL(raw, cfg.host);
+	return external ? { entry: external.hostname, url: external.href, authenticated: false, source: "url", sourceUrl: raw } : null;
 }
 
 // ---- Artifacts --------------------------------------------------------------
