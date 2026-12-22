@@ -171,10 +171,11 @@ describe("cloud client", () => {
 		expect([calls[0].init.method, calls[0].url]).toEqual(["GET", "https://api.example.test/api/cloud/v1/me/artifact-shares"]);
 	});
 
-	it("reuses a caller's idempotency key so a retried send is not duplicated", async () => {
+	it("sends the phone's time zone and reuses the caller's idempotency key on retry", async () => {
 		const { client, calls } = harness(() => ok({ event: {} }, 202));
 		await client.sendMessage("o", "s", { text: "hi" }, "msg-1");
 		await client.sendMessage("o", "s", { text: "hi" }, "msg-1");
+		expect(calls[0].init.headers).toHaveProperty("X-AO-Timezone", Intl.DateTimeFormat().resolvedOptions().timeZone);
 		expect(calls.map((call) => (call.init.headers as Record<string, string>)["Idempotency-Key"])).toEqual(["msg-1", "msg-1"]);
 	});
 

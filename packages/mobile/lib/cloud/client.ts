@@ -73,6 +73,7 @@ type SendOptions = {
 	query?: Query;
 	body?: unknown;
 	idempotencyKey?: string;
+	includeTimeZone?: boolean;
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	/**
@@ -236,6 +237,14 @@ export function createCloudClient(options: CloudClientOptions) {
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
+		if (init.includeTimeZone) {
+			try {
+				const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+				if (zone) headers["X-AO-Timezone"] = zone;
+			} catch {
+				// An unavailable time zone must not block chat.
+			}
+		}
 		const startedAt = Date.now();
 		let answered = false;
 		let answer: Response | undefined;
@@ -553,7 +562,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		listChatEvents: (orgId: string, sessionId: string, query: { after?: number; before?: number; since?: string; limit?: number; signal?: AbortSignal }) =>
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500 }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey, includeTimeZone: true }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
 		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
 			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
