@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -506,7 +508,7 @@ func (s *Store) ApplyUsageChunk(
 				return err
 			}
 			if err == nil {
-				matches, promoteAttribution := usageEventReplayDisposition(existing, ev)
+				matches, promoteAttribution := usageEventReplayDisposition(source.Harness, existing, ev)
 				if !matches {
 					return errors.Errorf("%w: binding %d event %q", domain.ErrUsageSourceEventConflict, source.BindingID, ev.SourceEventKey)
 				}
@@ -1004,6 +1006,7 @@ func (s *Store) ApplyLegacyUsageRepairs(
 			}
 			candidate := repair.Candidate
 			bindingID, err := q.UpdateLegacyUsageEvent(ctx, gen.UpdateLegacyUsageEventParams{
+				RepairedModelID:               stringOrNull(repair.RepairedModelID),
 				BillingProviderID:             sql.NullString{String: billingProviderID, Valid: true},
 				BillingProviderSource:         stringOrNull(string(repair.BillingProviderSource)),
 				ProviderUsageJson:             stringOrNull(repair.ProviderUsageJSON),
@@ -1238,17 +1241,20 @@ func (s *Store) HasOpenUsageAttribution(ctx context.Context, sourceID int64) (bo
 	return open != 0, nil
 }
 
-func usageEventReplayDisposition(existing gen.GetModelUsageEventByKeyRow, event domain.ModelUsageEvent) (matches, promoteAttribution bool) {
-	genericMatches := existing.ProviderID == string(event.ProviderID) && existing.ModelID == event.ModelID &&
+func usageEventReplayDisposition(harness domain.AgentHarness, existing gen.GetModelUsageEventByKeyRow, event domain.ModelUsageEvent) (matches, promoteAttribution bool) {
+	genericMatches := existing.ProviderID == string(event.ProviderID) &&
 		existing.UsageMeasurementKind == string(event.MeasurementKind) &&
 		existing.InputTokens == ptrInt64ToNull(event.Tokens.InputTokens) &&
 		existing.CachedInputTokens == ptrInt64ToNull(event.Tokens.CachedInputTokens) &&
 		existing.UncachedInputTokens == ptrInt64ToNull(event.Tokens.UncachedInputTokens) &&
 		existing.OutputTokens == ptrInt64ToNull(event.Tokens.OutputTokens)
-	// A stored object is immutable; a stored NULL predates the capture and the
-	// replay is allowed to enrich it.
-	if genericMatches && existing.ProviderUsageJson.Valid && event.ProviderUsageJSON != "" {
-		genericMatches = existing.ProviderUsageJson.String == event.ProviderUsageJSON
+	if !genericMatches {
+		return false, false
+	}
+	genericMatches = existing.ModelID == event.ModelID && (!existing.ProviderUsageJson.Valid ||
+		event.ProviderUsageJSON == "" || existing.ProviderUsageJson.String == event.ProviderUsageJSON)
+	if !genericMatches && harness == domain.HarnessAgy {
+		return agyReplayMatches(existing, event), false
 	}
 	// A stored row with no billing attribution predates this feature. Keep it
 	// token-only comparable so replay never rejects it; the legacy repairer owns
@@ -1263,6 +1269,27 @@ func usageEventReplayDisposition(existing gen.GetModelUsageEventByKeyRow, event 
 		return true, true
 	}
 	return existing.BillingProviderID.String == event.BillingProviderID, false
+}
+
+func agyReplayMatches(existing gen.GetModelUsageEventByKeyRow, event domain.ModelUsageEvent) bool {
+	var stored, replay map[string]json.RawMessage
+	if json.Unmarshal([]byte(existing.ProviderUsageJson.String), &stored) != nil ||
+		json.Unmarshal([]byte(event.ProviderUsageJSON), &replay) != nil {
+		return false
+	}
+	var enum uint64
+	if json.Unmarshal(stored["modelEnum"], &enum) != nil || enum == 0 {
+		return false
+	}
+	delete(stored, "model")
+	delete(replay, "model")
+	if !maps.EqualFunc(stored, replay, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+		return false
+	}
+	placeholder := "agy-model-" + string(stored["modelEnum"])
+	return (existing.ModelID == placeholder && !existing.BillingProviderID.Valid) ||
+		(event.ModelID == placeholder && event.BillingProviderID == "") ||
+		(existing.ModelID == event.ModelID && existing.BillingProviderID.String == event.BillingProviderID)
 }
 
 func usageAggregateFromGen(row gen.AggregateUsageBySessionHarnessModelRow) domain.UsageModelAggregate {
