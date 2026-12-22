@@ -7745,7 +7745,7 @@
 	"dictation.engineDescription": "Which installed speech model turns your voice into words.",
 	"dictation.noEngine": "No model installed",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "The language you speak. It picks the recommended model.",
+	"dictation.languageDescription": "앱과 동일하게 두면 인식이 자동으로 유지됩니다. 다른 언어를 선택하면 인식기가 해당 언어로 고정됩니다.",
 	"dictation.systemLanguage": "Same as the app",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",
