@@ -1,17 +1,61 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { type Pose, rest, turnFrames } from "../../lib/bot-poses";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { type Pose, rest, turnFrames } from "../../lib/bot-figure";
 
 export const WorkingMascot = createContext<"working" | "paused" | null>(null);
 
-type Frame = [duration: number, pose: Pose];
+export type MascotAnimation = "choice" | "preview";
+export type Frame = [duration: number, pose: Pose];
 const blink: Frame[] = [
 	[50, { eyes: "half" }],
 	[100, { eyes: "blink" }],
 	[50, { eyes: "half" }],
 ];
-const previewBlink: Frame[] = [[1800, rest], ...blink, [1800, rest]];
-const play: Frame[] = Array.from({ length: 47 }, (_, i): Frame => [37.5, { play: (i + 1) / 48 }]);
-const activeFrames: Frame[] = [...play, ...blink, ...play, [240, { eyes: "smile" }]];
+function phrase(interval: number): Frame[] {
+	return Array.from({ length: 47 }, (_, i): Frame => [interval, { play: (i + 1) / 48 }]);
+}
+const play = phrase(37.5);
+const hop: Frame[] = [
+	[110, { hop: 0 }],
+	[210, { hop: 1 }],
+	[60, { hop: 2 }],
+];
+const spin: Frame[] = [
+	[300, { spin: 0 }],
+	[1200, { spin: 1 }],
+	[1400, { spin: 2 }],
+	[500, { spin: 3 }],
+];
+function standby(duration: number): Frame[] {
+	return [[480, rest], [140, { eyes: "blink" }], [duration - 620, rest]];
+}
+const previewSequence: Frame[] = [
+	...standby(1800),
+	[220, rest],
+	...phrase(50),
+	[330, rest],
+	...standby(2400),
+	[500, rest],
+	[500, { dx: -1, dy: 0.2 }],
+	[500, { dx: 0.2, dy: -1 }],
+	[500, { dx: 1, dy: 0.1 }],
+	[500, rest],
+	...standby(2200),
+	...hop,
+	[620, rest],
+	...standby(2200),
+	[400, rest],
+	[1060, { eyes: "smile" }],
+	[140, rest],
+	...standby(2200),
+	...spin,
+	...standby(2200),
+	[400, rest],
+	[1060, { eyes: "squint" }],
+	[140, rest],
+	...standby(2000),
+];
+/** A face at work thinks for as long as the turn runs; `BotMascot` moves it on the wall clock. */
+const thinking: Pose = { think: true };
 const sequence: Frame[] = [
 	[480, rest],
 	...blink,
@@ -22,6 +66,8 @@ const sequence: Frame[] = [
 	[500, { dy: -1 }],
 	[500, { dx: 1 }],
 	[960, rest],
+	...hop,
+	[620, rest],
 	[1060, { eyes: "smile" }],
 	[660, rest],
 	...blink,
@@ -30,9 +76,22 @@ const sequence: Frame[] = [
 	[540, rest],
 	...turnFrames.map<Frame>((turn) => [140, { turn }]),
 	[560, rest],
+	...spin,
+	[560, rest],
 	...play,
 	[440, rest],
 ];
+
+export function loopPosition(frames: readonly Frame[], now: number): { index: number; left: number } {
+	const total = frames.reduce((sum, [duration]) => sum + duration, 0);
+	let at = ((now % total) + total) % total;
+	for (let index = 0; index < frames.length; index++) {
+		const duration = frames[index][0];
+		if (at < duration) return { index, left: duration - at };
+		at -= duration;
+	}
+	return { index: 0, left: frames[0][0] };
+}
 
 type Pointer = { clientX: number; clientY: number } | null;
 const trackers = new Set<(pointer: Pointer) => void>();
@@ -80,11 +139,13 @@ function subscribe(track: (pointer: Pointer) => void) {
 		});
 	};
 }
+const ROW = "button, a, [role=button], [role=treeitem]";
+
 function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	if (!point) return rest;
 	const rect = el.getBoundingClientRect();
 	if (!rect.width || rect.bottom < 0 || rect.top > window.innerHeight || (!sidebar && rect.height < 32)) return rest;
-	const bounds = (sidebar && el.closest("button, a, [role=button], [role=treeitem]")?.getBoundingClientRect()) || rect;
+	const bounds = (sidebar && el.closest(ROW)?.getBoundingClientRect()) || rect;
 	const x = point.clientX - rect.left - rect.width / 2;
 	const y = point.clientY - rect.top - rect.height * 0.425;
 	const distance = Math.hypot(x, y);
@@ -98,26 +159,34 @@ function follow(el: SVGSVGElement, sidebar: boolean, point: Pointer): Pose {
 	return { turn: yaw < 0 ? 13 : yaw > 0 ? 12 : 0, pitch, dx: Math.round(x / scale), dy: pitch ? 0 : Math.round(y / scale) };
 }
 
-export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean, blinking: boolean) {
+export function useMascotPose(sidebar: boolean, large: boolean, busy: boolean, animation?: MascotAnimation) {
 	const ref = useRef<SVGSVGElement>(null);
 	const working = useContext(WorkingMascot);
 	const [pose, setPose] = useState<Pose>(rest);
-	useEffect(() => {
+	// Before paint, so a face that mounts mid-loop is drawn in that pose on its first
+	// frame rather than resting for one frame and then jumping.
+	useLayoutEffect(() => {
 		const el = ref.current;
-		if (!el || !window.matchMedia || (!working && !sidebar && !preview)) return;
+		if (!el || !window.matchMedia || (!working && !sidebar && !large && !animation)) return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+		const choice = animation === "choice";
+		const preview = animation === "preview";
+		const started = preview ? Date.now() : 0;
 		let visible = true;
 		let timer: number | undefined;
 		let unsubscribe: (() => void) | undefined;
+		let unlisten: (() => void) | undefined;
 		function stop() {
 			window.clearTimeout(timer);
 			unsubscribe?.();
 			unsubscribe = undefined;
+			unlisten?.();
+			unlisten = undefined;
 		}
 		const start = () => {
 			stop();
 			if (reduced.matches || document.hidden || !visible) {
-				setPose(rest);
+				setPose(reduced.matches ? { ...rest } : rest);
 				return;
 			}
 			// A paused face rests, not frozen mid-turn or with its eyes shut.
@@ -127,32 +196,50 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			}
 			let gaze = rest;
 			let current = rest;
-			const frames = busy ? activeFrames : blinking ? previewBlink : sequence;
-			const idle = () => {
-				let index = 0;
-				const next = () => {
-					const [duration, frame] = frames[index];
-					current = frame;
-					setPose(gaze === rest ? frame : { ...frame, ...gaze });
-					index = (index + 1) % frames.length;
-					timer = window.setTimeout(next, duration);
+			const run = (frames: Frame[], loop = false) => {
+				window.clearTimeout(timer);
+				const at = loop ? loopPosition(frames, Date.now() - started) : { index: 0, left: frames[0][0] };
+				let index = at.index;
+				const next = (left?: number) => {
+					const frame = frames[index];
+					current = frame?.[1] ?? (busy ? thinking : rest);
+					setPose(gaze === rest ? current : { ...current, ...gaze });
+					if (!frame) return;
+					index++;
+					if (loop && index === frames.length) index = 0;
+					timer = window.setTimeout(next, left ?? frame[0]);
 				};
-				next();
+				next(at.left);
 			};
+			const idle = () => run(preview ? previewSequence : sequence, true);
 			if (working) {
-				idle();
+				setPose(thinking);
 				return;
 			}
 			setPose(rest);
-			if (!sidebar && el.getBoundingClientRect().height < 32) return;
-			const animate = !sidebar && !!el.closest("[data-bot-panel]");
-			if (animate || busy || blinking) idle();
+			const row = choice ? el.closest(ROW) : null;
+			if (row) {
+				const jump = () => run(hop);
+				const pick = () => run(play);
+				row.addEventListener("pointerenter", jump);
+				row.addEventListener("click", pick);
+				unlisten = () => {
+					row.removeEventListener("pointerenter", jump);
+					row.removeEventListener("click", pick);
+				};
+			}
+			if (!sidebar && !animation && el.getBoundingClientRect().height < 32) return;
+			const animate = !sidebar && !animation && !!el.closest("[data-bot-panel]");
+			if (busy) {
+				current = thinking;
+				setPose(thinking);
+			} else if (animate || preview) idle();
 
 			unsubscribe = subscribe((point) => {
-				const frame = follow(el, sidebar, point);
+				const frame = follow(el, sidebar || choice, point);
 				if (frame.turn === gaze.turn && frame.pitch === gaze.pitch && frame.dx === gaze.dx && frame.dy === gaze.dy) return;
 				gaze = frame;
-				if (busy || blinking) {
+				if (busy || animation) {
 					setPose({ ...current, ...gaze });
 					return;
 				}
@@ -185,6 +272,6 @@ export function useMascotPose(sidebar: boolean, preview: boolean, busy: boolean,
 			reduced.removeEventListener("change", start);
 			document.removeEventListener("visibilitychange", start);
 		};
-	}, [sidebar, preview, working, busy, blinking]);
+	}, [sidebar, large, working, busy, animation]);
 	return { ref, pose };
 }

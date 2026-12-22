@@ -1,6 +1,6 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
 import { resolveArtifactReference } from "./artifactPageInliner";
-import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
+import { parseVersion, parseVersionHistory, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
 import type { PRCheck, PRCheckStatus, PRMergeQueueFacts } from "../../shared/pr/pr-readiness";
 import { AoError } from "../../shared/telemetry/ao-error";
@@ -1061,6 +1061,23 @@ export async function getArtifactSize(cfg: ServerConfig, sessionId: string, path
 	}
 }
 
+/**
+ * The machine's stamp for an artifact (its ETag: size and modified time), which
+ * changes whenever the file does: for a file the session does not list, whose
+ * version the list would give. One byte is asked for, as getArtifactSize does.
+ */
+export async function getArtifactStamp(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string | undefined> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	try {
+		const res = await req(cfg, route, { ...init, headers: { Range: "bytes=0-0" } });
+		return res.headers.get("etag")?.trim() || undefined;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 416) return undefined;
+		throw cause;
+	}
+}
+
 /** The URL the app reads one artifact's bytes from, with the Bearer header (see artifactFilesPath). */
 export function artifactBytesUrl(cfg: ServerConfig, sessionId: string, path: string): string | undefined {
 	const route = artifactFilesPath(sessionId, path);
@@ -1214,9 +1231,24 @@ function artifactVersionsPath(sessionId: string): string {
 
 /** One file's kept versions, newest first; the first is current. Only reads. */
 export async function listArtifactVersions(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersionSummary[]> {
+	return (await listArtifactVersionHistory(cfg, sessionId, path, init)).versions;
+}
+
+/** The versions, and whether this daemon keeps versions of media files too. */
+export async function listArtifactVersionHistory(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<{ versions: ArtifactVersionSummary[]; media: boolean }> {
 	const res = await req(cfg, `${artifactVersionsPath(sessionId)}?path=${encodeURIComponent(path)}`, init);
-	const data = await res.json();
-	return parseVersionSummaries(data?.versions);
+	return parseVersionHistory(await res.json());
+}
+
+/**
+ * A kept version's bytes, for a media file's player or image, on a daemon that
+ * keeps media versions: the preview route reads `artifactVersion`, as the
+ * desktop's History preview loads it.
+ */
+export function artifactSavedVersionSource(cfg: ServerConfig, sessionId: string, path: string, version: number): { uri: string; headers: Record<string, string> } | undefined {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	return { uri: `${httpBase(cfg)}${route}&artifactVersion=${version}`, headers: authHeaders(cfg) };
 }
 
 /**
