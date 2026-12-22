@@ -23,6 +23,7 @@ import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
 import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
+import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -1025,6 +1026,16 @@ describe("CloudSessionChatSurface", () => {
 			expect(snapshot.controller.state).toBe("busy");
 			expect(snapshot.turns[0]!.state).toBe("running");
 		});
+	});
+
+	it("keeps a subagent's start, in the agent's turn or a person's between turns, and no other action a worker names", () => {
+		const start = (id: string, action: string, turnId?: string): CloudCpClientEvent => ({
+			sessionId: session.id, sequence: Number(id), type: "chat.activity", createdAt: session.updatedAt,
+			payload: { ...(turnId ? { turnId } : {}), activity: { id, kind: "ao_action", status: "completed", summary: "Spawned an agent",
+				detail: { action, subagent: true, targetSessionId: `sub-${id}`, displayName: "Audit", harness: "codex" } } },
+		});
+		const items = toSnapshot(session, [start("1", "session.spawned", "t-1"), start("2", "session.spawned"), start("3", "session.terminated", "t-1")]).items;
+		expect(items.map((item) => [item.turnId, isSubagentSpawn(item) && launchedSession(item)])).toEqual([["t-1", "sub-1"], [undefined, "sub-2"]]);
 	});
 
 	describe("retry, edit and branches, and compaction", () => {

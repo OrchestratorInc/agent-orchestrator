@@ -28,8 +28,7 @@ import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef, type SubagentSession } from "./subagent-team";
-import { useConversation } from "../../hooks/useConversation";
-import { useSubagentSessions } from "../../hooks/useSubagentSessions";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { ChatHostId } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
@@ -284,7 +283,8 @@ function SubagentConversation({
 	const childSession = launchedSession(agent.launch);
 	const subagentKind = isSubagentSpawn(agent.launch);
 	const hostId = useContext(ChatHostId);
-	const child = useConversation(childSession, hostId);
+	const source = useContext(SubagentSourceContext);
+	const child = source.useConversation(childSession, hostId);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -305,7 +305,7 @@ function SubagentConversation({
 	useLayoutEffect(() => {
 		if (atEnd.current && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
 	}, [shown, openNested]);
-	const nestedSessions = useSubagentSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
+	const nestedSessions = source.useSessions(childItems?.some(isSubagentSpawn) ? childSession : undefined, hostId);
 	const nestedReports = useWorkerUpdateIndex(childItems)?.latest;
 	const running = childSnapshot !== undefined && activeTurn(childSnapshot) !== undefined;
 	const nested = useMemo(
