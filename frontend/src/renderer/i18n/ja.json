@@ -871,8 +871,6 @@
 	"browser.annotate": "ページに注釈",
 	"browser.annotateAgentTab": "注釈は自分のタブで使えます。エージェントのタブでは使えません",
 	"browser.agentPageOnHost": "このページはリモートホストで動作しています",
-	"browser.localhostOnThisComputer": "このコンピュータで開きました",
-	"browser.openCloudBrowser": "Cloud ブラウザを開く",
 	"browser.cloudBrowserUnavailable": "Cloud ブラウザを今は開けません。しばらくしてからもう一度お試しください。",
 	"browser.cloudBrowserForbidden": "このセッションは閲覧のみ可能なため、Cloud ブラウザを開けません。",
 	"browser.onThisComputer": "このコンピュータ上 · エージェントのブラウザではありません",

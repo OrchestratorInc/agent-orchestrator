@@ -9950,7 +9950,7 @@ describe("SessionInspector modular sidebar", () => {
     useUiStore.setState({ developerMode: true });
     const selectTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
     const closeTab = vi.fn<(tabId: string) => Promise<void>>(async () => undefined);
-    const openTab = vi.fn<() => Promise<void>>(async () => undefined);
+    const openTab = vi.fn<() => Promise<boolean>>(async () => true);
     const muteTab = vi.fn<(tabId: string, muted: boolean) => Promise<void>>(async () => undefined);
     const reorderTabs = vi.fn<(orderedIds: string[]) => void>();
     let resolveOpenTab!: () => void;
@@ -10043,6 +10043,7 @@ describe("SessionInspector modular sidebar", () => {
           { id: "t3", title: "Docs", url: "https://docs.example.test", active: true },
         ]);
         setActiveId("t3");
+        return true;
       });
       return (
         <SessionInspector

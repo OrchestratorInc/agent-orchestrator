@@ -489,6 +489,8 @@ export type BrowserEntry = {
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
   viewer?: string;
+  // An address typed before the viewer reached the agent's browser.
+  pendingRemoteURL?: string;
   // Its page as the viewers' tab lists show it: what the tab shows until its
   // own viewer reports.
   listed?: { title: string; url: string };
@@ -618,6 +620,10 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // A Cloud session: the person's new tabs open in the sandbox's browser.
+  newTabsInCloud?: boolean;
+  // New sandbox pages the person asked for that no viewer has listed yet.
+  personAgentPages?: Array<() => void>;
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useUiStore } from "../stores/ui-store";
 import type {
 	BrowserAgentActivityState,
 	BrowserDevToolsPlacement,
@@ -97,8 +98,6 @@ type UseBrowserViewOptions = {
 	previewRevision?: number;
 };
 
-export type CloudBrowserOpen = "opened" | "forbidden" | "unavailable";
-
 export type BrowserViewModel = {
 	viewId: string;
 	navState: BrowserNavState;
@@ -106,8 +105,8 @@ export type BrowserViewModel = {
 	navigate: (url: string) => Promise<void>;
 	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
 	navigateFromAddress?: (url: string) => Promise<void>;
-	/** A Cloud session's: shows its sandbox's browser, starting it if the agent has not. */
-	openCloudBrowser?: () => Promise<CloudBrowserOpen>;
+	/** A live Cloud session: a new tab opens in its sandbox's browser. */
+	cloudSession?: boolean;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -122,7 +121,8 @@ export type BrowserViewModel = {
 	selectTab: (tabId: string) => Promise<void>;
 	closeTab: (tabId: string) => Promise<void>;
 	muteTab: (tabId: string, muted: boolean) => Promise<void>;
-	openTab: (url?: string) => Promise<void>;
+	/** False when no tab opened. */
+	openTab: (url?: string) => Promise<boolean>;
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
@@ -1291,25 +1291,49 @@ export function useBrowserView({
 		[hasNativeBrowser],
 	);
 
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
+	const cloudSessionRef = useRef(cloudSession);
+	cloudSessionRef.current = cloudSession;
+	useEffect(() => {
+		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
+	}, [cloudSession, hasNativeBrowser, viewId]);
 	const openTab = useCallback(
 		async (url?: string, preview?: boolean) => {
-			if (!hasNativeBrowser || transientClosedRef.current) return;
+			if (!hasNativeBrowser || transientClosedRef.current) return false;
 			let viewId = viewIdRef.current;
 			if (!viewId) {
 				const ensured = await window.ao!.browser.ensure(sessionId, false);
 				if (transientClosedRef.current) {
 					window.ao?.browser.destroy(ensured.viewId);
-					return;
+					return false;
 				}
 				viewId = ensured.viewId;
 				viewIdRef.current = viewId;
 				setViewId(viewId);
 				setNavState(ensured);
 			}
+			if (cloudSession && cloudAgentBrowser && !url) {
+				const { baseUrl, orgId, sessionId: cloudSessionId } = cloudAgentBrowser;
+				const agentUrl = await aoBridge.cloudCp.agentBrowserUrl(baseUrl, orgId, cloudSessionId, true).catch(() => "");
+				if (viewIdRef.current !== viewId || !cloudSessionRef.current) return false;
+				const opened = agentUrl && agentUrl !== "forbidden"
+					? await window.ao!.browser.openTab({ viewId, url: agentUrl, show: true }).catch(() => undefined)
+					: undefined;
+				if (viewIdRef.current !== viewId) return false;
+				if (opened) setTabsState(opened);
+				else showGlobalToast(
+					appI18n.t(agentUrl === "forbidden" ? "browser.cloudBrowserForbidden" : "browser.cloudBrowserUnavailable"),
+					undefined,
+					{ tone: "error", placement: "top-center" },
+				);
+				return Boolean(opened);
+			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
 			if (viewIdRef.current === state.viewId) setTabsState(state);
+			return true;
 		},
-		[hasNativeBrowser, sessionId],
+		[cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, cloudSession, hasNativeBrowser, sessionId, showGlobalToast],
 	);
 	const openLink = useCallback(
 		async (url: string) => {
@@ -1441,9 +1465,8 @@ export function useBrowserView({
 	);
 
 	// A Cloud session's localhost is its sandbox's, not this computer's. An
-	// address typed for it loads in the agent's browser tab, which drives the
-	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
-	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
+	// address typed for it, or with no page in front, loads in the sandbox's
+	// Chromium, never here.
 	const navigateFromAddress = useCallback(
 		async (url: string) => {
 			if (!hasNativeBrowser) return navigate(url);
@@ -1456,11 +1479,17 @@ export function useBrowserView({
 				if (expectedActiveTabId && tabsStateRef.current.activeTabId !== expectedActiveTabId) return;
 				const activeTab = tabs?.find((tab) => tab.active);
 				if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
-				if (activeTab?.remote) return openTab(url);
+				if (activeTab?.remote) {
+					await openTab(url);
+					return;
+				}
 				return navigate(url);
 			}
-			if (!cloudSession || !hostLoopbackUrl(url)) return navigate(url);
-			if (!id) return navigate(url);
+			if (!cloudSession) return navigate(url);
+			if (!id) {
+				if (await openTab()) await navigate(url);
+				return;
+			}
 			const expectedActiveTabId = tabsStateRef.current.activeTabId;
 			const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
 			if (viewIdRef.current !== id) return;
@@ -1468,34 +1497,18 @@ export function useBrowserView({
 			const activeTab = tabs?.find((tab) => tab.active);
 			if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
 			if (activeTab?.remote) return navigate(url);
-			const agentTab = tabs?.find((tab) => tab.remote);
+			const loopback = Boolean(hostLoopbackUrl(url));
+			if (activeTab && !isBlankTabUrl(activeTab.url) && !loopback) return navigate(url);
+			const agentTab = loopback ? tabs?.find((tab) => tab.remote) : undefined;
 			if (agentTab) {
 				await selectTab(agentTab.id);
 				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
-			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
-			return navigate(url);
+			if (await openTab()) await navigate(url);
 		},
-		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
+		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded],
 	);
-
-	const cloudSessionRef = useRef(cloudSession);
-	cloudSessionRef.current = cloudSession;
-	const openCloudBrowser = useCallback(async (): Promise<CloudBrowserOpen> => {
-		const id = viewIdRef.current;
-		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return "unavailable";
-		const { baseUrl, orgId, sessionId: cloudSessionId } = cloudAgentBrowser;
-		const url = await aoBridge.cloudCp.agentBrowserUrl(baseUrl, orgId, cloudSessionId, true).catch(() => "");
-		if (viewIdRef.current !== id || !cloudSessionRef.current) return "opened";
-		if (url === "forbidden") return "forbidden";
-		if (!url) return "unavailable";
-		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true }).catch(() => null);
-		if (viewIdRef.current !== id) return "opened";
-		if (!state) return "unavailable";
-		setTabsState(state);
-		return "opened";
-	}, [cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, hasNativeBrowser]);
 
 	// A preview never lands in an agent tab: it goes to the person's preview
 	// tab (one on its origin or another preview's), else to a new tab.
@@ -1505,7 +1518,10 @@ export function useBrowserView({
 			const tabs = hasNativeBrowser && id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
 			if (!tabs?.find((tab) => tab.active)?.remote) return navigate(url, true);
 			const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
-			if (!own) return openTab(url, true);
+			if (!own) {
+				await openTab(url, true);
+				return;
+			}
 			await selectTab(own.id);
 			return navigate(url, true);
 		},
@@ -1705,7 +1721,7 @@ export function useBrowserView({
 			slotRef,
 			navigate,
 			navigateFromAddress,
-			openCloudBrowser: cloudSession ? openCloudBrowser : undefined,
+			cloudSession,
 			goBack,
 			goForward,
 			reload,
@@ -1739,7 +1755,7 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, openCloudBrowser, goBack, goForward, reload, stop, modelFindState,
+			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,

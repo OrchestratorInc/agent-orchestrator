@@ -887,8 +887,6 @@
 	"browser.annotate": "Annoter la page",
 	"browser.annotateAgentTab": "L’annotation fonctionne dans vos onglets, pas dans ceux de l’agent",
 	"browser.agentPageOnHost": "Cette page s’exécute sur l’hôte distant",
-	"browser.localhostOnThisComputer": "Ouvert sur cet ordinateur",
-	"browser.openCloudBrowser": "Ouvrir le navigateur Cloud",
 	"browser.cloudBrowserUnavailable": "Le navigateur Cloud ne peut pas s’ouvrir pour le moment. Réessayez dans un instant.",
 	"browser.cloudBrowserForbidden": "Vous pouvez seulement consulter cette session, donc pas ouvrir son navigateur Cloud.",
 	"browser.onThisComputer": "Sur cet ordinateur · pas le navigateur de l’agent",

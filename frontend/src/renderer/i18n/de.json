@@ -871,8 +871,6 @@
 	"browser.annotate": "Seite annotieren",
 	"browser.annotateAgentTab": "Annotieren geht in Ihren Tabs, nicht in denen des Agenten",
 	"browser.agentPageOnHost": "Diese Seite läuft auf dem Remote-Host",
-	"browser.localhostOnThisComputer": "Auf diesem Computer geöffnet",
-	"browser.openCloudBrowser": "Cloud-Browser öffnen",
 	"browser.cloudBrowserUnavailable": "Der Cloud-Browser lässt sich gerade nicht öffnen. Versuche es gleich noch einmal.",
 	"browser.cloudBrowserForbidden": "Du kannst diese Sitzung nur ansehen und daher ihren Cloud-Browser nicht öffnen.",
 	"browser.onThisComputer": "Auf diesem Computer · nicht der Browser des Agenten",

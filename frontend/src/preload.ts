@@ -876,6 +876,15 @@ const api = {
 				ipcRenderer.off("browser:findOpen", wrapped);
 			};
 		},
+		setNewTabsInCloud: (viewId: string, enabled: boolean) =>
+			ipcRenderer.send("browser:newTabsInCloud", { viewId, enabled }),
+		onNewTab: (listener: (viewId: string) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
+			ipcRenderer.on("browser:newTab", wrapped);
+			return () => {
+				ipcRenderer.off("browser:newTab", wrapped);
+			};
+		},
 		onReopenClosedTab: (listener: (viewId: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
 			ipcRenderer.on("browser:reopenClosedTab", wrapped);
