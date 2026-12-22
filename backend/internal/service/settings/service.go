@@ -36,11 +36,15 @@ type Store interface {
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
 }
 
 // Snapshot is the current preference set.
 type Snapshot struct {
-	HarnessDefaults        map[string]domain.HarnessDefault
+	HarnessDefaults map[string]domain.HarnessDefault
+	// StandaloneDefault is the agent and model a session without a project
+	// starts with when its spawn names none (Settings, Agents).
+	StandaloneDefault      domain.StandaloneDefault
 	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
 	// VersionRefresh moves idle open sessions to a harness release installed
@@ -63,13 +67,17 @@ type Snapshot struct {
 	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
 	// by default.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
-	// Developer mode). Off by default. It gates nothing in the daemon: bots,
-	// their API and the CLI work either way, and their data is kept.
-	BotsExperience bool
+	// NotificationsRevamp mirrors the app's Notifications revamp preview
+	// (Settings, Developer mode), which the app keeps in step with its own
+	// switch. Off by default. While it is off the daemon records no
+	// session-reply notifications.
+	NotificationsRevamp bool
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
+	// OrchestratorNotifications is which V2 orchestrator messages notify the
+	// user (Settings, Notifications).
+	OrchestratorNotifications domain.OrchestratorNotifications
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -179,6 +187,9 @@ type Service struct {
 	offering        Offering
 	now             func() time.Time
 	chatHibernation atomic.Bool
+	// harnessDefaultMu makes a harness preference patch one read-modify-write,
+	// so two patches to the same harness cannot each restore what the other changed.
+	harnessDefaultMu sync.Mutex
 	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
@@ -206,11 +217,20 @@ func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domai
 
 // OrchestratorMode is the saved mode, V1 when it cannot be read.
 func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
-	snapshot, err := s.store.GetAppSettings(ctx)
+	mode, err := s.LoadOrchestratorMode(ctx)
 	if err != nil {
 		return domain.OrchestratorModeV1
 	}
-	return snapshot.OrchestratorMode.WithDefault()
+	return mode
+}
+
+// LoadOrchestratorMode is the saved mode, or the error that kept it from being read.
+func (s *Service) LoadOrchestratorMode(ctx context.Context) (domain.OrchestratorMode, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.OrchestratorMode.WithDefault(), nil
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -515,23 +535,30 @@ func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChr
 	return s.Get(ctx)
 }
 
-// BotsExperienceStore persists the Bots Experience switch. It is separate
-// from Store so stores that predate bots need not implement it.
-type BotsExperienceStore interface {
-	SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error
+// NotificationsRevampStore persists the Notifications revamp switch. It is
+// separate from Store so stores that predate it need not implement it.
+type NotificationsRevampStore interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error
 }
 
-// ErrBotsExperienceUnsupported reports a store that cannot save the switch.
-var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
+// ErrNotificationsRevampUnsupported reports a store that cannot save the switch.
+var ErrNotificationsRevampUnsupported = errors.New("notifications revamp setting is not supported by this store")
 
-// SetBotsExperience switches whether the app shows the bot UI. It gates
-// nothing in the daemon.
-func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
-	store, ok := s.store.(BotsExperienceStore)
+// NotificationsRevampEnabled reports whether the app's Notifications revamp
+// preview is on. It is read each time a session reply could notify; a read
+// failure counts as off.
+func (s *Service) NotificationsRevampEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.NotificationsRevamp
+}
+
+// SetNotificationsRevamp saves the app's Notifications revamp switch.
+func (s *Service) SetNotificationsRevamp(ctx context.Context, enabled bool) (Snapshot, error) {
+	store, ok := s.store.(NotificationsRevampStore)
 	if !ok {
-		return Snapshot{}, ErrBotsExperienceUnsupported
+		return Snapshot{}, ErrNotificationsRevampUnsupported
 	}
-	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
+	if err := store.SetNotificationsRevamp(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
@@ -563,6 +590,35 @@ func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.Orchestra
 	}
 	if changed := s.modeChanged.Load(); changed != nil && *changed != nil {
 		(*changed)(ctx, mode)
+	}
+	return s.Get(ctx)
+}
+
+// OrchestratorNotificationsStore persists the orchestrator notification switches.
+type OrchestratorNotificationsStore interface {
+	SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate, now time.Time) error
+}
+
+// ErrOrchestratorNotificationsUnsupported reports a store that cannot save the switches.
+var ErrOrchestratorNotificationsUnsupported = errors.New("orchestrator notification settings are not supported by this store")
+
+// OrchestratorNotifications is the saved switches, or the defaults when they cannot be read.
+func (s *Service) OrchestratorNotifications(ctx context.Context) domain.OrchestratorNotifications {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.DefaultOrchestratorNotifications()
+	}
+	return snapshot.OrchestratorNotifications
+}
+
+// SetOrchestratorNotifications saves the switches the update names.
+func (s *Service) SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate) (Snapshot, error) {
+	store, ok := s.store.(OrchestratorNotificationsStore)
+	if !ok {
+		return Snapshot{}, ErrOrchestratorNotificationsUnsupported
+	}
+	if err := store.SetOrchestratorNotifications(ctx, update, s.now()); err != nil {
+		return Snapshot{}, err
 	}
 	return s.Get(ctx)
 }
@@ -676,20 +732,122 @@ var ErrInvalidHarnessDefault = errors.New("invalid harness default")
 // ErrUnknownHarness marks a preference for a harness AO does not know.
 var ErrUnknownHarness = errors.New("unknown harness")
 
-// SetHarnessDefault replaces the selected harness's picker preference. The
-// store writes only that harness's entry, so concurrent saves for other
-// harnesses are kept.
-func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (Snapshot, error) {
+// DefaultPermissions is the mode harness's new sessions start in when neither
+// the session nor its project sets one; empty when the user chose none.
+func (s *Service) DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return snapshot.HarnessDefaults[string(harness)].Permissions
+}
+
+// HarnessDefaultPatch changes one harness's preference. A nil field keeps
+// what is saved; an empty value clears it.
+type HarnessDefaultPatch struct {
+	DisabledModels *[]string
+	Permissions    *domain.PermissionMode
+	DefaultModel   *string
+	DefaultEffort  *string
+}
+
+// SetHarnessDefault changes the selected harness's preference. The store
+// writes only that harness's entry, so concurrent saves for other harnesses
+// are kept.
+func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, patch HarnessDefaultPatch) (Snapshot, error) {
 	if !slices.Contains(domain.AllHarnesses, agent) {
 		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, agent)
 	}
-	disabled, ok := normalizeDisabledModels(value.DisabledModels)
-	if !ok {
-		return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+	s.harnessDefaultMu.Lock()
+	defer s.harnessDefaultMu.Unlock()
+	saved, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	value.DisabledModels = disabled
+	value := saved.HarnessDefaults[string(agent)]
+	if patch.DisabledModels != nil {
+		disabled, ok := normalizeDisabledModels(*patch.DisabledModels)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: disabled models must be at most %d model ids of up to 256 characters", ErrInvalidHarnessDefault, maxDisabledModels)
+		}
+		value.DisabledModels = disabled
+	}
+	if patch.Permissions != nil {
+		if *patch.Permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *patch.Permissions)) {
+			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *patch.Permissions)
+		}
+		value.Permissions = *patch.Permissions
+	}
+	if patch.DefaultModel != nil {
+		model, ok := normalizeChoice(*patch.DefaultModel, 256)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: default model must be a model id of up to 256 characters", ErrInvalidHarnessDefault)
+		}
+		value.DefaultModel = model
+	}
+	if patch.DefaultEffort != nil {
+		effort, ok := normalizeChoice(*patch.DefaultEffort, 64)
+		if !ok {
+			return Snapshot{}, errors.Errorf("%w: default effort must be a level of up to 64 characters", ErrInvalidHarnessDefault)
+		}
+		value.DefaultEffort = effort
+	}
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)
+}
+
+// normalizeChoice trims a model id or effort level; empty is valid and clears it.
+func normalizeChoice(value string, maxLen int) (string, bool) {
+	value = strings.TrimSpace(value)
+	if len(value) > maxLen || strings.ContainsFunc(value, unicode.IsControl) {
+		return "", false
+	}
+	return value, true
+}
+
+// ErrInvalidStandaloneDefault marks invalid standalone default input.
+var ErrInvalidStandaloneDefault = errors.New("invalid standalone default")
+
+// SetStandaloneDefault replaces the default for sessions without a project.
+// An empty agent clears it; a model or effort needs an agent.
+func (s *Service) SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (Snapshot, error) {
+	value.Agent = domain.AgentHarness(strings.TrimSpace(string(value.Agent)))
+	if value.Agent != "" && !slices.Contains(domain.AllHarnesses, value.Agent) {
+		return Snapshot{}, errors.Errorf("%w %q", ErrUnknownHarness, value.Agent)
+	}
+	model, modelOK := normalizeChoice(value.Model, 256)
+	effort, effortOK := normalizeChoice(value.Effort, 64)
+	if !modelOK || !effortOK {
+		return Snapshot{}, errors.Errorf("%w: model must be up to 256 characters and effort up to 64", ErrInvalidStandaloneDefault)
+	}
+	if value.Agent == "" && (model != "" || effort != "") {
+		return Snapshot{}, errors.Errorf("%w: a model or effort needs an agent", ErrInvalidStandaloneDefault)
+	}
+	value.Model, value.Effort = model, effort
+	if err := s.store.SetStandaloneDefault(ctx, value, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// HarnessDefault is the saved preference for one harness; zero when it
+// cannot be read, so a spawn falls back to the agent's own default.
+func (s *Service) HarnessDefault(ctx context.Context, agent domain.AgentHarness) domain.HarnessDefault {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.HarnessDefault{}
+	}
+	return snapshot.HarnessDefaults[string(agent)]
+}
+
+// StandaloneDefault is the saved default for sessions without a project;
+// zero when it cannot be read.
+func (s *Service) StandaloneDefault(ctx context.Context) domain.StandaloneDefault {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.StandaloneDefault{}
+	}
+	return snapshot.StandaloneDefault
 }

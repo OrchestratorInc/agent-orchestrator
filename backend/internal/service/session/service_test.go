@@ -2929,6 +2929,7 @@ type backgroundTaskCall struct {
 	id           domain.SessionID
 	systemPrompt string
 	prompt       string
+	attachments  []ports.SpawnAttachment
 }
 
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -3026,8 +3027,11 @@ func (f *fakeCommander) SendWithOptions(_ context.Context, id domain.SessionID, 
 	return f.Send(context.Background(), id, message, nil)
 }
 func (f *fakeCommander) RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	return f.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+func (f *fakeCommander) RunBackgroundTaskWithAttachments(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment) (string, error) {
 	call := backgroundTaskCall{
-		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt,
+		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt, attachments: attachments,
 	}
 	f.backgroundCalls = append(f.backgroundCalls, call)
 	if f.backgroundFunc != nil {
@@ -4210,6 +4214,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 	if e.Details["path"] != "/work/ws" || e.Details["suggestedFix"] == "" {
 		t.Fatalf("details = %v, want path and suggestedFix", e.Details)
+	}
+}
+
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
 	}
 }
 

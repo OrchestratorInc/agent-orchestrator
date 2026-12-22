@@ -250,15 +250,13 @@ function claimLayoutRevision(): number {
 	return nextLayoutRevision;
 }
 
-// The macOS translucent window tints the shell over the vibrancy blur. The live
-// page sits below the shell, so styles.css cuts the tint out over this rect
-// rather than tinting the page. Last visible view owns the hole.
+// The live page sits below the transparent shell. styles.css paints the chrome
+// (or the translucent window's tint) everywhere except this rect. Last visible
+// view owns the hole.
 let browserHoleOwner: string | null = null;
 
 function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	const root = document.documentElement;
-	// Only the translucent window needs the hole.
-	if (rect && root.dataset.windowTranslucent !== "true") rect = null;
 	if (!rect) {
 		if (browserHoleOwner !== viewId) return;
 		browserHoleOwner = null;
@@ -269,7 +267,7 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	root.dataset.browserHole = "true";
 	// This runs on every frame of an inspector slide. The hole properties are
 	// registered non-inheriting (styles.css) and live on the shell root, whose
-	// tint pseudo-element alone reads them, so a write restyles that one element
+	// fill pseudo-element alone reads them, so a write restyles that one element
 	// instead of the whole document, as :root custom properties did.
 	const shell = document.querySelector<HTMLElement>(".app-shell-root");
 	if (!shell) return;
@@ -951,6 +949,7 @@ export function useBrowserView({
 				refreshCachedNativeView(state.viewId, { tabsState: state });
 				return;
 			}
+			tabsStateRef.current = state;
 			setTabsState(state);
 			const change = state.change;
 			if (change?.kind === "popup") {
@@ -1164,9 +1163,16 @@ export function useBrowserView({
 	const withView = useCallback(async (fn: (id: string) => Promise<BrowserNavState | void>) => {
 		const id = viewIdRef.current;
 		if (!id) return;
+		const tabId = tabsStateRef.current.activeTabId;
 		try {
 			const next = await fn(id);
-			if (next) setNavState(next);
+			if (
+				next &&
+				viewIdRef.current === next.viewId &&
+				(!tabId || !tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === tabId)
+			) {
+				setNavState(next);
+			}
 		} catch {
 			// navigation errors are handled by the did-fail-load event channel
 		}
@@ -1216,13 +1222,19 @@ export function useBrowserView({
 			if (!viewId || !hasNativeBrowser) return;
 			try {
 				const state = await window.ao!.browser.selectTab({ viewId, tabId });
-				if (viewIdRef.current === state.viewId) setTabsState(state);
+				if (viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			} catch {
 				// The native view may already have switched before automation
 				// synchronization fails. Read the actual selection back instead of
 				// showing a misleading switch-failure notice in the toolbar.
 				const state = await window.ao!.browser.getTabs(viewId).catch(() => undefined);
-				if (state && viewIdRef.current === state.viewId) setTabsState(state);
+				if (state && viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			}
 		},
 		[hasNativeBrowser],
@@ -1240,6 +1252,7 @@ export function useBrowserView({
 			try {
 				const state = await window.ao!.browser.closeTab({ viewId, tabId });
 				if (viewIdRef.current !== state.viewId) return;
+				tabsStateRef.current = state;
 				setTabsState(state);
 				// Only remember it once the main process confirms it's actually gone —
 				// closeTab can silently no-op (the tab stays in state.tabs), and
@@ -1305,7 +1318,10 @@ export function useBrowserView({
 				setNavState(ensured);
 			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
-			if (viewIdRef.current === state.viewId) setTabsState(state);
+			if (viewIdRef.current === state.viewId) {
+				tabsStateRef.current = state;
+				setTabsState(state);
+			}
 		},
 		[hasNativeBrowser, sessionId],
 	);
@@ -1331,22 +1347,35 @@ export function useBrowserView({
 			try {
 				const next = await window.ao!.browser.getTabs(id);
 				tabs = next.tabs;
-				if (viewIdRef.current === id) setTabsState(next);
+				if (viewIdRef.current === id) {
+					tabsStateRef.current = next;
+					setTabsState(next);
+				}
 			} catch {
 				// Keep the last known tabs as a fallback if the native host is briefly
 				// unavailable; opening the link remains better than dropping the click.
 			}
 			if (transientClosedRef.current) return;
 			// A link is the person's: it never selects or loads into an agent tab.
-			const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
+			const existingTab = tabs.find(
+				(tab) =>
+					!tab.remote &&
+					((!isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url)) ||
+						(isBlankTabUrl(tab.url) && Boolean(tab.pendingUrl) && sameBrowserURL(tab.pendingUrl!, url))),
+			);
 			if (existingTab) {
 				await selectTab(existingTab.id);
 				return;
 			}
 			const activeTab = tabs.find((tab) => tab.active);
-			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url)) {
+			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
 				const state = await window.ao!.browser.navigate({ viewId: id, url });
-				if (viewIdRef.current === state.viewId) setNavState(state);
+				if (
+					viewIdRef.current === state.viewId &&
+					(!tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === activeTab.id)
+				) {
+					setNavState(state);
+				}
 				return;
 			}
 			await openTab(url);

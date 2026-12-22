@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -388,6 +389,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.reviews.trigger_failed": {
 		"error_kind": {},
+		"error_type": {},
 		"trigger":    {},
 	},
 	"ao.reviews.submitted": {
@@ -431,6 +433,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"mode":              {},
 		"async":             {},
 		"model":             {},
+		"harness_defaulted": {},
 	},
 	// A start cancelled on purpose; same props as spawn_failed.
 	"ao.sessions.spawn_cancelled": {
@@ -455,6 +458,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"mode":              {},
 		"async":             {},
 		"model":             {},
+		"harness_defaulted": {},
 	},
 	"ao.session.relaunch_failed": {
 		"cause_type":  {},
@@ -608,6 +612,9 @@ func init() {
 	for _, name := range telemetrymeta.AgentSwitchEvents {
 		allow(name, telemetrymeta.AgentSwitchKeys)
 	}
+	for name, keys := range failuretelemetry.Keys {
+		allow(name, keys)
+	}
 }
 
 type postHogClient interface {
@@ -742,12 +749,14 @@ func (s *PostHogSink) Emit(ctx context.Context, ev ports.TelemetryEvent) {
 	if s.suppressed() {
 		return
 	}
+	// Read before taking queueMu, so Close never waits on the store.
+	lifetimeSessions := s.snapshotLifetimeSessions(ctx)
 	s.queueMu.RLock()
 	if s.closed {
 		s.queueMu.RUnlock()
 		return
 	}
-	entry := queuedPostHogEvent{event: ev, lifetimeSessions: s.snapshotLifetimeSessions(ctx)}
+	entry := queuedPostHogEvent{event: ev, lifetimeSessions: lifetimeSessions}
 	queued := false
 	if strings.HasPrefix(ev.Name, "ao.usage.") || ev.Name == "ao.prs.closed" {
 		// Usage summaries have already been reserved in SQLite. Wait for queue
@@ -811,12 +820,18 @@ func (s *PostHogSink) snapshotLifetimeSessions(ctx context.Context) *int64 {
 	if s.lifetimeSessions == nil {
 		return nil
 	}
-	count, err := s.lifetimeSessions(ctx)
+	readCtx, cancel := context.WithTimeout(ctx, lifetimeSessionsReadTimeout)
+	defer cancel()
+	count, err := s.lifetimeSessions(readCtx)
 	if err != nil {
 		return nil
 	}
 	return &count
 }
+
+// lifetimeSessionsReadTimeout bounds the store read Emit makes before queueing,
+// so a saturated connection pool cannot block the emitter or Close.
+const lifetimeSessionsReadTimeout = 2 * time.Second
 
 // Bounded retry for a single event. A dropped send is a permanent gap,
 // because the upstream reservoir has already marked this event's dedup slot

@@ -41,7 +41,7 @@ var (
 		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
 	}
 	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
-	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true}
+	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true, "ao_action": true}
 )
 
 type cloudAccount struct {
@@ -233,14 +233,23 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 		out, err = c.cloudHistory(ctx, parts[1], query)
 	case method == http.MethodGet && session && len(parts) >= 4 && parts[2] == "artifact-files":
 		return c.cloudArtifactFile(ctx, parts[1], strings.Join(parts[3:], "/"))
-	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
-		out, err = c.cloudKill(ctx, parts[1])
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
-			err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(parts[1])+"/messages", map[string]string{"text": req.Message}, uuid.NewString(), nil)
+			err = c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/messages", map[string]string{"text": req.Message})
 		}
 		out = struct{}{}
+	case method == http.MethodPost && route == "sessions":
+		out, err = c.cloudStartSubagent(ctx, payload)
+	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
+		out, err = c.cloudSubagentResult(ctx, parts[1])
+	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && (parts[3] == "approvals" || parts[3] == "inputs") && parts[5] == "resolve":
+		verb := map[string]string{"approvals": "/decide", "inputs": "/resolve"}[parts[3]]
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/"+parts[3]+"/"+url.PathEscape(parts[4])+verb, json.RawMessage(payload))
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "stop-turn":
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/interrupt", nil)
+	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
+		out, err = killSessionResponse{SessionID: parts[1], Freed: true}, c.cloudSessionCall(ctx, http.MethodDelete, parts[1], "", nil)
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":
@@ -344,19 +353,10 @@ func (s cloudSessionWire) dto(org string) sessionDTO {
 	return dto
 }
 
-func (c *commandContext) cloudKill(ctx context.Context, id string) (killSessionResponse, error) {
-	var res struct {
-		Session struct {
-			ID string `json:"id"`
-		} `json:"session"`
-	}
-	if err := c.cloudCall(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(id), nil, "", &res); err != nil {
-		return killSessionResponse{}, err
-	}
-	return killSessionResponse{SessionID: cmp.Or(res.Session.ID, id), CleanupPending: true}, nil
-}
-
 func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (sessionListResponse, error) {
+	if query.Get("kind") == "subagent" {
+		return c.cloudSubagents(ctx, query)
+	}
 	out := sessionListResponse{Sessions: []sessionDTO{}}
 	if query.Get("parentSessionId") != "" {
 		return out, nil
@@ -385,6 +385,11 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	}
 	rel := "/sessions/" + url.PathEscape(id)
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
+		if cloudNotFound(err) {
+			if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+				return sessionResponse{Session: subagent.dto()}, nil
+			}
+		}
 		return sessionResponse{}, err
 	}
 	dto := res.Session.dto(c.cloud.orgID)
@@ -429,10 +434,14 @@ type cloudEventPayload struct {
 	SenderDisplayName string            `json:"senderDisplayName"`
 	RequestID         string            `json:"requestId"`
 	Summary           string            `json:"summary"`
+	Message           string            `json:"message"`
+	URL               string            `json:"url"`
+	Schema            json.RawMessage   `json:"schema"`
 	Error             string            `json:"error"`
 	QueuedTurnID      string            `json:"queuedTurnId"`
 	Reason            string            `json:"reason"`
 	Content           []json.RawMessage `json:"content"`
+	Decisions         []pendingDecision `json:"decisions"`
 	Activity          *struct {
 		ID      string         `json:"id"`
 		Kind    string         `json:"kind"`
@@ -475,6 +484,11 @@ func (c *commandContext) cloudEvents(ctx context.Context, id string, query url.V
 	query.Set("limit", cloudEventPageLimit)
 	var page cloudEventPage
 	err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(id)+"/chat-events?"+query.Encode(), nil, "", &page)
+	if cloudNotFound(err) {
+		if subagent, findErr := c.cloudSubagent(ctx, id); findErr == nil {
+			return c.cloudSubagentEvents(ctx, subagent, query)
+		}
+	}
 	return page, err
 }
 
@@ -550,7 +564,7 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 		case "chat.activity":
 			a := p.Activity
-			if a == nil || a.ID == "" || p.TurnID == "" || !cloudActivityKinds[a.Kind] {
+			if a == nil || a.ID == "" || !cloudActivityKinds[a.Kind] || p.TurnID == "" && a.Kind != "ao_action" {
 				continue
 			}
 			key := p.TurnID + ":" + a.ID
@@ -583,9 +597,27 @@ func cloudConversationOf(events []cloudEvent) ([]*cloudEntry, []*cloudTurn, []ta
 			}
 			approval := &cloudEntry{Kind: "activity", ID: "cloud-approval-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
 				ActivityKind: "approval", Status: "pending", Summary: cmp.Or(p.Summary, "Permission required"), RequestID: p.RequestID, CreatedAt: at}
+			if len(p.Decisions) > 0 {
+				approval.Detail = map[string]any{"decisions": p.Decisions}
+			}
 			approvals[p.RequestID] = approval
 			entries = append(entries, approval)
-		case "chat.approval_decided":
+		case "chat.input_requested":
+			if p.RequestID == "" {
+				continue
+			}
+			question := &cloudEntry{Kind: "activity", ID: "cloud-input-" + p.RequestID, TurnID: p.TurnID, Sequence: e.Sequence, Revision: 1,
+				ActivityKind: "user_input", Status: "pending", Summary: cmp.Or(p.Message, "Agent needs input"), RequestID: p.RequestID, CreatedAt: at,
+				Detail: map[string]any{"message": p.Message}}
+			if len(p.Schema) > 0 {
+				question.Detail["schema"] = p.Schema
+			}
+			if p.URL != "" {
+				question.Detail["url"] = p.URL
+			}
+			approvals[p.RequestID] = question
+			entries = append(entries, question)
+		case "chat.approval_decided", "chat.input_resolved":
 			if approval := approvals[p.RequestID]; approval != nil {
 				approval.Status = "completed"
 				approval.Revision++
@@ -648,14 +680,14 @@ func (c *commandContext) cloudConversation(ctx context.Context, id string, query
 	page, err := c.cloudEvents(ctx, id, url.Values{
 		"before": {cmp.Or(query.Get("beforeSequence"), cloudMaxSequence)},
 		"types": {"chat.user_message,chat.assistant_delta,chat.turn_started,chat.turn_completed,chat.turn_interrupted," +
-			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.activity,chat.turn_steered"},
+			"chat.turn_aborted,chat.approval_requested,chat.approval_decided,chat.input_requested,chat.input_resolved,chat.activity,chat.turn_steered"},
 	})
 	if err != nil {
 		return nil, err
 	}
 	events := page.Events
 	if n := len(events); n > 0 && query.Get("beforeSequence") != "" {
-		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided"}})
+		later, err := c.cloudEvents(ctx, id, url.Values{"after": {strconv.FormatInt(events[n-1].Sequence, 10)}, "types": {"chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_decided,chat.input_resolved"}})
 		if err != nil {
 			return nil, err
 		}

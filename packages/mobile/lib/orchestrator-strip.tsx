@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -611,6 +612,9 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						{logo && !busy ? (
 							<Image
 								source={{ uri: logo }}
+								contentFit="cover"
+								cachePolicy="memory"
+								recyclingKey={logo}
 								onLoad={() => {
 									drawnPictures.add(logo);
 									setLoadedUri(logo);

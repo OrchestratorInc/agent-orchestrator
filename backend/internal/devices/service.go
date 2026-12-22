@@ -109,6 +109,7 @@ type Config struct {
 	// DerivedDataDir is Xcode's DerivedData folder; empty is Xcode's default,
 	// on macOS only.
 	DerivedDataDir string
+	ReapStartDelay time.Duration
 	Now            func() time.Time
 }
 
@@ -592,9 +593,10 @@ func New(cfg Config) *Service {
 		s.stopReaper = stop
 		s.reaperDone = make(chan struct{})
 		every := reapEvery
+		startDelay := cfg.ReapStartDelay
 		go func() {
 			defer close(s.reaperDone)
-			s.reap(ctx, every)
+			s.reap(ctx, every, startDelay)
 		}()
 		if cfg.Workspaces != nil {
 			s.background.Add(1)
@@ -604,14 +606,19 @@ func New(cfg Config) *Service {
 	return s
 }
 
-func (s *Service) reap(ctx context.Context, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
+func (s *Service) reap(ctx context.Context, every, startDelay time.Duration) {
+	firstWait := every
+	if startDelay > 0 {
+		firstWait += startDelay
+	}
+	timer := time.NewTimer(firstWait)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
+			timer.Reset(every)
 			pass, cancel := context.WithTimeout(ctx, every)
 			s.pruneEnded(pass)
 			cancel()
@@ -1332,26 +1339,20 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	// idle devices are shut down: a running one costs nothing more, a new
 	// boot its platform's weight. A pick that fails (the named device is
 	// taken) says why below, so it does not count as a full machine.
-	// No emulator tools, but a phone needs only adb: a named one that is
-	// listed opens (or says what it needs) on its own platform, whatever the
-	// project would have picked and whatever else is missing.
-	if req.DeviceID != "" && slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
-		return !a.Available && a.Phones && (req.Platform == "" || a.Platform == req.Platform)
-	}) {
-		if listed, err := s.cfg.Provider.List(ctx); err == nil {
-			if phone, ok := namedPhone(listed, req.Platform, req.DeviceID); ok {
-				if a := availability(in.Local, phone); !a.Available && a.Phones {
-					in.Requested, in.Local = phone, phonesUsable(in.Local, phone)
-				}
-			}
-		}
-	}
 	platform := pickPlatform(in)
 	in.LocalSlotFree = true
 	var roomErr error
 	var devices []ports.DeviceInfo
 	var listGen uint64
-	if availability(in.Local, platform).Available {
+	hasNamedWithoutPlatform := req.DeviceID != "" && req.Platform == ""
+	projectPlatformAvailable := availability(in.Local, platform).Available
+	shouldList := projectPlatformAvailable
+	if !shouldList && req.DeviceID != "" {
+		shouldList = slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
+			return (a.Available || a.Phones) && (req.Platform == "" || a.Platform == req.Platform)
+		})
+	}
+	if shouldList {
 		s.mu.Lock()
 		listGen = s.bootGen
 		s.mu.Unlock()
@@ -1363,7 +1364,33 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Lock()
 		s.forgetStoppedLocked(devices, listGen)
 		s.forgetRebootedLocked(devices, listGen)
-		if candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id); err == nil {
+		candidate, err := s.pickLocked(devices, platform, req.Platform, req.DeviceID, id)
+		if err != nil {
+			if !projectPlatformAvailable {
+				apiErr := (*apierr.Error)(nil)
+				errors.As(err, &apiErr)
+				if hasNamedWithoutPlatform {
+					s.mu.Unlock()
+					if apiErr != nil && apiErr.Code == "DEVICE_NOT_FOUND" {
+						if reason := availability(in.Local, platform).Reason; reason != "" {
+							return Lease{}, apierr.NotFound(apiErr.Code, apiErr.Message+" "+platformLabel(platform)+": "+reason)
+						}
+					}
+					return Lease{}, err
+				}
+				if req.DeviceID != "" && (apiErr == nil || apiErr.Code != "DEVICE_NOT_FOUND") {
+					s.mu.Unlock()
+					return Lease{}, err
+				}
+			}
+		} else {
+			if hasNamedWithoutPlatform && candidate.Platform != "" {
+				platform = candidate.Platform
+				in.Requested = candidate.Platform
+			}
+			if candidate.Physical && !availability(in.Local, candidate.Platform).Available {
+				in.Local = phonesUsable(in.Local, candidate.Platform)
+			}
 			candidateSlot := slot{session: id, platform: candidate.Platform}
 			_, roomErr = s.planRoomLocked(candidateSlot, candidate, s.leasePtrLocked(candidateSlot), devices)
 			if apiErr := (*apierr.Error)(nil); errors.As(roomErr, &apiErr) {
@@ -1727,17 +1754,6 @@ func (s *Service) ownerOfLocked(key string) (slot, bool) {
 		}
 	}
 	return slot{}, false
-}
-
-// namedPhone is the platform of the connected phone id names in devices, as
-// pickDevice matches a name; platform, when set, limits the search to it.
-func namedPhone(devices []ports.DeviceInfo, platform ports.DevicePlatform, id string) (ports.DevicePlatform, bool) {
-	for _, d := range devices {
-		if d.Physical && (platform == "" || d.Platform == platform) && (d.ID == id || d.Name == id) {
-			return d.Platform, true
-		}
-	}
-	return "", false
 }
 
 // phonesUsable is platforms with platform available, for opening a phone on a

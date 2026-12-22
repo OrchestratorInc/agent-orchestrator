@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -196,7 +197,7 @@ func TestPrepareACPConfigContentPreservesUserConfigAndConstrainsTheBuiltInAgent(
 		{ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(string(test.mode), func(t *testing.T) {
-			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode)
+			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -431,4 +432,43 @@ func withoutDataHome(cmd []string) []string {
 func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/opencodev2")
+}
+
+func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
+	content, err := PrepareACPConfigContent("", "AO standing rules", ports.PermissionModeBypassPermissions, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	want := []permissionRule{{Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want edit and bash asks %+v", got, want)
+	}
+}
+
+func TestPrepareACPConfigContentKeepsInlineBuildRulesWithoutFileEdits(t *testing.T) {
+	existing := `{"agents":{"build":{"permissions":[{"action":"bash","resource":"rm *","effect":"deny"}]}}}`
+	content, err := PrepareACPConfigContent(existing, "AO standing rules", ports.PermissionModeDefault, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Agents map[string]struct {
+			Permissions []permissionRule `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want %+v", got, want)
+	}
 }

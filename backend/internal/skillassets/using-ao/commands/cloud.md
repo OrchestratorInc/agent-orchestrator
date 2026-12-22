@@ -2,9 +2,9 @@
 
 Check whether this computer is strained, and ask the desktop app to suggest
 moving the work to Orchestrator Cloud. The app decides whether the suggestion
-shows: it applies the user's switch ("Suggest Orchestrator Cloud when this
-computer is busy"), their snoozes and a cap per session, and the user chooses. Never move
-sessions yourself.
+shows: it applies the user's choice in Settings ("When this Mac is busy", or
+"this computer"), their snoozes and a cap per session, and the user chooses.
+Never move sessions yourself.
 
 ```bash
 ao cloud advise --json --workers 6   # before starting 6 workers
@@ -34,9 +34,8 @@ sessions.
 
 ## Offload, when the user turned it on
 
-When the user turns on "Let my orchestrators use Orchestrator Cloud when this
-computer is busy", an orchestrator may start workers in Orchestrator Cloud
-itself. `advise` adds an `offload` block either way:
+When the user chooses "Move work to the cloud", an orchestrator may start
+workers in Orchestrator Cloud itself. `advise` adds an `offload` block either way:
 
 - `canOffload`: you may start a cloud worker now. When it is false, `reason`
   says why: `not_enabled`, `signed_out`, `no_plan`, `at_limit` or
@@ -46,6 +45,15 @@ itself. `advise` adds an `offload` block either way:
 - `runningCloudWorkers`: the account's cloud workers that have not ended,
   including ones the plan does not bill, such as on the account's own Coder
   (the user's own, in a one-person account).
+
+Offload a task only when advise says this computer is strained
+(`signals.strained`) or the task is long or test-heavy, and run advise again
+before each further offload. Find the cloud project for the same repository
+with `ao project ls --host cloud` and `ao project get <id> --host cloud`. A
+cloud worker starts from the repository's remote, not from this computer: if
+the task needs commits that are not pushed, have a local worker push them to a
+branch first and name that branch in the task. When no cloud project matches or
+the start fails, run the task here and say why.
 
 Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,
 follow it with `ao session get <id> --host cloud`, and end it with

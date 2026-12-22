@@ -39,6 +39,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	remotehosts: "remoteHosts",
 	coder: "coder",
 	mobile: "mobile",
+	secrets: "secrets",
 	shortcuts: "shortcuts",
 	"keyboard-shortcuts": "shortcuts",
 	browser: "browserProfiles",
@@ -51,13 +52,13 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	help: "help",
 };
 
-const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "sharing"];
+const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "sharing"];
 /**
  * Project settings pages only a Cloud project has, and pages a remote host's
  * project lacks (SettingsDialog's list). Instructions can be on any project,
  * depending on the daemon; the dialog itself shows General when it is not.
  */
-const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "sharing"]);
+const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "sharing"]);
 const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);
 
 /** What a link needs to know about the project it names. */
@@ -238,7 +239,7 @@ function focusSection(target: HTMLElement): void {
 }
 
 /**
- * The `ao app highlight` ring (#9724): a 2px accent ring 4px outside the
+ * The in-app link ring: a 2px accent ring 4px outside the
  * element, drawn on a layer above the app so no scroller clips it. Here it is
  * a brief "here it is": it fades in, holds, and fades out on opacity only
  * (none under reduced motion), and never takes a click.

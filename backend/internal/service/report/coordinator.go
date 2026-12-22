@@ -86,6 +86,7 @@ type Coordinator struct {
 	expiry              time.Duration
 	onBatchFailed       func(context.Context, PreparedBatch, error)
 	held                func(context.Context, domain.ProjectID) bool
+	artifactDir         func(domain.SessionID) string
 	failureSeq          map[domain.ReportLane]int
 	failureAckedSeq     map[domain.ReportLane]int
 	wake                chan struct{}
@@ -115,6 +116,8 @@ type DueEvent struct {
 type WakeTrigger struct {
 	Kind domain.WakeTriggerKind
 	Ref  string
+	// Routines are the names of the routines that opened it.
+	Routines []string
 	// Why says in one line why the orchestrator woke; Text is the event's own message.
 	Why  string
 	Text string
@@ -144,6 +147,8 @@ type Wake struct {
 type WakeComposer interface {
 	// ComposeWake renders a wake; false leaves the coordinator's own text, as in V1.
 	ComposeWake(ctx context.Context, in WakeInput) (Wake, bool)
+	// SubagentNote says how to answer an orchestrator's subagent results; it is empty in V1.
+	SubagentNote(ctx context.Context) string
 	// WakeDelivered records a wake the orchestrator accepted. It must not call the coordinator.
 	WakeDelivered(ctx context.Context, w Wake, target domain.SessionID, turnID string)
 }
@@ -255,6 +260,8 @@ type CoordinatorDeps struct {
 	OnBatchFailed func(context.Context, PreparedBatch, error)
 	// Held reports a project whose orchestrator is paused: its reports wait and nothing wakes it.
 	Held func(context.Context, domain.ProjectID) bool
+	// ArtifactDir is a session's artifact directory. With it, a routine worker's text artifacts are read into its done report.
+	ArtifactDir func(domain.SessionID) string
 }
 
 // NewCoordinator constructs an idle report delivery coordinator.
@@ -286,6 +293,7 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 		expiry:              d.Expiry,
 		onBatchFailed:       d.OnBatchFailed,
 		held:                d.Held,
+		artifactDir:         d.ArtifactDir,
 		failureSeq:          make(map[domain.ReportLane]int),
 		failureAckedSeq:     make(map[domain.ReportLane]int),
 		wake:                make(chan struct{}, 1),
@@ -462,6 +470,11 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 		if hold := c.earlyHold[lane]; hold.After(flushAt) {
 			flushAt = hold
 		}
+		// A V2 gather window is a promise to the orchestrator: an early flush
+		// never wakes it before the window closes.
+		if gather := gatherDeadline(byLane[lane]); gather.After(flushAt) {
+			flushAt = gather
+		}
 		// Only the original done settlement deadline may be shortened. An
 		// attempted batch's earlier urgent row can hold a longer retry time.
 		if first.DeliveryBatchID != "" && (first.State != domain.ReportDone || first.AvailableAt.After(first.SettlementDeadline)) && first.AvailableAt.After(flushAt) {
@@ -512,6 +525,17 @@ func claimsDone(pending []domain.ReportRecord) bool {
 		}
 	}
 	return false
+}
+
+// gatherDeadline is the latest V2 gather window among a lane's pending reports.
+func gatherDeadline(pending []domain.ReportRecord) time.Time {
+	var deadline time.Time
+	for _, report := range pending {
+		if report.FilterReason == domain.ReportReasonGather && report.AvailableAt.After(deadline) {
+			deadline = report.AvailableAt
+		}
+	}
+	return deadline
 }
 
 // settlesDone excludes a done the V2 filter set to ride along.
@@ -636,6 +660,10 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
 			message = wake.Text
 		}
+	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
+		if note := c.composer.SubagentNote(ctx); note != "" {
+			message += "\n\n" + note
+		}
 	}
 	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
@@ -737,6 +765,13 @@ func (c *Coordinator) claim(ctx context.Context, lane domain.ReportLane) (Prepar
 			reports[i].SessionDisplayName = strings.TrimSpace(session.DisplayName)
 			reports[i].FromSubagent = session.Kind == domain.KindSubagent
 			reports[i].SessionHidden = session.RequestedOutput == domain.RequestedOutputRoutine
+			if reports[i].SessionHidden && reports[i].State == domain.ReportDone {
+				dirs := []string{c.sessionArtifactDir(session)}
+				if parent, ok, err := c.store.GetSession(ctx, session.ParentSessionID); err == nil && ok && parent.Kind == domain.KindOrchestrator {
+					dirs = append(dirs, c.sessionArtifactDir(parent))
+				}
+				reports[i].RoutineResult = routineResult(dirs, reports[i].Outputs)
+			}
 		}
 	}
 	batchID := ""
@@ -969,8 +1004,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 	if shift > 6 {
 		shift = 6
 	}
-	factor := time.Duration(1 << shift)
-	return c.retryDelay * factor
+	return c.retryDelay * time.Duration(1<<shift)
 }
 
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
@@ -1066,18 +1100,51 @@ func (b PreparedBatch) IdempotencyKey() string {
 	return "report-batch:" + hex.EncodeToString(sum[:16])
 }
 
-// Render formats compact attributed report context for an orchestrator.
+// userStartedLead heads the reports of tasks the user started themselves: context for the orchestrator only.
+const userStartedLead = "Context only: tasks the user started themselves. The user already knows about these; do not tell them about these tasks or reply about them unless they ask."
+
+// Render formats compact attributed report context for an orchestrator. Reports of tasks the user started
+// themselves come last, under their own lead, so the orchestrator reads them as context and not as news to pass on.
 func (b PreparedBatch) Render() string {
 	var out strings.Builder
-	out.WriteString("Reports since your previous turn:")
+	var own, users []domain.ReportRecord
 	for _, report := range coalesceReports(b.Reports) {
+		if report.FilterReason == domain.ReportReasonUserStarted {
+			users = append(users, report)
+		} else {
+			own = append(own, report)
+		}
+	}
+	if len(own) > 0 || len(users) == 0 {
+		out.WriteString("Reports since your previous turn:")
+		b.renderReports(&out, own)
+	}
+	if len(users) > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		out.WriteString(userStartedLead)
+		b.renderReports(&out, users)
+	}
+	if b.UndeliveredReports > 0 {
+		if b.UndeliveredReports == 1 {
+			out.WriteString("\n\nNote: 1 report could not be delivered.")
+		} else {
+			fmt.Fprintf(&out, "\n\nNote: %d reports could not be delivered.", b.UndeliveredReports)
+		}
+	}
+	return out.String()
+}
+
+func (b PreparedBatch) renderReports(out *strings.Builder, reports []domain.ReportRecord) {
+	for _, report := range reports {
 		state := string(report.State)
 		if state == "" {
 			state = "information"
 		}
-		fmt.Fprintf(&out, "\n\n[%s] %s", state, reportSessionLink(report))
+		fmt.Fprintf(out, "\n\n[%s] %s", state, reportSessionLink(report))
 		if report.RepeatCount > 1 {
-			fmt.Fprintf(&out, " (repeated %d times)", report.RepeatCount)
+			fmt.Fprintf(out, " (repeated %d times)", report.RepeatCount)
 		}
 		text := report.Note
 		if text == "" {
@@ -1088,24 +1155,29 @@ func (b PreparedBatch) Render() string {
 			out.WriteString(text)
 		}
 		for _, output := range report.Outputs {
-			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
+			fmt.Fprintf(out, "\n%s: %s", output.Kind, output.Reference)
+		}
+		if report.RoutineResult != "" {
+			out.WriteString("\n" + routineResultLead + "\n" + report.RoutineResult)
 		}
 		for _, f := range b.FollowUps[report.ID] {
 			if f.Conditional() {
-				fmt.Fprintf(&out, "\nYou asked to be woken when: %s", f.Instruction)
+				fmt.Fprintf(out, "\nYou asked to be woken when: %s", f.Instruction)
 			} else {
-				fmt.Fprintf(&out, "\nYour follow-up for this: %s", f.Instruction)
+				fmt.Fprintf(out, "\nYour follow-up for this: %s", f.Instruction)
 			}
 		}
 	}
-	if b.UndeliveredReports > 0 {
-		if b.UndeliveredReports == 1 {
-			out.WriteString("\n\nNote: 1 report could not be delivered.")
-		} else {
-			fmt.Fprintf(&out, "\n\nNote: %d reports could not be delivered.", b.UndeliveredReports)
-		}
+}
+
+func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
+	if dir := strings.TrimSpace(session.Metadata.ArtifactDir); dir != "" {
+		return dir
 	}
-	return out.String()
+	if c.artifactDir == nil {
+		return ""
+	}
+	return c.artifactDir(session.ID)
 }
 
 // RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported.
@@ -1140,6 +1212,9 @@ func (b PreparedBatch) RenderByWorker() string {
 			for _, output := range report.Outputs {
 				fmt.Fprintf(&out, "\n  %s: %s", output.Kind, output.Reference)
 			}
+			if report.RoutineResult != "" {
+				out.WriteString("\n  " + routineResultLead + "\n" + report.RoutineResult)
+			}
 			for _, f := range b.FollowUps[report.ID] {
 				if f.Conditional() {
 					fmt.Fprintf(&out, "\n  You asked to be woken when: %s", f.Instruction)
@@ -1153,11 +1228,6 @@ func (b PreparedBatch) RenderByWorker() string {
 		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
 	}
 	return out.String()
-}
-
-// SessionLabel is how a wake names a report's worker.
-func SessionLabel(r domain.ReportRecord) string {
-	return reportSessionLink(r)
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {
@@ -1191,6 +1261,10 @@ func (b PreparedBatch) fromSubagent() bool {
 	return slices.ContainsFunc(b.Reports, func(report domain.ReportRecord) bool { return report.FromSubagent })
 }
 
+// stuckWorkers are the workers whose stuck report interrupts a chat orchestrator. An Orchestrator V2
+// worker's stuck is stored as blocked, which never interrupts: it wakes the orchestrator after the gather
+// window, and the V2 filter already collapses its repeats (cooledState), so coalesceReports and the
+// needs_input deferral below have nothing of it to handle either.
 func (b PreparedBatch) stuckWorkers() []domain.SessionID {
 	seen := map[domain.SessionID]bool{}
 	var out []domain.SessionID

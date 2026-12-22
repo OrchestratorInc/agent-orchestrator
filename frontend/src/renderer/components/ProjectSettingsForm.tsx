@@ -1,7 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
@@ -20,12 +20,15 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
 import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
-import { applyOrchestratorSelection } from "../lib/apply-orchestrator-selection";
+import { applyOrchestratorSelection, OrchestratorBusyError } from "../lib/apply-orchestrator-selection";
+import { agentLabel } from "../lib/agent-options";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { buildIntake } from "./IntakeFields";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
+import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
 
@@ -37,8 +40,8 @@ const DEFAULT_BRANCH_AUTO = "auto";
 
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
-/** "sandbox" exists only for Cloud projects. */
-export type ProjectSettingsSection = "general" | "agents" | "sandbox";
+/** "sandbox" exists only for Cloud projects; "pullRequests" only in Orchestrator V2 settings. */
+export type ProjectSettingsSection = "general" | "agents" | "sandbox" | "pullRequests";
 export type ProjectSettingsSaveState = {
 	phase: "idle" | "pending" | "saving" | "saved" | "failed";
 	dirty?: boolean;
@@ -57,7 +60,7 @@ type ProjectSettingsFormProps = {
 	cloudOrgId?: string;
 	section?: ProjectSettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
-	/** Orchestrator V2 shows a local or self-hosted project as its orchestrator, so the form names it so. */
+	/** Orchestrator V2 shows the project as its orchestrator, so the form names it so. */
 	asOrchestrator?: boolean;
 };
 
@@ -145,7 +148,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
 	const developerMode = useUiStore((state) => state.developerMode);
-	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
+	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
@@ -182,7 +185,11 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
+	const [stopPrompt, setStopPrompt] = useState<{ agent: string; answer: (stop: boolean) => void }>();
+	const askToStopOrchestrator = (agent: string) => new Promise<boolean>((resolve) => {
+		setStopPrompt({ agent, answer: (stop) => { setStopPrompt(undefined); resolve(stop); } });
+	});
+	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft): Promise<{ values: ProjectSettingsDraft }> => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
@@ -274,7 +281,17 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
-			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
+			const selection = { agent: values.orchestratorAgent, model: values.orchestratorModel };
+			let model: string;
+			try {
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId);
+			} catch (error) {
+				if (!(error instanceof OrchestratorBusyError)) throw error;
+				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
+					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
+				}
+				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true);
+			}
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
 		const client = hostId ? clientForHost(hostId) : apiClient;
@@ -309,19 +326,32 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			}
 		}
 	};
-	return <ProjectSettingsEditor refreshOrchestratorDefaults initialValues={initialValues} section={section} disabled={!hostConnected}
-		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, browserTemporary: !hostId, digest: asOrchestrator, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
+	return <>
+		<ConfirmDialog
+			open={stopPrompt !== undefined}
+			title={t("settings.project.orchestratorBusyTitle")}
+			description={t("settings.project.orchestratorBusyDescription", { agent: agentLabel(stopPrompt?.agent ?? "") })}
+			confirmLabel={t("settings.project.orchestratorBusyStop")}
+			cancelLabel={t("settings.project.orchestratorBusyKeep")}
+			initialFocus="cancel"
+			onConfirm={() => stopPrompt?.answer(true)}
+			onOpenChange={(open) => { if (!open) stopPrompt?.answer(false); }}
+		/>
+		<ProjectSettingsEditor refreshOrchestratorDefaults defaultPermissions={(agent) => settings?.harnessDefaults?.[agent]?.permissions} initialValues={initialValues} section={section} disabled={!hostConnected}
+		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, browserTemporary: !hostId, orchestrator: asOrchestrator, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
 		details={[{ label: t(asOrchestrator ? "settings.orchestrator.path" : "settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
 		reviewerWarning={reviewerTrustWarning} intakeWarning={otherIntake.length ? t("settings.project.intakeElsewhere", { computers: otherIntake.join(", ") }) : undefined} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
+		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
-		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />;
+		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />
+	</>;
 }
 
 function LocalAgentPicker({ role, draft, value, invalid, onChange, projectId, hostId, agentsQuery }: ProjectAgentPickerProps & { projectId: string; hostId?: string; agentsQuery: ReturnType<typeof useAgentReadinessQuery> }) {
@@ -384,4 +414,9 @@ function buildRoleAgentConfig(
 	if (permissions) next.permissions = permissions as components["schemas"]["AgentConfig"]["permissions"];
 	else delete next.permissions;
 	return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function orchestratorChoice(draft: ProjectSettingsDraft) {
+	const { orchestratorAgent, orchestratorModel, orchestratorMode, orchestratorEffort, orchestratorPermissions } = draft;
+	return { orchestratorAgent, orchestratorModel, orchestratorMode, orchestratorEffort, orchestratorPermissions };
 }

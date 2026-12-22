@@ -111,7 +111,7 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
-	connectorsMenu: undefined as ReactNode,
+	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
@@ -216,7 +216,7 @@ vi.mock("./ChatWorkspace", async () => {
 			welcomeHeading,
 			onRollback,
 		}: {
-			connectorsMenu?: ReactNode;
+			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;
@@ -314,6 +314,7 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
 import {
@@ -2231,13 +2232,22 @@ describe("SessionChatSurface link routing", () => {
 	});
 
 	it("offers the interface switch when the conversation cannot be loaded", () => {
+		vi.useFakeTimers();
+		const reportSetUp = vi.fn();
 		conversationState.snapshot = undefined;
 		conversationState.error = "Could not load this conversation.";
 		render(
 			<Wrapper client={new QueryClient()}>
-				<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				<ReportChatSetUp.Provider value={reportSetUp}>
+					<SessionChatSurface session={session} interfaceSwitch={{ control: <button type="button">Switch to terminal UI</button> }} />
+				</ReportChatSetUp.Provider>
 			</Wrapper>,
 		);
+		// A loader over this screen is cleared after a wait, so the error can be read.
+		expect(reportSetUp).not.toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(reportSetUp).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 		expect(screen.getByText("Could not load this conversation.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Switch to terminal UI" })).toBeInTheDocument();
 	});

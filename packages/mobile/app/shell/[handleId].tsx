@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useRef } from "react";
 import { View } from "react-native";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import TerminalSessionScreen from "../../lib/session/TerminalSessionScreen";
 import { Spinner } from "../../lib/Spinner";
@@ -55,7 +56,7 @@ function ShellRouteContent() {
 		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><MachineRejectedState /></View>;
 	}
 	if (state === "offline") {
-		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><EmptyState icon="wifi-off" title="Machine offline" message="This shell opens once the app reconnects." /></View>;
+		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><MachineOfflineState message="This shell opens once the app reconnects." /></View>;
 	}
 	return <View style={{ flex: 1, paddingTop: glassInset, backgroundColor: t.bgBase }}><TerminalSessionScreen /></View>;
 }

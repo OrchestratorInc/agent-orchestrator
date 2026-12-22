@@ -16,6 +16,8 @@ import {
 	launchOrchestrator as apiLaunchOrchestrator,
 	mergePR as apiMergePR,
 	pinSession as apiPinSession,
+	markSessionRead as apiMarkSessionRead,
+	markSessionUnread as apiMarkSessionUnread,
 	renameSession as apiRenameSession,
 	restoreSession,
 	resumeSessionAgent,
@@ -244,6 +246,8 @@ type AppState = {
 	kill: (id: string, hostId?: string) => Promise<void>;
 	renameWorker: (id: string, displayName: string, hostId?: string) => Promise<void>;
 	setWorkerPinned: (id: string, pinned: boolean, hostId?: string) => Promise<void>;
+	/** Marks a worker's last reply read (up to `replyAt`, the one shown) or unread. Cloud keeps no read state. */
+	setWorkerRead: (id: string, read: boolean, replyAt?: string | null, hostId?: string) => Promise<void>;
 	restore: (id: string, hostId?: string) => Promise<void>;
 	/** Restart a stopped agent without restoring a terminated AO session. */
 	resumeAgent: (id: string, hostId?: string) => Promise<void>;
@@ -312,13 +316,13 @@ export function useApp(): AppState {
 
 export function useAppSnapshot(): () => AppState {
 	const channel = useContext(AppStoreContext);
-	if (!channel) throw new Error("useAppSnapshot must be used within <AppProvider>");
+	if (!channel) throw new AoError("APP_SNAPSHOT_OUTSIDE_PROVIDER", "useAppSnapshot must be used within <AppProvider>");
 	return channel.getSnapshot;
 }
 
 export function useAppSelector<T>(selector: (state: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
 	const channel = useContext(AppStoreContext);
-	if (!channel) throw new Error("useAppSelector must be used within <AppProvider>");
+	if (!channel) throw new AoError("APP_SELECTOR_OUTSIDE_PROVIDER", "useAppSelector must be used within <AppProvider>");
 	const selectorRef = useRef(selector);
 	selectorRef.current = selector;
 	const isEqualRef = useRef(isEqual);
@@ -386,6 +390,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			kill: (id) => app.kill(id, hostId),
 			renameWorker: (id, name) => app.renameWorker(id, name, hostId),
 			setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, hostId),
+			setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, hostId),
 			restore: (id) => app.restore(id, hostId),
 			resumeAgent: (id) => app.resumeAgent(id, hostId),
 			send: (id, message) => app.send(id, message, hostId),
@@ -433,6 +438,7 @@ function cloudScope(app: AppState): AppState {
 		kill: (id) => app.kill(id, CLOUD_HOST_ID),
 		renameWorker: (id, name) => app.renameWorker(id, name, CLOUD_HOST_ID),
 		setWorkerPinned: (id, pinned) => app.setWorkerPinned(id, pinned, CLOUD_HOST_ID),
+		setWorkerRead: (id, read, replyAt) => app.setWorkerRead(id, read, replyAt, CLOUD_HOST_ID),
 		restore: (id) => app.restore(id, CLOUD_HOST_ID),
 		resumeAgent: (id) => app.resumeAgent(id, CLOUD_HOST_ID),
 		send: (id, message) => app.send(id, message, CLOUD_HOST_ID),
@@ -1757,6 +1763,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		[requireConfig, refreshHost],
 	);
 
+	const setWorkerRead = useCallback(
+		async (id: string, read: boolean, replyAt?: string | null, hostId?: string) => {
+			if (isCloudHost(hostId)) return;
+			if (read && !replyAt) return;
+			const c = requireConfig(hostId);
+			await (read && replyAt ? apiMarkSessionRead(c, id, replyAt) : apiMarkSessionUnread(c, id));
+			await refreshHost(c.hostId ?? "");
+		},
+		[requireConfig, refreshHost],
+	);
+
 	const restore = useCallback(
 		async (id: string, hostId?: string) =>
 			trackFeature("restore", async () => {
@@ -1851,6 +1868,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,
@@ -1902,6 +1920,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			kill,
 			renameWorker,
 			setWorkerPinned,
+			setWorkerRead,
 			restore,
 			resumeAgent,
 			send,
