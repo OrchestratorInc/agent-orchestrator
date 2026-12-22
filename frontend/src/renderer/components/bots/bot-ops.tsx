@@ -74,6 +74,8 @@ export type BotOps = {
 	recentRepos: BotRecentRepo[];
 	/** The sessions the bot started, newest first. */
 	sessions: { data?: WorkspaceSession[]; isLoading: boolean; failed: boolean };
+	/** Those and the ended ones, so a PR tab outlives its session. */
+	prSessions?: WorkspaceSession[];
 	/** A project orchestrator's routines, with their next and last runs. */
 	routines?: {
 		data?: ProjectRoutine[];
@@ -303,9 +305,10 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		},
 	});
 	return useMemo(() => {
-		const sessions = workspace.sessions
-			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator" && session.isTerminated !== true)
+		const started = workspace.sessions
+			.filter((session) => session.id !== homeSessionId && session.kind !== "orchestrator")
 			.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
+		const sessions = started.filter((session) => session.isTerminated !== true);
 		return {
 			...(readOnly ? { readOnly } : {}),
 			saveRepos: (paths: string[]) => save.mutateAsync(paths),
@@ -320,6 +323,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			// The setup also offers every local project's folder (BotSetup reads them).
 			recentRepos: [],
 			sessions: { data: sessions, isLoading: false, failed: false },
+			prSessions: started,
 			routines: {
 				data: routines.data,
 				failed: routines.isError,
