@@ -198,14 +198,23 @@ func TestReviewFeedbackActionability(t *testing.T) {
 			t.Errorf("%s: IsActionableReviewComment = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	for state, want := range map[contract.ReviewDecision]bool{
-		contract.ReviewChangesRequest: true,
-		contract.ReviewApproved:       false,
-		contract.ReviewRequired:       false,
-		contract.ReviewNone:           false,
+	for _, tc := range []struct {
+		name  string
+		state contract.ReviewDecision
+		isBot bool
+		body  string
+		want  bool
+	}{
+		{"changes requested", contract.ReviewChangesRequest, false, "", true},
+		{"bot changes requested", contract.ReviewChangesRequest, true, "", true},
+		{"human commented with body", contract.ReviewNone, false, "blocker: fix the race", true},
+		{"human commented without body", contract.ReviewNone, false, " \n ", false},
+		{"bot commented with body", contract.ReviewNone, true, "Reviewed 3 files", false},
+		{"approved with body", contract.ReviewApproved, false, "lgtm", false},
+		{"review required", contract.ReviewRequired, false, "", false},
 	} {
-		if got := contract.IsActionableReview(state); got != want {
-			t.Errorf("IsActionableReview(%q) = %v, want %v", state, got, want)
+		if got := contract.IsActionableReview(tc.state, tc.isBot, tc.body); got != tc.want {
+			t.Errorf("%s: IsActionableReview = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

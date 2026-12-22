@@ -280,6 +280,8 @@ export type WorkspaceSession = {
 	moveStarted?: string;
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
+	/** The Cloud session that started this one on this computer. */
+	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
@@ -341,8 +343,6 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
-		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
-		sharedOnItsOwn?: boolean;
 		/** Set on the orchestrator of a Cloud project in Orchestrator V2: its chat shows a wake's message to the user, not the wake itself. */
 		orchestratorV2?: true;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
@@ -363,8 +363,15 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		/**
+		 * Why the control plane paused the sandbox other than idling: "free_cloud_used",
+		 * or "window_limit" / "weekly_limit" for the plan's usage window or week; absent otherwise.
+		 */
 		pausedReason?: string;
+		/** With window_limit / weekly_limit, when that window or week resets. */
+		pausedResetsAt?: string;
+		/** With window_limit / weekly_limit and work in flight: whether it resumes on its own. */
+		pausedAutoResume?: boolean;
 		/**
 		 * Why the worker has not started; cleared once it connects. failureOwner
 		 * says whose failure it was (the compute provider, AO's worker or AO
@@ -708,6 +715,7 @@ export type WorkspaceSummary = {
 	path: string;
 	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
 	repoKey?: string;
+	currentRepoKey?: string;
 	intakeMovePending?: boolean;
 	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
 	repo?: string;

@@ -182,6 +182,7 @@ export function toWorkspaceSession(
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.cloudOrigin ? { cloudOrigin: session.cloudOrigin } : {}),
 		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -207,6 +208,22 @@ export const remoteWorkspaceQueryKey = (hostId: string) => ["remote-workspaces",
 export const workspaceQueryKeyForHost = (hostId?: string) => hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey;
 export const remoteProjectsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "projects"] as const;
 export const remoteSessionsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "sessions"] as const;
+
+export async function markSessionArchived(queryClient: QueryClient, sessionId: string, hostId?: string) {
+	await Promise.all([
+		queryClient.cancelQueries({ queryKey: workspaceQueryKeyForHost(hostId), exact: true }),
+		!hostId && queryClient.cancelQueries({ queryKey: ["session", sessionId], exact: true }),
+	]);
+	const archive = (session: WorkspaceSession): WorkspaceSession =>
+		session.id === sessionId && !session.cloud && !session.isTerminated ? { ...session, isTerminated: true } : session;
+	queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId), (workspaces) =>
+		workspaces?.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map(archive) })),
+	);
+	if (!hostId) {
+		queryClient.setQueryData<WorkspaceSession>(["session", sessionId], (session) => session && archive(session));
+	}
+}
+
 const lastRemoteHealthRecheck = new Map<string, number>();
 
 function recheckRemoteHost(hostId: string, status?: number): void {
@@ -301,6 +318,7 @@ export function toLocalWorkspaceSession(
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.cloudOrigin ? { cloudOrigin: session.cloudOrigin } : {}),
 		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -370,6 +388,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			kind,
 			path: project.path,
 			repoKey: project.repoKey || undefined,
+			currentRepoKey: project.currentRepoKey || undefined,
 			intakeMovePending: project.intakeMovePending,
 			repo: project.repo || undefined,
 			folderMissing: project.folderMissing,
@@ -448,6 +467,7 @@ function toRemoteWorkspaces(
 		kind: toProjectKind(project.kind),
 		path: project.path,
 		repoKey: project.repoKey || undefined,
+		currentRepoKey: project.currentRepoKey || undefined,
 		intakeMovePending: project.intakeMovePending,
 		repo: project.repo || undefined,
 		folderMissing: project.folderMissing,
@@ -670,6 +690,50 @@ export function seedCreatedStandaloneAgent(queryClient: QueryClient, baseUrl: st
 		current === undefined || current.some((candidate) => candidate.id === project.id) ? current : [...current, project]);
 }
 
+/** Cloud projects opened by link that the first page of the list may not hold, by control plane, account and org. */
+const linkedCloudProjects = new Map<string, Map<string, CloudCpProject>>();
+const linkedKey = (baseUrl: string, userId: string, orgId: string) => JSON.stringify([baseUrl, userId, orgId]);
+
+/**
+ * Keeps a Cloud project opened by link in the projects list for the rest of
+ * this run, so its board has it even when the list's first page leaves it out.
+ */
+export function retainLinkedCloudProject(queryClient: QueryClient, baseUrl: string, userId: string, orgId: string, project: CloudCpProject): void {
+	const key = linkedKey(baseUrl, userId, orgId);
+	linkedCloudProjects.set(key, new Map(linkedCloudProjects.get(key)).set(project.id, project));
+	seedCreatedStandaloneAgent(queryClient, baseUrl, orgId, project);
+}
+
+/**
+ * The projects opened by link that this read of the list left out, each read
+ * again so it carries what was saved since. One gone or no longer shared is
+ * forgotten; one that can't be read now keeps what was read before. Reads land
+ * in the live registry, so a project opened by link meanwhile stays listed.
+ */
+async function readLinkedCloudProjects(client: CloudCpClient, key: string, orgId: string, fetched: readonly CloudCpProject[]): Promise<CloudCpProject[]> {
+	const retained = linkedCloudProjects.get(key);
+	if (!retained) return [];
+	const listed = new Map(fetched.map((project) => [project.id, project]));
+	for (const id of retained.keys()) {
+		const seen = listed.get(id);
+		if (seen) retained.set(id, seen);
+	}
+	await Promise.all([...retained.values()].filter((project) => !listed.has(project.id)).map(async (project) => {
+		try {
+			const { project: fresh } = await client.getProject(orgId, project.id);
+			linkedCloudProjects.get(key)?.set(fresh.id, fresh);
+		} catch (error) {
+			if (error instanceof CloudCpError && (error.status === 404 || error.status === 403)) linkedCloudProjects.get(key)?.delete(project.id);
+		}
+	}));
+	return [...(linkedCloudProjects.get(key)?.values() ?? [])].filter((project) => !listed.has(project.id));
+}
+
+/** Forgets the projects opened by link; tests start from none. */
+export function forgetLinkedCloudProjects(): void {
+	linkedCloudProjects.clear();
+}
+
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
 	if (!startsInPlace(session.sandboxProvider)) return;
 	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
@@ -751,6 +815,8 @@ export function toCloudWorkspaceSession(
 			runtimeState: session.runtimeState,
 			runtimeError: session.runtimeError,
 			...(session.pausedReason ? { pausedReason: session.pausedReason } : {}),
+			...(session.pausedResetsAt ? { pausedResetsAt: session.pausedResetsAt } : {}),
+			...(typeof session.pausedAutoResume === "boolean" ? { pausedAutoResume: session.pausedAutoResume } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
 			...(session.compute ? { compute: session.compute } : {}),
@@ -876,7 +942,7 @@ export function refetchCloudProjectsForUnknownSessions(
 }
 
 export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl } = useCloudCp(options.enabled !== false);
+	const { client, ready, baseUrl, userId } = useCloudCp(options.enabled !== false);
 	const { org } = useCloudOrg(options.enabled !== false);
 	const orgId = org?.id;
 	return useQuery({
@@ -899,9 +965,11 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 				client.listProjects(orgId, { limit: 100, standaloneAgents: "only" }),
 			]);
 			const listed = new Set(projects.items.map((project) => project.id));
+			const fetched = [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))];
+			const linked = await readLinkedCloudProjects(client, linkedKey(baseUrl, userId, orgId), orgId, fetched);
 			// The control plane archives a removed project after answering, so it
 			// can still list one the user just removed.
-			return [...projects.items, ...agents.items.filter((project) => !listed.has(project.id))]
+			return [...fetched, ...linked]
 				.filter((project) => !isOptimisticallyRemovedProject(project.id, undefined, true));
 		},
 	});
@@ -1117,10 +1185,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					sessions: workspace.sessions.map((session) => {
 						if (!session.cloud) return session;
 						const via = sharedSessionVia(share, session.id);
-						// Leave session is for a session shared on its own; one the whole
-						// project's share reaches is left with the project.
-						const onItsOwn = !share.wholeProject && share.sessions?.[session.id] !== undefined;
-						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}), ...(onItsOwn ? { sharedOnItsOwn: true } : {}) } };
+						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}) } };
 					}),
 					shared: share,
 				};

@@ -308,6 +308,10 @@ type Observer struct {
 	branchStates BranchStateReconciler
 	// forceMu guards forcedReviews, pendingLifecycle, runCtx, stopped, refreshInFlight, refreshPending, and refreshWake.
 	forceMu sync.Mutex
+	// viewers is the login each provider key's credentials act as, from the
+	// poll's identity pass; guarded by viewersMu.
+	viewersMu sync.Mutex
+	viewers   map[string]string
 	// forcedReviews holds PR URLs whose metadata and review threads the next
 	// poll fetches regardless of guards and review cadence. Each request is
 	// consumed by exactly one poll, whatever its outcome.
@@ -964,6 +968,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 
 	// Nil out transient per-observation failure metadata before persistence.
 	obs.Error = nil
+	obs.Viewer = o.viewerLogin(obs.Provider, obs.Host)
 	local, err := o.latestLocalPR(writeCtx, subj)
 	if err != nil {
 		o.logger.Warn("scm observer: reload local PR before apply failed", "session", subj.session.ID, "pr", subj.known.URL, "err", err)
@@ -979,10 +984,24 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	prepared := o.prepareForPersistence(obs, local, opts, now)
 	if !prepared.Changed.Metadata && !prepared.Changed.CI && !prepared.Changed.Review {
+		open := !prepared.PR.Merged && !prepared.PR.Closed
+		// Details can arrive a poll after the change that moved the PR (a
+		// failed details read), carrying a conversation comment to relay. A
+		// failed relay stays pending, since later polls carry no details.
+		relay := open && o.hasPendingLifecycle(local)
 		if prepared.PR.Details != nil {
 			pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 			if err := o.store.WriteSCMObservation(writeCtx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
+				return dispatchIncomplete
+			}
+			relay = relay || open
+		}
+		if relay && o.lifecycle != nil {
+			if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
+				prURL := firstNonEmpty(local.URL, prepared.PR.URL)
+				o.markPendingLifecycle(prURL)
+				o.logger.Warn("scm observer: lifecycle after PR details failed", "session", subj.session.ID, "pr", prURL, "err", err)
 				return dispatchIncomplete
 			}
 		}
@@ -1037,6 +1056,25 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	o.clearPendingLifecycle(finalPR.URL, local.URL, local.HTMLURL, prepared.PR.URL, prepared.PR.HTMLURL)
 	return dispatchApplied
+}
+
+// rememberViewer records the login provider key ik's credentials act as.
+func (o *Observer) rememberViewer(ik, login string) {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	if o.viewers == nil {
+		o.viewers = map[string]string{}
+	}
+	o.viewers[ik] = login
+}
+
+// viewerLogin is the login the SCM credentials act as for provider and host,
+// as the last identity pass resolved it, so the lifecycle can tell the
+// agent's own comments apart; empty if unknown.
+func (o *Observer) viewerLogin(provider, host string) string {
+	o.viewersMu.Lock()
+	defer o.viewersMu.Unlock()
+	return o.viewers[identityKey(provider, host)]
 }
 
 // takeForcedReviews returns and clears the pending forced refreshes.
@@ -2008,6 +2046,9 @@ func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []session
 			continue
 		}
 		id.Login = strings.TrimSpace(id.Login)
+		if id.Login != "" {
+			o.rememberViewer(ik, id.Login)
+		}
 		if !id.Human || id.Login == "" {
 			continue
 		}

@@ -947,6 +947,7 @@ type Session struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 type SessionAgentAccount struct {
