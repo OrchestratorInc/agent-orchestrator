@@ -2711,6 +2711,8 @@
 	"shell.orchestrators": "Orchestratoren",
 	"shell.globalOrchestrator": "Alle Projekte",
 	"shell.globalOrchestratorHint": "Ein gemeinsamer Orchestrator für alle Projekte",
+	"shell.newOrchestrator": "Neuer Orchestrator",
+	"shell.newOrchestratorFor": "Neuer Orchestrator · {{name}}",
 	"shell.orchestratorsOptions": "Orchestrator-Optionen",
 	"shell.sortBy": "Sortieren nach",
 	"shell.sortRecent": "Zuletzt aktiv",

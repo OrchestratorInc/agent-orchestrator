@@ -30,7 +30,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, FolderPlus, Globe, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, RotateCw, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, Globe, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -47,6 +47,7 @@ import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -1202,6 +1203,8 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenEntry={openListEntry}
 								onRemoveProject={removeOrchestratorProject}
 								activeSessionId={selection.activeSessionId}
+								activeProjectId={selection.activeProjectId}
+								projects={projectWorkspaces}
 								standaloneWorkspace={standaloneWorkspace}
 								onOpenSettings={openOrchestratorSettings}
 								listed={listedBots}
@@ -1739,9 +1742,11 @@ function OrchestratorsSection({
 	listed,
 	places,
 	remoteHosts,
+	projects,
 	remoteProjects,
 	standaloneWorkspace,
 	selection,
+	activeProjectId,
 	activeSessionId,
 	onOpenSettings,
 }: {
@@ -1753,6 +1758,9 @@ function OrchestratorsSection({
 	listed: readonly BotWorkspace[];
 	places: readonly OrchestratorPlace[];
 	remoteHosts: readonly RemoteHost[];
+	projects: readonly WorkspaceSummary[];
+	/** The project in the route, the one the shell is about to record as the last project. */
+	activeProjectId?: string;
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	/** This computer's projectless sessions, kept out of `projects`: the global orchestrator lives here. */
@@ -1769,6 +1777,12 @@ function OrchestratorsSection({
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
 	const touchOrchestrator = useSidebarViewStore((state) => state.touchOrchestrator);
+	const density = useSidebarViewStore((state) => state.density);
+	const v2 = useOrchestratorMode() === "v2";
+	const allProjects = useMemo(
+		() => [...projects, ...remoteProjects.map((item) => item.workspace)],
+		[projects, remoteProjects],
+	);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
 	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
@@ -1902,8 +1916,7 @@ function OrchestratorsSection({
 		manual: t("shell.sortManual"),
 	};
 	// A shared project's orchestrator belongs to someone else.
-	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const addable = allProjects.filter((project) => !projectIds.includes(sessionUiKey(project.id, project.hostId)) && !project.shared);
+	const addable = allProjects.filter((project) => !listedIds.includes(sessionUiKey(project.id, project.hostId)) && !project.shared);
 	const localAddable = addable.filter((project) => !project.hostId);
 	// With no orchestrators listed, offer one for the project in front of the
 	// person: the open session's, else the one whose page is open (read from the
@@ -2022,8 +2035,7 @@ function OrchestratorsSection({
 								<OrchestratorStarterRow
 									detailed={detailed}
 									onCreate={() => {
-										addOrchestrator(starter.id, projectIds);
-										setOpenOnMount(starter.id);
+										touchOrchestrator(sessionUiKey(starter.id, starter.hostId), Date.now(), { ensureListed: true });
 									}}
 									project={starter}
 								/>

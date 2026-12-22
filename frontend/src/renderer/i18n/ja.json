@@ -2711,6 +2711,8 @@
 	"shell.orchestrators": "オーケストレーター",
 	"shell.globalOrchestrator": "すべてのプロジェクト",
 	"shell.globalOrchestratorHint": "すべてのプロジェクト共通のオーケストレーター1つ",
+	"shell.newOrchestrator": "新しいオーケストレーター",
+	"shell.newOrchestratorFor": "新しいオーケストレーター · {{name}}",
 	"shell.orchestratorsOptions": "オーケストレーターのオプション",
 	"shell.sortBy": "並べ替え",
 	"shell.sortRecent": "最近",

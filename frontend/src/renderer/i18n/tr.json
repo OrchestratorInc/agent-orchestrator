@@ -3216,6 +3216,8 @@
 	"shell.orchestrators": "Orkestratörler",
 	"shell.globalOrchestrator": "Tüm projeler",
 	"shell.globalOrchestratorHint": "Tüm projeler için tek bir ortak orkestratör",
+	"shell.newOrchestrator": "Yeni orkestratör",
+	"shell.newOrchestratorFor": "Yeni orkestratör · {{name}}",
 	"shell.orchestratorsOptions": "Orkestratör seçenekleri",
 	"shell.sortBy": "Sırala",
 	"shell.sortRecent": "Son kullanılan",

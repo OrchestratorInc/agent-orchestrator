@@ -3306,6 +3306,8 @@
 	"shell.orchestrators": "Orchestrators",
 	"shell.globalOrchestrator": "All projects",
 	"shell.globalOrchestratorHint": "One shared orchestrator across all projects",
+	"shell.newOrchestrator": "New orchestrator",
+	"shell.newOrchestratorFor": "New orchestrator · {{name}}",
 	"shell.orchestratorsOptions": "Orchestrator options",
 	"shell.resizeSections": "Resize Orchestrators and Standalone sessions",
 	"shell.sortBy": "Sort by",
