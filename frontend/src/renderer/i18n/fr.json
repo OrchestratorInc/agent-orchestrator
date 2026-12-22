@@ -3958,6 +3958,8 @@
 	"settings.canvas": "Canvas",
 	"settings.canvasHint": "Les agents des nouvelles sessions de chat peuvent concevoir sur un canvas à côté du chat, et vous pouvez commenter et modifier ce qu'ils dessinent. Les sessions ouvertes gardent leur réglage.",
 	"settings.canvasSaveFailed": "Enregistrement impossible. Réessayez.",
+	"settings.legacySidebar": "Ancienne barre latérale",
+	"settings.legacySidebarHint": "Utiliser l’ancienne disposition de la barre latérale gauche et les raccourcis numériques pour les sessions.",
 	"settings.pointerCursor": "Curseur pointeur",
 	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
 	"settings.prView": "Vue PR",
