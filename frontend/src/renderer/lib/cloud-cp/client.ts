@@ -99,6 +99,11 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionReviewState,
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
+	CloudCpSecret,
+	CloudCpSecretList,
+	CloudCpSecretScope,
+	CloudCpCreateSecretRequest,
+	CloudCpUpdateSecretRequest,
 	CloudCpProjectIntakeStatus,
 	CloudCpAutomation,
 	CloudCpAutomationList,
@@ -300,6 +305,12 @@ export interface CloudCpNotificationEventsOptions {
 	after?: number;
 }
 
+export interface CloudCpSideChatEventsOptions extends Omit<CloudCpNotificationEventsOptions, "onEvent"> {
+	onEvent: (event: CloudCpSideChatEvent) => void;
+	/** Invoked once the control plane accepted the stream, before any event. */
+	onOpen?: () => void;
+}
+
 export interface CloudCpClient {
 	me(options?: CloudCpRequestOptions): Promise<CloudCpMeResponse>;
 	createOrganization(
@@ -326,6 +337,11 @@ export interface CloudCpClient {
 	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
 	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
 	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
+	/** Write-only secrets (offered when offering.features lists secrets): no route returns a value. */
+	listSecrets(orgId: string, scope: CloudCpSecretScope, options?: CloudCpRequestOptions): Promise<CloudCpSecretList>;
+	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
@@ -674,6 +690,17 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpResumeSessionResponse>;
+	/**
+	 * Turns on or off whether a session paused for the plan's usage window or
+	 * week resumes its work on its own (409 SESSION_NOT_PLAN_PAUSED when it is
+	 * not paused that way with work to resume).
+	 */
+	setSessionPausedAutoResume(
+		orgId: string,
+		sessionId: string,
+		enabled: boolean,
+		options?: CloudCpRequestOptions,
+	): Promise<{ sessionId: string; autoResume: boolean }>;
 	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Docker-only changed-file summary for a cloud session. */
 	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
@@ -753,6 +780,8 @@ export interface CloudCpClient {
 	updateSideChat(orgId: string, sessionId: string, sideChatId: string, body: { label?: string; model?: string; reasoningEffort?: string }, options?: CloudCpRequestOptions): Promise<{ sideChat: CloudCpSideChat }>;
 	closeSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	listSideChatEvents(orgId: string, sessionId: string, sideChatId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpSideChatEventPage>;
+	/** Follows one side chat's events live; only where the client can hold a stream open. */
+	subscribeSideChatEvents?(orgId: string, sessionId: string, sideChatId: string, options: CloudCpSideChatEventsOptions): Promise<void>;
 	sendSideChatMessage(orgId: string, sessionId: string, sideChatId: string, body: CloudCpSideChatMessageRequest, options?: CloudCpMutationOptions): Promise<{ turn: CloudCpSideChatTurn; event: CloudCpSideChatEvent }>;
 	interruptSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelSideChatTurn(orgId: string, sessionId: string, sideChatId: string, turnId: string, options?: CloudCpRequestOptions): Promise<void>;
@@ -1382,6 +1411,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
 		putProjectEnvironment: (orgId, projectId, variables, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
+		listSecrets: (orgId, scope, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { signal: o?.signal }),
+		createSecret: (orgId, scope, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { body, signal: o?.signal }),
+		updateSecret: (orgId, scope, name, revision, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, headers: { "If-Match": revision }, signal: o?.signal }),
+		deleteSecret: (orgId, scope, name, revision, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
@@ -1666,6 +1703,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
+				signal: o?.signal,
+			}),
+		setSessionPausedAutoResume: (orgId, sessionId, enabled, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/paused-auto-resume`, {
+				body: { enabled },
 				signal: o?.signal,
 			}),
 		requestWorkspaceCheckout: (orgId, sessionId, o) =>
@@ -2091,4 +2133,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
+}
+
+function secretsPath(scope: CloudCpSecretScope): string {
+	return scope === "me" ? "/me/secrets" : `/projects/${encodeURIComponent(scope.projectId)}/secrets`;
 }
