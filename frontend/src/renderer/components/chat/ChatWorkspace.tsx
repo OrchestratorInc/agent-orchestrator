@@ -18,7 +18,7 @@ import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudAttachmentReference } from "../../lib/cloud-attachments";
+import { cloudAttachmentReference, splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
@@ -2019,7 +2019,8 @@ function ChatWorkspaceContent({
 			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
 			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
 			const steerText = carried ? carried.text : text;
-			const target = recoverOnly ? undefined : steerEchoTarget();
+			// A Cloud steer with files goes through the queue, which shows it.
+			const target = recoverOnly || splitCloudAttachmentReferences(text).attachmentIds.length ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
@@ -2054,12 +2055,12 @@ function ChatWorkspaceContent({
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
 					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
-					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
 						try {
-							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
+							await sendWithRoute(undefined, text, attachments, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
 							if (!code || !SEND_REJECTIONS.has(code)) throw error;
@@ -2074,6 +2075,7 @@ function ChatWorkspaceContent({
 						echo.clientMessageId === steeredId && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
 					// The turn took the steer: bring the reader to it.
 					if (target) setComposerSends((count) => count + 1);
+					if (outcome?.queuedTurnId) void promoteQueuedTurn(outcome.queuedTurnId);
 					await cancelOpenQuestion(openQuestion);
 				}
 				return outcome;
@@ -2083,7 +2085,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>

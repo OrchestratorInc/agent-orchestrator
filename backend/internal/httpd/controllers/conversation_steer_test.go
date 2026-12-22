@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -300,23 +301,25 @@ func TestSteerRouteAcceptsGuidanceAndNamesTheTurn(t *testing.T) {
 }
 
 func TestSteerRouteRejectsInvalidAttachmentBeforeCallingService(t *testing.T) {
-	svc := &steerStub{fakeConversationService: &fakeConversationService{}}
-	status, _, failure := postSteer(t, svc, map[string]any{
-		"text": "inspect this",
-		"attachments": []map[string]string{{
-			"mimeType": "image/svg+xml",
-			"data":     "PHN2Zy8+",
-		}},
-	})
+	for _, tc := range []struct{ mimeType, data, code string }{
+		{"image/svg+xml", "PHN2Zy8+", "UNSUPPORTED_ATTACHMENT_TYPE"},
+		{"image/png", base64.StdEncoding.EncodeToString(make([]byte, (10<<20)+1)), "ATTACHMENT_TOO_LARGE"},
+	} {
+		svc := &steerStub{fakeConversationService: &fakeConversationService{}}
+		status, _, failure := postSteer(t, svc, map[string]any{
+			"text":        "inspect this",
+			"attachments": []map[string]string{{"mimeType": tc.mimeType, "data": tc.data}},
+		})
 
-	if status != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", status)
-	}
-	if failure.Kind != "validation" || failure.Code != "UNSUPPORTED_ATTACHMENT_TYPE" {
-		t.Errorf("error = %#v, want validation/UNSUPPORTED_ATTACHMENT_TYPE", failure)
-	}
-	if len(svc.seen) != 0 {
-		t.Fatalf("service saw %d steers, want 0", len(svc.seen))
+		if status != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", status)
+		}
+		if failure.Kind != "validation" || failure.Code != tc.code {
+			t.Errorf("error = %#v, want validation/%s", failure, tc.code)
+		}
+		if len(svc.seen) != 0 {
+			t.Fatalf("service saw %d steers, want 0", len(svc.seen))
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -86,6 +87,18 @@ type SteerOrSendResult struct {
 	Turn      domain.ConversationTurn
 }
 
+// steerText names the attachments of guidance that has no words, as a send does.
+func steerText(msg ports.ChatUserMessage) (ports.ChatUserMessage, error) {
+	if strings.TrimSpace(msg.Text) != "" {
+		return msg, nil
+	}
+	if len(msg.Content) == 0 {
+		return msg, ErrSteerTextRequired
+	}
+	msg.Text = fmt.Sprintf("Attached %d item(s) for context", len(msg.Content))
+	return msg, nil
+}
+
 // resolveSteerSender enriches CLI-originated steering with the source session's
 // current durable identity. A missing source is tolerated so older workers and
 // cross-daemon callers keep the raw text prefix as their fallback.
@@ -124,8 +137,9 @@ func (s *Service) Steer(
 	id domain.SessionID,
 	msg ports.ChatUserMessage,
 ) (SteerResult, error) {
-	if strings.TrimSpace(msg.Text) == "" {
-		return SteerResult{}, ErrSteerTextRequired
+	msg, err := steerText(msg)
+	if err != nil {
+		return SteerResult{}, err
 	}
 	msg = s.resolveSteerSender(ctx, msg)
 	if msg.SenderSessionID != "" {
@@ -205,8 +219,11 @@ func (s *Service) SteerOrSend(
 	msg ports.ChatUserMessage,
 	recoverOnly bool,
 ) (SteerOrSendResult, error) {
-	if strings.TrimSpace(msg.Text) == "" && !recoverOnly {
-		return SteerOrSendResult{}, ErrSteerTextRequired
+	if !recoverOnly {
+		var err error
+		if msg, err = steerText(msg); err != nil {
+			return SteerOrSendResult{}, err
+		}
 	}
 	if msg.ClientMessageID == "" {
 		return SteerOrSendResult{}, ErrSteerDeliveryUncertain
@@ -353,7 +370,7 @@ func (c *Controller) PromoteQueuedTurn(
 		SenderDisplayName: queued.SenderDisplayName,
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
+	ref, delivered, err := c.deliverSteer(ctx, steerer, target, excerptDeliveryMessage(providerMessage))
 	if err != nil {
 		classified := classify(err)
 		switch {
@@ -380,7 +397,7 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID},
+		Text: delivered.Text, Content: delivered.Content, SourceTurnIDs: []string{turnID},
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -541,7 +558,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		}
 	}
 
-	ref, err := steerer.Steer(ctx, turn, providerMessage)
+	ref, providerMessage, err := c.deliverSteer(ctx, steerer, turn, providerMessage)
 	if err != nil {
 		kind, definitive, refused := classifySteerRejection(err)
 		if definitive {

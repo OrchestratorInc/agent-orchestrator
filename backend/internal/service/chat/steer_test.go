@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,10 +38,11 @@ type steerCall struct {
 type steerRecorder struct {
 	*fakeConversation
 
-	mu     sync.Mutex
-	calls  []steerCall
-	err    error
-	landed string
+	mu       sync.Mutex
+	calls    []steerCall
+	err      error
+	landed   string
+	textOnly bool
 }
 
 type cancelAfterSteerRecorder struct {
@@ -75,6 +78,9 @@ func (s *steerRecorder) Steer(
 	s.calls = append(s.calls, steerCall{turnID: providerTurnID, msg: msg})
 	if s.err != nil {
 		return ports.ChatTurnRef{}, s.err
+	}
+	if s.textOnly && len(msg.Content) > 0 {
+		return ports.ChatTurnRef{}, ports.ErrChatSteerContentUnsupported
 	}
 	landed := s.landed
 	if landed == "" {
@@ -1295,5 +1301,65 @@ func TestCodexSteerBatchFoldsQueuedAndSteeredOrchestratorText(t *testing.T) {
 	file := overflowFile(t, workspace, items[0].Text)
 	if !strings.Contains(file, queued) || !strings.Contains(file, steer) {
 		t.Fatalf("overflow file is missing a message (%d bytes)", len(file))
+	}
+}
+
+func TestSteerGivesAnAgentThatRefusesImagesTheirWorkspaceFiles(t *testing.T) {
+	image := []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png"}}
+	stored := ".ao/attachments/image-2cf24dba5fb0a30e.png"
+	list := "\n\nAttached files (read these files in the workspace):\n- "
+	for _, tc := range []struct{ name, text, listed, want string }{
+		{name: "bytes only", text: "look", want: "look" + list + stored},
+		{name: "attachment alone", want: "Attached 1 item(s) for context" + list + stored},
+		{name: "already listed", text: "look" + list + ".ao/attachments/attachment-1.png",
+			listed: "attachment-1.png", want: "look" + list + ".ao/attachments/attachment-1.png"},
+	} {
+		for _, queued := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s queued=%v", tc.name, queued), func(t *testing.T) {
+				workspace := t.TempDir()
+				h, provider := codexSteerHarness(t, workspace)
+				provider.textOnly = true
+				ctx := context.Background()
+				if tc.listed != "" {
+					if err := h.renders.Put(ctx, testSession, workspace, tc.listed, []byte("hello")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				msg := ports.ChatUserMessage{Text: tc.text, Content: image, ClientMessageID: "image", Origin: domain.MessageOriginHuman}
+				if queued {
+					if tc.text == "" {
+						msg.Text = "Attached 1 item(s) for context"
+					}
+					turn, err := h.svc.Send(ctx, testSession, msg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID); err != nil {
+						t.Fatal(err)
+					}
+				} else if _, err := h.svc.Steer(ctx, testSession, msg); err != nil {
+					t.Fatal(err)
+				}
+				calls := provider.steers()
+				if len(calls) != 2 || calls[1].msg.Text != tc.want || len(calls[1].msg.Content) != 0 {
+					t.Fatalf("steers = %+v, want a second one saying %q", calls, tc.want)
+				}
+				path := calls[1].msg.Text[strings.LastIndex(calls[1].msg.Text, "- ")+2:]
+				if data, err := os.ReadFile(filepath.Join(workspace, path)); err != nil || string(data) != "hello" {
+					t.Fatalf("workspace file %s = %q, %v", path, data, err)
+				}
+				snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(steerMarkers(s)) == 1 })
+				var detail struct {
+					Content           []ports.ChatContent `json:"content"`
+					ProviderInputText string              `json:"providerInputText"`
+				}
+				if err := json.Unmarshal(steerMarkers(snapshot)[0].activity.Detail, &detail); err != nil {
+					t.Fatal(err)
+				}
+				if len(detail.Content) != 1 || detail.ProviderInputText != tc.want {
+					t.Fatalf("recorded steer = %+v, want the image shown and the delivered text kept", detail)
+				}
+			})
+		}
 	}
 }

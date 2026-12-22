@@ -1463,11 +1463,11 @@ const TimelineItem = memo(function TimelineItem({
 			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
 			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}<SteerNote detail={detail} /></View>;
 		}
-		const { body, attachments } = stagedAttachmentParts(text);
+		const { body, attachments } = stagedAttachmentParts(detail.attachedFiles ? detail.text ?? "" : text);
 		// This row never measures, so it sizes from the current estimate rather
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
-			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
+			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{detail.attachedFiles ? <MessageFiles files={detail.attachedFiles} spaced={Boolean(body) || attachments.length > 0} /> : null}</View>
 			<SteerNote detail={detail} />
 		</View>;
 	}

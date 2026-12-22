@@ -5492,6 +5492,7 @@
 	"chat.automation.screenshots_one": "{{count}} captura de referencia",
 	"chat.automation.screenshots_other": "{{count}} capturas de referencia",
 	"chat.automation.steered": "Dirigido",
+	"chat.steerFilesUnsupported": "No se pudo dirigir: el agente de esta sesión no puede recibir archivos en un turno en curso. El mensaje sigue en la cola y se ejecutará a continuación con sus archivos.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} comentario de revisión</strong> en <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_many": "<strong>{{count}} comentarios de revisión</strong> en <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_other": "<strong>{{count}} comentarios de revisión</strong> en <pr>#{{number}}</pr>",

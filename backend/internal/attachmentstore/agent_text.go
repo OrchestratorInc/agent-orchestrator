@@ -1,6 +1,7 @@
 package attachmentstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -106,6 +107,28 @@ func ignoreWorkspaceAttachments(ctx context.Context, workspacePath string) error
 		return errors.Errorf("ignore workspace attachments: %w", err)
 	}
 	return nil
+}
+
+// PutImage stores an image that reached AO only as bytes and returns the
+// worktree-relative path an agent reads it from. The name is the digest of the
+// image, so storing the same image again reuses the file.
+func (s *Store) PutImage(ctx context.Context, id domain.SessionID, workspacePath, mimeType string, data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	name := "image-" + hex.EncodeToString(sum[:8]) + "." + strings.TrimPrefix(mimeType, "image/")
+	if err := validateName(name); err != nil {
+		return "", err
+	}
+	if err := ignoreWorkspaceAttachments(ctx, workspacePath); err != nil {
+		return "", err
+	}
+	err := s.Put(ctx, id, workspacePath, name, data)
+	if errors.Is(err, ErrExists) {
+		err = writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, bytes.NewReader(data), true)
+	}
+	if err != nil {
+		return "", errors.Errorf("store image: %w", err)
+	}
+	return path.Join(WorkspaceDir, name), nil
 }
 
 func workspaceFileHolds(ctx context.Context, workspacePath, name, text string) bool {
