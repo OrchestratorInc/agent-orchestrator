@@ -272,6 +272,10 @@ function* startTags(html: string): Generator<StartTag> {
 				tag.end = part.lastIndex;
 				break;
 			}
+			const name = found[2]!.toLowerCase();
+			// A browser keeps the first of a repeated attribute.
+			const repeated = names.has(name);
+			names.add(name);
 			if (!found[3]) continue;
 			const equalsEnd = part.lastIndex;
 			const quote = html[equalsEnd];
@@ -288,10 +292,7 @@ function* startTags(html: string): Generator<StartTag> {
 			}
 			const end = quoted ? valueEnd + 1 : valueEnd;
 			part.lastIndex = end;
-			const name = found[2]!.toLowerCase();
-			// A browser keeps the first of a repeated attribute.
-			if (names.has(name)) continue;
-			names.add(name);
+			if (repeated) continue;
 			tag.attributes.push({ name, start: equalsEnd - found[3].length - found[2]!.length, end, valueStart, valueEnd, quoted });
 		}
 		open.lastIndex = tag.end;

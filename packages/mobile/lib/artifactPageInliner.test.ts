@@ -167,6 +167,7 @@ describe("inlineArtifactPage", () => {
 			"<style>/* <img src=a.png> */</style>",
 			`<script data-src="a.js"></script><link rel=stylesheet data-href=a.css>`,
 			"<img src=><img src><img src=",
+			`<img src src="a.png"><img src='' src="a.png">`,
 			`<img alt="unterminated src=a.png><img src=a.png>`,
 		])("leaves %s as written", async (html) => {
 			const load = loader(files, images);
