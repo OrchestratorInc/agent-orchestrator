@@ -29,17 +29,25 @@ import type { ConversationSnapshot } from "./types";
 const SIGN_IN_POLL_MS = 2000;
 
 type Step =
-	| { kind: "signIn"; connector: ConnectorSummary }
+	| { kind: "signIn"; key: string; connector: ConnectorSummary }
 	| { kind: "ready"; key: string; name: string }
 	| { kind: "continue"; key: string; name: string; id: string };
+type Steps = ReadonlyMap<string, Step>;
 
-const steps = new Map<string, Step>();
+const NO_STEPS: Steps = new Map();
+const steps = new Map<string, Steps>();
 const restarting = new Set<string>();
 const listeners = new Set<() => void>();
-function setStep(scope: string, step: Step | undefined) {
-	if (step) steps.set(scope, step);
+function setStep(scope: string, key: string, step: Step | undefined) {
+	const next = new Map(steps.get(scope) ?? NO_STEPS);
+	if (step) next.set(key, step);
+	else next.delete(key);
+	if (next.size) steps.set(scope, next);
 	else steps.delete(scope);
 	listeners.forEach((listener) => listener());
+}
+function stepOf(scope: string, key: string) {
+	return steps.get(scope)?.get(key);
 }
 function setRestarting(scope: string, on: boolean) {
 	if (on) restarting.add(scope);
@@ -50,8 +58,8 @@ function modelKey(model: ConnectorCardModel) {
 	return model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.name}`;
 }
 function signedInFor(scope: string, connectorId: string, connector: ConnectorSummary) {
-	const current = steps.get(scope);
-	if (connector.signedIn && current?.kind === "signIn" && current.connector.id === connectorId) setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+	const current = stepOf(scope, connector.key);
+	if (connector.signedIn && current?.kind === "signIn" && current.connector.id === connectorId) setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener);
@@ -95,7 +103,8 @@ export function useConnectorRequests({
 	messageId(): string;
 }): ConnectorRequests {
 	const scope = `${hostId ?? ""}|${sessionId}`;
-	const step = useSyncExternalStore(subscribe, () => steps.get(scope));
+	const stepMap = useSyncExternalStore(subscribe, () => steps.get(scope) ?? NO_STEPS);
+	const stepList = useMemo(() => [...stepMap.values()], [stepMap]);
 	const restartRunning = useSyncExternalStore(subscribe, () => restarting.has(scope));
 	const [read, setRead] = useState<{ scope: string; list: ConnectorProposal[] }>({ scope, list: [] });
 	const proposals = read.scope === scope ? read.list : [];
@@ -138,15 +147,17 @@ export function useConnectorRequests({
 		};
 	}, [active, asked, waiting, configKey, scope, sessionId, tick]);
 
-	const signingIn = step?.kind === "signIn" ? step.connector.id : undefined;
+	const signingIn = stepList.flatMap((one) => (one.kind === "signIn" ? [one.connector.id] : [])).join("\n");
 	useEffect(() => {
 		const cfg = configRef.current;
 		if (!active || !signingIn || !cfg) return;
 		let stopped = false;
 		const timer = setInterval(() => {
-			void getConnector(cfg, signingIn).then((connector) => {
-				if (!stopped) signedInFor(scope, signingIn, connector);
-			}).catch(() => {});
+			for (const id of signingIn.split("\n")) {
+				void getConnector(cfg, id).then((connector) => {
+					if (!stopped) signedInFor(scope, id, connector);
+				}).catch(() => {});
+			}
 		}, SIGN_IN_POLL_MS);
 		return () => {
 			stopped = true;
@@ -156,15 +167,16 @@ export function useConnectorRequests({
 
 	const proposal = proposals[0];
 	const view = useMemo(() => (proposal ? connectorRequestView(proposal) : undefined), [proposal]);
-	const loaded = step?.kind === "ready" && connectorLoaded(snapshot?.mcpServers, step.key);
+	const mcpServers = snapshot?.mcpServers;
+	const loaded = useMemo(() => stepList.filter((one) => one.kind === "ready" && connectorLoaded(mcpServers, one.key)), [mcpServers, stepList]);
 
 	useEffect(() => {
-		if (loaded) setStep(scope, undefined);
+		for (const one of loaded) if (stepOf(scope, one.key) === one) setStep(scope, one.key, undefined);
 	}, [loaded, scope]);
 
 	useEffect(() => {
-		if (step?.kind === "continue" && step.id === deliveredId) setStep(scope, undefined);
-	}, [deliveredId, scope, step]);
+		for (const one of stepList) if (one.kind === "continue" && one.id === deliveredId) setStep(scope, one.key, undefined);
+	}, [deliveredId, scope, stepList]);
 
 	const need = useCallback(() => {
 		const cfg = configRef.current;
@@ -175,13 +187,28 @@ export function useConnectorRequests({
 	const openSignIn = useCallback(async (connector: ConnectorSummary) => {
 		const started = await startConnectorSignIn(need(), connector.id);
 		if (!started.authorizationUrl || started.connector.signedIn) {
-			setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+			setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
 			return;
 		}
 		await WebBrowser.openBrowserAsync(started.authorizationUrl);
 		const after = await getConnector(need(), connector.id).catch(() => undefined);
 		if (after) signedInFor(scope, connector.id, after);
 	}, [need, scope]);
+
+	const candidates = useMemo(() => {
+		const list: { model: ConnectorCardModel; step?: Step }[] = [];
+		for (const one of stepList) if (one.kind === "signIn") list.push({ model: { kind: "signIn", name: one.connector.name }, step: one });
+		if (view) list.push({ model: { kind: "request", view } });
+		for (const one of stepList) {
+			if (one.kind === "ready" && !loaded.includes(one)) list.push({ model: { kind: "ready", name: one.name, agentBusy, restarting: restartRunning }, step: one });
+			if (one.kind === "continue") list.push({ model: { kind: "ready", name: one.name, agentBusy, restarted: true, restarting: restartRunning }, step: one });
+		}
+		return list;
+	}, [agentBusy, loaded, restartRunning, stepList, view]);
+	const hidden = dismissed?.scope === scope ? dismissed.keys : [];
+	const open = candidates.find((one) => !hidden.includes(modelKey(one.model)));
+	const shown = open ?? candidates[0];
+	const shownStep = shown?.step;
 
 	const actions = useMemo<ConnectorCardActions>(() => ({
 		approve: async (values, projectId) => {
@@ -190,10 +217,10 @@ export function useConnectorRequests({
 			setRead((old) => ({ ...old, list: old.list.filter((one) => one.id !== proposal.id) }));
 			setTick((n) => n + 1);
 			if (connectorNeedsSignIn(connector)) {
-				setStep(scope, { kind: "signIn", connector });
+				setStep(scope, connector.key, { kind: "signIn", key: connector.key, connector });
 				await openSignIn(connector);
 			} else {
-				setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+				setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
 			}
 		},
 		decline: async () => {
@@ -203,17 +230,17 @@ export function useConnectorRequests({
 			setTick((n) => n + 1);
 		},
 		openSignIn: async () => {
-			const current = steps.get(scope);
+			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind === "signIn") await openSignIn(current.connector);
 		},
 		finishSignIn: async (address) => {
-			const current = steps.get(scope);
+			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind !== "signIn") return;
 			const connector = await finishConnectorSignIn(need(), current.connector.id, address);
 			signedInFor(scope, current.connector.id, connector);
 		},
 		restart: async () => {
-			const current = steps.get(scope);
+			const current = shownStep && stepOf(scope, shownStep.key);
 			if (current?.kind !== "ready" && current?.kind !== "continue") return;
 			if (restarting.has(scope)) return;
 			setRestarting(scope, true);
@@ -226,28 +253,18 @@ export function useConnectorRequests({
 					await exitSessionAgent(cfg, sessionId);
 					await resumeSessionAgent(cfg, sessionId);
 					owned = { kind: "continue", key: current.key, name: current.name, id: messageIdRef.current() };
-					setStep(scope, owned);
+					setStep(scope, owned.key, owned);
 				}
 				await sendHere(connectorReadyMessage(owned.key), owned.id);
-				if (steps.get(scope) === owned) setStep(scope, undefined);
+				if (stepOf(scope, owned.key) === owned) setStep(scope, owned.key, undefined);
 			} finally {
 				setRestarting(scope, false);
 			}
 		},
-	}), [need, openSignIn, proposal, scope, sessionId]);
+	}), [need, openSignIn, proposal, scope, sessionId, shownStep]);
 
-	const candidates = useMemo(() => {
-		const list: ConnectorCardModel[] = [];
-		if (step?.kind === "signIn") list.push({ kind: "signIn", name: step.connector.name });
-		if (view) list.push({ kind: "request", view });
-		if (step?.kind === "ready" && !loaded) list.push({ kind: "ready", name: step.name, agentBusy, restarting: restartRunning });
-		if (step?.kind === "continue") list.push({ kind: "ready", name: step.name, agentBusy, restarted: true, restarting: restartRunning });
-		return list;
-	}, [agentBusy, loaded, restartRunning, step, view]);
-	const hidden = dismissed?.scope === scope ? dismissed.keys : [];
-	const open = candidates.find((one) => !hidden.includes(modelKey(one)));
-	const model = open ?? candidates[0] ?? null;
-	const shownKey = open ? modelKey(open) : undefined;
+	const model = shown?.model ?? null;
+	const shownKey = open ? modelKey(open.model) : undefined;
 	return {
 		model,
 		actions,

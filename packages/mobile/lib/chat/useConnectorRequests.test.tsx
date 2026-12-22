@@ -173,7 +173,7 @@ it("drops the Continue offer once the banner's Retry delivers that message", asy
 	expect(latest.model).toBeNull();
 });
 
-it("lets a postponed sign-in step aside for the next request, and brings it back on restore", async () => {
+it("keeps a postponed sign-in while the next request is approved, and brings it back on restore", async () => {
 	await mount();
 	api.approveConnectorProposal.mockResolvedValue(connector({ id: "c1", name: "notion", auth: "oauth", status: "needs_signin" }));
 	api.startConnectorSignIn.mockResolvedValue({ authorizationUrl: "https://notion.test/auth", connector: connector({ auth: "oauth" }) });
@@ -185,10 +185,15 @@ it("lets a postponed sign-in step aside for the next request, and brings it back
 	act(() => latest.dismiss());
 	expect(latest.model).toMatchObject({ kind: "request", view: { id: "p2" } });
 	expect(latest.dismissed).toBe(false);
-	act(() => latest.dismiss());
-	expect(latest.dismissed).toBe(true);
+	api.approveConnectorProposal.mockResolvedValue(connector({ id: "c2", key: "linear", name: "linear" }));
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	expect(latest.model).toMatchObject({ kind: "ready", name: "linear" });
 	act(() => latest.restore());
 	expect(latest.model).toEqual({ kind: "signIn", name: "notion" });
+	api.finishConnectorSignIn.mockResolvedValue(connector({ id: "c1", name: "notion", auth: "oauth", signedIn: true }));
+	await act(async () => latest.actions.finishSignIn("http://127.0.0.1:3011/oauth/mcp/callback?code=x"));
+	expect(api.finishConnectorSignIn).toHaveBeenCalledWith(cfg, "c1", "http://127.0.0.1:3011/oauth/mcp/callback?code=x");
 });
 
 it("runs one restart at a time, and a restored card shows it still going", async () => {
