@@ -284,6 +284,24 @@ describe("useOrchestratorReplyState", () => {
 		expect(hook.result.current).toBeNull();
 	});
 
+	it("stays quiet when worker traffic only re-sends steps that work outside any turn finished", async () => {
+		const carried = carriedPlan(false);
+		const steps = [{ text: "Strip the palette", status: "completed" as const }, { text: "Update the docs", status: "completed" as const }];
+		fetchRecentConversation.mockResolvedValue({
+			...carried,
+			turns: carried.turns.map((turn) => (turn.id === "t1" ? { ...turn, plan: { spansTurns: true, steps } } : turn)),
+			items: [
+				{ kind: "activity", id: "p0", sequence: 0, revision: 0, activityKind: "plan", status: "completed", summary: "Plan", createdAt: "2026-11-08T09:59:30Z", detail: { spansTurns: true, superseded: true, steps } },
+				...carried.items,
+			],
+		});
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(fetchRecentConversation).toHaveBeenCalled());
+		await act(async () => {});
+		expect(hook.result.current).toBeNull();
+	});
+
 	it("lights up when worker traffic reopens and finishes a step an earlier turn finished", async () => {
 		fetchRecentConversation.mockResolvedValue(carriedPlan(true));
 		const hook = afterYourReply();

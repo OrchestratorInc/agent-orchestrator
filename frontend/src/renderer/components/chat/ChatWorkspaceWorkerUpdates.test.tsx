@@ -642,7 +642,7 @@ describe("background turns in the orchestrator chat", () => {
 
 	// A worker's report often finishes the user's plan: the turn it opens shows the
 	// checklist ticked off, which is how the user sees the task is done.
-	it("keeps a worker turn that shows the plan in view", () => {
+	it("keeps the worker turn that completes the plan in view", () => {
 		const value = snapshot([
 			human("t1", 1, "Strip the fixed palette."),
 			reply("t1", 2, "Started paperclip-42 on it."),
@@ -656,6 +656,20 @@ describe("background turns in the orchestrator chat", () => {
 		expect(screen.queryByTestId("background-updates")).not.toBeInTheDocument();
 		expect(screen.getByText("Worker paperclip-42 is idle; close-out sent.")).toBeInTheDocument();
 		expect(screen.getByText("Strip the palette")).toBeInTheDocument();
+	});
+
+	it("folds a worker turn that only moves the plan along", () => {
+		const value = snapshot([
+			human("t1", 1, "Strip the fixed palette."),
+			reply("t1", 2, "Started paperclip-42 on it."),
+			report("t2", 3, "[done] [Palette](ao://sessions/proj/proj-42)\nPalette stripped."),
+			reply("t2", 4, "Noted."),
+		]);
+		value.turns[1]!.plan = { spansTurns: true, steps: [{ text: "Strip the palette", status: "completed", worked: true }, { text: "Update the docs", status: "pending" }] };
+		render(orchestratorView()(value));
+
+		expect(screen.getByTestId("background-updates")).toHaveTextContent(/^1 background update · 1 done · /);
+		expect(screen.queryByText("Noted.")).not.toBeInTheDocument();
 	});
 
 	it("still folds a worker turn whose plan copy only repeats finished steps", () => {

@@ -1,4 +1,4 @@
-import { isSteer, isUserQueuePrompt, type ConversationItem, type ConversationPlan, type ConversationTurn } from "../../types/conversation";
+import { activityPlan, isSteer, isUserQueuePrompt, type ConversationItem, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
@@ -19,10 +19,10 @@ const isYours = (item: ConversationItem) =>
 
 /**
  * Whether a turn the orchestrator settled stays in view or folds into the
- * background line. `plan` is the checklist the turn shows: a worker's report
- * often ticks off the user's plan, so a turn that shows one stays in view.
+ * background line. `plan` is the checklist the turn shows: the turn that
+ * completes it stays in view, and one that only moves it along folds.
  */
-export function turnStanding(items: readonly ConversationItem[], outcome: Outcome, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>, plan?: { steps: readonly unknown[] }): TurnStanding {
+export function turnStanding(items: readonly ConversationItem[], outcome: Outcome, index: WorkerUpdateIndex | null, carried: ReadonlyMap<string, readonly WorkerUpdate[]>, plan?: Pick<ConversationPlan, "steps">): TurnStanding {
 	const { state } = outcome;
 	const lead = items[0];
 	if (!lead || items.some(isYours)) return "yours";
@@ -33,7 +33,7 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	if (items.some((item) => item !== lead && item.kind === "message" && item.role === "user" && !isWorkerLead(item))) return "up";
 	if (turnUpdates(items, carried).some((update) => needsYouNow(index, update))) return "up";
 	if (asksUser(finalReply(items))) return "up";
-	if (plan?.steps.length) return "up";
+	if (plan?.steps.length && plan.steps.every((step) => step.status === "completed")) return "up";
 	if (state === "failed") return accountFailure(outcome) ? "background" : "failed";
 	return settled ? "background" : "up";
 }
@@ -111,24 +111,41 @@ export function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan |
 }
 
 /**
- * The plan each turn shows, by turn id, for turns the chat would draw from
- * `turns` alone: a list kept across turns loses the steps an earlier turn
- * finished, and a copy no later turn holds is left out.
+ * The plan each turn shows, by turn id, as the chat's groupByTurn derives it: in
+ * the chat's order, a list kept across turns loses the steps earlier work
+ * finished, work no turn holds included, and a copy no later turn holds is left
+ * out. A turn with none of its items here ran before the loaded ones.
  */
-export function ownTurnPlans(turns: readonly ConversationTurn[]): Map<string, ConversationPlan | undefined> {
+export function ownTurnPlans({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): Map<string, ConversationPlan | undefined> {
+	const spanning = new Set(turns.filter((turn) => turn.plan?.spansTurns && turn.plan.steps.length).map((turn) => turn.id));
+	const firstSequence = new Map<string, number>();
+	let lastSpanningSequence = -1;
+	for (const item of items) {
+		if (!item.turnId) continue;
+		if (!firstSequence.has(item.turnId)) firstSequence.set(item.turnId, item.sequence);
+		if (spanning.has(item.turnId)) lastSpanningSequence = Math.max(lastSpanningSequence, item.sequence);
+	}
+	const sources: { at: number; turnId?: string; plan: ConversationPlan }[] = turns.flatMap((turn) =>
+		turn.plan?.steps.length ? [{ at: turn.anchorSequence ?? firstSequence.get(turn.id) ?? -1, turnId: turn.id, plan: turn.plan }] : []);
+	for (const item of items) {
+		if (item.turnId || item.kind !== "activity" || item.activityKind !== "plan" || !item.detail?.spansTurns) continue;
+		if (item.detail.superseded && item.sequence >= lastSpanningSequence) continue;
+		const plan = activityPlan(item);
+		if (plan) sources.push({ at: item.sequence, plan });
+	}
+	sources.sort((a, b) => a.at - b.at);
+	const last = sources.findLastIndex((source) => source.turnId !== undefined && source.plan.spansTurns);
 	const own = new Map<string, ConversationPlan | undefined>();
-	let last = -1;
-	turns.forEach((turn, index) => {
-		if (turn.plan?.spansTurns && turn.plan.steps.length) last = index;
-	});
 	let previous: ConversationPlan | undefined;
-	turns.forEach((turn, index) => {
-		const plan = turn.plan;
-		if (!plan?.steps.length) return;
-		if (!plan.spansTurns) return void own.set(turn.id, plan);
-		if (plan.superseded && index >= last) return;
-		own.set(turn.id, turnOwnPlan(plan, previous));
-		previous = plan;
+	sources.forEach(({ turnId, plan }, index) => {
+		if (turnId === undefined) {
+			previous = plan;
+		} else if (!plan.spansTurns) {
+			own.set(turnId, plan);
+		} else if (!plan.superseded || index < last) {
+			own.set(turnId, turnOwnPlan(plan, previous));
+			previous = plan;
+		}
 	});
 	return own;
 }
