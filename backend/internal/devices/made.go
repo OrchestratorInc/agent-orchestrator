@@ -26,6 +26,10 @@ import (
 // keepMadeFor is how long a made device outlives its session and its last use.
 const keepMadeFor = 72 * time.Hour
 
+// forgetDeletedAfter is how long the entry of a deleted device is kept to make
+// the same model again.
+const forgetDeletedAfter = 30 * 24 * time.Hour
+
 // minFreeDiskPercent is how much of the disk must be free to make a device.
 const minFreeDiskPercent = 2
 
@@ -34,6 +38,7 @@ const (
 	codeDeviceInUse  = "DEVICE_IN_USE"
 	// codeDeviceGone is a held device its user deleted.
 	codeDeviceGone = "DEVICE_GONE"
+	codeDiskLow    = "DEVICE_DISK_LOW"
 )
 
 // madeRecord is one device made for a session. It stays after the device is
@@ -205,11 +210,14 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 			}
 		}
 	}
-	platform, usable, err := s.openPlatform(ctx, id, req)
+	platform, local, err := s.openPlatform(ctx, id, req)
 	if err != nil {
 		return Lease{}, err
 	}
-	if !usable {
+	if !local.Available {
+		if own {
+			return Lease{}, apierr.Conflict("DEVICE_MAKE_UNSUPPORTED", "Orchestrator cannot make an "+platformLabel(platform)+" device here. "+local.Reason, nil)
+		}
 		return s.open(ctx, id, OpenRequest{Platform: platform}, nil)
 	}
 	skip := map[string]bool{}
@@ -267,7 +275,11 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 		if phone, _ := none.Details["connectedPhone"].(string); phone != "" {
 			message += " " + phone
 		}
-		return Lease{}, apierr.Conflict(codeNoFreeDevice, message, nil)
+		code := codeNoFreeDevice
+		if why.Code == codeDiskLow || why.Code == ports.DeviceRuntimeMissing {
+			code = why.Code
+		}
+		return Lease{}, apierr.Conflict(code, message, nil)
 	}
 	lease, err = s.open(ctx, id, OpenRequest{Platform: platform, DeviceID: got.device.ID}, nil)
 	if note == "" {
@@ -281,17 +293,17 @@ func (s *Service) openAny(ctx context.Context, id domain.SessionID, req OpenRequ
 
 // openPlatform is the platform an open without a named device means, and
 // whether this machine can run its simulators or emulators.
-func (s *Service) openPlatform(ctx context.Context, id domain.SessionID, req OpenRequest) (ports.DevicePlatform, bool, error) {
+func (s *Service) openPlatform(ctx context.Context, id domain.SessionID, req OpenRequest) (ports.DevicePlatform, ports.DevicePlatformAvailability, error) {
 	in := ResolveInput{Requested: req.Platform, Local: s.cfg.Provider.Platforms(ctx)}
 	if in.Requested == "" && req.Model != "" {
-		in.Requested = modelPlatform(req.Model)
+		in.Requested = ports.DeviceModelPlatform(req.Model)
 	}
 	if in.Requested == "" {
 		s.mu.Lock()
 		held := s.leasesOfLocked(id)
 		s.mu.Unlock()
 		if len(held) > 1 {
-			return "", false, errPlatformRequired(held)
+			return "", ports.DevicePlatformAvailability{}, errPlatformRequired(held)
 		}
 		if len(held) == 1 {
 			in.Requested = held[0].Device.Platform
@@ -302,17 +314,7 @@ func (s *Service) openPlatform(ctx context.Context, id domain.SessionID, req Ope
 		}
 	}
 	platform := pickPlatform(in)
-	return platform, availability(in.Local, platform).Available, nil
-}
-
-func modelPlatform(model string) ports.DevicePlatform {
-	model = strings.ToLower(strings.TrimSpace(model))
-	for _, apple := range []string{"iphone", "ipad", "ipod"} {
-		if strings.HasPrefix(model, apple) {
-			return ports.DevicePlatformIOS
-		}
-	}
-	return ports.DevicePlatformAndroid
+	return platform, availability(in.Local, platform), nil
 }
 
 func (s *Service) heldByOther(key string, id domain.SessionID) bool {
@@ -462,7 +464,7 @@ func (s *Service) checkDisk(path string) error {
 		return nil
 	}
 	gb := func(bytes int64) string { return fmt.Sprintf("%.1f GB", float64(bytes)/1e9) }
-	return apierr.Conflict("DEVICE_DISK_LOW", "Making a device needs "+gb(need)+" of free disk space on this machine, and "+gb(free)+" is free. Free up some space and try again.", nil)
+	return apierr.Conflict(codeDiskLow, "Making a device needs "+gb(need)+" of free disk space on this machine, and "+gb(free)+" is free. Free up some space and try again.", nil)
 }
 
 // diskSpace reads the disk path is on, or will be once it exists.
@@ -498,13 +500,37 @@ func (s *Service) setSessionEndLocked(id domain.SessionID, ended bool) bool {
 	return changed
 }
 
+// madeForSessions names the session each of these devices was made for, by
+// device id.
+func (s *Service) madeForSessions(devices []ports.DeviceInfo) map[string]domain.SessionID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]domain.SessionID{}
+	for _, r := range s.made {
+		for _, d := range devices {
+			if r.DeletedAt == nil && deviceKey(d) == r.key() {
+				out[d.ID] = r.Session
+			}
+		}
+	}
+	return out
+}
+
 // noteMadeSessions starts the countdown of devices whose session ended and
 // clears it for a session that came back. A lookup that fails changes nothing.
-// A deleted device's entry goes once its session can no longer come back.
+// A deleted device's entry goes once its session can no longer come back, or
+// after forgetDeletedAfter.
 func (s *Service) noteMadeSessions(ctx context.Context) {
 	if s.cfg.Sessions == nil {
 		return
 	}
+	s.updateMade(func() bool {
+		before := len(s.made)
+		s.made = slices.DeleteFunc(s.made, func(r madeRecord) bool {
+			return r.DeletedAt != nil && s.cfg.Now().Sub(*r.DeletedAt) >= forgetDeletedAfter
+		})
+		return len(s.made) != before
+	})
 	s.mu.Lock()
 	var sessions []domain.SessionID
 	for _, r := range s.made {

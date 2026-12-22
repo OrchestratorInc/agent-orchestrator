@@ -10721,6 +10721,8 @@ export interface components {
             booted: boolean;
             /** @description Simulator UDID, emulator serial (AVD name while stopped) or phone serial. */
             id: string;
+            /** @description In the device list: the session Orchestrator made this simulator or emulator for. Opening with own answers that session with it. */
+            madeFor?: string;
             name: string;
             /** @description A real phone connected to this machine, not a simulator or emulator. */
             physical?: boolean;

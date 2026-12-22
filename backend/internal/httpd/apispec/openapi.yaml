@@ -31187,6 +31187,10 @@ components:
           description: Simulator UDID, emulator serial (AVD name while stopped) or
             phone serial.
           type: string
+        madeFor:
+          description: 'In the device list: the session Orchestrator made this simulator
+            or emulator for. Opening with own answers that session with it.'
+          type: string
         name:
           type: string
         physical:

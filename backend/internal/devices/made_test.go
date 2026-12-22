@@ -269,6 +269,40 @@ func TestModelNamesItsPlatform(t *testing.T) {
 	}
 }
 
+// Where only connected phones work, a plain open would answer with the user's
+// phone the session holds.
+func TestOwnNeverOpensAPhone(t *testing.T) {
+	lab := newMadeLab(t, ports.DeviceInfo{ID: "PHONE", Name: "Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true})
+	lab.p.platforms[1] = ports.DevicePlatformAvailability{Platform: ports.DevicePlatformAndroid, Reason: "No emulator.", Phones: true}
+	lab.open("s2", OpenRequest{DeviceID: "PHONE", Platform: ports.DevicePlatformAndroid})
+	for _, id := range []domain.SessionID{"s1", "s2"} {
+		for _, req := range []OpenRequest{{Model: "Pixel 9"}, {Own: true, Platform: ports.DevicePlatformAndroid}} {
+			lease, err := lab.svc.Open(context.Background(), id, req)
+			if apiCode(err) != "DEVICE_MAKE_UNSUPPORTED" || !strings.Contains(err.Error(), "No emulator.") || lease.SessionID != "" {
+				t.Errorf("%s %+v: leased %q, err = %v", id, req, lease.Device.ID, err)
+			}
+		}
+	}
+}
+
+func TestNoFreeDeviceSaysWhatToInstall(t *testing.T) {
+	lab := newMadeLab(t)
+	lab.p.models[ports.DevicePlatformIOS] = nil
+	if _, err := lab.svc.Open(context.Background(), "s1", OpenRequest{Platform: ports.DevicePlatformIOS}); apiCode(err) != "DEVICE_RUNTIME_MISSING" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStatusSaysWhoseDeviceItIs(t *testing.T) {
+	lab := newMadeLab(t, simulator("A"))
+	ios := lab.open("s1", OpenRequest{Own: true, Platform: ports.DevicePlatformIOS})
+	android := lab.open("s2", OpenRequest{Own: true, Platform: ports.DevicePlatformAndroid})
+	got := lab.svc.Status(context.Background()).MadeFor
+	if len(got) != 2 || got[ios.Device.ID] != "s1" || got[android.Device.ID] != "s2" {
+		t.Fatalf("made for %v", got)
+	}
+}
+
 func TestConcurrentOwnOpensMakeOne(t *testing.T) {
 	lab := newMadeLab(t)
 	var wg sync.WaitGroup
@@ -400,7 +434,7 @@ func TestDiskLimitScalesWithDisk(t *testing.T) {
 	}
 	lab.open("s1", OpenRequest{})
 	_, err := lab.svc.Open(context.Background(), "s2", OpenRequest{})
-	if apiCode(err) != "NO_FREE_DEVICE" || !strings.Contains(err.Error(), "free disk space") {
+	if apiCode(err) != "DEVICE_DISK_LOW" || !strings.Contains(err.Error(), "No free iOS device") || !strings.Contains(err.Error(), "free disk space") {
 		t.Fatalf("none free on a full disk: %v", err)
 	}
 	lab.free = labDisk / 50
@@ -665,6 +699,27 @@ func TestDeletedRecordGoesWithItsSession(t *testing.T) {
 	if n := lab.sweep(); n != 1 {
 		t.Fatal("kept the device of a session that was deleted")
 	}
+	lab.svc.noteMadeSessions(context.Background())
+	if len(lab.svc.made) != 0 {
+		t.Fatalf("entries left: %+v", lab.svc.made)
+	}
+}
+
+// An archived session stays in the store, so its entries need an end too.
+func TestDeletedRecordGoesInTime(t *testing.T) {
+	lab := newMadeLab(t)
+	lab.open("s1", OpenRequest{Own: true})
+	lab.end("s1")
+	lab.pass(100 * time.Hour)
+	if n := lab.sweep(); n != 1 {
+		t.Fatalf("deleted %d", n)
+	}
+	lab.pass(forgetDeletedAfter - time.Hour)
+	lab.svc.noteMadeSessions(context.Background())
+	if len(lab.svc.made) != 1 {
+		t.Fatal("forgot the model too soon")
+	}
+	lab.pass(2 * time.Hour)
 	lab.svc.noteMadeSessions(context.Background())
 	if len(lab.svc.made) != 0 {
 		t.Fatalf("entries left: %+v", lab.svc.made)
