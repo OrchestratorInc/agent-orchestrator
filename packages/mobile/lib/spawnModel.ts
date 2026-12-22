@@ -1,6 +1,6 @@
 import { findModelVariant, listsModelVariants, pickModelVariant } from "../../shared/models/model-variants";
 import { splitModelChoices, type TurnSettingChoice } from "./chat/turnSettingsModel";
-import type { AgentModelCatalog, AgentModelInfo, AOSettings } from "./api";
+import type { AgentModelCatalog, AgentModelInfo } from "./api";
 import { modelFamilies } from "./modelAvailability";
 
 export type SpawnModelDefaults = {
@@ -91,21 +91,13 @@ export function spawnKeepsFast(models: readonly AgentModelInfo[], next: string, 
  * mode (an Amp project pinned to "high" ran "medium"). As the desktop's New task
  * decides it (TaskComposer: !catalogUsesModes && !projectModelOrMode).
  */
-export function defaultRowModelToSend(input: { catalog: Pick<AgentModelCatalog, "selectionMode" | "models" | "newSessionDefault"> | undefined; projectPin?: string; pinKnown?: boolean }): string | undefined {
+export function defaultRowModelToSend(input: { catalog: Pick<AgentModelCatalog, "selectionMode" | "models" | "cloudAppliesDefault"> | undefined; projectPin?: string; pinKnown?: boolean }): string | undefined {
 	// `pinKnown` false: the project's details have not loaded (or failed to), so
 	// its pin is unknown. A paired machine's catalog is the machine's, and its
 	// default would override a pin it never reflects.
 	if (input.pinKnown === false || !input.catalog || input.catalog.selectionMode === "mode" || input.projectPin?.trim()) return undefined;
-	// The machine applies its own default, and falls back if the agent refuses it.
-	if (input.catalog.newSessionDefault) return undefined;
+	if (input.catalog.cloudAppliesDefault) return undefined;
 	return input.catalog.models.find((model) => model.isDefault)?.id;
-}
-
-/** The Settings default for an agent on a paired machine: the no-project one first, each field on its own, as the machine reads it. */
-export function savedModelDefault(settings: Pick<AOSettings, "harnessDefaults" | "standaloneDefault"> | undefined, agent: string, standalone: boolean): { model?: string; effort?: string } {
-	const saved = settings?.harnessDefaults?.[agent];
-	const own = standalone && settings?.standaloneDefault?.agent === agent ? settings.standaloneDefault : undefined;
-	return { model: own?.model || saved?.defaultModel, effort: own?.effort || saved?.defaultEffort };
 }
 
 /** How many of a catalog's models an agent's menu lists before "All models". */

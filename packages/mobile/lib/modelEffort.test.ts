@@ -83,11 +83,6 @@ describe("new task effort sent", () => {
 	it("sends nothing for a model that takes no effort", () => {
 		expect(spawnEffortToSend([], "high", undefined, false)).toBeUndefined();
 	});
-
-	it("sends the level shown for a picked model when it isn't the agent's own", () => {
-		const own = { efforts: ["medium", "high"], defaultEffort: "medium" };
-		expect(spawnEffortToSend(spawnEffortChoices({ ...own, defaultEffort: "high" }, undefined), undefined, own, false)).toBe("high");
-	});
 });
 
 describe("custom effort gauge", () => {

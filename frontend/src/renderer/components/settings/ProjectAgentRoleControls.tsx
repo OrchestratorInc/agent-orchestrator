@@ -1,16 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
-import { useSettings } from "../../hooks/useSettings";
-import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel, newSessionCatalog } from "../../lib/agent-model-choices";
+import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { settingsDefaultModel } from "../../lib/settings-defaults";
 import { TaskModelSelection } from "../TaskModelControls";
 import type { AgentSwitchProps } from "../chat/AgentSwitchPicker";
 import { AgentModelCombobox } from "./AgentModelCombobox";
@@ -98,14 +96,9 @@ export function AgentModelField({
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
 	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
-	const { settings } = useSettings(hostId);
-	// What a session starts on when this names no model. A reviewer runs its agent's own default.
-	const localCatalog = useMemo(() => !query.data || role === "reviewer" || cloudOrgId ? query.data
-		: newSessionCatalog(query.data, role === "default" ? undefined : settingsDefaultModel(settings, agentId, projectId === ""), model),
-	[agentId, cloudOrgId, model, projectId, query.data, role, settings]);
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
-		: localWanted ? localCatalog : undefined;
+		: localWanted ? query.data : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;
@@ -234,7 +227,9 @@ export function AgentModelField({
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -294,6 +289,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),

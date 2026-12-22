@@ -73,12 +73,9 @@ type SpawnConfig struct {
 	// and an explicit empty value meaning provider default.
 	EffortOverride bool
 	// ModelFromSettings marks an AgentConfig model (and effort) the daemon took
-	// from a default (the orchestrator's model, Settings, or AO's own), not from
-	// the request. One the agent refuses is dropped so the session still starts.
+	// from a saved Settings default, not from the request. One the agent
+	// refuses is dropped so the session starts on the agent's own default.
 	ModelFromSettings bool
-	// ModelInherited marks a ModelFromSettings model that is the orchestrator's.
-	// One the agent refuses gives way to the next default.
-	ModelInherited bool
 	// EffortFromSettings marks an AgentConfig effort the daemon took from a
 	// saved Settings default. One the model refuses is dropped; a refused
 	// effort the request named still fails.

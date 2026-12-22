@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetLastModels, rememberLastModel } from "../lib/last-models";
 
 const h = vi.hoisted(() => ({
 	routerNavigate: vi.fn(),
@@ -261,7 +260,6 @@ async function waitForTaskReady() {
 }
 
 beforeEach(() => {
-	forgetLastModels();
 	h.realPermissionDiscovery = false;
 	useUiStore.setState({ developerMode: true, remoteHosts: true });
 	h.agentCatalog = { agents: AGENT_OPTIONS.map((id) => agentReadiness(id, agentLabel(id))) };
@@ -684,7 +682,7 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("Fable 5.1");
 	});
 
-	it("starts another project on the model last picked", async () => {
+	it("persists successful model choices per project without leaking them to another project", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -718,7 +716,7 @@ describe("TaskComposer", () => {
 		remembered.unmount();
 
 		render(<Wrap><TaskComposer projectId="project-b" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-5.5"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-6-Astra"));
 	});
 
 	it("does not persist a standalone preference when task creation fails", async () => {
@@ -2177,8 +2175,7 @@ describe("TaskComposer", () => {
 
 	it.each([
 		{ name: "the newest Opus when nothing was run", agent: "claude-code", lastUsed: {}, expected: "Opus 5.5" },
-		{ name: "the most recently run model, ahead of Opus", agent: "claude-code", lastUsed: { "claude-fable-5-1": "2026-10-05T12:00:00Z", "claude-sonnet-5-5": "2026-10-01T12:00:00Z" }, expected: "Fable 5.1" },
-		{ name: "the newest Opus when only Claude Code's own default ran", agent: "claude-code", lastUsed: { "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, expected: "Opus 5.5" },
+		{ name: "the most recently run model, ahead of Opus", agent: "claude-code", lastUsed: { "claude-fable-5-1": "2026-10-01T12:00:00Z", "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, expected: "Sonnet 5.5" },
 		{ name: "the project model, ahead of the last run", agent: "claude-code", lastUsed: { "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, projectModel: "claude-opus-4-8", expected: "Opus 4.8" },
 		{ name: "the first listed model for another agent", agent: "codex", lastUsed: {}, expected: "Claude Fable 5.1" },
 	])("opens $agent on $name", async ({ agent, lastUsed, projectModel, expected }) => {
@@ -3123,6 +3120,100 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(localModelReads()).toEqual([]);
 	});
 
+	describe("with a default Cloud applies itself", () => {
+		const listed = [
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true, efforts: ["low", "medium", "high"] },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Complex work", default: false, efforts: ["low", "medium", "high"] },
+		];
+
+		async function open(agentConfig: Record<string, string> = {}, applied = true, projectId = "cloud-1") {
+			const queryClient = cloudFixture("claude-code", agentConfig);
+			h.cloudListUserAgentModels.mockResolvedValue({ ...releaseCatalog(listed), ...(applied ? { newSessionDefault: { model: "opus", reasoningEffort: "high" } } : {}) });
+			render(<Wrap queryClient={queryClient}><TaskComposer projectId={projectId} onCreated={vi.fn()} /></Wrap>);
+			return screen.findByRole("button", { name: "Model" });
+		}
+
+		async function sent() {
+			fireEvent.change(task(), { target: { value: "A cloud task" } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+			const { model, reasoningEffort } = h.cloudCreateSession.mock.calls[0][1];
+			return { model, reasoningEffort };
+		}
+
+		it("shows it and leaves it to Cloud when nobody chose", async () => {
+			const model = await open();
+			await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
+			expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
+			expect(await sent()).toEqual({ model: undefined, reasoningEffort: undefined });
+		});
+
+		it("shows and sends what it did before to a control plane that applies none", async () => {
+			const model = await open({}, false);
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(await sent()).toEqual({ model: "sonnet", reasoningEffort: "medium" });
+		});
+
+		it.each([["Sonnet 5.6", "sonnet", "Medium"], ["Opus 5.6", "opus", "High"]])("sends a picked %s at the effort shown", async (name, id, effort) => {
+			const model = await open();
+			await userEvent.click(model);
+			await userEvent.click(await screen.findByRole("menuitem", { name }));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent(effort));
+			expect(await sent()).toEqual({ model: id, reasoningEffort: effort.toLowerCase() });
+		});
+
+		it.each(["Low", "Medium", "High"])("sends %s picked alone", async (level) => {
+			const model = await open();
+			await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
+			await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+			await userEvent.click(screen.getByRole("menuitemradio", { name: level }));
+			expect(await sent()).toEqual({ model: undefined, reasoningEffort: level.toLowerCase() });
+		});
+
+		it.each(["Medium", "High"])("sends %s picked for it, and opens on that model and effort again", async (level) => {
+			const model = await open();
+			await userEvent.click(model);
+			await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
+			await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+			await userEvent.click(screen.getByRole("menuitemradio", { name: level }));
+			expect(await sent()).toEqual({ model: "opus", reasoningEffort: level.toLowerCase() });
+			cleanup();
+			h.cloudCreateSession.mockClear();
+			await open();
+			await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent(level));
+			expect(await sent()).toEqual({ model: "opus", reasoningEffort: level.toLowerCase() });
+		});
+
+		it("gives way to the project's model", async () => {
+			const model = await open({ model: "sonnet", effort: "low" });
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(await sent()).toEqual({ model: "sonnet", reasoningEffort: "low" });
+		});
+
+		it.each(["proj-1", "__standalone__"])("leaves a local task's request in %s as it was", async (projectId) => {
+			h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
+			h.get.mockImplementation(async (path: string) => path.includes("/models")
+				? { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: false, models: [
+					{ id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+					{ id: "claude-opus-5-6", label: "Claude Opus 5.6", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+				] } }
+				: { data: { status: "ok", project: { agent: "claude-code", config: {} } } });
+			h.post.mockResolvedValue({ data: { workerId: "worker-1", session: { id: "session-1" } } });
+			const model = await open({}, true, projectId);
+			await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
+			expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium");
+			fireEvent.change(task(), { target: { value: "A local task" } });
+			await waitForTaskReady();
+			h.post.mockClear();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(h.post).toHaveBeenCalled());
+			const request = { clientRequestId: expect.any(String), model: "claude-sonnet-5-6" };
+			expect(h.post.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([projectId === "proj-1"
+				? ["/api/v1/orchestrators/delegate", { ...request, projectId, brief: "A local task", agent: "claude-code" }]
+				: ["/api/v1/sessions", { ...request, kind: "worker", harness: "claude-code", prompt: "A local task", displayName: "A local task", effort: "medium" }]]);
+		});
+	});
+
 	it("names Claude's aliases by the models Cloud's catalog describes, as the Cloud chat does", async () => {
 		const queryClient = cloudFixture("claude-code");
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
@@ -3560,21 +3651,6 @@ describe("TaskComposer Cloud model catalog", () => {
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
 		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("model");
-	});
-
-	it("starts a Cloud project on the model last picked, listed there under its short name", async () => {
-		const queryClient = cloudFixture("claude-code");
-		rememberLastModel("claude-code", "claude-opus-5-6");
-		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
-			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true },
-			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: false },
-		]));
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6"));
-		fireEvent.change(task(), { target: { value: "A cloud task" } });
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
-		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ model: "opus" });
 	});
 
 	it("keeps Scratchpad's choices when the composer leaves a Cloud project", async () => {
@@ -4349,7 +4425,7 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Low"));
 	});
 
-	it("starts on the project's model over one remembered for the project and agent", async () => {
+	it("keeps a model remembered for the project and agent over the project's and the orchestrator's", async () => {
 		window.localStorage.setItem(PREFERENCES, JSON.stringify({
 			"cloud-1": { lastAgent: "claude-code", agents: { "claude-code": { model: "claude-sonnet-test", mode: "" } } },
 		}));
@@ -4359,11 +4435,11 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		const picker = await screen.findByRole("button", { name: "Model" });
 		await userEvent.click(picker);
-		// The orchestrator's model is still named, but the project's is selected.
+		// The orchestrator's model is still named, but the remembered one is selected.
 		expect(await screen.findByRole("menuitem", { name: /Opus.*Same as orchestrator/ })).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
-		await waitFor(() => expect(picker).toHaveTextContent("Haiku"));
-		expect(await startWithDefaults()).toMatchObject({ model: "claude-haiku-test" });
+		await waitFor(() => expect(picker).toHaveTextContent("Sonnet"));
+		expect(await startWithDefaults()).toMatchObject({ model: "claude-sonnet-test" });
 	});
 
 	it("keeps a model the user picks over the orchestrator's", async () => {
@@ -4412,145 +4488,6 @@ describe("TaskComposer Cloud orchestrator model", () => {
 	});
 });
 
-describe("TaskComposer Settings default on Cloud", () => {
-	function withSettings(defaultModel: string, defaultEffort = "") {
-		h.get.mockImplementation(async (path: string) => path === "/api/v1/settings"
-			? { data: { harnessDefaults: { "claude-code": { defaultModel, defaultEffort } } } }
-			: { data: { status: "ok", project: { config: {} } } });
-		h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([
-			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true, efforts: ["low", "medium", "high"] },
-			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: false, efforts: ["low", "medium", "high"] },
-		]));
-	}
-
-	async function started(queryClient: QueryClient) {
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByRole("button", { name: "Model" });
-		fireEvent.change(task(), { target: { value: "Use my default" } });
-		await waitForTaskReady();
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledTimes(1));
-		return h.cloudCreateSession.mock.calls[0][1] as Record<string, unknown>;
-	}
-
-	it("starts on the model and effort saved in Settings, listed there under an alias", async () => {
-		withSettings("claude-opus-5-6", "high");
-		expect(await started(cloudFixture("claude-code"))).toMatchObject({ model: "opus", reasoningEffort: "high" });
-	});
-
-	it("keeps the project's model, and Cloud's default for a saved model the account lacks", async () => {
-		withSettings("claude-opus-5-6");
-		expect(await started(cloudFixture("claude-code", { model: "sonnet" }))).toMatchObject({ model: "sonnet" });
-		cleanup();
-		h.cloudCreateSession.mockClear();
-		withSettings("claude-fable-5-2");
-		expect(await started(cloudFixture("claude-code"))).toMatchObject({ model: "sonnet" });
-	});
-});
-
-describe("TaskComposer AO default model", () => {
-	const OPUS = { id: "claude-opus-5-6", label: "Claude Opus 5.6", efforts: ["low", "medium", "high"], defaultEffort: "medium" };
-	const SONNET = { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", efforts: ["low", "medium", "high"] };
-	const NEXT = { id: "claude-opus-5-7", label: "Claude Opus 5.7", efforts: ["low", "medium", "high"] };
-
-	function daemon({ models = [SONNET, OPUS] as Array<Record<string, unknown>>, own = OPUS.id as string | undefined, config = {}, settings = {} } = {}) {
-		h.agentCatalog = { agents: [agentReadiness("claude-code", "Claude Code")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: settings };
-			if (path.includes("/models")) return { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: false, models, ...(own ? { newSessionDefault: { model: own, effort: "high" } } : {}) } };
-			return { data: { status: "ok", project: { agent: "claude-code", config: { worker: { agent: "claude-code", agentConfig: config } } } } };
-		});
-		h.post.mockResolvedValue({ data: { workerId: "sess-1" } });
-	}
-
-	async function open(projectId = "proj-1") {
-		const view = render(<Wrap><TaskComposer projectId={projectId} onCreated={vi.fn()} /></Wrap>);
-		return { ...view, model: await screen.findByRole("button", { name: "Model" }) };
-	}
-
-	async function launched() {
-		h.post.mockClear();
-		fireEvent.change(task(), { target: { value: "Fix it" } });
-		await waitForTaskReady();
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.post.mock.calls.some(([, init]) => init?.body?.prompt || init?.body?.brief)).toBe(true));
-		return h.post.mock.calls.find(([, init]) => init?.body?.prompt || init?.body?.brief)?.[1]?.body as Record<string, unknown>;
-	}
-
-	it.each(["proj-1", "__standalone__"])("shows it and leaves it to the daemon, which can fall back, in %s", async (projectId) => {
-		daemon();
-		const { model } = await open(projectId);
-		await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
-		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
-		const body = await launched();
-		expect(body.model).toBeUndefined();
-		expect(body.effort).toBeUndefined();
-	});
-
-	it("sends it when the person picks it", async () => {
-		daemon();
-		const { model } = await open();
-		await userEvent.click(model);
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
-		expect(await launched()).toMatchObject({ model: OPUS.id, effort: "high" });
-	});
-
-	it.each(["High", "Medium"])("sends %s when the person picks it with the model", async (level) => {
-		daemon();
-		const { model } = await open();
-		await userEvent.click(model);
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
-		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
-		await userEvent.click(await screen.findByRole("menuitemradio", { name: level }));
-		expect(await launched()).toMatchObject({ model: OPUS.id, effort: level.toLowerCase() });
-	});
-
-	it.each([
-		["the project", { config: { model: OPUS.id } }],
-		["Settings", { settings: { harnessDefaults: { "claude-code": { defaultModel: OPUS.id } } } }],
-	])("shows the agent's own effort when %s names the model without one", async (_, given) => {
-		daemon(given);
-		const { model } = await open();
-		await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium"));
-		expect((await launched()).effort).toBeUndefined();
-	});
-
-	it.each([
-		["the project's model", { config: { model: SONNET.id } }],
-		["the Settings default", { settings: { harnessDefaults: { "claude-code": { defaultModel: SONNET.id } } } }],
-	])("gives way to %s", async (_, given) => {
-		daemon(given);
-		const { model } = await open();
-		await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
-	});
-
-	it("starts on the model last run before picks were remembered, though its use loads after the list", async () => {
-		const HAIKU = { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", efforts: [] };
-		daemon({ models: [SONNET, OPUS, HAIKU] });
-		const read = h.get.getMockImplementation()!;
-		h.get.mockImplementation(async (path: string, init?: { params?: { query?: { catalogOnly?: boolean } } }) => {
-			const answer = await read(path, init);
-			if (!path.includes("/models") || init?.params?.query?.catalogOnly) return answer;
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			return { data: { ...answer.data, models: [SONNET, OPUS, { ...HAIKU, lastUsedAt: "2026-12-20T10:00:00Z" }] } };
-		});
-		const { model } = await open();
-		await waitFor(() => expect(model).toHaveTextContent("Haiku 5.5"));
-	});
-
-	it("follows a new default after sessions that only ran on the old one", async () => {
-		daemon();
-		const first = await open();
-		await waitFor(() => expect(first.model).toHaveTextContent("Opus 5.6"));
-		await launched();
-		first.unmount();
-		daemon({ models: [SONNET, { ...OPUS, lastUsedAt: "2026-12-22T10:00:00Z" }, NEXT], own: NEXT.id });
-		const { model } = await open();
-		await waitFor(() => expect(model).toHaveTextContent("Opus 5.7"));
-	});
-});
-
 describe("TaskComposer local saved choices", () => {
 	const PREFERENCES = "ao.taskComposer.preferences.v1";
 	const savedCodex = () => JSON.parse(window.localStorage.getItem(PREFERENCES) ?? "{}")["proj-1"]?.agents?.codex;
@@ -4566,32 +4503,32 @@ describe("TaskComposer local saved choices", () => {
 		h.post.mockResolvedValue({ data: { workerId: "sess-1" } });
 	}
 
-	it("starts on the project's worker effort over a remembered one, and keeps the remembered one", async () => {
+	it("keeps an effort saved before this release over the project's worker effort", async () => {
 		window.localStorage.setItem(PREFERENCES, JSON.stringify({
 			"proj-1": { lastAgent: "codex", agents: { codex: { model: "", mode: "", effort: "low" } } },
 		}));
 		localProject("high");
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		const effort = await screen.findByRole("button", { name: "Effort" });
-		await waitFor(() => expect(effort).toHaveTextContent("High"));
+		await waitFor(() => expect(effort).toHaveTextContent("Low"));
 		fireEvent.change(task(), { target: { value: "Keep my effort" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
-		expect(delegated()[0]).not.toHaveProperty("effort");
+		expect(delegated()[0]).toEqual(expect.objectContaining({ effort: "low" }));
 		expect(savedCodex()).toEqual({ model: "", mode: "", effort: "low" });
 	});
 
-	it("does not remember a model or effort nobody chose on launch", async () => {
+	it("saves on launch what it always did, the effort shown included", async () => {
 		localProject();
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT A"));
 		fireEvent.change(task(), { target: { value: "Untouched" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
-		expect(savedCodex()).toEqual({ model: "", mode: "" });
+		expect(savedCodex()).toEqual({ model: "", mode: "", effort: "low" });
 	});
 
-	it("does not take the model shown for a pick when the agent is switched away and back", async () => {
+	it("keeps the model shown for an agent switched away from and back to, as it always did", async () => {
 		localProject();
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
@@ -4603,7 +4540,8 @@ describe("TaskComposer local saved choices", () => {
 		fireEvent.change(task(), { target: { value: "Back on Codex" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
-		expect(savedCodex()).toEqual({ model: "", mode: "" });
+		// The model the switch saved is remembered as a pick, so the launch keeps it.
+		expect(savedCodex()).toEqual(expect.objectContaining({ model: "gpt-a" }));
 	});
 });
 

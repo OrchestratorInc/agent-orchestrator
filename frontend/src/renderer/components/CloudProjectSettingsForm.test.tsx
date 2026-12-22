@@ -210,6 +210,19 @@ describe("Cloud project settings", () => {
 		}));
 	});
 
+	it("names the model and effort Cloud starts an unset role on, once Cloud applies one", async () => {
+		project.config = { worker: { agent: "claude-code" }, orchestrator: { agent: "claude-code", agentConfig: { model: "sonnet" } } };
+		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.354", newSessionDefault: { model: "opus", reasoningEffort: "high" }, models: [
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true, efforts: ["low", "medium", "high"] },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Complex work", default: false, efforts: ["low", "medium", "high"] },
+		] });
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Opus 5.6"));
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
+		expect(screen.getByRole("button", { name: "Orchestrator model" })).toHaveTextContent("Sonnet 5.6");
+		expect(mocks.patch).not.toHaveBeenCalled();
+	});
+
 	it("says a saved model the account's own Cloud list lacks won't run", async () => {
 		project.config = { worker: { agent: "claude-code", agentConfig: { model: "claude-opus-5-5" } }, orchestrator: { agent: "claude-code" } };
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });

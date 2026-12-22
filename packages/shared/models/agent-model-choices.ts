@@ -192,44 +192,6 @@ export function claudeChoiceModel<T extends { id: string; label: string }>(catal
 	};
 }
 
-/** The daemon's own default for new sessions (NewSessionModelDefault), when nobody chose a model. */
-type NewSessionDefault = { model: string; effort?: string };
-
-/**
- * A catalog's models with AO's own default marked, for pickers that start a new session.
- * Pickers of a running session, or of a reviewer, read the catalog as is: those start on the agent's default.
- * `named` is a model already saved by name: it runs at its own effort, not at the default's.
- */
-export function withNewSessionDefault<T extends { id: string; isDefault?: boolean; defaultEffort?: string }>(
-	catalog: { models?: T[]; newSessionDefault?: NewSessionDefault } | undefined,
-	named?: string,
-): T[] | undefined {
-	const own = catalog?.newSessionDefault;
-	if (!catalog?.models || !own) return catalog?.models;
-	return catalog.models.map((model) => model.id === own.model
-		? { ...model, isDefault: true, defaultEffort: (model.id !== named && own.effort) || model.defaultEffort }
-		: model.isDefault ? { ...model, isDefault: false } : model);
-}
-
-/**
- * A local catalog as the pickers of a new session show it: the default row is the model the daemon
- * starts on when none is sent, the person's Settings default it can run, else AO's own (withDefaultModel).
- */
-export function newSessionCatalog<T extends { models?: { id: string; isDefault?: boolean; defaultEffort?: string; unavailableReason?: string }[]; newSessionDefault?: NewSessionDefault }>(
-	catalog: T, saved?: { model?: string; effort?: string }, named?: string,
-): T {
-	const listed = catalog.models?.find((model) => model.id === saved?.model && !model.unavailableReason);
-	const newSessionDefault = listed ? { model: listed.id, effort: saved?.effort || undefined }
-		: catalog.newSessionDefault && { ...catalog.newSessionDefault, effort: (!saved?.model && saved?.effort) || catalog.newSessionDefault.effort };
-	return newSessionDefault ? { ...catalog, newSessionDefault, models: withNewSessionDefault({ models: catalog.models, newSessionDefault }, named) } : catalog;
-}
-
-/** The model an agent runs when told none: the one its catalog marks, else the newest Sonnet for Claude Code, which marks none. */
-export function agentDefaultModel<T extends { id: string; label: string; isDefault?: boolean }>(agentId: string, models: T[] | undefined): T | undefined {
-	return models?.find((model) => model.isDefault && isConcreteModelID(model.id)) ??
-		(agentId === "claude-code" ? splitClaudeModels(models ?? []).current.find((model) => /sonnet/i.test(modelChoiceLabel(model))) : undefined);
-}
-
 type ModelAvailability = { requiresVersion?: string; unavailableReason?: string };
 
 /** Whether a model can be chosen now. The daemon marks models the installed agent CLI is too old to run. */

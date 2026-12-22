@@ -11,9 +11,7 @@ import (
 
 // syncOrchestratorDefaults runs inside the transaction that commits the active
 // owner's settings. Worker choices and retired coordinators never alter defaults.
-// Unless switched, a model the session already runs is not a pick: its start and an
-// effort-only change must not turn a default into the project's choice.
-func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.SessionID, model string, switched bool) error {
+func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.SessionID, model string) error {
 	session, err := q.GetSession(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -48,13 +46,10 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != session.Harness {
 		config.Orchestrator.AgentConfig.Effort = ""
 		config.Orchestrator.AgentConfig.Mode = ""
-		config.Orchestrator.AgentConfig.Model, config.Orchestrator.AgentConfig.DefaultModel = "", false
 	}
 	config.Orchestrator.Harness = session.Harness
-	if switched || model != session.Model {
-		config.Orchestrator.AgentConfig.Model = model
-		config.Orchestrator.AgentConfig.DefaultModel = model == ""
-	}
+	config.Orchestrator.AgentConfig.Model = model
+	config.Orchestrator.AgentConfig.DefaultModel = model == ""
 	if _, err := q.UpdateSessionModel(ctx, gen.UpdateSessionModelParams{ID: id, Model: model}); err != nil {
 		return err
 	}
@@ -69,7 +64,7 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 // Project Settings cannot replace the agent/model owned by an active Chat
 // conversation. Read it in the project's write transaction so a delayed form
 // save cannot overwrite a newer Chat commit. Other project defaults still save.
-func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, project domain.ProjectID, stored domain.RoleOverride, config *domain.ProjectConfig) error {
+func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, project domain.ProjectID, config *domain.ProjectConfig) error {
 	sessions, err := q.ListSessionsByProject(ctx, &project)
 	if err != nil {
 		return err
@@ -97,12 +92,6 @@ func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, proj
 	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != active.Harness {
 		config.Orchestrator.AgentConfig.Effort = ""
 		config.Orchestrator.AgentConfig.Mode = ""
-		config.Orchestrator.AgentConfig.Model, config.Orchestrator.AgentConfig.DefaultModel = "", false
-	}
-	if stored.Harness == active.Harness && stored.AgentConfig.Model == "" && !stored.AgentConfig.DefaultModel {
-		// The chat runs on a default: nothing it picked needs keeping.
-		config.Orchestrator.Harness = active.Harness
-		return nil
 	}
 	model := conversation.Model.String
 	if model == "" {

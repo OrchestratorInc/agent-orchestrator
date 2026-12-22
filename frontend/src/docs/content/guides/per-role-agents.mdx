@@ -32,19 +32,6 @@ ao project set-config <project-id> \
 
 There is no per-role model flag. `--model` and `--permission` set the project-wide `agentConfig`, which both roles inherit unless a role's own `agentConfig` overrides it, so a Codex model set with `--model` also reaches a Claude Code orchestrator. Set per-role models in **Project settings → Agents**, or with `--config-json` after reading the current config with `ao project get <project-id> --json`.
 
-### Which model a new session uses
-
-Unless you pick a model for the session, Orchestrator takes the first of these that is set:
-
-1. The project's model for the session's role, then the project-wide model.
-2. For a worker its orchestrator starts on the same agent: the model and effort the orchestrator is on at that moment.
-3. Your default for that agent in **Settings**.
-4. In **New Task**, the model you last picked for that agent.
-5. Orchestrator's own default. For Claude Code it is Opus 5.6 at high effort, when your account and installed version can run it. Opus uses plan limits faster than Sonnet; set a default in **Settings** to use another model.
-6. The agent's own default.
-
-Changing a default never changes a session that is already running.
-
 For a full configuration replacement, the stored JSON shape is:
 
 ```json

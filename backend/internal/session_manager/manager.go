@@ -1505,9 +1505,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
-	if cfg, err = m.withDefaultModel(ctx, cfg, project); err != nil {
-		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-	}
+	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
@@ -2498,28 +2496,23 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
 	if err != nil && (cfg.ModelFromSettings || cfg.EffortFromSettings) {
-		// A default never blocks a launch: a refused default
+		// A saved Settings default never blocks a launch: a refused default
 		// effort is dropped, and a refused default model takes a default
 		// effort with it. What the request named is still validated.
 		switch {
 		case errors.Is(err, ports.ErrUnsupportedEffort) && cfg.EffortFromSettings:
-			m.logger.Warn("spawn: default effort is unsupported; using the model's default",
+			m.logger.Warn("spawn: default effort from Settings is unsupported; using the model's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
 			cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
-			cfg.EffortOverride = cfg.EffortOverride || cfg.ModelInherited
 			return m.resolveAgentConfig(ctx, cfg, project)
 		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
-			m.logger.Warn("spawn: default model is unavailable; using the next default",
+			m.logger.Warn("spawn: default model from Settings is unavailable; using the agent's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
-			refused, inherited := cfg.AgentConfig.Model, cfg.ModelInherited
-			cfg.AgentConfig.Model, cfg.ModelFromSettings, cfg.ModelInherited = "", false, false
+			cfg.AgentConfig.Model, cfg.ModelFromSettings = "", false
 			if cfg.EffortFromSettings {
 				cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
 			}
-			if inherited && cfg.AgentConfig.Effort == "" {
-				cfg.EffortOverride = false
-			}
-			return m.resolveAgentConfig(ctx, m.withDefaultAfterRefused(ctx, cfg, project, refused, inherited), project)
+			return m.resolveAgentConfig(ctx, cfg, project)
 		}
 	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {

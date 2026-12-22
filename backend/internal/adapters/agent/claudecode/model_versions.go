@@ -37,12 +37,10 @@ var (
 		`Claude Code (\d+\.\d+\.\d+) does not support this model; version (\d+\.\d+\.\d+) or newer is required`)
 )
 
-// knownModelMinVersions seeds requirements AO has observed from the API or that
-// Claude Code's documentation states, so a
+// knownModelMinVersions seeds requirements AO has observed from the API, so a
 // user on an old CLI sees the model disabled before their first failed turn.
 // Learned requirements take precedence.
 var knownModelMinVersions = map[string]string{
-	"claude-opus-5-6":  "2.1.354",
 	"claude-opus-5-5":  "2.1.280",
 	"claude-fable-5-1": "2.1.251",
 }

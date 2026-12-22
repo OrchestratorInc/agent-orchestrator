@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newSessionCatalog } from "../../shared/models/agent-model-choices";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, savedModelDefault, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
+import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, listedModels, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelSourceChanged, variantEffortModel } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
 	it("prefers the project's worker agent when it is available", () => {
@@ -131,40 +130,6 @@ describe("spawn model resolution", () => {
 			{ projectId: "project-1", agentId: "codex" },
 			{ projectId: "project-1", agentId: "claude-code" },
 		)).toBe(true);
-	});
-});
-
-describe("the default a paired machine starts a new task on", () => {
-	const machine = {
-		selectionMode: "catalog" as const,
-		newSessionDefault: { model: "claude-opus-5-6", effort: "high" },
-		models: [
-			{ id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["medium", "high"], defaultEffort: "medium" },
-			{ id: "claude-sonnet-5-6", label: "Sonnet 5.6", isDefault: true, efforts: ["medium", "high"], defaultEffort: "medium" },
-		],
-	};
-	const shown = (catalog: { models: { id: string; isDefault?: boolean; defaultEffort?: string }[] }) =>
-		catalog.models.filter((model) => model.isDefault).map((model) => [model.id, model.defaultEffort]);
-
-	it("shows the machine's default and leaves it to the machine", () => {
-		const catalog = newSessionCatalog(machine);
-		expect(shown(catalog)).toEqual([["claude-opus-5-6", "high"]]);
-		expect(defaultRowModelToSend({ catalog })).toBeUndefined();
-	});
-
-	it("shows the person's Settings default instead of sending the catalog's over it", () => {
-		const settings = { harnessDefaults: { "claude-code": { defaultModel: "claude-sonnet-5-6", defaultEffort: "high" } }, standaloneDefault: { agent: "claude-code", model: "claude-opus-5-6", effort: "medium" } };
-		const inProject = newSessionCatalog(machine, savedModelDefault(settings, "claude-code", false));
-		expect(shown(inProject)).toEqual([["claude-sonnet-5-6", "high"]]);
-		expect(defaultRowModelToSend({ catalog: inProject })).toBeUndefined();
-		expect(shown(newSessionCatalog(machine, savedModelDefault(settings, "claude-code", true)))).toEqual([["claude-opus-5-6", "medium"]]);
-	});
-
-	it("skips a saved model the machine can't run, and leaves an older machine's catalog as it was", () => {
-		const gone = { model: "claude-opus-4-1", effort: "low" };
-		expect(shown(newSessionCatalog(machine, gone))).toEqual([["claude-opus-5-6", "high"]]);
-		const older = { selectionMode: machine.selectionMode, models: machine.models };
-		expect(defaultRowModelToSend({ catalog: newSessionCatalog(older) })).toBe("claude-sonnet-5-6");
 	});
 });
 

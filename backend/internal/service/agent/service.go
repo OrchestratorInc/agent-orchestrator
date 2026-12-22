@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/modeldefault"
 )
 
 var (
@@ -455,34 +453,10 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 }
 
 func (s *Service) gateModels(ctx context.Context, agentID string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
-	if s.modelGate != nil {
-		catalog = s.modelGate(ctx, agentID, catalog)
+	if s.modelGate == nil {
+		return catalog
 	}
-	catalog.NewSessionDefault = newSessionDefault(agentID, catalog.Models)
-	return catalog
-}
-
-// newSessionDefault is AO's default for agentID when the gated catalog proves
-// it can run. A model the user configured in the agent itself wins over it.
-func newSessionDefault(agentID string, models []ports.AgentModelInfo) *ports.NewSessionModelDefault {
-	preferred, ok := modeldefault.For(agentID)
-	if !ok {
-		return nil
-	}
-	var found *ports.NewSessionModelDefault
-	for _, model := range models {
-		if model.IsDefault && !strings.EqualFold(model.ID, "default") {
-			return nil
-		}
-		if model.ID != preferred.Model || model.UnavailableReason != "" {
-			continue
-		}
-		found = &ports.NewSessionModelDefault{Model: model.ID}
-		if slices.Contains(model.Efforts, preferred.Effort) {
-			found.Effort = preferred.Effort
-		}
-	}
-	return found
+	return s.modelGate(ctx, agentID, catalog)
 }
 
 func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refresh bool) (ports.AgentModelCatalog, error) {
