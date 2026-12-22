@@ -2660,6 +2660,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		return resolved, nil
 	}
 	if m.modelCatalog == nil {
+		if cfg.Harness == domain.HarnessFreebuff && inheritedCatalogEffort {
+			resolved.Effort = ""
+			return resolved, nil
+		}
 		if validateClaudeModel || cfg.Harness == domain.HarnessFreebuff {
 			return ports.AgentConfig{}, errors.Errorf("%w: model catalog is unavailable", ports.ErrModelCapabilitiesUnavailable)
 		}

@@ -908,7 +908,15 @@ func TestResolveFreebuffTUIAgentConfigClearsUnsupportedInheritedEffort(t *testin
 			t.Fatalf("inherited %q: resolved = %#v, %v; want effort %q", tt.inherited, resolved, err, tt.want)
 		}
 	}
-	_, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+	resolved, err := (&Manager{}).resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
+	}, domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessFreebuff, AgentConfig: domain.AgentConfig{
+		Model: "z-ai/glm-5.3-flash", Effort: "high",
+	}}})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("inherited effort without a catalog: resolved = %#v, %v; want effort cleared", resolved, err)
+	}
+	_, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, RequestedMode: domain.SessionModeTUI,
 		AgentConfig: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "max"}, EffortOverride: true,
 	}, domain.ProjectConfig{})
