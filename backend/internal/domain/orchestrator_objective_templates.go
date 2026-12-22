@@ -10,6 +10,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
+// OrchestratorPRWatchGreeting is what a ready objective with PR watch says word for word in its first message.
+const OrchestratorPRWatchGreeting = orchestratorv2.PRWatchGreeting
+
 // OrchestratorObjectiveTemplateNeedsPRWatch reports whether a ready objective starts with the PR watch tool.
 func OrchestratorObjectiveTemplateNeedsPRWatch(template string) bool {
 	return orchestratorv2.TemplateNeedsPRWatch(template)

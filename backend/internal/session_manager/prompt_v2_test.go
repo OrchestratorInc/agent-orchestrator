@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
@@ -195,6 +196,18 @@ func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
 	} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+}
+
+func TestEveryOrchestratorKeepsItsSetupToItself(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	for _, v2 := range []bool{false, true} {
+		for role, want := range map[sessionPromptRole]bool{sessionPromptRoleOrchestrator: true, sessionPromptRoleWorker: false} {
+			prompt := buildSystemPromptText(systemPromptConfig{Role: role, V2: v2, Project: project})
+			if strings.Contains(prompt, orchestratorv2.SetupGuard) != want {
+				t.Errorf("v2=%v %s: setup guard present = %v, want %v", v2, role, !want, want)
+			}
 		}
 	}
 }

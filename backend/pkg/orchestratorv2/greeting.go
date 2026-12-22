@@ -13,6 +13,8 @@ type GreetingInput struct {
 	NeedsRules bool
 	// Ready: a ready objective came set up with its rules, schedule and PR watch, so there is nothing to ask.
 	Ready bool
+	// Watching: PR watch is on. Only a ready objective says so.
+	Watching bool
 }
 
 // Greeting is the hidden note a new orchestrator gets in place of a greeting written for it. The user sees only the reply.
@@ -34,6 +36,9 @@ func Greeting(in GreetingInput) string {
 	fmt.Fprintf(&b, "1. Before any tool call, write your first message: \"Hi, I'm %s.\", then in one to three short lines what the user will get from you. "+
 		"For example: \"I'll keep an eye on your PRs, tell you every day which new ones need your review, and let you know once your review comments are addressed.\" "+
 		"Never explain how you work: no routines, schedules, clock times, checks, watches, limits, rules, tools or commands. Nothing else comes first, and do not skip this message.\n", name)
+	if in.Ready && in.Watching && objective != "" {
+		fmt.Fprintf(&b, "That first message must include this sentence, word for word: %q Say nothing more about watching PRs.\n", PRWatchGreeting)
+	}
 	if in.NeedsRules && objective != "" {
 		b.WriteString("2. Write and save the rules for your objective as Your Objective says, without showing them here. Then follow step 3.\n")
 	} else {

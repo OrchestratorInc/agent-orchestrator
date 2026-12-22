@@ -121,6 +121,7 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 		in.Objective = identity.Objective
 		in.NeedsRules = identity.ObjectiveRules == ""
 		in.Ready = identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
+		in.Watching = identity.PRWatch
 	}
 	return orchestratorv2.Greeting(in)
 }

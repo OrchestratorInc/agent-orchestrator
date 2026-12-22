@@ -180,6 +180,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		sections = append(sections, zone)
 	}
 	sections = append(sections, words(systemPromptGuard()))
+	if cfg.Role == sessionPromptRoleOrchestrator {
+		sections = append(sections, orchestratorv2.SetupGuard)
+	}
 	for _, section := range cfg.AdditionalSections {
 		if section := strings.TrimSpace(section); section != "" {
 			sections = append(sections, words(section))
