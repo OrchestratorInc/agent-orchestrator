@@ -220,11 +220,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// would land in the one now shown.
 	const shownSessionId = useRef(session.id);
 	shownSessionId.current = session.id;
+	// The check can move the machine to another route, so the read that follows
+	// uses the refresh that is current by then, not the one from the tap.
+	const latestRefresh = useRef(conversation.refresh);
+	latestRefresh.current = conversation.refresh;
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
 		const tappedIn = session.id;
 		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		if (shownSessionId.current !== tappedIn) return;
-		await conversation.refresh();
+		await latestRefresh.current();
 	});
 	const refreshConversation = conversation.refresh;
 	useEffect(() => {
