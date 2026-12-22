@@ -105,6 +105,7 @@ import { sessionPRLine } from "../lib/session-pr-line";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
+import { QuickUsagePopover } from "./usage/QuickUsagePopover";
 import { SidebarToastSlot } from "./SidebarToastSlot";
 import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
@@ -952,9 +953,6 @@ export const SidebarV2 = memo(function SidebarV2({
 										<MessagesSquare aria-hidden="true" />
 									</SidebarStripButton>
 								) : null}
-								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
-									<Gauge aria-hidden="true" />
-								</SidebarStripButton>
 							</>
 						) : null}
 						<span className="flex-1" />
@@ -1053,27 +1051,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem className="ml-0.5 flex" data-sidebar-rail-action="">
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Pressable
-									data-telemetry-id="sidebar.usage"
-									aria-current={selection.isUsage ? "page" : undefined}
-									aria-label={t("usage.title")}
-									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={selection.goUsage}
-									tabIndex={isCollapsed ? 0 : -1}
-									type="button"
-								>
-									<NavRowHighlight active={selection.isUsage} />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-										<Gauge aria-hidden="true" />
-									</span>
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
-						</Tooltip>
-					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
@@ -1229,6 +1206,24 @@ export const SidebarV2 = memo(function SidebarV2({
 								onOpenUsage={selection.goUsage}
 								tabIndex={isCollapsed ? -1 : 0}
 							/>
+							<QuickUsagePopover
+								onOpenUsage={selection.goUsage}
+								trigger={
+									<Button
+										data-telemetry-id="sidebar.usage"
+										aria-current={selection.isUsage ? "page" : undefined}
+										aria-label={t("usage.title")}
+										tabIndex={isCollapsed ? -1 : 0}
+										data-active={selection.isUsage || undefined}
+										className="relative [&_svg]:size-icon-md"
+										size="icon-sm"
+										type="button"
+										variant="quiet"
+									>
+										<Gauge aria-hidden="true" />
+									</Button>
+								}
+							/>
 							<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
 							{footerBell}
 							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
@@ -1255,6 +1250,24 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
+						<QuickUsagePopover
+							onOpenUsage={selection.goUsage}
+							trigger={
+								<Pressable
+									data-telemetry-id="sidebar.usage"
+									aria-current={selection.isUsage ? "page" : undefined}
+									aria-label={t("usage.title")}
+									className={FOOTER_RAIL_BUTTON_CLASS}
+									tabIndex={isCollapsed ? 0 : -1}
+									type="button"
+								>
+									<NavRowHighlight active={selection.isUsage} />
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
+										<Gauge aria-hidden="true" />
+									</span>
+								</Pressable>
+							}
+						/>
 						<FooterDevicesMenu
 							onOpenDevicesPage={selection.goMobileDevices}
 							rail
