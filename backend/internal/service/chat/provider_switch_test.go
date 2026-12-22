@@ -1667,7 +1667,7 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	driver.mu.Unlock()
 	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
 		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
-		awaitControllerReady(t, h)
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
 		if got := claude.sentTexts(); len(got) != 0 {
 			t.Fatalf("Claude received %q during the previous turn's cleanup", got)
 		}
