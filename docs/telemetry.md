@@ -1765,6 +1765,8 @@ screenshot. There is no session replay.
 | `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
 | `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
 | `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
+| `mobile.messages.sent` | A message the person sent into a session from the phone, once it went through or failed. One per message, from a chat composer (a message, a steer into a running turn, an edited message, a Retry of a failed one, a Cloud chat) or the terminal's composer | `mode`, `outcome` |
+| `mobile.journeys.step_taken` | From about 1 in 4 phones: a screen that stayed up for at least a second is left, or the app goes to the background. The event's time is when the screen came up | `screen`, `previous_screen`, `step_number` |
 
 - `surface` is one of the app's screens or sheets: `board`, `projects`,
   `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
@@ -1797,7 +1799,9 @@ screenshot. There is no session replay.
 | `foreground_count` | Launches and returns to the foreground |
 | `error_shown_count` | User-visible errors, including repeats not sent as their own event |
 | `session_open_count` | Sessions opened, each once while it stays open: a remount or a chat/terminal switch is not a new opening, going straight to another session is |
-| `session_open_from_<source>_count` | Those by where they were opened from: the screen before it (`board`, `project`, `prs`, `spawn`, `notifications_inbox`), another session (`session`), a push tap that opened it (`notification`), a link (`deep_link`), the launch reopening the session the app was left on (`restore`), or `other` |
+| `session_open_from_<source>_count` | Those by where they were opened from: the screen before it (`board`, `project`, `prs`, `spawn`, `notifications_inbox`), another session (`session`), a push tap that opened it (`notification`), a link (`deep_link`), the launch reopening the session the app was left on (`restore`), or `other`. `project` is the Projects tab and a project's page together |
+| `orchestrator_open_count`, `worker_open_count` | Those by what was opened. One whose kind was never known, such as a Cloud session missing from this account's lists, is in `session_open_count` only |
+| `<kind>_open_from_<source>_count` | `orchestrator` or `worker` openings by the same sources, with the Projects tab (`projects`) and a project's page (`project`) apart. The Workers tab lists no orchestrators, so `orchestrator_open_from_board_count` is its row of orchestrators |
 | `surface_<surface>_seconds` | Time that screen was on screen while the app was in the foreground |
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
@@ -1903,6 +1907,39 @@ Properties on `mobile.connection_waits.finished`:
   dropped afterwards, for example when another machine was selected while it
   waited, or fail on its way out; those are not part of this event.
   `waited_ms` is how long it waited.
+
+Properties on `mobile.messages.sent`:
+
+- `mode` is the composer it was sent from: `chat` or `tui` (the terminal's,
+  whether the message went to the agent or was typed into the terminal).
+- `outcome` is `succeeded` (the machine or Orchestrator Cloud confirmed it, or
+  it was typed into the terminal over an open connection, which confirms
+  nothing back) or `failed` (no connection, refused, or the chat was left
+  before it went). `failed` also covers a message whose answer was lost, which
+  may have arrived. A failed message that is retried counts again, so filter on
+  `outcome = succeeded` to count each message once. That counts successful
+  sends, not every message that arrived: it leaves out one that arrived after
+  its answer was lost and was not retried.
+
+The text is never sent. The event has its own name so the phone's per-name cap
+(5 a minute, 200 a UTC day) never drops a `mobile.app.feature_used` for it; a
+phone over the cap is under-counted. Messages to a reviewer in its chat, on a
+paired machine or in Cloud, review comments sent from Reviews, and answers to an
+agent's approval or question are not messages here.
+
+Properties on `mobile.journeys.step_taken`:
+
+- `screen` is a `surface` from the list above, except that a session is
+  `orchestrator` or `worker` whichever way it is shown, or `session` when it
+  never loaded or its kind was not known. Two sessions one after the other are
+  two steps, and nothing tells which sessions they were.
+- `previous_screen` is the step before it, left out on the first one.
+- `step_number` starts at 1 each time the app comes to the front.
+
+The phones that send steps are picked by a fixed hash of the install id, so a
+phone is always in or always out. Use the steps for order and shares, and the
+usage summary, which every phone sends, for totals. A phone sends at most 60
+steps a minute and 1,000 a UTC day.
 
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's

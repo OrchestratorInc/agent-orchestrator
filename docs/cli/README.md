@@ -644,8 +644,9 @@ its traffic.
 `--host cloud` runs a command on Orchestrator Cloud with the account `ao
 login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
-`ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
-`--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
+`ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
+`--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
+start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get|share|unshare|shares`; any other command says it is not available on Orchestrator Cloud yet.
 `share`, `unshare` and `shares` need `ao login` (an API key is refused) and
 Orchestrator running on this machine, which keeps the record of each link.
