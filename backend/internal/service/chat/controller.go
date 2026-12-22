@@ -382,6 +382,8 @@ type Controller struct {
 	// stoppedKeepingQueue is a turn AO stops without the user pressing Stop. It is set before the provider
 	// is asked, and kept if a switch is cancelled.
 	stoppedKeepingQueue string
+	// keepingQueueStops counts AO's interrupts of that turn which the provider has not refused.
+	keepingQueueStops int
 	// savedKeepingQueue is the turn whose row says the same, for a restart. Guarded by keepQueueMu.
 	keepQueueMu       sync.Mutex
 	savedKeepingQueue string
@@ -706,6 +708,7 @@ func (c *Controller) restoreLiveTurnOwnership(turns []domain.ConversationTurn) s
 	c.ackedTurnID = latest.ProviderTurnID
 	if latest.StopKeepsQueue {
 		c.stoppedKeepingQueue, c.savedKeepingQueue = latest.ProviderTurnID, latest.ProviderTurnID
+		c.keepingQueueStops = 1
 	}
 	c.state = ports.ChatControllerBusy
 	return latest.ProviderTurnID
@@ -3600,12 +3603,11 @@ func (c *Controller) interruptForHandoff(ctx context.Context) error {
 		return nil
 	}
 	c.mu.Lock()
-	previous := c.stoppedKeepingQueue
-	c.stoppedKeepingQueue = turn
+	c.addStopKeepingQueueLocked(turn)
 	c.mu.Unlock()
 	c.saveKeepingQueue(ctx, turn)
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
-		c.forgetRefusedInterrupt(ctx, turn, previous, err)
+		c.forgetRefusedInterrupt(ctx, turn, err)
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Completion won the race after the dispatch gate was armed. The queue is
 			// already terminal, so there is no remaining source work to release.
@@ -3625,6 +3627,13 @@ func (c *Controller) HandoffInterruptedTurn() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handoffInterrupted
+}
+
+func (c *Controller) addStopKeepingQueueLocked(turn string) {
+	if c.stoppedKeepingQueue != turn {
+		c.stoppedKeepingQueue, c.keepingQueueStops = turn, 0
+	}
+	c.keepingQueueStops++
 }
 
 // saveKeepingQueue records on the turn whether its queue goes on once it is interrupted, so a restarted
@@ -3650,13 +3659,16 @@ func (c *Controller) saveKeepingQueue(ctx context.Context, turn string) {
 
 // forgetRefusedInterrupt takes back AO's stop of a turn when the provider certainly did not get it: whatever
 // interrupts the turn later is not AO. After any other failure the turn may still stop.
-func (c *Controller) forgetRefusedInterrupt(ctx context.Context, turn, previous string, err error) {
+func (c *Controller) forgetRefusedInterrupt(ctx context.Context, turn string, err error) {
 	if !errors.Is(err, ports.ErrChatInterruptRefused) {
 		return
 	}
 	c.mu.Lock()
 	if c.stoppedKeepingQueue == turn {
-		c.stoppedKeepingQueue = previous
+		c.keepingQueueStops--
+		if c.keepingQueueStops == 0 {
+			c.stoppedKeepingQueue = ""
+		}
 	}
 	c.mu.Unlock()
 	c.saveKeepingQueue(ctx, turn)
@@ -3808,9 +3820,8 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		restoreSteering()
 		return ErrNoActiveTurn
 	}
-	previous := c.stoppedKeepingQueue
 	if turn != "" && keepQueue {
-		c.stoppedKeepingQueue = turn
+		c.addStopKeepingQueueLocked(turn)
 	} else if turn != "" {
 		// Publish the queue cutoff before releasing sendMu. A completion can then
 		// win the provider race, but it cannot drain pre-Stop work as if Stop had
@@ -3908,7 +3919,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		// The interrupt did not happen, so the queue it was going to cancel is
 		// still the user's to send, and the turn can still be steered.
 		if keepQueue {
-			c.forgetRefusedInterrupt(ctx, turn, previous, err)
+			c.forgetRefusedInterrupt(ctx, turn, err)
 		} else {
 			c.removeQueueStop(stop)
 			c.saveKeepingQueue(ctx, turn)

@@ -5428,6 +5428,84 @@ func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
 	}
 }
 
+// overlappingInterruptConversation answers each interrupt only when the test does.
+type overlappingInterruptConversation struct {
+	*fakeConversation
+	asked chan chan error
+}
+
+func (c *overlappingInterruptConversation) Interrupt(context.Context, string) error {
+	answer := make(chan error)
+	c.asked <- answer
+	return <-answer
+}
+
+func TestOverlappingInterruptsByAODecideTheQueueTogether(t *testing.T) {
+	ctx := context.Background()
+	report := func(h *harness) error { return h.svc.InterruptKeepingQueue(ctx, testSession) }
+	handoff := func(h *harness) error {
+		return h.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt)
+	}
+	refused := fmt.Errorf("%w: busy", ports.ErrChatInterruptRefused)
+	for callers, first := range map[string]func(*harness) error{"two reports": report, "switch and report": handoff} {
+		for name, tc := range map[string]struct {
+			answers     [2]error
+			secondFirst bool
+			sent        bool
+		}{
+			"first refused after second accepted":  {answers: [2]error{refused, nil}, secondFirst: true, sent: true},
+			"first refused before second accepted": {answers: [2]error{refused, nil}, sent: true},
+			"second refused":                       {answers: [2]error{nil, refused}, secondFirst: true, sent: true},
+			"both refused, first one first":        {answers: [2]error{refused, refused}},
+			"both refused, second one first":       {answers: [2]error{refused, refused}, secondFirst: true},
+		} {
+			t.Run(callers+", "+name, func(t *testing.T) {
+				conv := &overlappingInterruptConversation{newFakeConversation(), make(chan chan error)}
+				h := newHarnessWithConversation(t, conv)
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "running"}); err != nil {
+					t.Fatal(err)
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+				var asked [2]chan error
+				var done [2]chan error
+				for i, interrupt := range []func(*harness) error{first, report} {
+					done[i] = make(chan error, 1)
+					go func() { done[i] <- interrupt(h) }()
+					asked[i] = <-conv.asked
+				}
+				order := []int{0, 1}
+				if tc.secondFirst {
+					order = []int{1, 0}
+				}
+				// An accepted switch waits for the turn to end, so its result is not awaited here.
+				for _, i := range order {
+					asked[i] <- tc.answers[i]
+					if tc.answers[i] != nil || i == 1 {
+						if err := <-done[i]; !errors.Is(err, tc.answers[i]) {
+							t.Fatalf("interrupt %d = %v, want %v", i, err, tc.answers[i])
+						}
+					}
+				}
+				h.svc.AbortChatHandoff(testSession)
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "typed"}); err != nil {
+					t.Fatal(err)
+				}
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+				want := domain.TurnStateQueued
+				if tc.sent {
+					want = domain.TurnStateRunning
+				}
+				settled := func(s store.ConversationSnapshot) bool {
+					return s.Turns[0].State == domain.TurnStateInterrupted && s.Turns[1].State == want
+				}
+				h.awaitSnapshot(t, settled)
+				time.Sleep(20 * time.Millisecond)
+				h.awaitSnapshot(t, settled)
+			})
+		}
+	}
+}
+
 type lateCompletionConversation struct {
 	*fakeConversation
 	interruptErr error
