@@ -23,6 +23,7 @@ type TeamService interface {
 type TeamProjectParam struct {
 	ProjectID string `path:"projectId"`
 }
+
 // MemoryQuery selects one read-only view of a project's Datashard memory.
 type MemoryQuery struct {
 	View   string `query:"view" enum:"browse,read,related" description:"browse lists pages, read returns one page, related lists the links of one page."`
