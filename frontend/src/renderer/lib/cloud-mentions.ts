@@ -71,7 +71,7 @@ export function mentionText(mention: Pick<ComposerMention, "name">): string {
  * still draws every repeat. One splitter carries that order across the lines
  * of one text.
  */
-export function mentionSplitter<T extends { name: string }>(mentions: readonly T[]): (text: string) => Array<string | T> {
+export function mentionSplitter<T extends { name: string; kind?: string }>(mentions: readonly T[]): (text: string) => Array<string | T> {
 	const queues = new Map<string, T[]>();
 	for (const mention of mentions) {
 		if (mention.name === "") continue;
@@ -81,10 +81,15 @@ export function mentionSplitter<T extends { name: string }>(mentions: readonly T
 	}
 	const names = [...queues.keys()].sort((a, b) => b.length - a.length);
 	const last = new Map<string, T>();
-	const take = (name: string): T => {
-		const next = queues.get(name)!.shift() ?? last.get(name)!;
-		last.set(name, next);
-		return next;
+	// A bot is only ever where it was picked, so it is not repeated onto text that was typed.
+	const take = (name: string): T | undefined => {
+		const next = queues.get(name)!.shift();
+		if (next) {
+			last.set(name, next);
+			return next;
+		}
+		const repeated = last.get(name);
+		return repeated?.kind === "bot" ? undefined : repeated;
 	};
 	return (text) => {
 		if (names.length === 0 || !text.includes("@")) return [text];
@@ -95,10 +100,11 @@ export function mentionSplitter<T extends { name: string }>(mentions: readonly T
 			if (text[index] === "@" && (index === 0 || /\s/.test(text[index - 1]!))) {
 				const name = names.find((candidate) => text.startsWith(`@${candidate}`, index) &&
 					!continuesMentionName(text, index + candidate.length + 1));
-				if (name !== undefined) {
+				const mention = name === undefined ? undefined : take(name);
+				if (name !== undefined && mention) {
 					if (plain) parts.push(plain);
 					plain = "";
-					parts.push(take(name));
+					parts.push(mention);
 					index += name.length + 1;
 					continue;
 				}
@@ -118,7 +124,7 @@ export function continuesMentionName(text: string, index: number): boolean {
 }
 
 /** Text with each mention's `@Name` picked out (mentionSplitter), for one piece of text. */
-export function splitByMentions<T extends { name: string }>(text: string, mentions: readonly T[]): Array<string | T> {
+export function splitByMentions<T extends { name: string; kind?: string }>(text: string, mentions: readonly T[]): Array<string | T> {
 	return mentionSplitter(mentions)(text);
 }
 

@@ -4,7 +4,8 @@ import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from 
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendTextToChat } from "../../lib/chat-context-bus";
-import { chatDraftScopeKey } from "../../lib/chat-drafts";
+import { chatDraftScopeKey, writeChatComposerText } from "../../lib/chat-drafts";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import type { CloudCpMentionCandidates } from "../../lib/cloud-cp/types";
 import { useUiStore } from "../../stores/ui-store";
@@ -506,6 +507,39 @@ describe("mentioning another orchestrator", () => {
 		expect(lexicalEditorText(field)).toBe("@Bo ");
 		view.unmount();
 		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
+	});
+
+	it("never turns a typed name into a second bot chip when a draft is restored", () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-restore", incarnation: "session-bot-restore" });
+		writeChatComposerText({ sessionId: "session-bot-restore", incarnation: "session-bot-restore" }, "quote @Bo and ask @Bo ");
+		writeDraftMentions(scope, [{ kind: "bot", id: "web", name: "Bo" }]);
+		const { field } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-restore" });
+		expect(field.querySelectorAll('[data-composer-token="bot"]')).toHaveLength(1);
+		expect(lexicalEditorText(field)).toBe("quote @Bo and ask @Bo ");
+	});
+
+	it("returns a message a bot refused to the box instead of holding it for retry", async () => {
+		const onSend = vi.fn().mockRejectedValue(new AoError("BOT_PAUSED", "Bo is paused."));
+		const { field } = renderComposer({ bots: BOTS, onSend, draftSessionId: "session-bot-refused" });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Bo is paused.");
+		expect(lexicalEditorText(field)).toContain("ask @Bo");
+		expect(field).toHaveAttribute("contenteditable", "true");
+		expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+	});
+
+	it("stops offering to steer once a bot is picked", async () => {
+		useUiStore.setState({ chatFollowUpMode: "steer" });
+		const { field } = renderComposer({ bots: BOTS, onSteer: vi.fn(), willQueue: true, canSteer: true });
+		await typeInLexicalEditor(field, "ask ");
+		expect(screen.getByRole("button", { name: "Steer message" })).toBeInTheDocument();
+		await typeInLexicalEditor(field, "@Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument());
+		expect(screen.queryByRole("button", { name: /steer/i })).toBeNull();
 	});
 
 	it("queues rather than steers a message that mentions a bot", async () => {

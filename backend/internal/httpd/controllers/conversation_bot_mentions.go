@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
@@ -27,11 +28,12 @@ type BotMentioner interface {
 	Deliver(ctx context.Context, plan botmention.Plan, text string)
 }
 
-func (c *ConversationsController) prepareBotMentions(r *http.Request, req SendConversationMessageRequest, token bool) (botmention.Plan, error) {
+func (c *ConversationsController) prepareBotMentions(r *http.Request, req SendConversationMessageRequest) (botmention.Plan, error) {
+	kind := access.CallerFrom(r.Context()).Kind
 	switch {
 	case c.BotMentions == nil:
 		return botmention.Plan{}, apierr.Invalid("BOT_MENTIONS_UNSUPPORTED", "This Orchestrator cannot mention other orchestrators.", nil)
-	case token:
+	case kind == access.CallerToken || kind == access.CallerSession:
 		return botmention.Plan{}, apierr.Forbidden("BOT_MENTIONS_USER_ONLY", "Only the user can mention another orchestrator. Use ao send.")
 	case len(req.Attachments)+len(req.Resources)+len(req.FileReferences)+len(req.Excerpts) > 0:
 		return botmention.Plan{}, apierr.Invalid("BOT_MENTION_ATTACHMENTS", "Attachments cannot be shared with another orchestrator yet. Remove them, or remove the mention.", nil)

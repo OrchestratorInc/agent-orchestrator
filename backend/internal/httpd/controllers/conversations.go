@@ -1186,7 +1186,7 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	var shared botmention.Plan
 	if len(req.BotMentions) > 0 {
 		var err error
-		if shared, err = c.prepareBotMentions(r, req, token); err != nil {
+		if shared, err = c.prepareBotMentions(r, req); err != nil {
 			envelope.WriteError(w, r, err)
 			return
 		}
