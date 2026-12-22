@@ -608,6 +608,7 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	rec := store.sessions["mer-1"]
 	rec.Kind = domain.KindOrchestrator
 	store.sessions["mer-1"] = rec
+	ws.checkedOut = "main"
 	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
 	if err != nil {
 		t.Fatal(err)

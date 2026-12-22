@@ -194,7 +194,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
 	}
-	if m.isDefaultBranch(ctx, project, branch) {
+	if rec.Kind != domain.KindOrchestrator && m.isDefaultBranch(ctx, project, branch) {
 		return domain.SessionTransfer{}, ErrTransferDefaultBranch
 	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
@@ -1110,8 +1110,8 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	if rec.Kind != domain.KindOrchestrator {
 		payload, _, payloadErr = m.readTransferPayload(id, transferID)
 		if payloadErr == nil && payload.Branch != "" && payload.Branch != rec.Metadata.Branch {
-			if _, err := m.store.SetSessionTaskBranch(ctx, id, rec.Metadata.Branch, payload.Branch, map[string]string{domain.RootWorkspaceRepoName: payload.Branch}, m.clock()); err != nil {
-				m.logger.Warn("transfer: could not record the moved branch", "sessionID", id, "error", err)
+			if updated, err := m.store.SetSessionTaskBranch(ctx, id, rec.Metadata.Branch, payload.Branch, map[string]string{domain.RootWorkspaceRepoName: payload.Branch}, m.clock()); err != nil || !updated {
+				m.logger.Warn("transfer: could not record the moved branch", "sessionID", id, "branch", payload.Branch, "error", err)
 			}
 			rec.Metadata.Branch = payload.Branch
 		}
