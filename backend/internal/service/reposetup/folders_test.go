@@ -333,101 +333,28 @@ func TestInitFolderFailureLeavesFolderAsItWas(t *testing.T) {
 	}
 }
 
-func TestSetRemote(t *testing.T) {
+func TestLocalSetupRejectsRemoteChanges(t *testing.T) {
 	isolateGit(t)
-	ctx := context.Background()
-	root := t.TempDir()
-	newRepo := func(name string) string {
-		dir := mkdir(t, filepath.Join(root, name))
-		runGit(t, dir, "init", "-q", "-b", "main")
-		runGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
-		return dir
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	for _, in := range []RemoteInput{{Path: dir, URL: "https://example.invalid/r.git"}, {Path: dir, GitHub: &GitHubRemote{Owner: "me", Name: "r"}}} {
+		if _, err := newSetupService(t).SetRemote(t.Context(), in); !errors.Is(err, ErrRemoteInvalid) {
+			t.Fatalf("unexpected error: %v", err)
+		}
 	}
-
-	t.Run("url", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		dir := newRepo("url")
-		facts, err := svc.SetRemote(ctx, RemoteInput{Path: dir, URL: "https://example.com/a.git"})
-		if err != nil || facts.OriginURL != "https://example.com/a.git" {
-			t.Fatalf("SetRemote = %+v, %v", facts, err)
-		}
-		if _, err := svc.SetRemote(ctx, RemoteInput{Path: dir, URL: "https://example.com/b.git"}); !errors.Is(err, ErrRemoteExists) {
-			t.Fatalf("second SetRemote err = %v", err)
-		}
-	})
-
-	t.Run("github creates, adds origin and pushes", func(t *testing.T) {
-		dir := newRepo("gh")
-		// The "GitHub" remote is a local bare repo the fake gh stands in for.
-		bare := filepath.Join(root, "remote.git")
-		runGit(t, root, "init", "-q", "--bare", bare)
-		runGit(t, dir, "config", "url."+bare+".pushInsteadOf", "https://github.com/me/gh.git")
-		var calls []string
-		svc := New(Deps{GH: func(_ context.Context, d string, args ...string) (string, error) {
-			calls = append(calls, strings.Join(args, " "))
-			return "", ghSourcePush(args)
-		}})
-		facts, err := svc.SetRemote(ctx, RemoteInput{Path: dir, GitHub: &GitHubRemote{Owner: "me", Name: "gh"}})
-		if err != nil {
-			t.Fatalf("SetRemote: %v", err)
-		}
-		if facts.OriginURL != "https://github.com/me/gh.git" || strings.Join(calls, ";") != "repo create me/gh --private --source "+dir+" --remote origin --push" {
-			t.Fatalf("facts = %+v calls = %v", facts, calls)
-		}
-		if head := runGit(t, bare, "rev-parse", "main"); head != runGit(t, dir, "rev-parse", "HEAD") {
-			t.Fatal("main was not pushed")
-		}
-	})
-
-	t.Run("github create failure adds no origin", func(t *testing.T) {
-		dir := newRepo("ghfail")
-		svc := New(Deps{GH: func(context.Context, string, ...string) (string, error) {
-			return "", errors.New("not logged in")
-		}})
-		if _, err := svc.SetRemote(ctx, RemoteInput{Path: dir, GitHub: &GitHubRemote{Owner: "me", Name: "x"}}); !errors.Is(err, ErrRemoteCreateFailed) {
-			t.Fatalf("err = %v", err)
-		}
-		if out, err := exec.Command("git", "-C", dir, "remote").Output(); err != nil || strings.TrimSpace(string(out)) != "" {
-			t.Fatalf("remotes = %q, %v", out, err)
-		}
-	})
-
-	t.Run("refusals", func(t *testing.T) {
-		svc, _, _ := newTestService(t)
-		dir := newRepo("bad")
-		empty := mkdir(t, filepath.Join(root, "plain"))
-		for _, in := range []RemoteInput{
-			{Path: dir},
-			{Path: dir, URL: "https://x/y.git", GitHub: &GitHubRemote{Owner: "a", Name: "b"}},
-			{Path: dir, URL: "--upload-pack=evil"},
-			{Path: dir, GitHub: &GitHubRemote{Owner: "a", Name: "b c"}},
-			{Path: dir, GitHub: &GitHubRemote{Owner: "-a", Name: "b"}},
-		} {
-			if _, err := svc.SetRemote(ctx, in); !errors.Is(err, ErrRemoteInvalid) {
-				t.Errorf("SetRemote(%+v) err = %v", in, err)
-			}
-		}
-		if _, err := svc.SetRemote(ctx, RemoteInput{Path: empty, URL: "https://x/y.git"}); !errors.Is(err, ErrRemoteNeedsCommit) {
-			t.Errorf("plain folder err = %v", err)
-		}
-	})
+	if out := runGit(t, dir, "remote"); out != "" {
+		t.Fatalf("unexpected remote: %s", out)
+	}
 }
 
-// Without a git identity the first commit is the user's GitHub noreply
-// address, so the commit pushed to GitHub is not Orchestrator's placeholder.
-func TestInitFolderCommitsAsTheGitHubUserWithoutAGitIdentity(t *testing.T) {
+func TestLocalInitFolderNeedsNoGitHubIdentity(t *testing.T) {
 	isolateGit(t)
-	svc := New(Deps{GH: func(_ context.Context, _ string, args ...string) (string, error) {
-		if strings.Join(args, " ") == "api user --jq .id,.login" {
-			return "42\nocto", nil
-		}
-		return "", errors.New("unexpected gh")
-	}})
+	svc := newSetupService(t)
 	dir := mkdir(t, filepath.Join(t.TempDir(), "app"))
 	if _, err := svc.InitFolder(context.Background(), InitFolderInput{Path: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if got := runGit(t, dir, "log", "-1", "--format=%an <%ae>"); got != "octo <42+octo@users.noreply.github.com>" {
+	if got := runGit(t, dir, "log", "-1", "--format=%an <%ae>"); got != "Agent Orchestrator <ao@example.com>" {
 		t.Fatalf("author = %s", got)
 	}
 }

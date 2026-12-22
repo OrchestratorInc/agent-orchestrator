@@ -1,22 +1,20 @@
+import { builtinModules } from "node:module";
 import { defineConfig } from "vite";
-import { sentrySourceMaps } from "./vite.sentry";
 
-const sentry = sentrySourceMaps();
-
-// better-sqlite3 is a native module rebuilt for Electron by Forge. Keep it out
-// of Vite's bundle so the packaged app loads the rebuilt binary from
-// node_modules (the auto-unpack plugin moves that binary outside app.asar).
 export default defineConfig({
-	// Set only by the release build (build-artifacts.yml). Without it a packaged
-	// copy never initializes Sentry (src/shared/sentry-config.ts).
-	define: {
-		"process.env.AO_PUBLISHED_BUILD": JSON.stringify(process.env.AO_PUBLISHED_BUILD === "1" ? "1" : ""),
-	},
-	plugins: sentry.plugins,
+	envDir: false,
+	define: { MAIN_WINDOW_VITE_DEV_SERVER_URL: "undefined", MAIN_WINDOW_VITE_NAME: JSON.stringify("main_window") },
+	publicDir: false,
+	resolve: { conditions: ["node"] },
 	build: {
-		sourcemap: sentry.sourcemap,
+		target: "node22",
+		outDir: ".vite/build",
+		emptyOutDir: true,
+		ssr: "src/main.ts",
 		rollupOptions: {
-			external: ["better-sqlite3"],
+			external: ["electron", "bufferutil", "utf-8-validate", ...builtinModules, /^node:/],
+			output: { format: "cjs", entryFileNames: "main.js" },
 		},
 	},
+	ssr: { noExternal: true },
 });

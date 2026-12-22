@@ -1,15 +1,16 @@
 {
-	"name": "@aoagents/ao-darwin-x64",
-	"version": "0.10.0",
-	"description": "Orchestrator CLI binary for macOS x64.",
-	"license": "MIT",
-	"os": [
-		"darwin"
-	],
-	"cpu": [
-		"x64"
-	],
-	"files": [
-		"bin/ao"
-	]
+  "name": "@aoagents/ao-darwin-x64",
+  "version": "0.10.0",
+  "description": "Orchestrator CLI binary for macOS x64.",
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/ao"
+  ],
+  "private": true
 }

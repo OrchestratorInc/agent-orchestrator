@@ -36,15 +36,14 @@ describe("Continue in cloud", () => {
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
 	});
 
-	it("signs in first when signed out, then the host continues into the move", async () => {
+	it("cannot initiate sign-in through the old header action", async () => {
 		cloud.status = "unauthenticated";
 		const session = workerSession("w1");
 		renderWithApp(<ContinueInCloudButton session={session} />, [session]);
 		await userEvent.click(await screen.findByRole("button", { name: "Continue in cloud" }));
-		expect(signIn).toHaveBeenCalledTimes(1);
-		expect(useCloudSuggestionsStore.getState().signingIn).toMatchObject({ key: "header:w1", surface: "session_header", sessionIds: ["w1"] });
+		expect(signIn).not.toHaveBeenCalled();
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 		expect(useUiStore.getState().moveSessionTarget).toBeNull();
-		expect(screen.getByRole("button", { name: "Continue in cloud" })).toBeDisabled();
 	});
 
 	it.each([

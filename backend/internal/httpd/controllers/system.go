@@ -28,8 +28,7 @@ type SystemController struct {
 // Register mounts the system requirements route on the supplied router.
 func (c *SystemController) Register(r chi.Router) {
 	r.Get("/system/requirements", c.requirements)
-	r.Get("/system/github-auth", c.githubAuth)
-	r.Post("/system/github-auth/terminal", c.openGitHubAuthTerminal)
+
 }
 
 func (c *SystemController) openGitHubAuthTerminal(w http.ResponseWriter, r *http.Request) {

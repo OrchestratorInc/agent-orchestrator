@@ -1,19 +1,12 @@
 package httpd
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
-	"runtime/debug"
 	"strings"
-	"time"
-
-	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func recoverTelemetry(log *slog.Logger, sink ports.EventSink) func(http.Handler) http.Handler {
@@ -28,45 +21,7 @@ func recoverTelemetry(log *slog.Logger, sink ports.EventSink) func(http.Handler)
 					if rec == http.ErrAbortHandler { //nolint:errorlint // net/http aborts quietly on exactly this value
 						panic(rec)
 					}
-					failureSite := telemetrymeta.CurrentFailureSite()
-					stack := string(debug.Stack())
-					log.Error("http handler panic",
-						"id", middleware.GetReqID(r.Context()),
-						"method", r.Method,
-						"path", logPath(r),
-						"panic", fmt.Sprint(rec),
-						"stack", stack,
-					)
-					route := telemetrymeta.RoutePattern(r)
-					path := route.String()
-					panicKind := telemetrymeta.PanicKind(rec)
-					fingerprint := telemetrymeta.Fingerprint("httpd", "http_request_panic", r.Method, path, panicKind)
-					if sink != nil {
-						sink.Emit(r.Context(), ports.TelemetryEvent{
-							Name:       "ao.daemon.panic",
-							Source:     "http",
-							OccurredAt: time.Now().UTC(),
-							Level:      ports.TelemetryLevelError,
-							RequestID:  middleware.GetReqID(r.Context()),
-							Payload: map[string]any{
-								"component":         "httpd",
-								"operation":         "http_request_panic",
-								"method":            r.Method,
-								"path":              path,
-								"panic_kind":        panicKind,
-								"stack_fingerprint": telemetrymeta.Fingerprint("httpd", "http_request_panic", path, panicKind, stack),
-								"fingerprint":       fingerprint,
-							},
-						})
-					}
-					// Sentry keeps safe stack frames without raw panic text.
-					sentryobs.CapturePanic(r.Context(), map[string]string{
-						"component":  "httpd",
-						"operation":  "http_request_panic",
-						"method":     r.Method,
-						"path":       path,
-						"panic_kind": panicKind,
-					}, fingerprint, route, failureSite)
+					log.Error("local HTTP handler panic")
 					writeRecoveredError(w, r)
 				}
 			}()

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, invalidateArtifactFrame, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
+import { acquireArtifactFrame, commitArtifactFramesInside, evictArtifactFrameGroup, type ArtifactFrameOwner } from "../lib/artifact-frame-cache";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { handleRenderClipboardWrite } from "../lib/render-frame";
@@ -149,17 +149,7 @@ export function CloudArtifactFrame({ title, url, source = "cloud", cacheKey, cac
 	useEffect(() => {
 		const prefix = source === "cloud" ? artifactFilesPrefix(url) : undefined;
 		if (!prefix) return;
-		const currentPath = artifactPathUnder(prefix, url);
-		return aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
-			if (navigation.frameName && navigation.frameName !== frameNameRef.current) return;
-			const path = artifactPathUnder(prefix, navigation.url);
-			if (path === undefined) return;
-			const refusedNav = navigation.status === 401 || navigation.status === 403;
-			const navigatedAway = Boolean(path && path !== currentPath);
-			if (cacheKey && (refusedNav || navigatedAway)) invalidateArtifactFrame(cacheKey);
-			if (refusedNav) onAccessRefused?.();
-			if (!isThumbnail && path) onNavigate?.(path);
-		});
+		return () => undefined;
 	}, [url, source, isThumbnail, cacheKey, onAccessRefused, onNavigate]);
 	const status = useQuery({
 		queryKey: [source === "host" ? "host-artifact-status" : "cloud-artifact-status", url],

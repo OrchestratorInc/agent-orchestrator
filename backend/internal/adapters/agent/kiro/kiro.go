@@ -82,6 +82,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // AO standing instructions are installed during workspace preparation through
 // the AO-managed workspace-local agent config, then selected here with --agent.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("kiro"); err != nil {
+		return nil, err
+	}
 	binary, err := p.kiroBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -140,6 +143,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // ok is false when the hook-derived native session id has not landed yet, so
 // callers can fall back to fresh launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("kiro"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -215,16 +221,7 @@ func (p *Plugin) kiroBinary(ctx context.Context) (string, error) {
 // accept-edits grants the write-capable built-in tools; auto/bypass grant all
 // tools.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to Kiro's normal interactive approval flow.
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--trust-tools=fs_read,fs_write")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--trust-all-tools")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--trust-all-tools")
-	}
+
 }
 
 // InvalidateBinaryResolution forgets the cached executable path, so the next

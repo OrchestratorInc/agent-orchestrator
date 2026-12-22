@@ -69,7 +69,7 @@ func TestOrchestratorPromptV1KeepsTheProjectPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"## Orchestrator Agent Role", "## Project Context", "## Project-Specific Orchestrator Rules\nCoordinate through workers.", "## Your Objective\n\nLand the checkout PRs."} {
+	for _, want := range []string{"## Orchestrator Agent Role", "## Project Context", "## Project-Specific Orchestrator Rules\n" + `{"event":"context","source":"project","text":"Coordinate through workers."}`, "## Your Objective\n\nLand the checkout PRs."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V1 prompt is missing %q", want)
 		}
@@ -93,7 +93,7 @@ func TestOrchestratorPromptV2CarriesTheIdentity(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Your Role: Orchestrator", "You are Release Bot, an orchestrator", "## Your Identity", "```yaml\n",
-		"objective: Land the checkout PRs.", "## Where You Work", "## Your Rules\nCoordinate through workers.",
+		"objective: Land the checkout PRs.", "## Where You Work", "## Your Rules\n" + `{"event":"context","source":"project","text":"Coordinate through workers."}`,
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V2 prompt is missing %q:\n%s", want, prompt)

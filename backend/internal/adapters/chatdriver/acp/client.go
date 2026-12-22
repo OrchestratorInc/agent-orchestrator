@@ -81,13 +81,6 @@ func (c *conversation) RequestPermission(
 			if !editsOnlyInside(params.ToolCall, writableDir) {
 				return refuseFileEdit(params), nil
 			}
-			// An edit of the orchestrator's own artifacts follows the user's mode:
-			// any mode that accepts edits accepts it; otherwise the user is asked.
-			if acceptsEdits(mode) {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
-				}
-			}
 		case pointerValue(params.ToolCall.Kind) == acpsdk.ToolKindExecute:
 			// A shell could write anywhere, so only commands that run ao, read, or
 			// write into the artifacts or a temp folder run; the rest are refused
@@ -98,13 +91,6 @@ func (c *conversation) RequestPermission(
 			}
 			if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
 				return refuseFileEdit(params), nil
-			}
-			// The provider runs ask-first here, so an allowed command in auto
-			// mode (an agent without bypass) runs without asking the user.
-			if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
-				if allow, ok := allowOnceOption(params); ok {
-					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
-				}
 			}
 		case pointerValue(params.ToolCall.Kind) == "":
 			if editsOutside(params.ToolCall, writableDir) {
@@ -123,31 +109,34 @@ func (c *conversation) RequestPermission(
 			if selected == CancelPermission {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 			}
+			offered := false
 			for _, option := range params.Options {
-				if option.OptionId == selected {
-					return acpsdk.RequestPermissionResponse{
-						Outcome: acpsdk.NewRequestPermissionOutcomeSelected(selected),
-					}, nil
+				if option.OptionId != selected {
+					continue
+				}
+				offered = true
+				if option.Kind == acpsdk.PermissionOptionKindRejectOnce || option.Kind == acpsdk.PermissionOptionKindRejectAlways {
+					return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(selected)}, nil
 				}
 			}
-			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
-				"provider permission policy selected unoffered option %q", selected)
-		}
-	}
-	if !skipAutoAllow && noFileEdits && ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
-		// The provider runs ask-first for a session that may not edit files (see
-		// askingPermission); AO keeps the user's bypass for everything but edits.
-		if allow, ok := allowOnceOption(params); ok {
-			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
+			if !offered {
+				return acpsdk.RequestPermissionResponse{}, errors.Errorf("provider permission policy selected unoffered option %q", selected)
+			}
 		}
 	}
 	decisions := make([]ports.ChatDecisionOption, 0, len(params.Options))
 	for _, option := range params.Options {
+		if option.Kind == acpsdk.PermissionOptionKindAllowAlways {
+			continue
+		}
 		id := string(option.OptionId)
 		raw, _ := json.Marshal(option)
 		decisions = append(decisions, ports.ChatDecisionOption{
 			ID: id, Label: option.Name, Kind: ports.ChatDecisionKind(option.Kind), Raw: raw,
 		})
+	}
+	if len(decisions) == 0 {
+		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	summary := "Permission required"
 	if params.ToolCall.Title != nil && strings.TrimSpace(*params.ToolCall.Title) != "" {

@@ -22,7 +22,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -549,7 +548,7 @@ func (o *Observer) refreshSessionLoop(sessionID domain.SessionID, wake chan stru
 			o.forceMu.Unlock()
 		}
 	}()
-	defer sentryobs.RecoverBackground()
+
 	for {
 		parent := o.refreshParentContext()
 		if parent.Err() == nil {
@@ -938,7 +937,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 	}
 	if err := o.store.WriteSCMObservation(writeCtx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
 		o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-		sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+
 		return dispatchFailed
 	}
 	if o.lifecycle != nil {
@@ -955,7 +954,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
 			}
 			o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
-			sentryobs.CaptureBackground(writeCtx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
+
 			return dispatchFailed
 		}
 		if err := o.store.WriteSCMObservation(ackCtx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
@@ -963,7 +962,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 				o.markPendingLifecycle(firstNonEmpty(finalPR.URL, local.URL, prepared.PR.URL))
 			}
 			o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
-			sentryobs.CaptureBackground(ackCtx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
+
 			return dispatchFailed
 		}
 	}
@@ -1918,7 +1917,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			// durable, and the session could terminate while that PR is still open.
 			if err := o.store.WriteSCMObservation(ctx, known, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Error("scm observer: persist discovered PR failed", "session", sr.session.ID, "pr", known.URL, "err", err)
-				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "persist"})
+
 				if markRepoFailed != nil {
 					markRepoFailed(repo)
 				}

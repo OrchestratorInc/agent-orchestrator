@@ -72,7 +72,7 @@ export function useRememberProjectPermissions(projectId: string, sourceHarness?:
 	// stores Codex's default as Full access, so the saved mode reads the same for every agent.
 	const written = mutation.variables;
 	const savedMode = belongsToProject && mutation.isSuccess && written && project.dataUpdatedAt < mutation.submittedAt
-		? written.sourceHarness === "codex" && written.permissions === "default" ? "bypass-permissions" : written.permissions ?? undefined
+		? written.permissions ?? undefined
 		: stored;
 	return {
 		remember,

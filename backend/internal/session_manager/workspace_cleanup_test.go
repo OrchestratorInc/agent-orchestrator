@@ -33,6 +33,7 @@ func newCleanupFixture(t *testing.T, command string) (*Manager, *fakeStore, *fak
 	project := st.projects["mer"]
 	project.Path = t.TempDir()
 	project.Config.PreRemove = []string{command}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	return m, st, ws, rec
 }
@@ -196,6 +197,7 @@ func TestCleanupReportsOnlyStepAndExitStatus(t *testing.T) {
 	st.sessions[rec.ID] = rec
 	project := st.projects["mer"]
 	project.Config.Env = map[string]string{"A": "abc", "B": "abcdef"}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	var log bytes.Buffer
 	m.logger = slog.New(slog.NewTextHandler(&log, nil))
@@ -220,6 +222,7 @@ func TestCleanupFiltersReservedProjectEnvironment(t *testing.T) {
 	m, st, _, rec := newCleanupFixture(t, command)
 	project := st.projects["mer"]
 	project.Config.Env = map[string]string{"AO_TEST_RESERVED": "spoof", "AO_WORKTREE_PATH": "spoof", "PROJECT_VALUE": "project"}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
 		t.Fatal(err)
@@ -228,8 +231,8 @@ func TestCleanupFiltersReservedProjectEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n")
-	if len(got) != 3 || got[0] != "inherited" || got[1] != rec.Metadata.WorkspacePath || got[2] != "project" {
+	got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n"), "\n")
+	if len(got) != 3 || got[0] != "" || got[1] != rec.Metadata.WorkspacePath || got[2] != "project" {
 		t.Fatalf("reserved project variables were not filtered: %q", data)
 	}
 }
@@ -455,10 +458,12 @@ func TestRepoCleanupRefusesAFolderLinkingOutOfTheWorkspace(t *testing.T) {
 	project := st.projects["mer"]
 	project.Kind = domain.ProjectKindWorkspace
 	project.Config.PreRemove = nil
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	outside := t.TempDir()
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api", SourcePath: outside,
 		Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"touch cleaned"}}}}
+	st.workspaceRepo["mer"][0].Setup.ScriptTrust = domain.ScriptTrustDigest(project.ID, outside, domain.ProjectConfig{PreRemove: []string{"touch cleaned"}})
 	if err := os.Symlink(outside, filepath.Join(rec.Metadata.WorkspacePath, "api")); err != nil {
 		t.Fatal(err)
 	}
@@ -490,6 +495,7 @@ func TestRepoCleanupFailsWhenItsStepsCannotBeRead(t *testing.T) {
 	project := st.projects["mer"]
 	project.Kind = domain.ProjectKindWorkspace
 	project.Config.PreRemove = nil
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	st.workspaceRepoErr = errors.New("database is locked")
 	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err == nil {
@@ -507,6 +513,7 @@ func convertedCleanupFixture(t *testing.T, layout domain.SessionWorkspaceLayout,
 	project.Kind = domain.ProjectKindWorkspace
 	project.RootManaged = true
 	project.Config.PreRemove = nil
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	st.workspaceRepo["mer"] = repos
 	rec.WorkspaceLayout = layout
@@ -621,4 +628,17 @@ func TestRestoreRowsOfAKilledSessionAfterTheMove(t *testing.T) {
 func rec0(t *testing.T) time.Time {
 	t.Helper()
 	return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+func TestLocalUnreviewedCleanupStaysDormant(t *testing.T) {
+	m, st, _, rec := newCleanupFixture(t, "echo changed > marker")
+	project := st.projects["mer"]
+	project.Config.PreRemove = []string{"echo new >marker"}
+	st.projects["mer"] = project
+	if err := m.runPreRemove(rec, rec.Metadata.WorkspacePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(rec.Metadata.WorkspacePath, "marker")); !os.IsNotExist(err) {
+		t.Fatalf("changed cleanup ran: %v", err)
+	}
 }

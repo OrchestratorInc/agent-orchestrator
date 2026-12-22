@@ -61,6 +61,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // GetLaunchCommand starts a fresh interactive Codewhale session. AO delivers
 // the initial task after startup because --prompt runs once and exits.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("codewhale"); err != nil {
+		return nil, err
+	}
 	cmd, err := p.baseCommand(ctx, cfg.WorkspacePath, cfg.Config, cfg.Permissions)
 	if err != nil {
 		return nil, err
@@ -96,6 +99,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // fresh fallback; malformed identity fails closed instead of selecting a
 // best-match session or mistaking a lifecycle hook id for a conversation id.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("codewhale"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -145,13 +151,7 @@ func (p *Plugin) baseCommand(ctx context.Context, workspace string, cfg ports.Ag
 
 func appendPermissionFlags(cmd *[]string, mode ports.PermissionMode) {
 	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--approval-policy", "auto")
-	case ports.PermissionModeBypassPermissions:
-		// v0.10.0 retains --yolo as its explicit unrestricted TUI mode. The
-		// public --approval-policy parser intentionally does not accept bypass.
-		*cmd = append(*cmd, "--yolo")
-	case ports.PermissionModeDefault, ports.PermissionModeAcceptEdits:
+	case ports.PermissionModeDefault:
 		*cmd = append(*cmd, "--approval-policy", "on-request")
 	}
 }

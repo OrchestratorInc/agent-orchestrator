@@ -12,7 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-func spawnDetached(ctx context.Context, cfg Config) error {
+func spawnDetached(ctx context.Context, cfg Config, exited chan<- error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -31,5 +31,6 @@ func spawnDetached(ctx context.Context, cfg Config) error {
 	if err := cmd.Start(); err != nil {
 		return errors.Errorf("spawn detached chat host: %w", err)
 	}
-	return cmd.Process.Release()
+	go func() { exited <- cmd.Wait() }()
+	return nil
 }

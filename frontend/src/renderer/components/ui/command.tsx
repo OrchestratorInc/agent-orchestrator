@@ -64,7 +64,6 @@ function CommandDialog({
 			data-slot="command-dialog-content"
 			aria-label={title}
 			aria-modal={nonModal || undefined}
-			data-telemetry-surface={telemetrySurface}
 			{...contentProps}
 			className={cn(
 				"fixed left-1/2 top-command-palette z-overlay w-command-palette -translate-x-1/2 overflow-hidden rounded-[var(--radius-command-palette)] border border-[var(--color-border-command-palette)] overlay-glass text-foreground shadow-[var(--shadow-command-palette)] outline-none",

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -96,7 +95,7 @@ func backfill(ctx context.Context, service *sessionsearch.Service, logger *slog.
 // never blocks session work. A reindex request (`ao search --reindex`) runs
 // here too, between passes, so it never overlaps one.
 func runSessionSearch(ctx context.Context, service *sessionsearch.Service, logger *slog.Logger) {
-	defer sentryobs.RecoverBackground()
+
 	select {
 	case <-ctx.Done():
 		return

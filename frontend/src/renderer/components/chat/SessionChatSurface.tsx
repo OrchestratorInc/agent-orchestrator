@@ -28,7 +28,6 @@ import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/r
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -72,7 +71,6 @@ import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
-import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
@@ -80,7 +78,6 @@ import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
-import { useTranscriptTiming } from "../../lib/performance-telemetry";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
@@ -278,7 +275,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// boundary that decides whether switching to Terminal needs user consent.
 	const snapshot = queriedSnapshot?.sessionId === session.id ? queriedSnapshot : undefined;
 	const savedSnapshot = queriedSavedSnapshot?.sessionId === session.id ? queriedSavedSnapshot : undefined;
-	useTranscriptTiming(session.id, Boolean(snapshot), hostId);
 	const currentTurn = snapshot ? activeTurn(snapshot) : undefined;
 	const commands = useConversationCommands(session.id, hostId, !sessionIsActive(session), Boolean(currentTurn), currentTurn?.id);
 	const importBlock = useImportedAgentBlock(session, hostId ?? session.hostId).block;
@@ -519,15 +515,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
 	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
 	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
-	// A V2 orchestrator always runs with permissions bypassed, when its agent can run so;
-	// until the agent's modes are known it is taken to (nearly every agent can).
-	// The daemon that runs the chat fixes its permissions, so read that daemon's mode,
-	// not this desktop's, for a session on another host.
-	const ownerSettings = useSettings(hostId, session.kind === "orchestrator" && !session.cloud).settings;
-	const fixedPermissionsCandidate = ownerSettings?.orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
-	const orchestratorAgentModes = useChatPermissionModes(hostId, fixedPermissionsCandidate ? currentHarness : undefined);
-	const orchestratorModesKnown = currentHarness ? orchestratorAgentModes?.modes.get(currentHarness) : undefined;
-	const permissionsFixed = fixedPermissionsCandidate && (!orchestratorModesKnown || orchestratorModesKnown.includes("bypass-permissions"));
+	const permissionsFixed = false;
 	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
 	// Why the picked agent has no modes, once its Chat check has failed.
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
@@ -944,7 +932,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	useQuietReveal(surfaceRef);
 	const switchNoticeShown = Boolean(switchError) && !interfaceSwitch?.errorNotice && chatInFront;
 	useEffect(() => {
-		if (switchNoticeShown) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchNoticeShown, switchError]);
 	const composerNotice = useMemo(
 		() => (

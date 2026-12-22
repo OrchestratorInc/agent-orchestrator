@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"io"
 	"net/url"
 	"os"
@@ -120,31 +121,15 @@ const (
 
 // SessionModeID maps AO's permission mode onto the bridge's advertised mode ids.
 func SessionModeID(mode ports.PermissionMode) string {
-	if mode == "" {
-		return ""
-	}
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return modeAcceptEdits
-	case ports.PermissionModeAuto:
-		return modeAuto
-	case ports.PermissionModeBypassPermissions:
-		return modeBypass
-	default:
+	if mode == ports.PermissionModeDefault {
 		return modeDefault
 	}
+	return ""
 }
 
 func modeFromID(id acpsdk.SessionModeId) (ports.PermissionMode, bool) {
-	switch string(id) {
-	case modeDefault:
+	if string(id) == modeDefault {
 		return ports.PermissionModeDefault, true
-	case modeAcceptEdits:
-		return ports.PermissionModeAcceptEdits, true
-	case modeAuto:
-		return ports.PermissionModeAuto, true
-	case modeBypass:
-		return ports.PermissionModeBypassPermissions, true
 	}
 	return "", false
 }
@@ -154,9 +139,6 @@ func (a *agent) modes(current ports.PermissionMode) *acpsdk.SessionModeState {
 		CurrentModeId: acpsdk.SessionModeId(firstNonEmpty(SessionModeID(current), modeDefault)),
 		AvailableModes: []acpsdk.SessionMode{
 			{Id: modeDefault, Name: "Default"},
-			{Id: modeAcceptEdits, Name: "Accept edits"},
-			{Id: modeAuto, Name: "Auto"},
-			{Id: modeBypass, Name: "Bypass permissions"},
 		},
 	}
 }
@@ -388,7 +370,7 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	cmd := aoprocess.CommandContext(procCtx, a.cfg.Provider, invocation.Args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = turn.Cwd
-	cmd.Env = mergeEnv(os.Environ(), invocation.Env)
+	cmd.Env = mergeEnv(agentlaunch.EnvironmentFor("", os.Environ()), invocation.Env)
 	if invocation.Stdin != "" {
 		cmd.Stdin = strings.NewReader(invocation.Stdin)
 	}
@@ -664,7 +646,7 @@ func toolKind(title string) acpsdk.ToolKind {
 
 func environMap() map[string]string {
 	env := map[string]string{}
-	for _, entry := range os.Environ() {
+	for _, entry := range agentlaunch.EnvironmentFor("", os.Environ()) {
 		if key, value, ok := strings.Cut(entry, "="); ok {
 			env[key] = value
 		}

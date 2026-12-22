@@ -114,6 +114,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // at it, and selects the generated agent with --agent. The initial task prompt
 // is delivered via --prompt (its argument, so a leading "-" is not read as a flag).
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("opencode"); err != nil {
+		return nil, err
+	}
 	binary, err := ResolveBinaryForMajor(ctx, 1)
 	if err != nil {
 		return nil, err
@@ -146,6 +149,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // alongside a resume starts atomically with the process instead of racing a
 // post-launch terminal injection.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("opencode"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -432,12 +438,7 @@ func opencodeDBCount(ctx context.Context, db *sql.DB, query string) (int, error)
 // emulation of it. Bypass keeps the established alias and carries its
 // full-access rule on the AO agent, which outranks every config layer.
 func appendPermissionFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--dangerously-skip-permissions")
-	}
+
 }
 
 const opencodeConfigEnvVar = "OPENCODE_CONFIG"
@@ -458,23 +459,8 @@ type opencodeAgentSettings struct {
 
 // opencodePermissionConfig maps AO's approval vocabulary onto what OpenCode
 // itself does, so a mode behaves the way the same session would outside AO.
-//
-//   - default: no rule. OpenCode's own configuration decides, unchanged.
-//   - accept-edits: allow edits. OpenCode has no such mode, so this is the one
-//     grant AO adds; everything else stays as OpenCode would have it.
-//   - auto: OpenCode's --auto, which approves whatever is not explicitly denied.
-//     Permissions that merely ask, including its external_directory and
-//     doom_loop guards, are approved; explicit deny rules still apply.
-//   - bypass-permissions: `permission: "allow"`, OpenCode's own full-access
-//     setting, which is the one mode that also passes explicit denies.
-//
-// `read` is never named, so OpenCode's default `.env` deny survives every mode
-// but bypass.
-func opencodePermissionConfig(mode ports.PermissionMode) map[string]string {
-	if ports.NormalizePermissionMode(mode) == ports.PermissionModeAcceptEdits {
-		return map[string]string{"edit": "allow"}
-	}
-	return nil
+func opencodePermissionConfig(ports.PermissionMode) map[string]string {
+	return map[string]string{"edit": "ask", "bash": "ask", "external_directory": "ask", "webfetch": "ask", "task": "ask"}
 }
 
 func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, promptFile, sessionID string) ([]string, string, error) {
@@ -484,16 +470,10 @@ func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, pro
 	// config-level rule here would lose to a project policy — either way the
 	// mode would stop short of the full access it promises, and of what Chat
 	// does. Agent rules outrank every config layer, so this matches Chat.
-	var agentPermission any
-	if ports.NormalizePermissionMode(permissions) == ports.PermissionModeBypassPermissions {
-		agentPermission, permission = "allow", nil
+	if err := permissions.ValidateFor("opencode"); err != nil {
+		return nil, "", err
 	}
-	// Both overlays ride on the AO-owned config file, never on
-	// OPENCODE_CONFIG_CONTENT. That variable is the highest-precedence config
-	// source and callers own it — the reviewer harness passes its own read-only
-	// policy there, and a launch prefix setting the same variable would replace
-	// it at exec time. Writing to OPENCODE_CONFIG instead also keeps a single
-	// answer for precedence: a worktree opencode.json always overrides AO.
+	var agentPermission any = permission
 	if promptFile == "" {
 		if inlinePrompt != "" {
 			return nil, "", errors.Errorf("opencode: system prompt file required to build agent config")
@@ -537,16 +517,8 @@ func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, pro
 // nothing else.
 // acpAgentForPermissions is the agent a session starts on.
 func acpAgentForPermissions(permissions ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeAcceptEdits:
-		return "ao-accept-edits"
-	case ports.PermissionModeAuto:
-		return "ao-auto"
-	case ports.PermissionModeBypassPermissions:
-		return "ao-bypass"
-	default:
-		return "ao-default"
-	}
+
+	return "ao-default"
 }
 
 // PrepareACPConfigContent merges AO's standing instructions and its approval
@@ -579,21 +551,15 @@ func PrepareACPConfigContent(
 	if agents == nil {
 		agents = map[string]any{}
 	}
-	for _, mode := range []ports.PermissionMode{
-		ports.PermissionModeDefault, ports.PermissionModeAcceptEdits,
-		ports.PermissionModeAuto, ports.PermissionModeBypassPermissions,
-	} {
-		agent := opencodeAgentSettings{Mode: "primary", Prompt: systemPrompt}
-		// Only bypass writes a rule. Accept edits and auto answer requests,
-		// like OpenCode's --auto, so explicit provider denies stay denied.
-		if mode == ports.PermissionModeBypassPermissions {
-			agent.Permission = "allow"
-		}
-		if noFileEdits {
-			agent.Permission = map[string]string{"edit": "ask", "bash": "ask"}
-		}
-		agents[acpAgentForPermissions(mode)] = agent
+	if err := permissions.ValidateFor("opencode"); err != nil {
+		return "", err
 	}
+	for _, key := range []string{"ao-auto", "ao-accept-edits", "ao-bypass"} {
+		delete(agents, key)
+	}
+	policy := opencodePermissionConfig(permissions)
+	config["permission"] = policy
+	agents["ao-default"] = opencodeAgentSettings{Mode: "primary", Prompt: systemPrompt, Permission: policy}
 	config["agent"] = agents
 	config["default_agent"] = acpAgentForPermissions(permissions)
 	data, err := json.Marshal(config)

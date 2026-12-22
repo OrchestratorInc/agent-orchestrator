@@ -36,7 +36,6 @@ vi.mock("../../hooks/useAwake", () => ({
 	useAwake: () => ({ state: { sessions: [], rules: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn(), busy: false }),
 	awakeCapability: () => ({ available: true }),
 }));
-vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("../../lib/cloud-session", () => ({
 	useCloudSession: () => ({
 		session: fake.signedIn ? { user: { id: "user_01JAO" } } : null,

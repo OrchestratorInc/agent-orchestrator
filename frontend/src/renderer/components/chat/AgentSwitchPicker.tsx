@@ -29,7 +29,6 @@ import {
 	readableModelLabel,
 	type ModelVariant,
 } from "../../lib/model-variants";
-import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { cn } from "../../lib/utils";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
@@ -281,7 +280,7 @@ export function AgentModelPicker({
 	/** A flag on the trigger, such as a substituted model. */
 	mark?: ReactNode;
 	/** The current agent's other settings, as menu rows under its effort. Given the picker's pick, called when one is changed. */
-	extras?: (markPick: () => void) => ReactNode;
+	extras?: () => ReactNode;
 	/** The running agent's auto-compact setting, shown beside Fast mode; without one it shows disabled. */
 	autoCompact?: AutoCompactControl & { title: string };
 	onCloseAutoFocus?: (event: Event) => void;
@@ -353,8 +352,6 @@ export function AgentModelPicker({
 	// where the caller, like a new chat in a Cloud project, names no view.
 	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
-	// The composer's model menu; a terminal's agent menu is not counted as one.
-	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
 	const lastModels = useLastModels();
 	const lastEfforts = useLastEfforts();
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
@@ -453,10 +450,7 @@ export function AgentModelPicker({
 	const shownThinking = pending ? pending.thinking ?? source.thinking : currentSource.thinking;
 	// A row is named by its id or the variant it sends; either names the current model.
 	// A terminal's agent menu is not the composer's model picker, so its picks are not counted.
-	const countModelPick = (harness: string, ids: Array<string | undefined>) => {
-		markModelPick();
-		const same = harness === currentHarness && ids.some((id) => id !== undefined && (id === currentSource.modelId || id === currentSource.sendId));
-		if (!terminal && !same) uiUsage.modelChanged();
+	const countModelPick = (_harness: string, _ids: Array<string | undefined>) => {
 	};
 	const pickModel = (harness: string, id: string) => {
 		countModelPick(harness, [id]);
@@ -532,7 +526,6 @@ export function AgentModelPicker({
 	pickRef.current = (event, harness, id) => { stayOpen(event); pickModel(harness, id); };
 	const pickFromSearch = useCallback((event: Event, harness: string, id: string) => pickRef.current(event, harness, id), []);
 	const pickAgent = (id: string) => {
-		markModelPick();
 		if (id === currentHarness) keepCurrent();
 		else if (id !== pending?.harness) onPendingChange(rememberedSwitch(id));
 	};
@@ -565,11 +558,9 @@ export function AgentModelPicker({
 	// A setting changed in the menu is a choice too, so closing after it is not an abandon.
 	// It is not a model change.
 	const withPick = (toggle: ((next: boolean) => void) | undefined) => toggle && ((next: boolean) => {
-		markModelPick();
 		toggle(next);
 	});
 	const pickAccount = (id: string) => {
-		markModelPick();
 		agentSwitch.account?.onPick(id);
 	};
 
@@ -594,7 +585,6 @@ export function AgentModelPicker({
 							radio
 							disabled={!source.onPickEffort}
 							onSelect={() => {
-								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
 								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
@@ -642,7 +632,6 @@ export function AgentModelPicker({
 	const compact = shownCompact && {
 		...shownCompact,
 		onChange: (value: TurnSettings["autoCompactWindow"]) => {
-			markModelPick();
 			shownCompact.onChange(value);
 		},
 	};
@@ -674,7 +663,7 @@ export function AgentModelPicker({
 				<ToggleRow label={t("agentSwitch.thinking")} checked={source.thinking} onChange={withPick(source.onToggleThinking)} />
 			</>
 		) : null,
-		extras && !pending ? extras(markModelPick) : null,
+		extras && !pending ? extras() : null,
 	].filter(Boolean);
 	const settingsFooter = settingsGroups.length > 0
 		// Each group's line runs through the menu's padding to both edges.
@@ -695,7 +684,6 @@ export function AgentModelPicker({
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
-				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
 			>
 				{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
 					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}

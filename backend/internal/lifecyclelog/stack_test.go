@@ -1,24 +1,22 @@
 package lifecyclelog
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/getsentry/sentry-go"
 )
 
-// TestConvertedErrorCarriesCreationStack checks a production error built in
-// this package records the function that created it.
-func TestConvertedErrorCarriesCreationStack(t *testing.T) {
-	err := func() error {
-		var log *Log
-		return log.InstallCrashOutput()
-	}()
-	st := sentry.ExtractStacktrace(err)
-	if st == nil || len(st.Frames) == 0 {
-		t.Fatalf("error %v has no creation stack", err)
+func TestLocalLogDoesNotPersistDiagnosticPayloads(t *testing.T) {
+	root := t.TempDir()
+	log := Open(root, "local")
+	log.RecordError("daemon_exit", errors.New("private marker"), map[string]any{"context": "private marker"})
+	data, err := os.ReadFile(filepath.Join(root, "logs", FileName))
+	if err != nil || strings.Contains(string(data), "private marker") {
+		t.Fatalf("unsafe log: %v", err)
 	}
-	if got := st.Frames[len(st.Frames)-1].Function; !strings.HasSuffix(got, "(*Log).InstallCrashOutput") {
-		t.Fatalf("innermost frame = %q, want (*Log).InstallCrashOutput", got)
+	if _, err := os.Stat(filepath.Join(root, "logs", CrashFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected crash output")
 	}
 }

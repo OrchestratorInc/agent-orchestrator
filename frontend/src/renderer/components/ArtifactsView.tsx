@@ -40,10 +40,8 @@ import {
 } from "../lib/artifacts";
 import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
-import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
-import { captureRendererEvent } from "../lib/telemetry";
 import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import type { SharedViewAccount } from "./SharedArtifactFrame";
@@ -102,7 +100,7 @@ const LIBRARY_SECTION_ID = "library";
 const NO_RECENT: never[] = [];
 
 /** Where the open preview came from, for Recently opened and its telemetry. */
-type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
+type PreviewSource = "page" | string | "recently_opened";
 
 /**
  * A project's icon as the sidebar draws it: its repository owner's avatar or
@@ -421,21 +419,17 @@ export function ArtifactsView() {
 	// Stable, so the memoized cards it is passed to redraw only when their own props change.
 	const removeRecent = useCallback((linkId: string) => {
 		if (!useRecentlyOpenedStore.getState().remove(linkId)) return;
-		void captureRendererEvent("ao.artifacts.recent_removed", { action: "remove", count: 1 });
 	}, []);
 	const clearRecent = () => {
 		// Only the links shown: hidden ones (published from this computer) stay, as everywhere else.
-		const count = useRecentlyOpenedStore.getState().clear(new Set(recentOthers.map((entry) => entry.linkId)));
+		useRecentlyOpenedStore.getState().clear(new Set(recentOthers.map((entry) => entry.linkId)));
 		setConfirmingRecentClear(false);
-		if (count > 0) void captureRendererEvent("ao.artifacts.recent_removed", { action: "clear", count });
 	};
 	const openRecentShared = useCallback((row: ArtifactRow) => {
 		setPreview({ row, projectName: t("artifacts.owner.shared"), source: "recently_opened" });
-		void captureRendererEvent("ao.artifacts.recent_opened", { owner: "shared" });
 	}, [t]);
 	const openRecentOwn = useCallback((row: ArtifactRow, projectName: string) => {
 		setPreview({ row, projectName, source: "page" });
-		void captureRendererEvent("ao.artifacts.recent_opened", { owner: "mine" });
 	}, []);
 	const previewSource = preview?.source;
 	// Someone else's link opened for this account: listed under Recently opened,
@@ -446,11 +440,9 @@ export function ArtifactsView() {
 		if (!entry) return;
 		const result = useRecentlyOpenedStore.getState().record(recentStorageKey(account.baseUrl, account.userId), entry);
 		if (result?.added && (previewSource === "link" || previewSource === "shared_with_me")) {
-			void captureRendererEvent("ao.artifacts.recent_recorded", { source: previewSource, access: entry.access, evicted: result.evicted });
 		}
 	};
-	const sharedOpenFailed = (reason: "not_found" | "error") => {
-		if (previewSource === "recently_opened") void captureRendererEvent("ao.artifacts.recent_open_failed", { reason });
+	const sharedOpenFailed = (_reason: "not_found" | "error") => {
 	};
 	const previewLinkId = preview?.row.shared?.linkId;
 	const unavailableAction = previewSource === "recently_opened" && previewLinkId && recentEntries.some((entry) => entry.linkId === previewLinkId) ? (
@@ -980,7 +972,6 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 					<Pressable
 						aria-disabled={Boolean(selection?.disabledReason) || undefined}
 						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
-						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}
 						{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}

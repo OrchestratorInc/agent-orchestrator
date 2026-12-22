@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -261,7 +262,7 @@ func (p *Plugin) runKiloImportCommand(ctx context.Context, cwd, root string, env
 	stderr := &kiloImportOutput{remaining: 64 << 10, cancel: cancel}
 	command := aoprocess.CommandContext(commandCtx, binary, args...)
 	command.Dir = cwd
-	command.Env = os.Environ()
+	command.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		command.Env = append(command.Env, key+"="+value)
 	}

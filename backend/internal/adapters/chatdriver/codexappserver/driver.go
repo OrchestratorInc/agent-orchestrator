@@ -285,7 +285,7 @@ func (d *Driver) ProbeSandbox(ctx context.Context, cfg ports.ChatSandboxProbeCon
 		// Codex add network isolation to the sandbox setup, so probing without
 		// network would exercise a different sandbox from the one the reviewer
 		// actually gets.
-		"sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": true},
+		"sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false},
 		"timeoutMs":     int64(sandboxProbeExecTimeoutMs),
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, sandboxProbeTimeout)
@@ -405,6 +405,9 @@ func installedCodexVersion(ctx context.Context, bin string) (string, error) {
 
 // Start opens a new Codex thread in the session worktree.
 func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	if !cfg.ProviderIDsScoped {
 		cfg.ProviderScopeID = ""
 	}
@@ -416,7 +419,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 
 	conv, reconnected, err := d.connectSession(
 		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
-		false, !cfg.Ephemeral && !cfg.ReadOnly && cfg.SkillSessionID == "",
+		false, !cfg.Ephemeral && !cfg.ReadOnly && cfg.SkillSessionID == "", cfg.TrustedProject && !cfg.ReadOnly && !cfg.NoFileEdits && !cfg.Ephemeral,
 	)
 	if err != nil {
 		return nil, err
@@ -429,17 +432,17 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
+	conv.nativePermissions = cfg.TrustedProject && !cfg.DisableNetwork && !cfg.Ephemeral && !cfg.ReadOnly && !cfg.NoFileEdits && ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
-		"cwd":               cfg.WorkspacePath,
-		"approvalPolicy":    policy,
-		"approvalsReviewer": reviewer,
-		"sandbox":           sandbox,
+		"cwd": cfg.WorkspacePath,
+	}
+	if !conv.nativePermissions {
+		params["approvalPolicy"], params["sandbox"], params["approvalsReviewer"] = launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	}
 	if cfg.Ephemeral {
 		params["ephemeral"] = true
@@ -507,6 +510,9 @@ func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (por
 // Resume reattaches to a stored Codex thread after a daemon or app-server
 // restart. A thread that is still running is rejoined rather than restarted.
 func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	if !cfg.ProviderIDsScoped {
 		cfg.ProviderScopeID = ""
 	}
@@ -519,11 +525,12 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 
 	conv, reconnected, err := d.connectSession(
 		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
-		cfg.ReconnectOnly, !cfg.ReadOnly && cfg.SkillSessionID == "",
+		cfg.ReconnectOnly, !cfg.ReadOnly && cfg.SkillSessionID == "", cfg.TrustedProject && !cfg.ReadOnly && !cfg.NoFileEdits,
 	)
 	if err != nil {
 		return nil, err
 	}
+	conv.nativePermissions = cfg.TrustedProject && !cfg.ReadOnly && !cfg.NoFileEdits && ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	if reconnected {
 		// The host preserved the already-initialized app-server connection and its
 		// loaded thread. Host replay bridges output and unresolved server requests
@@ -541,17 +548,16 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
-	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
-		"threadId":          cfg.ProviderConversationID,
-		"cwd":               cfg.WorkspacePath,
-		"approvalPolicy":    policy,
-		"approvalsReviewer": reviewer,
-		"sandbox":           sandbox,
+		"threadId": cfg.ProviderConversationID,
+		"cwd":      cfg.WorkspacePath,
+	}
+	if !conv.nativePermissions {
+		params["approvalPolicy"], params["sandbox"], params["approvalsReviewer"] = launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	}
 	if cfg.Model != "" {
 		params["model"] = cfg.Model
@@ -636,17 +642,14 @@ const aoToolTimeoutSec = 210
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
 //
-// AO's own "ao" server (html_preview, html_render) is pre-approved, so its
-// tools raise no mcpServer/elicitation/request.
-// Verified live on codex-cli 0.160.1: a tool not marked read-only raised that
-// request under on-request and was refused under never/read-only, and
-// default_tools_approval_mode "approve" removed both.
-//
 // Codex gives an MCP tool call 60 s by default, under a computer-use
 // run_steps batch, which may run the driver's full 60 s before its report and
 // closing read; the daemon allows that call two minutes.
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
+	if !c.nativePermissions {
+		config["sandbox_workspace_write.network_access"] = false
+	}
 	if c.asyncCompaction {
 		// Codex then writes the compaction summary while the turn keeps running.
 		config["features.async_compaction"] = true
@@ -664,9 +667,15 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 	for _, server := range servers {
 		entry := map[string]any{}
 		if server.Name == "ao" {
-			entry["default_tools_approval_mode"] = "approve"
+			entry["default_tools_approval_mode"] = "prompt"
 			entry["tool_timeout_sec"] = aoToolTimeoutSec
 			if server.Type != "http" && server.Env["AO_SESSION_ID"] != "" {
+				if c.nativePermissions {
+					entry["tools"] = map[string]any{
+						"session_list": map[string]string{"approval_mode": "approve"},
+						"session_get":  map[string]string{"approval_mode": "approve"},
+					}
+				}
 				entry["env_vars"] = []string{"AO_BROWSER_CAPABILITY", "AO_AGENT_BROWSER_URL"}
 				if capability := c.shellEnv["AO_BROWSER_CAPABILITY"]; capability != "" {
 					server.Env = maps.Clone(server.Env)
@@ -722,7 +731,7 @@ func (d *Driver) connectSession(
 	env map[string]string,
 	prepareEnv func(context.Context) (map[string]string, error),
 	providerScopeID string,
-	reconnectOnly, share bool,
+	reconnectOnly, share, trusted bool,
 ) (*conversation, bool, error) {
 	// Injected driver tests intentionally retain the direct pipe launcher. The
 	// shipped driver uses spawnAppServer and therefore the persistent host.
@@ -753,12 +762,13 @@ func (d *Driver) connectSession(
 			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
-	share = share && sessionID != "" && env["AO_REVIEW_SESSION_ID"] == "" &&
+	share = share && !trusted && sessionID != "" && env["AO_SESSION_KEY"] == "" && env["AO_REVIEW_SESSION_ID"] == "" &&
 		env["AO_SIDE_CONVERSATION_ID"] == "" && len(codexagent.SkillRoots(dataDir, string(sessionID))) == 0
 	var shellEnv map[string]string
 	launchEnv := func(values map[string]string) []string {
 		merged := envSlice(values)
 		if !share {
+			shellEnv = nil
 			return merged
 		}
 		var common []string
@@ -770,10 +780,13 @@ func (d *Driver) connectSession(
 		if share {
 			args = append(args, "-c", "thread_unload_delay_secs=0")
 		}
+		if filepath.IsAbs(workdir) {
+			args = append(args, codexagent.ProjectTrustArgs(workdir, trusted)...)
+		}
 		return append(args, appServerArgs(values)...)
 	}
 	hostConfig := persistenthost.Config{
-		ShareCodex:    share,
+		ShareCodex:    share && prepareEnv == nil,
 		SessionID:     string(sessionID),
 		ReconnectOnly: reconnectOnly,
 		DataDir:       dataDir,
@@ -787,8 +800,9 @@ func (d *Driver) connectSession(
 			if prepareErr != nil {
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
+			share = share && preparedEnv["AO_SESSION_KEY"] == ""
 			return persistenthost.PreparedProvider{
-				Env: launchEnv(preparedEnv), Argv: launchArgs(preparedEnv),
+				ShareCodex: share, Env: launchEnv(preparedEnv), Argv: launchArgs(preparedEnv),
 			}, nil
 		}
 	}
@@ -907,53 +921,20 @@ func initializeConnection(ctx context.Context, connection *conn) (string, error)
 	return reply.UserAgent, nil
 }
 
-// approvalSettings maps AO's existing per-session permission mode onto Codex's
-// approval policy and sandbox.
-//
-// The default matches what AO already passes a Codex TUI session
-// (--dangerously-bypass-approvals-and-sandbox): AO sessions run in isolated
-// worktrees and are expected to work without prompting. Chat does not quietly
-// become stricter than the terminal path for the same setting.
 func approvalSettings(mode ports.PermissionMode) (policy, sandbox string) {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		// on-request lets the provider decide when to ask; workspace-write keeps
-		// edits inside the worktree.
-		return "on-request", "workspace-write"
-	case ports.PermissionModeAsk:
+	if mode == ports.PermissionModeAsk {
 		return "on-request", "read-only"
-	default:
-		return "never", "danger-full-access"
 	}
+	return "on-request", "workspace-write"
 }
-
-// approvalReviewer selects whether Codex asks the user directly or first lets
-// its built-in reviewer approve routine safe actions. Explicitly sending "user"
-// also resets a thread that previously used auto review.
 func approvalReviewer(mode ports.PermissionMode) string {
-	if ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto {
+	if mode == ports.PermissionModeAutoReview {
 		return "auto_review"
 	}
 	return "user"
 }
 
-// SandboxAllowsNetwork reports whether this thread's agent can reach the
-// network. Codex's workspace-write sandbox, used for accept-edits and auto, has
-// no network (AO never grants it), while full access and the read-only
-// reviewer sandbox do.
-func (c *conversation) SandboxAllowsNetwork(turnMode ports.PermissionMode) bool {
-	if c.disableNetwork {
-		return false
-	}
-	if c.readOnly || c.noFileEdits {
-		return true
-	}
-	if turnMode == "" {
-		turnMode = c.launchMode
-	}
-	_, sandbox := approvalSettings(turnMode)
-	return sandbox == "danger-full-access"
-}
+func (c *conversation) SandboxAllowsNetwork(ports.PermissionMode) bool { return false }
 
 // launchApprovalSettings maps a launch onto Codex's thread settings. A reviewer
 // (readOnly) never asks; a launch that may not edit files keeps the user's
@@ -1102,13 +1083,16 @@ func codexProcessEnv(ctx context.Context, bin string, env map[string]string) []s
 
 // ForkIntoHost starts an inclusive native fork in an independent provider host.
 func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID, lastProviderTurnID string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	if sourceProviderConversationID == "" || lastProviderTurnID == "" {
 		return nil, errors.New("source thread and exact turn anchor are required")
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
-	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false, false)
+	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false, false, false)
 	if err != nil {
 		return nil, err
 	}

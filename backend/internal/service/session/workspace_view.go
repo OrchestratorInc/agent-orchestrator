@@ -171,6 +171,7 @@ func validWorkspaceBranchName(name string) bool {
 // compare base to HEAD, the range its committed section and Commits menu have
 // always used. head_fallback mode has no base, so its range is empty.
 func (s *Service) resolveCheckedOutView(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, projectOK, singleRepo bool) (resolvedWorkspaceView, error) {
+	rec = withCurrentCheckoutBranch(rec, nil)
 	view := resolvedWorkspaceView{
 		WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewCheckedOut, Name: rec.Metadata.Branch, RangeMode: WorkspaceRangeSinceBase},
 		maxCommits:        maxCommitLogCommits,

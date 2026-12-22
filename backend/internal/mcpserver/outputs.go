@@ -65,12 +65,6 @@ var toolOutputs = map[string]map[string]any{
 	"pending_list": object(map[string]any{
 		"pending": listOf(object(map[string]any{"requestId": textOut, "activityKind": textOut, "summary": textOut, "detail": anyOut, "createdAt": textOut})),
 	}),
-	"pr_status": object(map[string]any{
-		"prs": listOf(object(map[string]any{
-			"number": intOut, "title": textOut, "state": textOut, "htmlUrl": textOut, "sourceBranch": textOut, "targetBranch": textOut,
-			"headSha": textOut, "mergeability": anyOut, "ci": anyOut, "review": anyOut,
-		})),
-	}),
 	"review_list":       object(map[string]any{"reviews": listOut, "runs": listOut, "reviewerHarness": textOut}),
 	"automation_list":   object(map[string]any{"automations": anyOut, "nextCursor": textOut}),
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
@@ -85,9 +79,6 @@ var toolOutputs = map[string]map[string]any{
 	"session_rename":    object(map[string]any{"ok": boolOut, "sessionId": textOut, "displayName": textOut}),
 	"session_fork":      object(map[string]any{"sessionId": textOut, "displayName": textOut}),
 	"session_switch":    object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),
-	"pending_respond":   object(map[string]any{"ok": boolOut}),
-	"pr_claim":          object(map[string]any{"ok": boolOut, "sessionId": textOut, "branchChanged": boolOut, "takenOverFrom": listOut}),
-	"session_move":      object(map[string]any{"state": textOut}),
 	"review_trigger":    object(map[string]any{"created": boolOut, "reviews": listOut, "runs": listOut}),
 	"review_cancel":     object(map[string]any{"reviews": listOut}),
 	"automation_create": object(map[string]any{"automation": anyOut}),

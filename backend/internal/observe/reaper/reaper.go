@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -166,7 +165,7 @@ func (r *Reaper) loop(ctx context.Context, done chan<- struct{}) {
 			probed, err := r.tickOnce(ctx)
 			if err != nil {
 				r.logger.Error("reaper: tick failed", "err", err)
-				sentryobs.CaptureBackground(ctx, err, "reaper", "reaper_tick", nil)
+
 			}
 			if r.tick == DefaultTickInterval {
 				nextInterval := r.tick
@@ -251,7 +250,7 @@ func (r *Reaper) observeSessions(ctx context.Context, now time.Time) (int, error
 			"dead", dead, "probed", len(observations))
 		// The outage signal: many agents "died" in one pass. The counts are
 		// logged locally; Sentry only needs to know the breaker tripped.
-		sentryobs.CaptureBackground(ctx, errMassDeath, "reaper", "reaper_breaker", map[string]string{"reason": "mass_death"})
+
 		for i := range observations {
 			if observations[i].facts.Runtime == ports.ProbeDead {
 				observations[i].facts.Runtime = ports.ProbeFailed
@@ -263,7 +262,7 @@ func (r *Reaper) observeSessions(ctx context.Context, now time.Time) (int, error
 		if err := r.sink.ApplyRuntimeObservation(ctx, obs.id, obs.facts); err != nil {
 			r.logger.Error("reaper: ApplyRuntimeObservation failed",
 				"session", obs.id, "err", err)
-			sentryobs.CaptureBackground(ctx, err, "reaper", "runtime_observation", nil)
+
 		}
 	}
 	return len(observations), nil
@@ -330,7 +329,7 @@ func (r *Reaper) probeReviewers(ctx context.Context, observer ports.ReviewerObse
 	if dead >= massDeadMinSessions && float64(dead) > massDeadFraction*float64(probed) {
 		r.logger.Error("reaper: reviewer mass-death circuit breaker tripped, reporting the pass as inconclusive",
 			"dead", dead, "probed", probed)
-		sentryobs.CaptureBackground(ctx, errMassDeath, "reaper", "reaper_breaker", map[string]string{"reason": "reviewer_mass_death"})
+
 		for i := range pass.Observations {
 			if pass.Observations[i].Target.HandleID != "" && pass.Observations[i].Reviewer == ports.ProbeDead {
 				pass.Observations[i].Reviewer = ports.ProbeFailed

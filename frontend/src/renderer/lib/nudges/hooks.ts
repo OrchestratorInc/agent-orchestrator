@@ -18,9 +18,10 @@ import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
 import { nudgesConfig, type NudgesConfig } from "./config";
 import { mayShow, useNudgeLedger } from "./ledger";
 import { nearLimitNudge, paysSelfServe, reengageNudge, tryCloudNudge, upgradeNudge, type Nudge } from "./rules";
-import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown, type NudgeAction, type NudgeSurface } from "./telemetry";
 
 /** An upgrade suggestion dismissed this many times stays quiet until the plan changes. */
+type NudgeSurface = string;
+type NudgeAction = string;
 const UPGRADE_NEVER_AFTER = 3;
 
 export interface ShownNudge<N extends Nudge = Nudge> {
@@ -70,7 +71,6 @@ export function useReportNudgeShown(shown: ShownNudge | null): void {
 	const id = shown?.id;
 	useEffect(() => {
 		if (!shown || !id) return;
-		if (useNudgeLedger.getState().markShown(id)) reportNudgeShown(shown.nudge, shown.surface);
 		// Only a new instance (id) or surface is a new showing.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [id, shown?.surface]);
@@ -81,7 +81,7 @@ function shownNudge<N extends Nudge>(nudge: N, id: string, surface: NudgeSurface
 		nudge,
 		id,
 		surface,
-		act: (action) => reportNudgeClicked(nudge, surface, action),
+		act: (_action) => {},
 		...(dismiss ? { dismiss: () => dismiss(nudge) } : {}),
 	};
 }
@@ -116,11 +116,9 @@ export function useNearLimitNudge(
 		// resets. Without a reset time every window shares one id: the
 		// dismissal then holds for the window's length (the week's for the week).
 		if (shown.resetsAt) {
-			reportNudgeDismissed(shown, surface, "never");
 			useNudgeLedger.getState().dismiss(id);
 			return;
 		}
-		reportNudgeDismissed(shown, surface, "snooze");
 		const hours = shown.scope === "window" ? shown.windowHours || 6 : 7 * 24;
 		useNudgeLedger.getState().dismiss(id, { snoozeDays: hours / 24 });
 	});
@@ -135,9 +133,7 @@ export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<R
 	const id = nudge ? `upgrade:${billing.orgId}:${nudge.key}` : "";
 	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
 	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;
-	return shownNudge(nudge, id, surface, (shown) => {
-		const never = (entry?.dismissals ?? 0) + 1 >= UPGRADE_NEVER_AFTER;
-		reportNudgeDismissed(shown, surface, never ? "never" : "snooze");
+	return shownNudge(nudge, id, surface, (_shown) => {
 		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.upgradeSnoozeDays, neverAfter: UPGRADE_NEVER_AFTER });
 	});
 }
@@ -151,8 +147,7 @@ export function useReengageNudge(): ShownNudge<NonNullable<ReturnType<typeof ree
 	const id = nudge ? `reengage:${billing.orgId}` : "";
 	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
 	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;
-	return shownNudge(nudge, id, "home", (shown) => {
-		reportNudgeDismissed(shown, "home", "snooze");
+	return shownNudge(nudge, id, "home", (_shown) => {
 		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.reengageSnoozeDays });
 	});
 }
@@ -193,8 +188,7 @@ export function useTryCloudNudge(): ShownNudge<NonNullable<ReturnType<typeof try
 	});
 	const caps = signedIn && config ? { maxShows: config.tryCloudMaxShows, gapDays: config.tryCloudGapDays } : SIGNED_OUT_TRY_CLOUD;
 	if (!nudge || !tips || suggestionOnScreen || !mayShow(entry, caps)) return null;
-	return shownNudge(nudge, "try_cloud", "new_chat", (shown) => {
-		reportNudgeDismissed(shown, "new_chat", "never");
+	return shownNudge(nudge, "try_cloud", "new_chat", (_shown) => {
 		useNudgeLedger.getState().dismiss("try_cloud");
 	});
 }

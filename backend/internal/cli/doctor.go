@@ -349,8 +349,8 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		binaryutil.SetManagedBinDir(filepath.Join(cfg.DataDir, "harnesses", "bin"))
 		defer binaryutil.SetManagedBinDir("")
 	}
-	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
-	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
+	checks = append(checks, c.checkCodexLaunchFlags(ctx))
+
 	return checks
 }
 

@@ -16,7 +16,6 @@ import type {
 	BrowserAnnotationSubmitPayload,
 } from "../../shared/browser-annotations";
 import type { BrowserProfileViewState } from "../../shared/browser-profiles";
-import { aoBridge } from "../lib/bridge";
 import { appI18n } from "../i18n";
 import { hostLoopbackUrl } from "../lib/loopback";
 import { isMacPlatform } from "../lib/platform";
@@ -1498,46 +1497,7 @@ export function useBrowserView({
 	// reopened window brings it back. A host with no agent browser to show yet
 	// (starting, asleep, redeploying, not set up, or an agent that has not
 	// used it) is asked again, backing off, for as long as the view stays.
-	useEffect(() => {
-		const agentBrowserUrl = origin
-			? () => aoBridge.remotes.agentBrowserUrl(origin.hostId, origin.sessionId)
-			: cloudAgentBrowser
-				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
-				: undefined;
-		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId) return;
-		if (sessionEnded) {
-			void window.ao?.browser
-				.detachAgentTabs?.(viewId)
-				.then((tabs) => {
-					if (tabs && viewIdRef.current === tabs.viewId) setTabsState(tabs);
-				})
-				.catch(() => undefined);
-			return;
-		}
-		let cancelled = false;
-		let retry = 0;
-		// ponytail: polls every 15 s at most while nothing shows; main could
-		// instead say when the agent browser comes up.
-		const again = (attempt: number) => {
-			if (!cancelled) retry = window.setTimeout(() => ask(attempt + 1), Math.min(2_000 * 2 ** attempt, 15_000));
-		};
-		const ask = (attempt: number) => {
-			void agentBrowserUrl().then(async (url) => {
-				if (cancelled || viewIdRef.current !== viewId) return;
-				if (!url) return again(attempt);
-				const state = await window.ao!.browser.openTab({ viewId, url });
-				if (viewIdRef.current === viewId) setTabsState(state);
-			}).catch((error) => {
-				if (attempt === 0) console.warn("Unable to open the agent browser", error);
-				again(attempt);
-			});
-		};
-		ask(0);
-		return () => {
-			cancelled = true;
-			window.clearTimeout(retry);
-		};
-	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, sessionEnded, viewId]);
+
 
 	const clear = useCallback(() => {
 		if (!hasNativeBrowser) {
@@ -1582,13 +1542,7 @@ export function useBrowserView({
 
 	// Clearing or terminating a remote preview must also retire its viewer-only
 	// origin, even when the native browser view has already been destroyed.
-	useEffect(() => {
-		if (!origin || (!previewUnavailable && previewUrl?.trim())) return;
-		void aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, "").catch(() => {
-			// A disconnected proxy is already closed, so there is nothing to revoke.
-		});
-		return undefined;
-	}, [origin?.hostId, origin?.sessionId, origin?.proxyBase, previewUnavailable, previewUrl]);
+
 
 	// Drive the view from the daemon-set preview target. Current daemons key
 	// this on previewRevision (bumped on every `ao preview` call); older daemons
@@ -1613,9 +1567,8 @@ export function useBrowserView({
 		if (hasNativeBrowser) consumedPreviewTriggers.set(sessionId, consumed);
 		if (target) {
 			let cancelled = false;
-			const resolved = origin
-				? aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, target)
-				: Promise.resolve(target);
+			if (origin) return;
+			const resolved = Promise.resolve(target);
 			void resolved.then((url) => {
 				return cancelled ? undefined : showPreview(url);
 			}).catch((error) => console.warn("Unable to open browser preview", error));

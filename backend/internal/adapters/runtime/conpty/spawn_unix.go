@@ -3,6 +3,7 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"bufio"
@@ -31,7 +32,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 
 	envAssignments, argv := stripEnvAssignments(argv)
 	args := ptyHostArgs(sessionID, cwd, argv, opts)
-	merged := interactiveTerminalEnv(os.Environ(), env, envAssignments)
+	merged := interactiveTerminalEnv(agentlaunch.EnvironmentFor("", os.Environ()), env, envAssignments)
 
 	// Deliberately do not use CommandContext: once READY is received the host
 	// must survive cancellation of the request that created it.

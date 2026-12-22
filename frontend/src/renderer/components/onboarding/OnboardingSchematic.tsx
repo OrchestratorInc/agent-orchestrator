@@ -1,9 +1,8 @@
-import { ArrowUp, Bell, CalendarClock, Check, ChevronDown, Cloud, Code2, Coffee, Cog, EllipsisVertical, File, Folder, GitPullRequest, Layers, LayoutDashboard, ListFilter, LogIn, PanelLeft, PanelRight, Play, Plus, Search, Settings, ShieldCheck, Smartphone, SquarePen } from "@/components/app-icons";
+import { ArrowUp, Bell, CalendarClock, Check, ChevronDown, Code2, Coffee, Cog, EllipsisVertical, File, Folder, GitPullRequest, Layers, LayoutDashboard, ListFilter, PanelLeft, PanelRight, Play, Plus, Search, Settings, ShieldCheck, SquarePen } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition, type Transition } from "motion/react";
-import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
-import { GITHUB_MARK_PATH } from "../GitHubIcon";
 import { OrchestratorIcon } from "../icons";
 import { AgentOutline } from "./AgentOutline";
 import type { PhoneWorker } from "./OnboardingPhone";
@@ -386,7 +385,6 @@ export function SchematicScene({
 			>
 				<div className="relative" style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, transform: ISO, transformOrigin: "0 0" }}>
 					{/* Under the phone and the window, which hide the pipelines' ends. */}
-					<AccountGround shown={phoneShown} delay={phoneDelay + 0.6} sync={sync} />
 					<motion.div
 						className="absolute"
 						style={{ left: PHONE_X, top: WINDOW_HEIGHT - PHONE_HEIGHT, width: PHONE_WIDTH, height: PHONE_HEIGHT }}
@@ -413,7 +411,6 @@ export function SchematicScene({
 							agent={agent}
 						/>
 					</Slab>
-					<AccountFront shown={phoneShown} delay={phoneDelay + 0.6} sync={sync} />
 				</div>
 				<AnimatePresence>{page === "chat" ? <StackBracket key={runId} total={pileCards.length} /> : null}</AnimatePresence>
 				<AnimatePresence mode="popLayout">
@@ -627,8 +624,6 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 			</div>
 			<SectionRow>{t("standalone.workspaceName")}</SectionRow>
 			<div className="mt-auto flex flex-col">
-				<NavRow icon={<LogIn className="size-3.5" {...ICON} />}>{t("shell.signInToAOCloud")}</NavRow>
-				<NavRow icon={<Smartphone className="size-3.5" {...ICON} />}>{t("settings.connectMobile")}</NavRow>
 				<NavRow icon={<Settings className="size-3.5" {...ICON} />} trailing={<Coffee className="size-3.5" {...ICON} />}>
 					{t("shell.settings")}
 				</NavRow>
@@ -702,7 +697,7 @@ function Composer({
 					</span>
 					<span className="ml-auto flex items-center gap-1.5">
 						<ShieldCheck className="size-icon-sm" {...ICON} />
-						{t("settings.project.permissionAuto")}
+						{t("firstRun.approval", { defaultValue: "Ask for approval" })}
 					</span>
 					<span className={cn("grid size-6 place-items-center rounded-full border", LINE, TEXT)}>
 						<ArrowUp className="size-icon-xs" {...ICON} />
@@ -889,9 +884,6 @@ const ON_GITHUB = {
 /** A pull request's round trip: up to GitHub, held for its checks, back down. */
 const ROUND_TRIP_S = 2;
 const ROUND_TRIP_TIMES = [0, 0.32, 0.68, 1];
-/** When, into the trip, CI and then review finish. */
-const CI_DONE_S = 0.95;
-const REVIEW_DONE_S = 1.3;
 
 type CardMove = { key: string; animate: TargetAndTransition; transition: Transition; viaGitHub: boolean };
 
@@ -911,7 +903,7 @@ function WorkerCards({ page, cards, runId, github }: { page: ScenePage; cards: P
 	const pageChanged = previousPage.current !== page;
 	const moves = useRef(new Map<string, CardMove>());
 	const lanes = useRef(new Map<string, Lane>());
-	const [visit, setVisit] = useState<GitHubVisit | null>(null);
+	const [, setVisit] = useState<GitHubVisit | null>(null);
 	const slots = new Map<string, { x: number; y: number }>();
 	if (page === "chat") {
 		cards.forEach((card, index) => slots.set(card.id, pileSpot(index)));
@@ -970,7 +962,7 @@ function WorkerCards({ page, cards, runId, github }: { page: ScenePage; cards: P
 
 	return (
 		<div className="pointer-events-none absolute inset-0">
-			<GitHubSkeleton shown={github} visit={visit} />
+
 			<AnimatePresence>
 				{plan.map(({ card, slot, move }, index) => (
 					<motion.div
@@ -992,110 +984,9 @@ function WorkerCards({ page, cards, runId, github }: { page: ScenePage; cards: P
 		</div>
 	);
 }
-
-type CheckState = "idle" | "running" | "passed";
 /** A pull request on GitHub: when it arrived, and whether its review passes
  * (bound for Merge) or is still pending when it leaves (bound for Review). */
 type GitHubVisit = { pr?: number; at: number; approved: boolean };
-
-/** A check's state `elapsed` seconds into a pull request's visit. */
-function checkState(elapsed: number | null, doneAt: number): CheckState {
-	if (elapsed === null || elapsed > ROUND_TRIP_S + 0.6) return "idle";
-	if (elapsed < ROUND_TRIP_TIMES[1]! * ROUND_TRIP_S) return "idle";
-	return elapsed < doneAt ? "running" : "passed";
-}
-
-/** GitHub's mark as a line: one outline of its shape, at height `lift`. */
-function GitHubOutline({ lift, className, filled = false, stroked = true }: { lift: number; className?: string; filled?: boolean; stroked?: boolean }) {
-	return (
-		<svg
-			aria-hidden="true"
-			viewBox="0 0 24 24"
-			className={cn("absolute overflow-visible", className)}
-			style={{ left: GITHUB_X + lift, top: GITHUB_Y - lift, width: GITHUB_SIZE, height: GITHUB_SIZE }}
-		>
-			<path
-				d={GITHUB_MARK_PATH}
-				fill={filled ? "var(--schematic-solid)" : "none"}
-				stroke={stroked ? "currentColor" : "none"}
-				strokeWidth={1}
-				vectorEffect="non-scaling-stroke"
-			/>
-		</svg>
-	);
-}
-
-/**
- * GitHub beside the window, as its mark made a solid isometric plate,
- * hovering. The pull request's CI and code review are
- * labels beside it, and run while a card is on it. Shown only in the story's
- * CI part.
- */
-function GitHubSkeleton({ shown, visit }: { shown: boolean; visit: GitHubVisit | null }) {
-	const { t } = useTranslation();
-	const reduceMotion = useReducedMotion();
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!visit) return;
-		// Re-render only when a check changes state (checkState's thresholds),
-		// not on a fast tick: the labels have four moments per round trip.
-		const moments = [ROUND_TRIP_TIMES[1]! * ROUND_TRIP_S, CI_DONE_S, REVIEW_DONE_S, ROUND_TRIP_S + 0.6];
-		const timers = moments.map((at) =>
-			window.setTimeout(() => setNow(Date.now()), Math.max(0, visit.at + at * 1000 - Date.now()) + 20),
-		);
-		setNow(Date.now());
-		return () => timers.forEach((timer) => window.clearTimeout(timer));
-	}, [visit]);
-	const elapsed = visit ? (now - visit.at) / 1000 : null;
-	const ci = checkState(elapsed, CI_DONE_S);
-	const review = checkState(elapsed, visit?.approved === false ? Number.POSITIVE_INFINITY : REVIEW_DONE_S);
-	const busy = ci !== "idle";
-	const top = GITHUB_FLOAT + GITHUB_DEPTH;
-	return (
-		<motion.div
-			className="absolute inset-0"
-			initial={false}
-			animate={{ opacity: shown ? 1 : 0 }}
-			transition={reduceMotion ? { duration: 0 } : PAGE_FADE}
-		>
-			{/* The mark as a solid plate: its base outline, its body filled a layer
-			    at a time, and its top face, filled and outlined, over it. */}
-			<GitHubOutline lift={GITHUB_FLOAT} filled className="text-(--schematic-line)" />
-			{Array.from({ length: GITHUB_DEPTH - 1 }, (_, layer) => (
-				<GitHubOutline key={layer} lift={GITHUB_FLOAT + layer + 1} filled stroked={false} />
-			))}
-			<GitHubOutline
-				lift={top}
-				filled
-				className={cn("transition-colors duration-slow", busy ? "text-(--schematic-text)" : "text-(--schematic-text-muted)")}
-			/>
-			{/* Its checks, beside it at its own height. */}
-			<div className="absolute flex flex-col gap-2" style={{ left: GITHUB_X + GITHUB_SIZE + 36 + top, top: GITHUB_Y + 42 - top }}>
-				<span className={cn("flex items-center gap-2 whitespace-nowrap text-label", TEXT)}>
-					{t("report.github")}
-					{visit?.pr && busy ? <span className={cn("text-caption tabular-nums", PASSIVE)}>#{visit.pr}</span> : null}
-				</span>
-				<CheckRow label={t("pr.section.ci")} state={ci} />
-				<CheckRow label={t("pr.section.review")} state={review} />
-			</div>
-		</motion.div>
-	);
-}
-
-function CheckRow({ label, state }: { label: string; state: CheckState }) {
-	return (
-		<div className={cn("flex h-5 items-center gap-2 whitespace-nowrap text-caption transition-colors duration-slow", state === "idle" ? PASSIVE : TEXT)}>
-			{state === "running" ? (
-				<StatusGlyph status="working" />
-			) : state === "passed" ? (
-				<Check className="size-icon-xs" {...ICON} />
-			) : (
-				<span aria-hidden="true" className={cn("size-3 rounded-full border", LINE)} />
-			)}
-			{label}
-		</div>
-	);
-}
 
 /**
  * A session as a card, on the desktop's board and on AO Cloud alike: a thick
@@ -1545,9 +1436,6 @@ function useSyncStory(shown: boolean, delay: number): SyncStoryState {
 function resumeWaiting(card: PreviewCard): PreviewCard {
 	return card.status === "needs_input" ? { ...card, status: "working", displayStatus: undefined, working: true, minutesAgo: 0 } : card;
 }
-
-// Lucide's cloud, cut into AO Cloud's platform.
-const CLOUD_PATH = "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z";
 /** AO Cloud's platform lies on the ground behind the window, far enough back
  * for the pipeline between them to read. */
 const PLATFORM: Rect = { x: -340, y: -560, width: 860, height: 230 };
@@ -1556,20 +1444,7 @@ const PLATFORM_DEPTH = 12;
  * the mark's 24-unit box. */
 const HOLE_SIZE = 170;
 const HOLE = { x: PLATFORM.width / 2 - HOLE_SIZE / 2, y: PLATFORM.height / 2 - HOLE_SIZE / 2 - 10 };
-const HOLE_DEPTH = 1.6;
-
-/** AO Cloud's sessions: landscape plates in a row along the platform. */
-const SANDBOX_WIDTH = 250;
-const SANDBOX_HEIGHT = 150;
-const SANDBOX_GAP = 25;
 const SANDBOX_DEPTH = 8;
-const sandboxSpot = (index: number) => ({ x: 30 + index * (SANDBOX_WIDTH + SANDBOX_GAP), y: 24 });
-/** Where a session comes up: centred on the cloud, from just below the face. */
-const SANDBOX_RISE = { x: HOLE.x + HOLE_SIZE / 2 - SANDBOX_WIDTH / 2, y: HOLE.y + HOLE_SIZE / 2 - SANDBOX_HEIGHT / 2 };
-const SANDBOX_SINK = 20;
-/** The order they come up in: the far one, the near one, then the middle one
- * that stays over the cloud, so none rises under one already out. */
-const SANDBOX_TURN = [1, 2, 0] as const;
 
 /** The pipeline: a glass duct on the ground from the window's back edge to the
  * platform's near edge, in line with the cloud. */
@@ -1577,57 +1452,9 @@ const PIPE_WIDTH = 30;
 const PIPE_HEIGHT = 10;
 const PIPE_X = PLATFORM.x + HOLE.x + HOLE_SIZE / 2 - PIPE_WIDTH / 2;
 const PIPE_FROM = 0;
-const PIPE_TO = PLATFORM.y + PLATFORM.height;
 /** Where the phone's pipeline joins this one: a junction box on the line,
  * between the window and the platform. */
 const HUB_Y = -165;
-const HUB_SIZE = 46;
-const HUB_DEPTH = 16;
-/** Each task goes down a pipeline as a short train of blocks. */
-const BLOCK_SIZE = 18;
-const BLOCK_DEPTH = 8;
-const BLOCKS_PER_TASK = 3;
-const BLOCK_SPACING_S = 0.24;
-/** Blocks ride every pipeline at one speed, in plane units a second. */
-const BLOCK_SPEED = 210;
-const SANDBOXES = [
-	{
-		id: "sandbox-7e3h",
-		title: "firstRun.cloudTask1",
-		file: "metering.go",
-		added: 21,
-		removed: 6,
-		diff: [
-			["+", "func Meter(ws string) {"],
-			["+", "  usage.Add(ws, 1)"],
-			["-", "// TODO: meter calls"],
-		],
-	},
-	{
-		id: "sandbox-2c91",
-		title: "firstRun.cloudTask2",
-		file: "UsageChart.tsx",
-		added: 36,
-		removed: 2,
-		diff: [
-			["-", "return <Empty />"],
-			["+", "return <Chart data={usage} />"],
-			["+", "series.map(toBar)"],
-		],
-	},
-	{
-		id: "sandbox-b4de",
-		title: "firstRun.cloudTask3",
-		file: "checkout.spec.ts",
-		added: 5,
-		removed: 1,
-		diff: [
-			["-", "await page.waitFor(2000)"],
-			["+", "await expect(pay).toBeVisible()"],
-			["+", "retries: 0"],
-		],
-	},
-] as const;
 
 /** The phone's label sits past its top end, at the height of its screen. */
 const PHONE_LABEL_Y = WINDOW_HEIGHT - PHONE_HEIGHT - 30;
@@ -1663,455 +1490,18 @@ function phonePoints(): Point[] {
 	];
 }
 
-// The pipelines are glass ducts on the ground: a solid floor, the blocks
-// riding it, and the glass over them.
-type Duct = { rect: Rect; along: "x" | "y"; joints: number[] };
-const DUCT_FLOOR = 2;
-type PathPoint = { x: number; y: number };
-
-/** The pipeline to AO Cloud, and the line its blocks ride, out from under
- * the window to the platform's side. */
-const PIPE: Duct = {
-	rect: { x: PIPE_X, y: PIPE_TO, width: PIPE_WIDTH, height: PIPE_FROM - PIPE_TO },
-	along: "y",
-	// Clear of the junction box.
-	joints: [PIPE_TO + 40, PIPE_TO + 100, PIPE_FROM - 100, PIPE_FROM - 40],
-};
-const PIPE_PATH: PathPoint[] = [
-	{ x: PIPE_X + PIPE_WIDTH / 2, y: PIPE_FROM - BLOCK_SIZE / 2 },
-	{ x: PIPE_X + PIPE_WIDTH / 2, y: PIPE_TO + BLOCK_SIZE / 2 },
-];
-
 /** The phone's pipeline to AO Cloud: out of the phone's top end (under the
  * phone, which hides where it starts), back along the phone's line, then
  * across into the junction box on the desktop's; from there the two share
  * the way to the cloud. */
 const PHONE_TOP = WINDOW_HEIGHT - PHONE_HEIGHT;
 const BRANCH_X = PHONE_X + PHONE_WIDTH / 2;
-const BRANCH_DUCTS: Duct[] = [
-	{
-		rect: { x: BRANCH_X - PIPE_WIDTH / 2, y: HUB_Y - PIPE_WIDTH / 2, width: PIPE_WIDTH, height: PHONE_TOP - HUB_Y + PIPE_WIDTH / 2 },
-		along: "y",
-		joints: [PHONE_TOP - 50, (PHONE_TOP + HUB_Y) / 2 - 20],
-	},
-	{
-		rect: { x: BRANCH_X - PIPE_WIDTH / 2, y: HUB_Y - PIPE_WIDTH / 2, width: PIPE_X - BRANCH_X + PIPE_WIDTH / 2, height: PIPE_WIDTH },
-		along: "x",
-		joints: [0.4, 0.75].map((at) => BRANCH_X + (PIPE_X - BRANCH_X) * at),
-	},
-];
-const BRANCH_PATH: PathPoint[] = [
-	{ x: BRANCH_X, y: PHONE_TOP - BLOCK_SIZE / 2 },
-	{ x: BRANCH_X, y: HUB_Y },
-	{ x: PIPE_X + PIPE_WIDTH / 2, y: HUB_Y },
-	{ x: PIPE_X + PIPE_WIDTH / 2, y: PIPE_TO + BLOCK_SIZE / 2 },
-];
-
-const pathLength = (path: readonly PathPoint[]) =>
-	path.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.x - path[index]!.x, point.y - path[index]!.y), 0);
-
-/** The tasks sent to AO Cloud, in the order their sessions come up: one from
- * the desktop, one from the phone, another from the desktop; seconds after
- * the first leaves. The phone's starts early for its longer way, and the last
- * waits until the phone's are past the junction, so the shared stretch never
- * has two trains on it. */
-const CLOUD_SENDS = [
-	{ path: PIPE_PATH, at: 0 },
-	{ path: BRANCH_PATH, at: 0.3 },
-	{ path: PIPE_PATH, at: 4 },
-] as const;
-/** When a send's last block reaches the cloud. */
-const sendArrival = (send: (typeof CLOUD_SENDS)[number]) =>
-	send.at + (BLOCKS_PER_TASK - 1) * BLOCK_SPACING_S + pathLength(send.path) / BLOCK_SPEED;
 
 /** The cable between the laptop and the phone, the same kind of duct: out of
  * the window's near side, round in front, and into the phone's port on its
  * bottom end. The question goes down it to the phone as blocks, and your
  * answer comes back up it. */
 const CABLE_WIDTH = 22;
-const CABLE_HEIGHT = 10;
-const CABLE_BLOCK = 14;
-const CABLE_BLOCK_DEPTH = 7;
-const CABLE_BLOCKS = 3;
-const CABLE_TRAVEL_S = 1.2;
 const CABLE_WINDOW_X = 40;
 const CABLE_PHONE_X = PHONE_X + PHONE_WIDTH / 2;
 const CABLE_RUN_Y = WINDOW_HEIGHT + 36;
-const CABLE_PATH: PathPoint[] = [
-	{ x: CABLE_WINDOW_X, y: WINDOW_HEIGHT + 2 },
-	{ x: CABLE_WINDOW_X, y: CABLE_RUN_Y },
-	{ x: CABLE_PHONE_X, y: CABLE_RUN_Y },
-	{ x: CABLE_PHONE_X, y: WINDOW_HEIGHT + 2 },
-];
-const CABLE_DUCTS: Duct[] = [
-	{
-		rect: { x: CABLE_WINDOW_X - CABLE_WIDTH / 2, y: WINDOW_HEIGHT, width: CABLE_WIDTH, height: CABLE_RUN_Y - WINDOW_HEIGHT + CABLE_WIDTH / 2 },
-		along: "y",
-		joints: [WINDOW_HEIGHT + 6],
-	},
-	{
-		rect: {
-			x: CABLE_PHONE_X - CABLE_WIDTH / 2,
-			y: CABLE_RUN_Y - CABLE_WIDTH / 2,
-			width: CABLE_WINDOW_X - CABLE_PHONE_X + CABLE_WIDTH,
-			height: CABLE_WIDTH,
-		},
-		along: "x",
-		joints: [1, 2].map((joint) => CABLE_PHONE_X + ((CABLE_WINDOW_X - CABLE_PHONE_X) * joint) / 3),
-	},
-	{
-		// Its collar at the phone's port.
-		rect: { x: CABLE_PHONE_X - CABLE_WIDTH / 2, y: WINDOW_HEIGHT, width: CABLE_WIDTH, height: CABLE_RUN_Y - WINDOW_HEIGHT + CABLE_WIDTH / 2 },
-		along: "y",
-		joints: [WINDOW_HEIGHT + 6],
-	},
-];
-
-/**
- * AO Cloud: a platform on the ground with the cloud cut into it (its far wall
- * and its floor seen through the opening) and its name beside the cut, its
- * sessions on top, and what it is for along its near edge.
- */
-function CloudPlatform({ children }: { children?: ReactNode }) {
-	const { t } = useTranslation();
-	const clip = `cloud-cut-${useId().replace(/\W/g, "")}`;
-	const unit = HOLE_SIZE / 24;
-	return (
-		<Slab
-			depth={PLATFORM_DEPTH}
-			radius={22}
-			outline
-			style={{ left: PLATFORM.x, top: PLATFORM.y, width: PLATFORM.width, height: PLATFORM.height }}
-		>
-			<svg
-				aria-hidden="true"
-				viewBox="0 0 24 24"
-				className="absolute overflow-visible"
-				style={{ left: HOLE.x, top: HOLE.y, width: HOLE_SIZE, height: HOLE_SIZE }}
-			>
-				<defs>
-					<clipPath id={clip}>
-						<path d={CLOUD_PATH} />
-					</clipPath>
-				</defs>
-				<path d={CLOUD_PATH} fill="var(--schematic-wall)" />
-				<path
-					d={CLOUD_PATH}
-					clipPath={`url(#${clip})`}
-					transform={`translate(${-HOLE_DEPTH} ${HOLE_DEPTH})`}
-					fill="var(--schematic-floor)"
-					stroke="var(--schematic-line)"
-					strokeWidth={1}
-					vectorEffect="non-scaling-stroke"
-				/>
-				<path d={CLOUD_PATH} fill="none" stroke="var(--schematic-line-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-			</svg>
-			{/* Where the pipeline runs on under the face to the cloud. */}
-			<span
-				aria-hidden="true"
-				className={cn("absolute border-x", LINE)}
-				style={{ left: PIPE_X - PLATFORM.x, top: HOLE.y + 19 * unit - 4, width: PIPE_WIDTH, bottom: 0 }}
-			/>
-			{/* Its name runs along the cut's near side. */}
-			<span
-				className={cn("absolute origin-top-left rotate-90 whitespace-nowrap text-caption lowercase tracking-[0.3em]", MUTED)}
-				style={{ left: HOLE.x + 2 * unit - 8, top: HOLE.y + 7 * unit }}
-			>
-				{t("remote.aoCloud")}
-			</span>
-			{children}
-			<span
-				className={cn("absolute whitespace-nowrap text-caption lowercase tracking-[0.35em]", PASSIVE)}
-				style={{ left: PIPE_X - PLATFORM.x + PIPE_WIDTH + 90, bottom: 16 }}
-			>
-				{t("firstRun.cloudKeepsRunning")}
-			</span>
-			{/* A grip of three short hatches at the near edge's far end. */}
-			{[0, 1, 2].map((hatch) => (
-				<span
-					key={hatch}
-					aria-hidden="true"
-					className={cn("absolute h-0 w-2.5 origin-left -rotate-45 border-t", LINE)}
-					style={{ right: 30 - hatch * 5, bottom: 16 }}
-				/>
-			))}
-		</Slab>
-	);
-}
-
-/** AO Cloud's sessions, each rising out of the cloud as its task's last block
- * reaches it, then sliding to its spot; a new loop brings them up again.
- * `start` is when the first task leaves the desktop. */
-function SandboxSessions({ loop, start }: { loop: number; start: number }) {
-	const reduceMotion = useReducedMotion();
-	const below = { x: SANDBOX_RISE.x - SANDBOX_SINK, y: SANDBOX_RISE.y + SANDBOX_SINK };
-	// Painted far to near, so the nearer one covers the one behind it.
-	const order = SANDBOXES.map((sandbox, index) => ({ sandbox, index })).reverse();
-	return (
-		<AnimatePresence>
-			{order.map(({ sandbox, index }) => {
-				const spot = sandboxSpot(index);
-				return (
-					<motion.div
-						key={`${loop}:${sandbox.id}`}
-						className="absolute left-0 top-0 will-change-transform"
-						style={{ width: SANDBOX_WIDTH, height: SANDBOX_HEIGHT }}
-						initial={reduceMotion ? false : { ...below, opacity: 0 }}
-						animate={
-							reduceMotion
-								? spot
-								: { x: [below.x, SANDBOX_RISE.x, spot.x], y: [below.y, SANDBOX_RISE.y, spot.y], opacity: [0, 1, 1] }
-						}
-						exit={{ opacity: 0, transition: { duration: 0.35, ease: EASE_IN_OUT } }}
-						transition={{
-							duration: 1.3,
-							ease: [...EASE_IN_OUT],
-							times: [0, 0.4, 1],
-							delay: start + sendArrival(CLOUD_SENDS[SANDBOX_TURN[index]]),
-						}}
-					>
-						<SandboxCard sandbox={sandbox} />
-					</motion.div>
-				);
-			})}
-		</AnimatePresence>
-	);
-}
-
-/** A session on AO Cloud, as the same detailed card the board uses: its
- * sandbox, the task, the file the agent is in, its change so far, and where it
- * runs; with two ports on its near edge. */
-function SandboxCard({ sandbox }: { sandbox: (typeof SANDBOXES)[number] }) {
-	const { t } = useTranslation();
-	return (
-		<>
-			<DetailCard
-				depth={SANDBOX_DEPTH}
-				radius={14}
-				header={
-					<>
-						<Cloud className="size-2.5" {...ICON} />
-						<span className="min-w-0 flex-1 truncate">{sandbox.id}</span>
-						<span className="size-1.5 shrink-0 rounded-full bg-(--schematic-add)" />
-					</>
-				}
-				title={t(sandbox.title)}
-				activity={<EditingLine file={sandbox.file} />}
-				file={sandbox.file}
-				diff={sandbox.diff}
-				added={sandbox.added}
-				removed={sandbox.removed}
-				trailing={t("remote.aoCloud")}
-			/>
-			{[0.74, 0.78].map((at) => (
-				<span
-					key={at}
-					aria-hidden="true"
-					className="absolute size-[3px] rounded-full bg-(--schematic-line-strong)"
-					style={{ left: SANDBOX_WIDTH * at + SANDBOX_DEPTH / 2, top: SANDBOX_HEIGHT - SANDBOX_DEPTH / 2 - 1.5 }}
-				/>
-			))}
-		</>
-	);
-}
-
-/** A duct's floor: a thin solid strip on the ground. */
-function DuctFloor({ duct }: { duct: Duct }) {
-	const { x, y, width, height } = duct.rect;
-	return <Slab depth={DUCT_FLOOR} radius={3} solid outline style={{ left: x, top: y, width, height }} />;
-}
-
-/** A duct's glass, `lift` up: its top's outline, its upright edges, and a ring
- * at each joint, across the top and down the near side. */
-function DuctGlass({ duct, lift }: { duct: Duct; lift: number }) {
-	const { x, y, width, height } = duct.rect;
-	const upright = (left: number, top: number) => (
-		<span
-			className={cn("absolute h-0 origin-top-left -rotate-45 border-t", LINE)}
-			style={{ left, top, width: lift * Math.SQRT2 }}
-		/>
-	);
-	return (
-		<span aria-hidden="true">
-			<span className={cn("absolute rounded-xs border", LINE)} style={{ left: x + lift, top: y - lift, width, height }} />
-			{upright(x, y)}
-			{upright(x, y + height)}
-			{upright(x + width, y + height)}
-			{duct.joints.map((at) =>
-				duct.along === "y" ? (
-					<span key={at}>
-						<span className={cn("absolute h-0 border-t", LINE)} style={{ left: x + lift, top: at - lift, width }} />
-						{upright(x, at)}
-					</span>
-				) : (
-					<span key={at}>
-						<span className={cn("absolute w-0 border-l", LINE)} style={{ left: at + lift, top: y - lift, height }} />
-						{upright(at, y + height)}
-					</span>
-				),
-			)}
-		</span>
-	);
-}
-
-/** A train of `count` blocks riding a duct's floor along `path`, one after
- * another from `start`, each sliding in at one end and out at the other. */
-function BlockTrain({
-	id,
-	path,
-	count,
-	start,
-	travel,
-	size,
-	depth,
-}: {
-	id: string;
-	path: readonly PathPoint[];
-	count: number;
-	start: number;
-	travel: number;
-	size: number;
-	depth: number;
-}) {
-	const lengths = path.slice(1).map((point, index) => Math.hypot(point.x - path[index]!.x, point.y - path[index]!.y));
-	const total = lengths.reduce((sum, length) => sum + length, 0);
-	// Constant speed: each corner is reached in proportion to the way there.
-	const times = lengths.reduce<number[]>((at, length) => [...at, at[at.length - 1]! + length / total], [0]);
-	const x = path.map((point) => point.x - size / 2 + DUCT_FLOOR);
-	const y = path.map((point) => point.y - size / 2 - DUCT_FLOOR);
-	return (
-		<>
-			{Array.from({ length: count }, (_, block) => {
-				const delay = start + block * BLOCK_SPACING_S;
-				const along = { duration: travel, ease: "linear" as const, times, delay };
-				return (
-					<motion.div
-						key={`${id}:${block}`}
-						className="absolute left-0 top-0 will-change-transform"
-						style={{ width: size, height: size }}
-						initial={{ x: x[0], y: y[0], opacity: 0 }}
-						animate={{ x, y, opacity: [0, 1, 1, 0] }}
-						transition={{ x: along, y: along, opacity: { duration: travel, times: [0, 0.1, 0.88, 1], delay } }}
-					>
-						<Slab depth={depth} radius={2.5} solid outline className="inset-0" />
-					</motion.div>
-				);
-			})}
-		</>
-	);
-}
-
-/** The pipelines to AO Cloud, the desktop's and the phone's merging at a
- * junction box, each task going down as a short train of blocks. */
-function Pipeline({ loop, start }: { loop: number; start: number }) {
-	const reduceMotion = useReducedMotion();
-	return (
-		<>
-			{[PIPE, ...BRANCH_DUCTS].map((duct, index) => (
-				<DuctFloor key={index} duct={duct} />
-			))}
-			{reduceMotion
-				? null
-				: CLOUD_SENDS.map((send, turn) => (
-						<BlockTrain
-							key={`${loop}:${turn}`}
-							id={`${loop}:${turn}`}
-							path={send.path}
-							count={BLOCKS_PER_TASK}
-							start={start + send.at}
-							travel={pathLength(send.path) / BLOCK_SPEED}
-							size={BLOCK_SIZE}
-							depth={BLOCK_DEPTH}
-						/>
-					))}
-			{[PIPE, ...BRANCH_DUCTS].map((duct, index) => (
-				<DuctGlass key={index} duct={duct} lift={PIPE_HEIGHT} />
-			))}
-			{/* The junction box over the join: blocks from either side pass through it. */}
-			<Slab
-				depth={HUB_DEPTH}
-				radius={6}
-				solid
-				outline
-				style={{ left: PIPE_X + PIPE_WIDTH / 2 - HUB_SIZE / 2, top: HUB_Y - HUB_SIZE / 2, width: HUB_SIZE, height: HUB_SIZE }}
-			/>
-		</>
-	);
-}
-
-/** The cable between the laptop and the phone: the question going down it
- * to the phone, then your answer coming back. */
-function Cable({ sync }: { sync: SyncStoryState }) {
-	const reduceMotion = useReducedMotion();
-	const toPhone = sync.phase === "asking";
-	const toLaptop = sync.phase === "answering";
-	return (
-		<>
-			{CABLE_DUCTS.map((duct, index) => (
-				<DuctFloor key={index} duct={duct} />
-			))}
-			{!reduceMotion && (toPhone || toLaptop) ? (
-				<BlockTrain
-					key={`${sync.phase}:${sync.loop}`}
-					id={`${sync.phase}:${sync.loop}`}
-					path={toPhone ? CABLE_PATH : [...CABLE_PATH].reverse()}
-					count={CABLE_BLOCKS}
-					start={0}
-					travel={CABLE_TRAVEL_S}
-					size={CABLE_BLOCK}
-					depth={CABLE_BLOCK_DEPTH}
-				/>
-			) : null}
-			{CABLE_DUCTS.map((duct, index) => (
-				<DuctGlass key={index} duct={duct} lift={CABLE_HEIGHT} />
-			))}
-		</>
-	);
-}
-
-/** The account step's parts fade in together once the phone is in. */
-function StoryLayer({ shown, delay, children }: { shown: boolean; delay: number; children: ReactNode }) {
-	const reduceMotion = useReducedMotion();
-	return (
-		<motion.div
-			className="pointer-events-none absolute inset-0"
-			initial={false}
-			animate={{ opacity: shown ? 1 : 0 }}
-			transition={reduceMotion ? { duration: 0 } : { ...PAGE_FADE, delay: shown ? delay : 0 }}
-		>
-			{children}
-		</motion.div>
-	);
-}
-
-/**
- * The account step's drawing on the ground, under the window and the phone so
- * they hide the pipelines' ends: AO Cloud's platform with its sessions, the
- * pipelines to it, and the phone's label.
- */
-function AccountGround({ shown, delay, sync }: { shown: boolean; delay: number; sync: SyncStoryState }) {
-	const { t } = useTranslation();
-	// The first loop waits for the platform to fade in.
-	const start = sync.loop === 0 ? delay + 0.6 : 0.9;
-	return (
-		<StoryLayer shown={shown} delay={delay}>
-			<CloudPlatform>{shown ? <SandboxSessions loop={sync.loop} start={start} /> : null}</CloudPlatform>
-			{shown ? <Pipeline loop={sync.loop} start={start} /> : null}
-			<span
-				className={cn("absolute whitespace-nowrap text-label", TEXT)}
-				style={{ left: PHONE_X + PHONE_DEPTH - 8, top: PHONE_LABEL_Y - PHONE_DEPTH }}
-			>
-				{t("firstRun.signInPerkMobile")}
-			</span>
-		</StoryLayer>
-	);
-}
-
-/** The cable to the phone, in front of the window and the phone, over both. */
-function AccountFront({ shown, delay, sync }: { shown: boolean; delay: number; sync: SyncStoryState }) {
-	return (
-		<StoryLayer shown={shown} delay={delay}>
-			<Cable sync={sync} />
-		</StoryLayer>
-	);
-}

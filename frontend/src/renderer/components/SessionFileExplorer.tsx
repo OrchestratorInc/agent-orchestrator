@@ -457,7 +457,7 @@ function SessionFileExplorerContent({
 	// `contents` wrappers name a part of the tab for dead-click telemetry
 	// without adding a box to the layout.
 	const reviewPane = (
-		<div className="contents" data-telemetry-zone="files.review">
+		<div className="contents">
 			<WorkspaceReviewPane
 				annotation={annotation}
 				target={review.target}
@@ -565,7 +565,7 @@ function SessionFileExplorerContent({
 			    overlay's titlebar also takes the pickers and view controls. Without
 			    hosts they all stay in this header. */}
 			{toolbarRow && filesTopbarHost ? createPortal(
-				<div className="@container/files-header flex min-w-0 items-center gap-1" data-telemetry-zone="files.header">
+				<div className="@container/files-header flex min-w-0 items-center gap-1">
 					{showHeader ? viewTabs : null}
 					{showHeader ? pickers : null}
 					<span aria-hidden="true" className="min-w-0 flex-1" />
@@ -586,7 +586,7 @@ function SessionFileExplorerContent({
 				/* The header is a size container so the pickers can drop their icons
 				   and stats as it narrows. Its trailing controls sit 4px from the right
 				   edge with 4px gaps, like the pinned top-bar buttons above them. */
-				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2" data-telemetry-zone="files.header">
+				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2">
 					{pickers}
 					{filesTopbarHost ? null : <span aria-hidden="true" className="flex-1" />}
 					{filesTopbarHost ? null : filterField}
@@ -708,7 +708,6 @@ function ContentScrollArea({ children }: { children: ReactNode }) {
 		<div
 			className="board-scrollbar h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-background"
 			data-files-scroll-root=""
-			data-telemetry-zone="files.preview"
 		>
 			<div className="flex h-full min-h-0 w-full flex-col px-0">{children}</div>
 		</div>

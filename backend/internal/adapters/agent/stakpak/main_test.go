@@ -8,16 +8,17 @@ import (
 	"testing"
 )
 
-// fakeStakpakDirEnv points a re-executed test binary at the fake CLI's state.
-const fakeStakpakDirEnv = "AO_FAKE_STAKPAK_DIR"
-
 // TestMain lets the test binary stand in for the stakpak CLI. fakeStakpak puts
 // a copy on PATH under Stakpak's own executable name, so binary discovery, the
 // identity check and the session commands run as they do in production, on
 // every platform.
 func TestMain(m *testing.M) {
-	if dir := os.Getenv(fakeStakpakDirEnv); dir != "" {
-		os.Exit(runFakeStakpak(dir, os.Args[1:]))
+	exe, err := os.Executable()
+	if err != nil {
+		os.Exit(2)
+	}
+	if strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe") == "stakpak" {
+		os.Exit(runFakeStakpak(filepath.Dir(exe), os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

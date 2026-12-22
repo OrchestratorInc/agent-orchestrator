@@ -53,7 +53,7 @@ func (c *commandContext) runLaunchCommand(ctx context.Context, dir string, argv,
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:forbidigo // foreground launch must inherit the caller's console.
 	cmd.Dir = dir
-	cmd.Env = env
+	cmd.Env = agentlaunch.ManagedEnvironment(argv, env)
 	cmd.Stdin = c.deps.In
 	cmd.Stdout = c.deps.Out
 	cmd.Stderr = c.deps.Err

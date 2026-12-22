@@ -448,33 +448,8 @@ func remoteURLMatchesPR(rawURL string, pr domain.PullRequest, renames map[string
 	return false
 }
 
-// ensurePRRevisionObjects fetches provider-owned review refs only when the
-// persisted immutable SHAs are absent. Fetch updates git object/ref storage but
-// never HEAD, the index, or worktree files.
-func ensurePRRevisionObjects(ctx context.Context, root, remote string, pr domain.PullRequest) error {
-	baseExists := gitCommitExists(ctx, root, pr.BaseSHA)
-	headExists := gitCommitExists(ctx, root, pr.HeadSHA)
-	if baseExists && headExists {
-		return nil
-	}
-	refPrefix := "refs/ao/pr/" + strconv.Itoa(pr.Number)
-	refspecs := make([]string, 0, 2)
-	if !baseExists && strings.TrimSpace(pr.TargetBranch) != "" {
-		refspecs = append(refspecs, "+refs/heads/"+pr.TargetBranch+":"+refPrefix+"/base")
-	}
-	if !headExists {
-		providerRef := "refs/pull/" + strconv.Itoa(pr.Number) + "/head"
-		if strings.EqualFold(pr.Provider, "gitlab") {
-			providerRef = "refs/merge-requests/" + strconv.Itoa(pr.Number) + "/head"
-		}
-		refspecs = append(refspecs, "+"+providerRef+":"+refPrefix+"/head")
-	}
-	if strings.TrimSpace(remote) != "" && len(refspecs) > 0 {
-		fetchCtx, cancel := context.WithTimeout(ctx, workspaceReviewTimeout)
-		_, _ = gitWorkspaceOutput(fetchCtx, root, append([]string{"fetch", "--no-tags", remote}, refspecs...)...)
-		cancel()
-	}
-	if !gitCommitExists(ctx, root, pr.BaseSHA) || !gitCommitExists(ctx, root, pr.HeadSHA) {
+func ensurePRRevisionObjects(ctx context.Context, root, _ string, pr domain.PullRequest) error {
+	if !fullCommitSHA.MatchString(pr.BaseSHA) || !fullCommitSHA.MatchString(pr.HeadSHA) || !gitCommitExists(ctx, root, pr.BaseSHA) || !gitCommitExists(ctx, root, pr.HeadSHA) {
 		return unavailablePRSource()
 	}
 	return nil

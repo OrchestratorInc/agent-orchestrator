@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -28,16 +28,6 @@ func repoNameFromPath(path string) string {
 		name = "repo"
 	}
 	return name
-}
-
-func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := aoprocess.CommandContext(ctx, "gh", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", errors.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // gitRaw is gitOutput without trimming, for -z output.

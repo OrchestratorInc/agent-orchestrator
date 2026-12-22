@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"net/http"
 	"os"
 	"os/exec"
@@ -101,7 +102,8 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
+	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
+	shim := "#!/bin/sh\nexport AO_E2E_TEST_BINARY=" + quoteFixturePath(testBinary) + " AO_E2E_FAKE_APPROVAL_ACP=1 AO_E2E_ACP_CALLS=" + quoteFixturePath(callsPath) + "\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("AO_E2E_TEST_BINARY", testBinary)
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
-	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
+
 	t.Setenv("AO_E2E_ACP_CALLS", callsPath)
 
 	dataDir := t.TempDir()
@@ -189,7 +191,8 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
+	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
+	shim := "#!/bin/sh\nexport AO_E2E_TEST_BINARY=" + quoteFixturePath(testBinary) + " AO_E2E_FAKE_APPROVAL_ACP=1 AO_E2E_ACP_CALLS=" + quoteFixturePath(callsPath) + "\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +201,7 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("AO_E2E_TEST_BINARY", testBinary)
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
-	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
+
 	t.Setenv("AO_E2E_ACP_CALLS", callsPath)
 
 	dataDir := t.TempDir()
@@ -207,8 +210,17 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "provisioning")
 	release := filepath.Join(t.TempDir(), "release")
 	postCreate := fmt.Sprintf("printf ready > %q; while [ ! -e %q ]; do sleep 0.05; done", marker, release)
+	var stored struct {
+		Project struct {
+			Path           string
+			ConfigRevision string
+		}
+	}
+	d.mustCall("GET", "/projects/"+project, http.StatusOK, nil, &stored)
+	cfg := domain.ProjectConfig{PostCreate: []string{postCreate}}
+	cfg.ScriptTrust = domain.ScriptTrustDigest(project, stored.Project.Path, cfg)
 	d.mustCall("PUT", "/projects/"+project+"/config", http.StatusOK, map[string]any{
-		"config": map[string]any{"postCreate": []string{postCreate}},
+		"config": cfg, "baseRevision": stored.Project.ConfigRevision,
 	}, nil)
 	req := map[string]any{
 		"projectId": project, "kind": "worker", "harness": "opencode", "mode": "chat",
@@ -273,6 +285,9 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	if len(sessions.Sessions) != 1 || sessions.Sessions[0].ID != retry.Session.ID {
 		t.Fatalf("sessions after retry = %+v, want one %q", sessions.Sessions, retry.Session.ID)
 	}
+	pending := restarted.awaitConversation(retry.Session.ID, 30*time.Second, "operator approval after retry", func(s snapshot) bool { _, ok := s.pendingApproval(); return ok })
+	approval, _ := pending.pendingApproval()
+	restarted.mustCall("POST", "/sessions/"+retry.Session.ID+"/conversation/approvals/"+approval.RequestID+"/resolve", http.StatusNoContent, map[string]any{"decisionId": "allow"}, nil)
 	finished := restarted.awaitConversation(retry.Session.ID, 30*time.Second, "first task after restart", func(s snapshot) bool {
 		return len(s.Turns) == 1 && terminal(s.Turns[0].State) && contains(s.assistantText(), "approved once")
 	})
@@ -300,4 +315,8 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 		t.Fatalf("provider got %d prompts, want one:\n%s", got, calls)
 	}
 	restarted.mustCall("POST", "/sessions/"+retry.Session.ID+"/kill", http.StatusOK, nil, nil)
+}
+
+func quoteFixturePath(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

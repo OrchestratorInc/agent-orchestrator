@@ -12,6 +12,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localonly"
 	"io"
 	"net"
 	"os"
@@ -154,6 +156,7 @@ type Config struct {
 // PreparedProvider is resolved only when no compatible live host can be
 // adopted. This keeps launch-only credential rotation out of reconnects.
 type PreparedProvider struct {
+	ShareCodex  bool
 	ShareClaude bool
 	Env         []string
 	Argv        []string
@@ -389,7 +392,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 				select {
 				case <-ctx.Done():
 					timer.Stop()
-					return nil, ctx.Err()
+					return nil, errors.Errorf("%w: %w: %w", ErrOwnershipInconclusive, ErrAttached, ctx.Err())
 				case <-timer.C:
 				}
 				transport, attachErr = attachSession(ctx, d, true, cfg.newSession)
@@ -435,7 +438,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		if err != nil {
 			return nil, err
 		}
-		share = share || prepared.ShareClaude
+		share = share || prepared.ShareCodex || prepared.ShareClaude
 		cfg.Env = prepared.Env
 		cfg.Argv = prepared.Argv
 	}
@@ -445,7 +448,11 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if share {
 		return connectPool(ctx, cfg)
 	}
-	if err := spawnDetached(ctx, cfg); err != nil {
+	if err := agentlaunch.ValidateCommand(cfg.Argv); err != nil {
+		return nil, hostStartError{err: err}
+	}
+	exited := make(chan error, 1)
+	if err := spawnDetached(ctx, cfg, exited); err != nil {
 		return nil, hostStartError{err: err}
 	}
 	deadline := time.Now().Add(startupTimeout)
@@ -467,7 +474,22 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		} else {
 			lastErr = err
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case exitErr := <-exited:
+			lock, lockErr := lockPath(cfg.DataDir, cfg.SessionID)
+			if lockErr != nil {
+				return nil, hostStartError{err: lockErr}
+			}
+			if _, statErr := os.Stat(lock); errors.Is(statErr, os.ErrNotExist) {
+				if exitErr == nil {
+					exitErr = errors.New("provider stopped")
+				}
+				return nil, hostStartError{err: errors.Errorf("chat host exited before connection: %w", exitErr)}
+			}
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
 		return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
@@ -538,8 +560,7 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(handshakeCtx, "tcp", d.Address)
+	conn, err := localonly.Dial(handshakeCtx, "tcp", d.Address)
 	if err != nil {
 		return nil, err
 	}
@@ -664,7 +685,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(handshakeCtx, "tcp", d.Address)
+	conn, err := localonly.Dial(handshakeCtx, "tcp", d.Address)
 	if err != nil {
 		if !processalive.Alive(d.PID) {
 			return nil
@@ -726,6 +747,9 @@ func waitForHostRelease(ctx context.Context, dataDir, sessionID, token string) e
 func Run(ctx context.Context, cfg Config) error {
 	if len(cfg.Argv) == 0 || !filepath.IsAbs(cfg.Workdir) {
 		return errors.New("chat host requires provider argv and absolute workdir")
+	}
+	if err := agentlaunch.ValidateCommand(cfg.Argv); err != nil {
+		return err
 	}
 	releaseLock, err := acquireHostLock(cfg.DataDir, cfg.SessionID)
 	if err != nil {

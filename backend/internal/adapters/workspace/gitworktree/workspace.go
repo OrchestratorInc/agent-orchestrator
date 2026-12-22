@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -255,31 +256,7 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 
 // FetchDefaultBranch refreshes the exact target returned by
 // ResolveDefaultBranch using an explicit refspec.
-func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, target ports.WorkspaceDefaultBranch) error {
-	repo, err := physicalAbs(repoPath)
-	if err != nil {
-		return errors.Errorf("gitworktree: repo path: %w", err)
-	}
-	if strings.TrimSpace(target.Remote) == "" {
-		return errors.New("gitworktree: remote is required")
-	}
-	if strings.TrimSpace(target.Branch) == "" {
-		return errors.New("gitworktree: branch is required")
-	}
-	wantRef := "refs/remotes/" + target.Remote + "/" + target.Branch
-	localRef := "refs/heads/" + target.Branch
-	if target.BaseRef == localRef {
-		return nil
-	}
-	if target.BaseRef != wantRef {
-		return errors.Errorf("gitworktree: invalid default branch target %q (want %q)", target.BaseRef, wantRef)
-	}
-	if err := w.validateBranch(ctx, repo, target.Branch); err != nil {
-		return err
-	}
-	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
-		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
-	}
+func (w *Workspace) FetchDefaultBranch(context.Context, string, ports.WorkspaceDefaultBranch) error {
 	return nil
 }
 
@@ -370,7 +347,11 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
+	var checkout func(context.Context) error
+	if cfg.FreshBranch && cfg.StartRef != "" {
+		checkout = w.importCheckout(ctx, repo, path, seedSHA)
+	}
+	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch, checkout)
 	if err != nil {
 		// An occupied path is refused before git runs, so there is no prepared
 		// branch or worktree to roll back, and the rollback would misreport the
@@ -1072,7 +1053,7 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	}
 	// Git omits edits marked assume-unchanged. Clear that flag only in the copy.
 	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
-	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
+	list.Env = append(aoprocess.GitEnvironment(), "GIT_INDEX_FILE="+tmpIdxPath)
 	entries, err := list.Output()
 	if err != nil {
 		return "", errors.Errorf("gitworktree: list index flags: %w", err)
@@ -1094,14 +1075,14 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// Stage all tracked and non-ignored untracked files into the temp index.
 	// GIT_INDEX_FILE overrides the index so the real index is never touched.
 	addCmd := aoprocess.CommandContext(ctx, w.binary, addAllTempIndexArgs(path)...)
-	addCmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
+	addCmd.Env = append(aoprocess.GitEnvironment(), "GIT_INDEX_FILE="+tmpIdxPath)
 	if out, err := addCmd.CombinedOutput(); err != nil {
 		return "", commandError{args: append([]string{w.binary}, addAllTempIndexArgs(path)...), output: string(out), err: err}
 	}
 
 	// Write the staged tree to get a tree SHA.
 	writeTreeCmd := aoprocess.CommandContext(ctx, w.binary, writeTreeArgs(path)...)
-	writeTreeCmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
+	writeTreeCmd.Env = append(aoprocess.GitEnvironment(), "GIT_INDEX_FILE="+tmpIdxPath)
 	treeOut, err := writeTreeCmd.CombinedOutput()
 	if err != nil {
 		return "", commandError{args: append([]string{w.binary}, writeTreeArgs(path)...), output: string(treeOut), err: err}
@@ -1293,27 +1274,43 @@ const (
 // recovery. It deliberately lives in the workspace adapter so the session
 // manager does not grow an out-of-band dependency on the git executable.
 func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceObservation, error) {
-	path := strings.TrimSpace(info.Path)
-	if path == "" {
+	path := info.Path
+	if strings.TrimSpace(path) == "" {
 		return ports.WorkspaceObservation{}, errors.New("gitworktree: observe workspace path is required")
 	}
-	validated, err := w.validateManagedPath(path)
-	if err != nil {
-		return ports.WorkspaceObservation{}, err
-	}
-	path = validated
-
-	head, err := w.run(ctx, w.binary, "-C", path, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe HEAD: %w", err)
-	}
-	branch := strings.TrimSpace(info.Branch)
-	if out, branchErr := w.run(ctx, w.binary, "-C", path, "branch", "--show-current"); branchErr == nil {
-		if current := strings.TrimSpace(string(out)); current != "" {
-			branch = current
+	head, branch := info.BaseSHA, strings.TrimSpace(info.Branch)
+	var statusArgs []string
+	if info.DirectCheckout {
+		repo, err := w.repoPath(info.ProjectID)
+		if err != nil {
+			return ports.WorkspaceObservation{}, err
 		}
+		if repo != path || info.RepoPath != repo {
+			return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observation outside registered project: %w", ErrUnsafePath)
+		}
+		if err := checkRepository(ctx, w.binary, repo); err != nil {
+			return ports.WorkspaceObservation{}, err
+		}
+		statusArgs = []string{"-C", path, "--no-optional-locks", "status", "--ignore-submodules=all"}
+	} else {
+		validated, err := w.validateManagedPath(path)
+		if err != nil {
+			return ports.WorkspaceObservation{}, err
+		}
+		path = validated
+		sha, err := w.run(ctx, w.binary, "-C", path, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe HEAD: %w", err)
+		}
+		head = strings.TrimSpace(string(sha))
+		if out, branchErr := w.run(ctx, w.binary, "-C", path, "branch", "--show-current"); branchErr == nil {
+			if current := strings.TrimSpace(string(out)); current != "" {
+				branch = current
+			}
+		}
+		statusArgs = []string{"-C", path, "status"}
 	}
-	statusOut, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain=v1", "--untracked-files=all")
+	statusOut, err := w.run(ctx, w.binary, append(statusArgs, "--porcelain=v1", "--untracked-files=all")...)
 	if err != nil {
 		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe status: %w", err)
 	}
@@ -1322,14 +1319,17 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	// Unit and record separators avoid ambiguity from spaces in subjects. Git
 	// subjects cannot contain a newline, and the bounded output is local-only.
 	logFormat := "%H%x1f%s%x1f%aI%x1e"
-	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
-	if err != nil {
-		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe log: %w", err)
+	var logOut []byte
+	if head != "" {
+		logOut, err = w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
+		if err != nil {
+			return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe log: %w", err)
+		}
 	}
 	return ports.WorkspaceObservation{
 		Path:      path,
 		Branch:    branch,
-		HeadSHA:   strings.TrimSpace(string(head)),
+		HeadSHA:   head,
 		Dirty:     len(changes) > 0,
 		Staged:    staged,
 		Untracked: untracked,
@@ -1474,7 +1474,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 	if err := w.validateBranch(ctx, repo, recreateBranch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
-	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh)
+	baseRef, err := w.addWorktree(ctx, repo, path, recreateBranch, cfg.BaseBranch, cfg.BaseRef, "", false, fresh, nil)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -1490,9 +1490,7 @@ func (w *Workspace) startAfterMerge(ctx context.Context, repo, branch string, cf
 	}
 	for head, landed := range cfg.MergedHeads {
 		if _, err := w.run(ctx, w.binary, "-C", repo, "cat-file", "-e", head+"^{commit}"); err != nil {
-			fetchCtx, cancel := context.WithTimeout(ctx, defaultBranchResolutionBudget)
-			_, _ = w.run(fetchCtx, w.binary, "-C", repo, "fetch", "--quiet", "origin", head)
-			cancel()
+			continue
 		}
 		if !contains("refs/heads/"+branch, head) {
 			continue
@@ -1599,7 +1597,7 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	return false, nil
 }
 
-func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool) (string, error) {
+func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBranch, baseRef, seedRef string, resolveExistingBase, requireNewBranch bool, checkout func(context.Context) error) (string, error) {
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
 		return "", err
@@ -1669,7 +1667,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 			return "", err
 		}
 		baseRef = refs.baseRef
-		if err := w.addNewBranchWorktree(ctx, repo, branch, path, refs.seedRef, force); err != nil {
+		if err := w.addNewBranchWorktree(ctx, repo, branch, path, refs.seedRef, force, nil); err != nil {
 			return "", errors.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, refs.seedRef, err)
 		}
 		return baseRef, nil
@@ -1687,7 +1685,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 	// Restore reaches this path when its local branch is gone but its durable
 	// comparison ref remains. Fresh creation returns above after resolving its
 	// seed and comparison refs independently.
-	if err := w.addNewBranchWorktree(ctx, repo, branch, path, seedRef, force); err != nil {
+	if err := w.addNewBranchWorktree(ctx, repo, branch, path, seedRef, force, checkout); err != nil {
 		return "", errors.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, seedRef, err)
 	}
 	return baseRef, nil
@@ -1841,9 +1839,19 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 // worktree that won. The leftover ref is harmless and self-correcting: the next
 // addWorktree for it takes the existing-branch path, and workspaceProjectBranch
 // simply picks the next free candidate.
-func (w *Workspace) addNewBranchWorktree(ctx context.Context, repo, branch, path, baseRef string, force bool) error {
-	_, err := w.run(ctx, w.binary, worktreeAddNewBranchArgs(repo, branch, path, baseRef, force)...)
+func (w *Workspace) addNewBranchWorktree(ctx context.Context, repo, branch, path, baseRef string, force bool, checkout func(context.Context) error) error {
+	add := func(args []string) error {
+		if checkout != nil {
+			args = slices.Insert(args, 4, "--no-checkout")
+		}
+		_, err := w.run(ctx, w.binary, args...)
+		return err
+	}
+	err := add(worktreeAddNewBranchArgs(repo, branch, path, baseRef, force))
 	if err == nil {
+		if checkout != nil {
+			return checkout(ctx)
+		}
 		return nil
 	}
 	// --force was already in play, so the stale registration is not what failed.
@@ -1866,8 +1874,11 @@ func (w *Workspace) addNewBranchWorktree(ctx context.Context, repo, branch, path
 	if created {
 		retryArgs = worktreeAddBranchArgs(repo, path, branch, true)
 	}
-	if _, retryErr := w.run(ctx, w.binary, retryArgs...); retryErr != nil {
+	if retryErr := add(retryArgs); retryErr != nil {
 		return errors.Join(err, retryErr)
+	}
+	if checkout != nil {
+		return checkout(ctx)
 	}
 	return nil
 }
@@ -1972,7 +1983,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 	}
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
-	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
+	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch, nil); err != nil {
 		return "", errors.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil
@@ -2151,43 +2162,8 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 // again while creating the worktree; without this every start asked the remote
 // and fetched more than once before the agent could begin.
 func (w *Workspace) resolveAutomaticDefault(ctx, remoteCtx context.Context, repo string, background bool) (resolution gitdefault.Resolution, fetched bool, err error) {
-	resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
-	current := w.liveDefaultCurrent(repo)
-	if current || background {
-		if cached, inspectErr := resolver.Inspect(ctx, repo); inspectErr == nil {
-			if !current {
-				w.refreshRemoteHeadInBackground(repo)
-			}
-			return cached, false, nil
-		}
-	}
-	resolution, err = resolver.Resolve(ctx, remoteCtx, repo)
-	// Record the attempt even when the remote was unreachable, so an offline
-	// machine does not start another lookup for every start in the window.
-	w.recordLiveDefault(repo)
-	if err != nil {
-		return gitdefault.Resolution{}, false, err
-	}
-	return resolution, resolution.Source == gitdefault.SourceLiveRemoteHead, nil
-}
-
-// refreshRemoteHeadInBackground asks the remote for its HEAD off the caller's
-// path. The first caller to claim the recheck window launches it; concurrent
-// starts that also found the window expired launch nothing.
-func (w *Workspace) refreshRemoteHeadInBackground(repo string) {
-	if !w.claimLiveDefault(repo) {
-		return
-	}
-	w.headRefreshes.Add(1)
-	go func() {
-		defer w.headRefreshes.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), defaultBranchResolutionBudget)
-		defer cancel()
-		resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
-		if err := resolver.RefreshRemoteHead(ctx, ctx, repo); err != nil {
-			w.logf("gitworktree: background remote HEAD lookup for %q failed; keeping the cached default: %v", repo, err)
-		}
-	}()
+	resolution, err = gitdefault.New(w.binary, gitdefault.Runner(w.run)).Inspect(ctx, repo)
+	return resolution, false, err
 }
 
 // waitForHeadRefreshes blocks until every background remote HEAD lookup has
@@ -2274,39 +2250,8 @@ func (w *Workspace) resolveConfiguredRemoteBranch(ctx context.Context, repo, con
 	return remote, branch, false, nil
 }
 
-func (w *Workspace) fetchConfiguredBaseBestEffort(ctx context.Context, repo, defaultBranch string) {
-	branch := strings.TrimSpace(defaultBranch)
-	if branch == "" || strings.HasPrefix(branch, "refs/") {
-		return
-	}
-	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
-	if err != nil {
-		return
-	}
-	if err := w.validateBranch(ctx, repo, branch); err != nil {
-		return
-	}
-	if !qualifiedRemote {
-		exists, err := w.remoteExists(ctx, repo, remote)
-		if err != nil || !exists {
-			return
-		}
-	}
-	w.fetchBranchBestEffort(ctx, repo, remote, branch)
-}
-
-func (w *Workspace) fetchBranchBestEffort(ctx context.Context, repo, remote, branch string) {
-	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, remote, branch)...); err != nil {
-		if w.logger != nil {
-			w.logger.Warn("gitworktree: best-effort base branch fetch failed; continuing with local refs",
-				"repo", repo,
-				"remote", remote,
-				"branch", branch,
-				"error", err,
-			)
-		}
-	}
-}
+func (w *Workspace) fetchConfiguredBaseBestEffort(context.Context, string, string) {}
+func (w *Workspace) fetchBranchBestEffort(context.Context, string, string, string) {}
 
 func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, branch, defaultBranch string) (worktreeRefs, error) {
 	requestedRef := "origin/" + branch
@@ -2724,8 +2669,13 @@ func movePathAside(path, suffix string) (string, error) {
 }
 
 func runCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {
+	if len(args) > 3 && args[0] == "-C" && (args[2] == "worktree" && args[3] == "add" || args[2] == "checkout" || args[2] == "reset" || args[2] == "status") {
+		if err := checkRepository(ctx, binary, args[1]); err != nil {
+			return nil, err
+		}
+	}
 	cmd := aoprocess.CommandContext(ctx, binary, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = aoprocess.GitEnvironment()
 	if readsGitMessages(args) {
 		cmd.Env = untranslatedGitEnv(cmd.Env)
 	}
@@ -2796,3 +2746,11 @@ func (e commandError) Error() string {
 }
 
 func (e commandError) Unwrap() error { return e.err }
+
+func checkRepository(ctx context.Context, binary, path string) error {
+	keys, err := runCommand(ctx, binary, "-C", path, "config", "--no-includes", "--null", "--name-only", "--list")
+	if err != nil {
+		return err
+	}
+	return aoprocess.CheckGitKeys(keys)
+}

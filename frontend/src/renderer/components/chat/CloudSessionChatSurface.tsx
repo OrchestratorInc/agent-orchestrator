@@ -42,7 +42,6 @@ import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
-import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
@@ -61,7 +60,6 @@ import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
-import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -198,57 +196,20 @@ type EventPayload = {
 
 type CloudTurnSettings = TurnSettings & { executionMode?: "agent" | "plan" };
 
-function allowedApprovalModes(harness: string, ceiling?: "read-only" | "standard" | "trusted"): ApprovalMode[] {
-	if (ceiling === "read-only" || !ceiling) return [];
-	if (ceiling === "standard") return harness === "codex" ? ["accept-edits", "auto"] : ["default", "accept-edits", "auto"];
-	return ["default", "accept-edits", "auto", "bypass-permissions"];
+function allowedApprovalModes(harness: string, _ceiling?: "read-only" | "standard" | "trusted"): ApprovalMode[] {
+	return harness === "codex" ? ["default", "ask"] : ["default"];
 }
 
-// The approval mode the composer shows when the user hasn't picked one: what
-// the worker runs a turn without one with, from the session's mode (trusted
-// skips prompts; standard accepts edits for Claude and auto-reviews for
-// Codex). It is only shown: such a turn is sent without an approval mode, so
-// the worker can step down when the adapter does not offer this one.
-function defaultApprovalMode(harness: string, modes: ApprovalMode[], ceiling?: "read-only" | "standard" | "trusted"): ApprovalMode | undefined {
-	const preferred: ApprovalMode | undefined = ceiling === "trusted"
-		? "bypass-permissions"
-		: ceiling === "standard" ? (harness === "codex" ? "auto" : "accept-edits") : undefined;
-	return preferred && modes.includes(preferred) ? preferred : modes[0];
+function defaultApprovalMode(_harness: string, modes: ApprovalMode[], _ceiling?: string): ApprovalMode | undefined {
+	return modes[0];
 }
 
-// Each approval mode steps down only to the modes after it, which approve less
-// on their own, so a substitute is never more permissive than the pick: bypass
-// never asks, auto approves routine actions, accept edits approves file edits,
-// and the agent's own permissions ask. Codex's default is full access, so it
-// sits just below bypass. The worker steps down a Claude turn the same way.
-const APPROVAL_STEP_DOWN: ApprovalMode[] = ["bypass-permissions", "auto", "accept-edits", "default"];
-const CODEX_APPROVAL_STEP_DOWN: ApprovalMode[] = ["bypass-permissions", "default", "auto", "accept-edits"];
-
-/**
- * The approval mode a turn that asks for `wanted` runs with: `wanted` when
- * `offered` has it, else the closest weaker mode it has, else undefined.
- */
 export function effectiveApprovalMode(harness: string, wanted: ApprovalMode, offered: readonly ApprovalMode[]): ApprovalMode | undefined {
-	const order = harness === "codex" ? CODEX_APPROVAL_STEP_DOWN : APPROVAL_STEP_DOWN;
-	const start = order.indexOf(wanted);
-	if (start < 0) return offered.includes(wanted) ? wanted : undefined;
-	return order.slice(start).find((mode) => offered.includes(mode));
+	return allowedApprovalModes(harness).filter((mode) => offered.includes(mode)).find((mode) => mode === wanted) ?? offered.find((mode) => mode === "default");
 }
 
-// Claude's session modes, as the approval modes the composer names them.
-const CLAUDE_MODE_APPROVAL = new Map<string, ApprovalMode>([
-	["default", "default"],
-	["acceptEdits", "accept-edits"],
-	["auto", "auto"],
-	["bypassPermissions", "bypass-permissions"],
-]);
+const CLAUDE_MODE_APPROVAL = new Map<string, ApprovalMode>([["default", "default"]]);
 
-/**
- * The approval mode deciding `approval` with `decisionId` leaves Plan mode
- * for, or undefined. Claude asks before it leaves Plan mode (its ExitPlanMode
- * tool, an ACP switch_mode request) with one option per mode it can carry on
- * in, and "plan" to keep planning.
- */
 function planExitApprovalMode(approval: ConversationItem | undefined, decisionId: string): ApprovalMode | undefined {
 	if (approval?.kind !== "activity" || approval.activityKind !== "approval" || approval.detail?.toolKind !== "switch_mode") return undefined;
 	return CLAUDE_MODE_APPROVAL.get(decisionId);
@@ -264,7 +225,7 @@ function modelApprovalModes(sessionModes: ApprovalMode[], model?: { approvalMode
 }
 
 function savedApprovalMode(value: unknown): ApprovalMode | undefined {
-	return value === "default" || value === "accept-edits" || value === "auto" || value === "bypass-permissions" ? value : undefined;
+	return value === "default" || value === "ask" ? value : undefined;
 }
 
 // A saved approval mode counts only with approvalModeChosen: older builds
@@ -1093,7 +1054,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessi
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
 		...(settings.fastMode ? { fastMode: true } : {}),
-		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
+		...(settings.approvalMode && settings.approvalMode !== "auto-review" ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.executionMode === "plan" ? { mode: "read-only" as const } : {}),
 	};
 }
@@ -2620,7 +2581,7 @@ export function CloudSessionChatSurface({
 				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
 				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
-				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
+				...(approvalMode && approvalMode !== "auto-review" && mode !== "read-only" ? { approvalMode } : {}),
 				...(composerEpoch !== undefined ? { composerEpoch } : {}),
 				// The agent reads the text, where each chip is written as @Name; the
 				// people and teams it names travel beside it.
@@ -2821,7 +2782,6 @@ export function CloudSessionChatSurface({
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
 	useEffect(() => {
-		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
 	const runningSwitch = cloudSwitch.running;
 	// The agent runs on its creator's login, so only the creator can fix a refused
@@ -2915,7 +2875,6 @@ export function CloudSessionChatSurface({
 			if (!refusal) continue;
 			baseline.seen.add(item.id);
 			code ??= refusal;
-			if (!cloud?.shared) reportPlanRefusal(refusal, false, "chat");
 		}
 		if (!code) return;
 		setPlanRefusal({ key, code });

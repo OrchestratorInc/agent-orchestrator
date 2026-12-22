@@ -90,3 +90,44 @@ func TestMobileStatusRouteServedOnLoopbackRouter(t *testing.T) {
 		t.Fatalf("mobile status on loopback router: got %d want 200", w.Code)
 	}
 }
+
+func mountMobile(r chi.Router, c *controllers.MobileController) {
+	if c == nil {
+		return
+	}
+	r.Get("/api/v1/mobile/status", c.Status)
+	r.Post("/api/v1/mobile/enable", c.Enable)
+	r.Post("/api/v1/mobile/enable-lan-only", c.EnableLANOnly)
+	r.Post("/api/v1/mobile/enable-tunnel-only", c.EnableTunnelOnly)
+	r.Post("/api/v1/mobile/remote-access", c.StartRemoteAccess)
+	r.Post("/api/v1/mobile/disable", c.Disable)
+	r.Post("/api/v1/mobile/regenerate", c.Regenerate)
+	r.Post("/api/v1/mobile/secure-pairing", c.SecurePairing)
+	r.Post("/api/v1/mobile/keep-awake", c.KeepAwake)
+	r.Post("/api/v1/remote-host/account-token", c.IssueAccountToken)
+	r.Post("/api/v1/remote-host/devices", c.PairDevice)
+	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
+	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
+	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
+	r.Post("/api/v1/mobile/tailscale", c.Tailscale)
+}
+
+// mountMobileDevices registers the desktop-only mobile device roster. These sit
+// under /api/v1/mobile deliberately: lanControlBlock already 404s that prefix on
+// the LAN socket, so the "a phone must not manage the roster" invariant is
+// enforced by the transport rather than by a spoofable header.
+//
+// The routes are mounted unconditionally, even when c.Registry is nil (a
+// corrupt ~/.ao/data/mobile/push-devices.json failed to load): each handler
+// answers 503 DEVICE_REGISTRY_UNAVAILABLE in that case, so the desktop can tell
+// "the registry failed to load" apart from "this route doesn't exist / talking
+// to an old daemon" (a 404 would be ambiguous with both). Only a nil controller
+// pointer — meaning the roster surface was never wired into APIDeps at all —
+// skips mounting, matching mountMobile's convention for an absent controller.
+func mountMobileDevices(r chi.Router, c *controllers.MobileDevicesController) {
+	if c == nil {
+		return
+	}
+	r.Get("/api/v1/mobile/devices", c.List)
+	r.Delete("/api/v1/mobile/devices/{id}", c.Remove)
+}

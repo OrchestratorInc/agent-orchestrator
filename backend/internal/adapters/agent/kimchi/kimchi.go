@@ -162,9 +162,6 @@ func (p *Plugin) EmitsBlockedActivity() bool { return true }
 // config validates against the same vocabulary the launch command maps.
 var permissionConfigEnum = []string{
 	string(ports.PermissionModeDefault),
-	string(ports.PermissionModeAcceptEdits),
-	string(ports.PermissionModeAuto),
-	string(ports.PermissionModeBypassPermissions),
 }
 
 // Manifest returns the adapter's static metadata.
@@ -210,6 +207,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // Kimchi runs interactively (no --print): its TUI requires a TTY, which
 // tmux provides. The prompt is a trailing positional argument.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("kimchi"); err != nil {
+		return nil, err
+	}
 	binary, err := p.kimchiBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -262,6 +262,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // a review task submitted alongside a resume starts atomically with the
 // process instead of racing a post-launch terminal injection.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("kimchi"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -345,16 +348,7 @@ func appendToolFlags(cmd *[]string, allowed, disallowed []string) error {
 }
 
 func appendPermissionFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch permissions {
-	case ports.PermissionModeDefault, "":
-		// No flag: use Kimchi's default behavior.
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--auto")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--yolo")
-	}
+
 }
 
 // sanitizePrompt prevents a worker prompt from being parsed as a Kimchi flag

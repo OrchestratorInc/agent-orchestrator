@@ -17,16 +17,13 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
 import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
 import type { BotView } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
 export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
-/** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
 export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
 
 /** Groups left out of the first commit that are listed by name; the rest are counted. */
@@ -34,7 +31,6 @@ const LEFT_OUT_SHOWN = 6;
 /** Secret-looking files listed by name before the rest are counted. */
 const SECRETS_SHOWN = 8;
 
-type Visibility = "private" | "public";
 
 /**
  * Adding one folder to a bot that already exists (side panel, composer tray):
@@ -70,8 +66,6 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 
 /**
  * Picked folders that aren't ready to join a bot, one setup card at a time and
- * nothing else beside it: each is set up (made a Git repo and pushed to a new
- * GitHub repo) or swapped for another, then its card gives way to the next.
  * `onReady` runs once every folder is set up, with where each went;
  * `onPickOther` drops one folder and ends the run, with the folders already
  * set up, so the caller can go back to its picker without losing where they
@@ -102,14 +96,10 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 				look={look}
 				position={items.length > 1 ? { current: done.length + 1, total: items.length } : undefined}
 				onDone={(result) => {
-					// No github_created step (the folder already had a remote): its visibility isn't known.
-					const created = result.steps.find((step) => step.id === "github_created");
 					setDone((list) => [...list, {
 						path: current.path,
 						name: current.check.name,
 						repository: result.repository ?? current.check.name,
-						url: result.url,
-						...(created ? { private: created.detail !== "public" } : {}),
 					}]);
 				}}
 				onPickOther={() => onPickOther(current.path, done)}
@@ -119,7 +109,7 @@ export function BotRepoSetupQueue({ items, look, onReady, onPickOther }: {
 }
 
 type Position = { current: number; total: number };
-type StepId = BotRepoSetupProgress["step"];
+type StepId = "git_init" | "gitignore" | "first_commit";
 type StepState = "pending" | "running" | "done" | "failed";
 type StepRow = { id: StepId; state: StepState; label: StepLabel };
 /** A step's wording: what it will do (`todo`) and what it did (`done`). */
@@ -129,16 +119,10 @@ type StepLabelKey =
 	| "bots.repoSetup.step.gitignore"
 	| "bots.repoSetup.step.gitignoreTodo"
 	| "bots.repoSetup.step.firstCommit"
-	| "bots.repoSetup.step.firstCommitEmpty"
-	| "bots.repoSetup.step.createdPrivate"
-	| "bots.repoSetup.step.createdPublic"
-	| "bots.repoSetup.step.createPrivateTodo"
-	| "bots.repoSetup.step.createPublicTodo"
-	| "bots.repoSetup.step.pushed"
-	| "bots.repoSetup.step.pushTodo";
+	| "bots.repoSetup.step.firstCommitEmpty";
 
 /** How a step reads, from what's known of it: the plan before it runs, the result once it has. */
-function stepLabel(id: StepId, known: { path: string; repository: string; files: number; isPrivate: boolean; branch?: string }): StepLabel {
+function stepLabel(id: StepId, known: { path: string; files: number }): StepLabel {
 	switch (id) {
 		case "git_init":
 			return { key: "bots.repoSetup.step.gitInit", values: { path: known.path } };
@@ -148,21 +132,15 @@ function stepLabel(id: StepId, known: { path: string; repository: string; files:
 			return known.files === 0
 				? { key: "bots.repoSetup.step.firstCommitEmpty", values: {} }
 				: { key: "bots.repoSetup.step.firstCommit", values: { count: known.files } };
-		case "github_created":
-			return known.isPrivate
-				? { key: "bots.repoSetup.step.createdPrivate", todoKey: "bots.repoSetup.step.createPrivateTodo", values: { repository: known.repository } }
-				: { key: "bots.repoSetup.step.createdPublic", todoKey: "bots.repoSetup.step.createPublicTodo", values: { repository: known.repository } };
-		case "pushed":
-			return { key: "bots.repoSetup.step.pushed", todoKey: "bots.repoSetup.step.pushTodo", values: { branch: known.branch || "main" } };
 	}
 }
 
-const STEP_IDS: readonly StepId[] = ["git_init", "gitignore", "first_commit", "github_created", "pushed"];
+const STEP_IDS: readonly StepId[] = ["git_init", "gitignore", "first_commit"];
 const isStepId = (id: string): id is StepId => (STEP_IDS as readonly string[]).includes(id);
 
 /** The steps a setup is about to run or is running, from its plan and the progress so far. */
 function runRows(path: string, plan: BotRepoPlan, progress: Partial<Record<StepId, StepState>>): StepRow[] {
-	const known = { path, repository: plan.repository, files: plan.includedFiles, isPrivate: plan.private };
+	const known = { path, files: plan.includedFiles };
 	return plan.steps.filter(isStepId).map((id) => ({ id, state: progress[id] ?? "pending", label: stepLabel(id, known) }));
 }
 
@@ -216,7 +194,7 @@ function RepoSetupStepsCard({ name, state, rows, detail, look, error, footer }: 
 	);
 }
 
-/** One folder's setup: how to set it up (S1), then a review of what will be pushed (S2). */
+/** One folder's setup: how to set it up (S1), then a review of the first commit (S2). */
 function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 	item: BotRepoToSetUp;
 	look?: string;
@@ -228,16 +206,15 @@ function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 	const [reviewing, setReviewing] = useState(false);
 	const { check } = item;
 	const gaps = check.gaps ?? [];
-	const notGit = gaps.some((gap) => gap.id === "not_git");
 	const options = gaps.flatMap((gap) => gap.options).filter((option, index, all) => all.findIndex((other) => other.id === option.id) === index);
 
 	if (reviewing) return <RepoReviewCard item={item} look={look} position={position} onBack={() => setReviewing(false)} onDone={onDone} />;
 
-	const choices = options.map((option): Choice => option.id === "create_github"
+	const choices = options.map((option): Choice => option.id === "init_local"
 		? {
 			id: option.id,
-			label: t("bots.repoSetup.createGitHub"),
-			hint: notGit ? t("bots.repoSetup.createGitHubHint") : t("bots.repoSetup.pushHint"),
+			label: t("bots.repoSetup.initLocal"),
+			hint: t("bots.repoSetup.initLocalHint"),
 			badge: option.recommended ? t("bots.repoSetup.recommended") : undefined,
 			onChoose: () => setReviewing(true),
 		}
@@ -249,7 +226,7 @@ function RepoSetupCard({ item, look, position, onDone, onPickOther }: {
 		});
 	return (
 		<QuestionCard
-			question={notGit ? t("bots.repoSetup.notGitQuestion", { name: check.name }) : t("bots.repoSetup.noRemoteQuestion", { name: check.name })}
+			question={t("bots.repoSetup.notGitQuestion", { name: check.name })}
 			choices={choices}
 			busy={false}
 		/>
@@ -265,22 +242,14 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 }) {
 	const { t } = useTranslation();
 	const { check } = item;
-	const fields = (check.gaps ?? []).flatMap((gap) => gap.options).find((option) => option.id === "create_github")?.inputs ?? [];
-	const owners = check.owners ?? [];
-	const [owner, setOwner] = useState(owners[0] ?? "");
-	const [name, setName] = useState(fields.find((field) => field.id === "name")?.default || check.name);
-	const [visibility, setVisibility] = useState<Visibility>(fields.find((field) => field.id === "visibility")?.default === "public" ? "public" : "private");
 	const [gitignore, setGitignore] = useState(true);
 	const [suggested, setSuggested] = useState<string>();
 	const [error, setError] = useState<string>();
-	// Set while Create and push runs, and after it fails: each step's state as the daemon reports it.
 	const [run, setRun] = useState<{ plan: BotRepoPlan; progress: Partial<Record<StepId, StepState>>; failed?: string }>();
 	const queryClient = useQueryClient();
-	// The user's yes to pushing the secret-looking files the plan lists; it
-	// covers only the list it was given for.
 	const [secretsYes, setSecretsYes] = useState<string>();
-	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name));
+	const preview = { path: item.path, option: "init_local", gitignore };
+	const plan = useBotRepoPlan(preview, true);
 	const secrets = plan.data?.secrets ?? [];
 	const secretsKey = secrets.join("\n");
 	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
@@ -293,7 +262,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 
 	const submit = async () => {
 		const planned = plan.data;
-		if (!planned) return;
+		if (!planned || !secretsConfirmed || plan.isFetching || plan.isError) return;
 		setError(undefined);
 		setRun({ plan: planned, progress: {} });
 		const onProgress = (event: BotRepoSetupProgress) =>
@@ -310,7 +279,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				progress: Object.fromEntries(Object.entries(current.progress).map(([id, state]) => [id, state === "running" ? "failed" : state])),
 			});
 			// Some steps may have run: the next preview starts from where the folder is now.
-			void queryClient.invalidateQueries({ queryKey: ["bots", "repo-plan"] });
+			void queryClient.invalidateQueries({ queryKey: ["repo-setup", "plan"] });
 		}
 	};
 	const busy = Boolean(run);
@@ -321,7 +290,6 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 		// "acme/notes-app · Private", and "· 1 of 2" when several folders are being set up.
 		const detail = [
 			run.plan.repository,
-			t(run.plan.private ? "bots.repoSetup.private" : "bots.repoSetup.public"),
 			...(position ? [t("bots.repoSetup.position", position)] : []),
 		].join(" · ");
 		return run.failed ? (
@@ -363,53 +331,6 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 			}}
 		>
 			<p className="px-1 text-sm font-medium text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
-			{/* The three controls share one column, as wide as the widest, so the name field matches the two pickers. */}
-			<div className="grid w-fit max-w-full grid-cols-[auto_minmax(10rem,max-content)] items-center gap-x-3 gap-y-2 px-1">
-				<Label htmlFor="bot-repo-setup-owner" className="text-sm text-muted-foreground">{t("bots.repoSetup.owner")}</Label>
-				{owners.length ? (
-					<Select value={owner} onValueChange={setOwner} disabled={busy}>
-						<SelectTrigger id="bot-repo-setup-owner" className="w-full min-w-40">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
-							{owners.map((account) => <SelectItem key={account} value={account}>{account}</SelectItem>)}
-						</SelectContent>
-					</Select>
-				) : (
-					<div className="flex min-w-0 flex-col gap-1">
-						<Input
-							id="bot-repo-setup-owner"
-							value={owner}
-							disabled={busy}
-							placeholder={t("bots.repoSetup.ownerPlaceholder")}
-							onChange={(event) => setOwner(event.target.value)}
-							className="h-8"
-						/>
-						<span className="text-xs text-muted-foreground">{t("bots.repoSetup.signedOut")}</span>
-					</div>
-				)}
-				<Label htmlFor="bot-repo-setup-name" className="text-sm text-muted-foreground">{t("bots.repoSetup.name")}</Label>
-				<Input
-					id="bot-repo-setup-name"
-					value={name}
-					disabled={busy}
-					maxLength={100}
-					onChange={(event) => setName(event.target.value)}
-					size={12}
-					className="h-8 w-full"
-				/>
-				<Label htmlFor="bot-repo-setup-visibility" className="text-sm text-muted-foreground">{t("bots.repoSetup.visibility")}</Label>
-				<Select value={visibility} onValueChange={(value) => setVisibility(value === "public" ? "public" : "private")} disabled={busy}>
-					<SelectTrigger id="bot-repo-setup-visibility" className="w-full min-w-40">
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
-						<SelectItem value="private">{t("bots.repoSetup.private")}</SelectItem>
-						<SelectItem value="public">{t("bots.repoSetup.public")}</SelectItem>
-					</SelectContent>
-				</Select>
-			</div>
-
 			<div className="flex flex-col gap-1.5 px-1 pt-2" data-bot-repo-plan="">
 				{plan.isError ? (
 					<p className="text-sm text-muted-foreground">{apiErrorMessage(plan.error, t("bots.repoSetup.planFailed"))}</p>
@@ -418,7 +339,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 						<p className="flex items-center gap-2.5 text-sm text-foreground">
 							<FileText aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 							{!shown.newCommit
-								? t("bots.repoSetup.pushAsIs")
+								? item.path
 								: shown.includedFiles === 0
 									? t("bots.repoSetup.emptyCommit")
 									: t("bots.repoSetup.included", { count: shown.includedFiles })}
@@ -464,7 +385,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 							) : null}
 						</ul>
 						<p className="text-xs text-muted-foreground">
-							{visibility === "public" ? t("bots.repoSetup.secretsPublic") : t("bots.repoSetup.secretsPrivate")}
+							{t("bots.repoSetup.secretsPrivate")}
 							{" "}
 							{shown.newCommit && !gitignore && ignoreLines.length ? t("bots.repoSetup.secretsUseGitignore") : t("bots.repoSetup.secretsMove")}
 						</p>
@@ -499,7 +420,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				<Button type="button"
 					variant="primary"
 					size="sm"
-					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}
+					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed}
 					onClick={() => void submit()}
 				>
 					{t("bots.repoSetup.apply")}

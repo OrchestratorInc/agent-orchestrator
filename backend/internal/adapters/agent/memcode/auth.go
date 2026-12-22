@@ -2,6 +2,7 @@ package memcode
 
 import (
 	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}
-	env := os.Environ()
+	env := agentlaunch.EnvironmentFor("", os.Environ())
 	// Catalog refresh is read-only; the native CLI otherwise checks for a
 	// background self-update when invoked.
 	env = append(env, "MEMCODE_AUTO_UPDATE=off")

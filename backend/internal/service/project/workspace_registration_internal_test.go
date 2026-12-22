@@ -9,10 +9,9 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 )
 
-func TestInitWorkspaceParentRollsBackWhenDefaultMarkerFails(t *testing.T) {
+func TestInitWorkspaceParentRollsBackWhenStagingFails(t *testing.T) {
 	parent := t.TempDir()
 	gitignorePath := filepath.Join(parent, ".gitignore")
 	originalGitignore := []byte("keep-me\n")
@@ -28,15 +27,15 @@ func TestInitWorkspaceParentRollsBackWhenDefaultMarkerFails(t *testing.T) {
 			}
 			return "", nil
 		}
-		return "", errors.New("config failed")
+		return "", errors.New("staging failed")
 	}
 
 	err := initWorkspaceParentWithGit(context.Background(), parent, nil, runGit)
 	if err == nil {
-		t.Fatal("initWorkspaceParentWithGit succeeded, want marker failure")
+		t.Fatal("initWorkspaceParentWithGit succeeded, want staging failure")
 	}
 	if _, statErr := os.Stat(filepath.Join(parent, ".git")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf(".git after marker failure = %v, want removed", statErr)
+		t.Fatalf(".git after staging failure = %v, want removed", statErr)
 	}
 	gotGitignore, readErr := os.ReadFile(gitignorePath)
 	if readErr != nil {
@@ -47,7 +46,7 @@ func TestInitWorkspaceParentRollsBackWhenDefaultMarkerFails(t *testing.T) {
 	}
 	wantCalls := [][]string{
 		{"init", "-b", domain.DefaultBranchName},
-		{"config", "--local", gitdefault.ManagedDefaultConfigKey, domain.DefaultBranchName},
+		{"add", "-A"},
 	}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Fatalf("git calls = %#v, want %#v", calls, wantCalls)

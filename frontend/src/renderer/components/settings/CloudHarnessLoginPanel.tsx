@@ -101,7 +101,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	onPendingChange?: (pending: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl: _baseUrl } = useCloudCp();
 	const queryClient = useQueryClient();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
@@ -145,13 +145,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 
 	useEffect(() => {
 		if (agent !== "agy") return;
-		let current = true;
 		setAgyLoginAvailable(null);
-		void aoBridge.cloud.providerAuthAvailable(agent).then(
-			(available) => { if (current) setAgyLoginAvailable(available === true); },
-			() => { if (current) setAgyLoginAvailable(false); },
-		);
-		return () => { current = false; };
 	}, [agent]);
 
 	// Whether a browser login is waiting, and whether the panel has left the page,
@@ -170,7 +164,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 
 	const cancelBrowserLogin = () => {
 		loginCancelledRef.current = true;
-		void aoBridge.cloud.cancelProviderAuth();
+
 	};
 
 	// Leaving the page (another tab, harness or search) abandons a waiting
@@ -235,12 +229,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 			// locally so local sessions use the same login. Only the default
 			// account's (the main process reads which account the control plane
 			// saved it as): another account must not change what local sessions use.
-			await aoBridge.cloud.connectProviderAuth({
-				baseUrl,
-				provider: agent,
-				persistLocalClaudeToken: agent === "claude-code",
-				...(account ? { account: account.id } : {}),
-			});
+			await Promise.reject(new Error("Online services are unavailable."));
 			await finish();
 		} catch (err) {
 			if (!loginCancelledRef.current) setError(err instanceof Error ? err.message : t("cloudCredential.failed"));

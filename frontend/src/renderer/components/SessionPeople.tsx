@@ -6,7 +6,6 @@ import { useCloudSessionLive } from "../hooks/useCloudSessionLive";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { orderSessionPeople, personInitials, SESSION_PEOPLE_SHOWN, sessionPeopleFromLive, type SessionPerson } from "../lib/session-people";
 import { cn } from "../lib/utils";
-import { ShareSessionDialog } from "./ShareSessionDialog";
 import { Button } from "./ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Pressable } from "./ui/pressable";
@@ -116,7 +115,7 @@ function SessionPersonAvatar({ person }: { person: SessionPerson }) {
  * from the dialog or from Project settings. An orchestrator is never shared on
  * its own: its Share shares the whole project.
  */
-export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, sessionName, projectName, standaloneAgent, shareProject = false, viewOnly }: {
+export function SessionPeopleControl({ orgId, projectId: _projectId, sessionId, canShare, sessionName: _sessionName, projectName: _projectName, standaloneAgent: _standaloneAgent, shareProject: _shareProject = false, viewOnly: _viewOnly }: {
 	orgId: string;
 	projectId: string;
 	sessionId: string;
@@ -132,8 +131,8 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 }) {
 	const { t } = useTranslation();
 	const { userId } = useCloudCp();
-	const teams = useTeamsEnabled();
-	const [open, setOpen] = useState(false);
+	useTeamsEnabled();
+	const [, setOpen] = useState(false);
 	const live = useCloudSessionLive(orgId, sessionId, true);
 	const me = live?.you || userId;
 	const present = live ? sessionPeopleFromLive(live) : [];
@@ -151,20 +150,7 @@ export function SessionPeopleControl({ orgId, projectId, sessionId, canShare, se
 					<span data-compact-label>{t("share.button")}</span>
 				</Button>
 			)}
-			{canShare ? (
-				<ShareSessionDialog
-					open={open}
-					onOpenChange={setOpen}
-					orgId={orgId}
-					projectId={projectId}
-					sessionId={shareProject ? undefined : sessionId}
-					sessionName={shareProject ? undefined : sessionName}
-					projectName={projectName}
-					people={teams}
-					standaloneAgent={standaloneAgent}
-					viewOnly={viewOnly}
-				/>
-			) : null}
+			{canShare ?null : null}
 		</>
 	);
 }

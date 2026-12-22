@@ -41,21 +41,6 @@ vi.mock("../../hooks/useCloudCp", () => ({
 	}),
 }));
 
-// Mirror the main process: cancelling aborts the pending login, whose IPC call
-// then rejects with the cancellation error.
-function pendingLogin() {
-	let reject: (err: Error) => void = () => {};
-	bridgeMocks.connectProviderAuth.mockImplementation(
-		() =>
-			new Promise((_resolve, rej) => {
-				reject = rej;
-			}),
-	);
-	bridgeMocks.cancelProviderAuth.mockImplementation(async () => {
-		reject(new Error("Error invoking remote method 'cloud:connectProviderAuth': Error: Login was cancelled."));
-	});
-}
-
 function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarnessLoginAccount) {
 	const onClose = vi.fn();
 	const view = render(
@@ -78,34 +63,12 @@ describe("CloudHarnessLoginPanel", () => {
 		bridgeMocks.openExternal.mockReset();
 	});
 
-	it("does not offer Google login in an unconfigured build", async () => {
+	it.each([false, true])("never requests hosted Google login with stored availability %s", available => {
+		bridgeMocks.providerAuthAvailable.mockResolvedValue(available);
 		renderPanel("agy");
-		expect(await screen.findByText("Antigravity sign-in is not available in this build.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
+		expect(bridgeMocks.providerAuthAvailable).not.toHaveBeenCalled();
 		expect(bridgeMocks.connectProviderAuth).not.toHaveBeenCalled();
-	});
-
-	it("does not offer Google login when the availability check fails", async () => {
-		bridgeMocks.providerAuthAvailable.mockRejectedValue(new Error("Availability unavailable"));
-		renderPanel("agy");
-		expect(await screen.findByText("Antigravity sign-in is not available in this build.")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
-	});
-
-	it("offers Google login only after main confirms configuration", async () => {
-		bridgeMocks.providerAuthAvailable.mockResolvedValue(true);
-		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
-		const user = userEvent.setup();
-		const { onClose } = renderPanel("agy");
-		// While the build is asked, the panel says it is checking instead of standing empty.
-		expect(screen.getByRole("status")).toHaveTextContent("Checking…");
-		expect(screen.queryByRole("button", { name: "Log in with Google" })).toBeNull();
-		await user.click(await screen.findByRole("button", { name: "Log in with Google" }));
-		expect(screen.queryByText("Checking…")).toBeNull();
-		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test", provider: "agy", persistLocalClaudeToken: false,
-		});
-		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
 	it("defaults Claude Code to logging in with Anthropic and offers the fallbacks", () => {
@@ -116,82 +79,20 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 	});
 
-	it("logs in through the browser as a personal credential that also covers local sessions", async () => {
-		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
-		const user = userEvent.setup();
+	it("refuses hosted authentication before opening a browser or supplying an account", async () => {
 		const { onClose } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-
-		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test",
-			provider: "claude-code",
-			persistLocalClaudeToken: true,
-		});
-		await waitFor(() => expect(onClose).toHaveBeenCalled());
-	});
-
-	it("cancels a pending browser login without showing an error", async () => {
-		pendingLogin();
-		const user = userEvent.setup();
-		const { onClose } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-		expect(screen.getByRole("status")).toHaveTextContent("Waiting for browser…");
-		expect(screen.queryByRole("button", { name: "Log in with Anthropic" })).toBeNull();
-
-		await user.click(screen.getByRole("button", { name: "Cancel" }));
-
-		expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
-		expect(await screen.findByRole("button", { name: "Log in with Anthropic" })).toBeEnabled();
-		expect(screen.queryByRole("alert")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(bridgeMocks.connectProviderAuth).not.toHaveBeenCalled();
+		expect(bridgeMocks.openExternal).not.toHaveBeenCalled();
+		expect(cloudMocks.addAgentAccount).not.toHaveBeenCalled();
 		expect(onClose).not.toHaveBeenCalled();
-	});
-
-	it("abandons a waiting browser login when the panel leaves the page, and closes nothing later", async () => {
-		let resolve: () => void = () => {};
-		bridgeMocks.connectProviderAuth.mockImplementation(() => new Promise<void>((res) => { resolve = res; }));
-		const user = userEvent.setup();
-		const { onClose, unmount } = renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-
-		unmount();
-		expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
-		// Should the login still finish, the panel that left closes nothing.
-		resolve();
-		await new Promise((done) => setTimeout(done, 0));
-		expect(onClose).not.toHaveBeenCalled();
-	});
-
-	it("reports a waiting browser login and its end, so the page keeps its harness open meanwhile", async () => {
-		pendingLogin();
-		const onPendingChange = vi.fn();
-		const user = userEvent.setup();
-		render(
-			<QueryClientProvider client={new QueryClient()}>
-				<CloudHarnessLoginPanel agent="claude-code" onClose={vi.fn()} onPendingChange={onPendingChange} />
-			</QueryClientProvider>,
-		);
-		expect(onPendingChange).not.toHaveBeenCalled();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-		expect(onPendingChange).toHaveBeenLastCalledWith(true);
-
-		await user.click(screen.getByRole("button", { name: "Cancel" }));
-		await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(false));
-		expect(onPendingChange).toHaveBeenCalledTimes(2);
 	});
 
 	it("leaves nothing to cancel when the panel leaves before any browser login", () => {
 		const { unmount } = renderPanel();
 		unmount();
 		expect(bridgeMocks.cancelProviderAuth).not.toHaveBeenCalled();
-	});
-
-	it("still shows a real login failure", async () => {
-		bridgeMocks.connectProviderAuth.mockRejectedValue(new Error("Claude sign-in did not complete."));
-		const user = userEvent.setup();
-		renderPanel();
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-
-		expect(await screen.findByRole("alert")).toHaveTextContent("Claude sign-in did not complete.");
 	});
 
 	it("takes a setup token as the local key form does, with the local hint for getting one", async () => {
@@ -255,23 +156,6 @@ describe("CloudHarnessLoginPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 
 		expect(cloudMocks.putUserAgentConnection).toHaveBeenCalledWith("cursor", { credentialType: "api_key", secret: "cursor-key" });
-		await waitFor(() => expect(onClose).toHaveBeenCalled());
-	});
-
-	it("saves a login as another account, leaving the local login to the main process", async () => {
-		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
-		const user = userEvent.setup();
-		const { onClose } = renderPanel("claude-code", { id: "new" });
-		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
-
-		// The main process keeps it for local sessions only if the control plane
-		// saved it as the default account.
-		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test",
-			provider: "claude-code",
-			persistLocalClaudeToken: true,
-			account: "new",
-		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 

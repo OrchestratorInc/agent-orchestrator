@@ -95,6 +95,9 @@ func (p *Plugin) Manifest() adapters.Manifest {
 // prompts keep their previous one-shot behavior. `-p` takes the prompt as an
 // argument, so a leading "-" is not read as a flag.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("qwen"); err != nil {
+		return nil, err
+	}
 	binary, err := p.qwenBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -141,6 +144,9 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.Launch
 // the hook-derived native session id has not landed yet, so callers can fall
 // back to fresh launch behavior. Note: ports.RestoreConfig carries no Prompt.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("qwen"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -341,16 +347,7 @@ func (p *Plugin) InvalidateBinaryResolution() {
 // `--approval-mode` choices (plan|default|auto-edit|auto|yolo). Default emits no
 // flag so Qwen resolves its starting mode from the user's own config.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's Qwen Code config/default behavior.
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--approval-mode", "auto-edit")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--approval-mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--approval-mode", "yolo")
-	}
+
 }
 
 // appendModelFlag appends --model if a non-empty model is configured.

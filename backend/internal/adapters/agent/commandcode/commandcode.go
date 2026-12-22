@@ -100,6 +100,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // Permissions map onto `--permission-mode`; bypass uses `--yolo`. Default omits
 // the flag so Command Code uses its configured default.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("command-code"); err != nil {
+		return nil, err
+	}
 	binary, err := p.binary(ctx)
 	if err != nil {
 		return nil, err
@@ -111,7 +114,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	cmd = []string{binary, "--skip-onboarding", "--no-auto-update", "--trust"}
+	cmd = []string{binary, "--skip-onboarding", "--no-auto-update"}
 	appendPermissionFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	appendEffortFlag(&cmd, cfg.Config)
@@ -147,6 +150,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // native session id. ok=false otherwise, so the restore manager falls back to a
 // fresh launch with AO's saved prompt.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("command-code"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -171,7 +177,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	MigrateNativeHistory(cfg.DataDir, domain.SessionID(cfg.Session.ID), agentSessionID)
 
 	cmd = make([]string, 0, 8)
-	cmd = append(cmd, binary, "--skip-onboarding", "--no-auto-update", "--trust")
+	cmd = append(cmd, binary, "--skip-onboarding", "--no-auto-update")
 	appendPermissionFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	appendEffortFlag(&cmd, cfg.Config)
@@ -234,14 +240,7 @@ func appendEffortFlag(cmd *[]string, cfg ports.AgentConfig) {
 // Command Code has no separate "auto" tier, so accept-edits and auto both use
 // `--permission-mode accept-edits`; bypass uses `--yolo`.
 func appendPermissionFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to Command Code's own default (or user config).
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--permission-mode", "accept-edits")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--yolo")
-	}
+
 }
 
 // InvalidateBinaryResolution forgets the cached executable path, so the next

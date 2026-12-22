@@ -19,7 +19,9 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"unknown done reports mode", ProjectConfig{DoneReports: "sometimes"}, true},
 		{"silent workers off", ProjectConfig{SilentWorkers: SilentWorkersOff}, false},
 		{"unknown silent workers mode", ProjectConfig{SilentWorkers: "loud"}, true},
-		{"good agent config", ProjectConfig{AgentConfig: AgentConfig{Model: "m", Permissions: PermissionModeAuto}}, false},
+		{"good agent config", ProjectConfig{AgentConfig: AgentConfig{Model: "m", Permissions: PermissionModeDefault}}, false},
+		{"reject bypass", ProjectConfig{AgentConfig: AgentConfig{Permissions: PermissionModeBypassPermissions}}, true},
+		{"reject auto approval", ProjectConfig{AgentConfig: AgentConfig{Permissions: PermissionModeAuto}}, true},
 		{"good agent mode", ProjectConfig{AgentConfig: AgentConfig{Mode: "ultra"}}, false},
 		{"bad agent mode", ProjectConfig{AgentConfig: AgentConfig{Mode: "turbo"}}, true},
 		{"bad permission", ProjectConfig{AgentConfig: AgentConfig{Permissions: "yolo"}}, true},
@@ -414,6 +416,29 @@ func TestRedactRepoURL(t *testing.T) {
 	for in, want := range cases {
 		if got := redactRepoURL(in); got != want {
 			t.Errorf("redactRepoURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestScriptTrustBindsContentAndLocation(t *testing.T) {
+	cfg := ProjectConfig{Env: map[string]string{"TZ": "UTC", "LANG": "C"}, PostCreate: []string{"go test"}, PreRemove: []string{"echo done"}, Symlinks: []string{"assets.txt"}}
+	if cfg.ScriptsTrusted("project", "/repo") {
+		t.Fatal("trusted a legacy command")
+	}
+	cfg.ScriptTrust = ScriptTrustDigest("project", "/repo", cfg)
+	if !cfg.ScriptsTrusted("project", "/repo") || cfg.ScriptsTrusted("other", "/repo") || cfg.ScriptsTrusted("project", "/other") {
+		t.Fatal("wrong project binding")
+	}
+	for _, mutate := range []func(*ProjectConfig){
+		func(c *ProjectConfig) { c.PostCreate = []string{"echo changed"} },
+		func(c *ProjectConfig) { c.PreRemove = nil },
+		func(c *ProjectConfig) { c.Symlinks = []string{".env"} },
+		func(c *ProjectConfig) { c.Env = map[string]string{"LANG": "other"} },
+	} {
+		changed := cfg
+		mutate(&changed)
+		if changed.ScriptsTrusted("project", "/repo") {
+			t.Fatal("retained trust after change")
 		}
 	}
 }

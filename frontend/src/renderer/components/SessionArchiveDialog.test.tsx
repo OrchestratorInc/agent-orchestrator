@@ -3,7 +3,6 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { aoBridge } from "../lib/bridge";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
 
@@ -52,15 +51,6 @@ test("says how many of the artifacts are published, since their links stop worki
 	const dialog = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
 	expect(within(dialog).getByRole("checkbox", { name: "Also delete 2 artifacts" })).toBeTruthy();
 	expect(within(dialog).getByText(/1 public link will stop working\./)).toBeTruthy();
-});
-
-test("looks a cloud session's links up on this computer, since its file list does not say which are published", async () => {
-	const inspect = vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ name: "report.html", unsupported: false, fingerprint: "f", shareId: "share-1" });
-	render(withQueries(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={cloudSession} trigger={<span />} />));
-
-	expect(await screen.findByText(/public link will stop working/)).toBeInTheDocument();
-	expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ source: "cloud", orgId: "org-1", sessionId: "session-1", path: "report.html", baseUrl: "https://cp.test" }), { linkOnly: true });
-	inspect.mockRestore();
 });
 
 test("counts artifacts as the lists show them, and says the delete takes their other files too", () => {

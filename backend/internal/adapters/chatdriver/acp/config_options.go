@@ -57,6 +57,9 @@ func (c *conversation) SetConfigOption(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if !ports.SafeChatChoice(c.harness, id, value.Select) || c.noFileEdits && id == "mode" && value.Select == "auto" {
+		return nil, ports.ErrChatPermissionModeUnsupported
+	}
 	c.mu.Lock()
 	sessionID := c.sessionID
 	closed := c.closed

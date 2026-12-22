@@ -1647,7 +1647,6 @@ describe("NotificationCenter with the Notifications revamp", () => {
 
 	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
 		renderNotificationCenter(undefined, placement);
-		expect(screen.getByRole("button", { name: /unread notifications/ })).toHaveAttribute("data-telemetry-id", "sidebar.notifications");
 
 		await clickOpen();
 

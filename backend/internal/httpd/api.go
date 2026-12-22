@@ -418,7 +418,7 @@ func serveWithSetupBudget(next http.Handler, w http.ResponseWriter, req *http.Re
 // Register mounts the bounded /api/v1 REST surface. Long-lived surfaces such
 // as muxed terminal streams stay outside this timeout group.
 func (a *API) Register(root chi.Router) {
-	a.connectors.RegisterRoot(root)
+
 	timeout := a.cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = config.DefaultRequestTimeout
@@ -549,45 +549,36 @@ func (a *API) Register(root chi.Router) {
 			a.automations.Register(r)
 			a.desktop.Register(r)
 			a.usage.Register(r)
-			a.prs.Register(r)
+
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.followUps.Register(r)
 			a.routines.Register(r)
-			a.push.Register(r)
-			a.webhook.Register(r)
+
 			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
-			a.sessionMoves.Register(r)
+
 			a.fs.Register(r)
 			a.shellTerms.Register(r)
-			a.bots.Register(r)
-			a.botFolders.Register(r)
-			a.repoSetup.Register(r)
-			a.connectors.Register(r)
+
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
 			a.panes.Register(r)
-			a.cloudSuggest.Register(r)
+
 			a.system.Register(r)
-			a.identity.Register(r)
-			a.endpoints.Register(r)
-			a.hostUpdate.Register(r)
-			a.telemetryID.Register(r)
-			a.systemInstall.Register(r)
+
 			a.computerUse.Register(r)
 			a.dictation.Register(r)
 			a.agentAuth.Register(r)
 			a.agentMCP.Register(r)
-			a.linkPreview.Register(r)
-			a.prPreview.Register(r)
+
 			a.sessionSearch.Register(r)
-			a.github.Register(r)
+
 			a.access.Register(r)
 			// Sibling REST controllers plug in here.
 		})
@@ -598,7 +589,7 @@ func (a *API) Register(root chi.Router) {
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
 	})
-	root.With(middleware.Timeout(timeout)).Group(a.automations.RegisterHook)
+
 }
 
 // sessionImportRoute covers the scan and the import: both read every chosen history.

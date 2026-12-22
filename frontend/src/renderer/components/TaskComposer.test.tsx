@@ -52,7 +52,7 @@ vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 		...actual,
 		useChatPermissionModesQuery: (host: string | undefined, harness: string | undefined) => h.realPermissionDiscovery
 			? actual.useChatPermissionModesQuery(host, harness)
-			: { data: harness ? { modes: new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]), unavailable: new Map() } : undefined, isPending: false },
+			: { data: harness ? { modes: new Map([[harness, harness === "codex" ? ["default", "ask"] : ["default"]]]), unavailable: new Map() } : undefined, isPending: false },
 	};
 });
 
@@ -113,8 +113,6 @@ vi.mock("../lib/host-clients", () => ({
 	subscribeConnectedHosts: () => () => undefined,
 }));
 
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
-
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
 	cloudProjectsQueryKey: ["cloud-projects"] as const,
@@ -165,11 +163,8 @@ import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
-import { aoBridge } from "../lib/bridge";
-import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID } from "../types/workspace";
-import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
 
 function Wrap({ children, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }) }: {
 	children: ReactNode;
@@ -1465,7 +1460,6 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("File attachments are not supported for cloud tasks yet.");
 		expect(onCreated).not.toHaveBeenCalled();
 		expect(h.post).not.toHaveBeenCalled();
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { project_id: "cloud-1" });
 	});
 
 	it("starts a cloud task in the default session mode, as a local task does", async () => {
@@ -1868,83 +1862,6 @@ describe("TaskComposer", () => {
 		expect(delegate.mock.calls[1][1].body.clientRequestId).toBe(delegate.mock.calls[0][1].body.clientRequestId);
 	});
 
-	it("offers an explicit approval-less retry from structured capability details", async () => {
-		h.get.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) {
-				return { data: { agent: "cursor", selectionMode: "text", models: [], allowCustom: true } };
-			}
-			return { data: { status: "ok", project: { agent: "cursor", config: {} } } };
-		});
-		h.post
-			.mockResolvedValueOnce({
-				error: {
-					code: "SESSION_MODE_UNSUPPORTED",
-					message: "This provider cannot satisfy the selected approval policy",
-					details: {
-						missingCapabilities: ["approvals"],
-						allowedApprovalModes: ["bypass-permissions"],
-					},
-				},
-			})
-			.mockResolvedValueOnce({ data: { workerId: "sess-pi" } });
-		const onCreated = vi.fn();
-
-		render(
-			<Wrap>
-				<TaskComposer projectId="proj-1" onCreated={onCreated} />
-			</Wrap>,
-		);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "cursor"));
-		fireEvent.change(task(), { target: { value: "Use approval-less Chat" } });
-		fireEvent.click(screen.getByText("Start task"));
-
-		const fallback = await screen.findByRole("button", { name: "Start without approvals" });
-		fireEvent.click(fallback);
-		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-pi"));
-		expect(h.post).toHaveBeenLastCalledWith(
-			"/api/v1/orchestrators/delegate",
-			expect.objectContaining({
-				body: expect.objectContaining({ approvalMode: "bypass-permissions" }),
-			}),
-		);
-		expect(h.post.mock.calls[1][1].body).not.toHaveProperty("mode");
-	});
-
-	it("starts a standalone Unreal task in Chat after approval-less retry", async () => {
-		h.agentCatalog = { agents: [agentReadiness("unreal-agent", "Unreal Agent")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") {
-				return { data: { defaultSessionMode: "tui", chatHarnesses: ["unreal-agent"] } };
-			}
-			if (path.includes("/models")) {
-				return { data: { agent: "unreal-agent", selectionMode: "text", models: [], allowCustom: true } };
-			}
-			return { data: { status: "ok", project: { config: {} } } };
-		});
-		h.post
-			.mockResolvedValueOnce({
-				error: {
-					code: "SESSION_MODE_UNSUPPORTED",
-					message: "This provider cannot satisfy the selected approval policy",
-					details: { missingCapabilities: ["approvals"], allowedApprovalModes: ["bypass-permissions"] },
-				},
-			})
-			.mockResolvedValueOnce({ data: { session: { id: "sess-unreal" } } });
-		const onCreated = vi.fn();
-
-		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={onCreated} /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "unreal-agent"));
-		fireEvent.change(task(), { target: { value: "Say hello" } });
-		fireEvent.click(startTask());
-		fireEvent.click(await screen.findByRole("button", { name: "Start without approvals" }));
-
-		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-unreal"));
-		expect(h.post.mock.calls[0][1].body).toMatchObject({ harness: "unreal-agent", mode: "chat" });
-		expect(h.post.mock.calls[1][1].body).toMatchObject({
-			harness: "unreal-agent", mode: "chat", approvalMode: "bypass-permissions",
-		});
-	});
-
 	it("starts Docker Agent in Chat without a terminal fallback", async () => {
 		h.agentCatalog = { agents: [agentReadiness("docker-agent", "Docker Agent")] };
 		h.get.mockImplementation(async (path: string) => {
@@ -1970,7 +1887,6 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Say hello" } });
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { scope: "standalone" });
 	});
 
 	it("reports dirty then clears it on unmount", () => {
@@ -3565,33 +3481,6 @@ describe("TaskComposer Cloud model catalog", () => {
 		await waitFor(() => expect(h.cloudListUserAgentModels.mock.calls.length).toBeGreaterThan(reads));
 	});
 
-	it("offers an owner the trial when the free hour is used, without opening Settings", async () => {
-		const queryClient = cloudFixture("codex");
-		h.cloudCanManageBilling = true;
-		queryClient.setQueryData(["cloud-billing", "org-1"], {
-			enabled: true, exempt: false, plan: "free", entitled: false,
-			plans: [{ name: "starter", id: "price_1", unitAmount: 2000, currency: "usd", interval: "month", trialDays: 7 }],
-		});
-		const message = "Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.";
-		h.cloudCreateSession.mockRejectedValue(new CloudCpError(message, { status: 402, code: "FREE_CLOUD_USED" }));
-		h.cloudCreateBillingCheckout.mockReset().mockResolvedValue({ url: "https://checkout.stripe.test/cs_task" });
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		useUiStore.setState({ settingsModal: null });
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await waitForTaskReady();
-		fireEvent.change(task(), { target: { value: "Refactor the billing module" } });
-		fireEvent.click(startTask());
-		expect(await screen.findByText(message)).toBeInTheDocument();
-		expect(useUiStore.getState().settingsModal).toBeNull();
-		// A double click opens one Checkout.
-		fireEvent.click(screen.getByRole("button", { name: "Start 7-day trial" }));
-		fireEvent.click(screen.getByRole("button", { name: "Start 7-day trial" }));
-		await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://checkout.stripe.test/cs_task"));
-		expect(h.cloudCreateBillingCheckout).toHaveBeenCalledTimes(1);
-		expect(h.cloudCreateBillingCheckout).toHaveBeenCalledWith("org-1", "starter");
-		openExternal.mockRestore();
-	});
-
 	it("follows the org's billing when it is read again: no trial left offers the plans", async () => {
 		const queryClient = cloudFixture("codex");
 		h.cloudCanManageBilling = true;
@@ -3608,19 +3497,6 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(await screen.findByRole("button", { name: "Start 7-day trial" })).toBeInTheDocument();
 		act(() => queryClient.setQueryData(["cloud-billing", "org-1"], billing()));
 		expect(await screen.findByRole("button", { name: "Choose a plan" })).toBeInTheDocument();
-	});
-
-	it("tells a member who can start the trial when the free hour is used", async () => {
-		const queryClient = cloudFixture("codex");
-		h.cloudCanManageBilling = false;
-		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", { status: 402, code: "FREE_CLOUD_USED" }));
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await waitForTaskReady();
-		fireEvent.change(task(), { target: { value: "Refactor the billing module" } });
-		fireEvent.click(startTask());
-		expect(await screen.findByText("Your free hour in Orchestrator Cloud is used. Ask an owner or admin of your organization to start a trial.")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Start 7-day trial" })).not.toBeInTheDocument();
-		h.cloudCanManageBilling = true;
 	});
 
 	it("starts a local project's task on its own model after a Cloud project, not on the last local project's (B1)", async () => {
@@ -4089,25 +3965,6 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		queryClient.setQueryData(["cloud-sessions", h.cloudBaseUrl, h.cloudOrgId], [orchestratorSession(orchestrator), ...others]);
 	}
 
-	/** The orchestrator's Chat, open elsewhere in this window, following its live state; returns how to send that state. */
-	async function openOrchestratorChat() {
-		const listeners = new Map<string, (event: CloudCpStreamEvent) => void>();
-		const bridge = {
-			openStream: vi.fn(async () => ({ streamId: "orch-stream" })),
-			closeStream: vi.fn((streamId: string) => listeners.delete(streamId)),
-			onStreamEvent: vi.fn((streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
-				listeners.set(streamId, listener);
-				return () => listeners.delete(streamId);
-			}),
-		};
-		liveCleanups.push(subscribeCloudSessionEvents({ baseUrl: h.cloudBaseUrl, orgId: h.cloudOrgId, sessionId: "orch-1" }, { live: true }, { bridge }));
-		await waitFor(() => expect(listeners.has("orch-stream")).toBe(true));
-		return (chatSettings: Record<string, string>) => act(() => listeners.get("orch-stream")?.({
-			type: "chunk",
-			data: `event: session.live\ndata: ${JSON.stringify({ type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1", chatSettings, canConfigure: true })}\n\n`,
-		}));
-	}
-
 	const catalog = () => releaseCatalog([
 		{ id: "claude-sonnet-test", displayName: "Sonnet", default: true, efforts: ["low", "medium", "high"] },
 		{ id: "claude-opus-test", displayName: "Opus", default: false, efforts: ["low", "medium", "high", "max"] },
@@ -4176,28 +4033,6 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		expect(screen.queryByRole("menuitem", { name: /claude-retired-test/ })).not.toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		expect(await startWithDefaults()).toMatchObject({ model: "claude-haiku-test" });
-	});
-
-	it("follows the orchestrator's open Chat, whose Default names no model", async () => {
-		const queryClient = cloudFixture("claude-code");
-		// Started on the agent's default, then set to Opus in its Chat: no model it started with to fall back on.
-		seedSessions(queryClient, { model: "" });
-		h.cloudListUserAgentModels.mockResolvedValue(catalog());
-		const sendLive = await openOrchestratorChat();
-		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		const picker = await screen.findByRole("button", { name: "Model" });
-		await waitFor(() => expect(picker).toHaveTextContent("Opus"));
-		sendLive({ model: "claude-haiku-test", reasoningEffort: "low" });
-		await waitFor(() => expect(picker).toHaveTextContent("Haiku"));
-		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Low");
-		// Set to the agent's own default, the orchestrator names no model to follow.
-		sendLive({ model: "default" });
-		await waitFor(() => expect(picker).toHaveTextContent("Sonnet"));
-		await userEvent.click(picker);
-		expect(await screen.findByRole("menuitem", { name: "Opus" })).toBeInTheDocument();
-		expect(screen.queryByText("Same as orchestrator")).not.toBeInTheDocument();
-		await userEvent.keyboard("{Escape}");
-		expect(await startWithDefaults()).toMatchObject({ model: "claude-sonnet-test" });
 	});
 
 	it("leaves out an orchestrator effort its model does not offer", async () => {
@@ -4514,10 +4349,10 @@ describe("useTaskLaunch Cloud start on send", () => {
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		let sessionId!: string;
-		await act(async () => { sessionId = await task.launch("Fix the bug", { clientRequestId: "req-1", approvalMode: "auto" }); });
+		await act(async () => { sessionId = await task.launch("Fix the bug", { clientRequestId: "req-1", approvalMode: "default" }); });
 		expect(sessionId).toBe("s-1");
 		expect(h.cloudCreateSession).toHaveBeenCalledOnce();
-		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-1", harness: "codex", prompt: "Fix the bug", displayName: "Fix the bug", approvalMode: "auto" });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-1", harness: "codex", prompt: "Fix the bug", displayName: "Fix the bug", approvalMode: "default" });
 		expect(h.cloudCreateSession.mock.calls[0][2]).toEqual({ idempotencyKey: "req-1" });
 		// The brief goes with the create; nothing renames or messages a session afterwards.
 		expect(h.cloudRenameSession).not.toHaveBeenCalled();
@@ -5119,21 +4954,21 @@ describe("useTaskLaunch on the new chat page", () => {
 });
 
 describe("Chat launch permission capability boundary", () => {
-	it.each(["proj-1", "__standalone__"])("preserves Unreal's omitted harness policy for direct and replay launches in %s", async (projectId) => {
+	it.each(["proj-1", "__standalone__"])("preserves Codex's omitted harness policy for direct and replay launches in %s", async (projectId) => {
 		h.realPermissionDiscovery = true;
-		h.agentCatalog = { agents: [agentReadiness("unreal-agent", "Unreal Agent")] };
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["unreal-agent"], agent: "unreal-agent" } };
-			if (path === "/api/v1/agents/chat/permission-modes") return { data: { agents: [{ agent: "unreal-agent", modes: ["bypass-permissions"] }] } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path === "/api/v1/agents/chat/permission-modes") return { data: { agents: [{ agent: "codex", modes: ["default", "ask"] }] } };
 			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
-			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "unreal-agent" } } } } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex" } } } } };
 		});
 		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
 		let task!: ReturnType<typeof useTaskLaunch>;
 		function Launcher() { task = useTaskLaunch({ projectId }); return null; }
 		render(<Wrap><Launcher /></Wrap>);
 		await waitFor(() => expect(task.canSubmit).toBe(true));
-		await waitFor(() => expect(task.approvalModes).toEqual(["bypass-permissions"]));
+		await waitFor(() => expect(task.approvalModes).toEqual(["default", "ask"]));
 		const replay = task.launchSnapshot();
 		expect(replay.approvalMode).toBeUndefined();
 		const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
@@ -5142,27 +4977,10 @@ describe("Chat launch permission capability boundary", () => {
 		const launches = h.post.mock.calls.filter(([route]) => route === path);
 		expect(launches).toHaveLength(2);
 		for (const [, options] of launches) expect(options.body).not.toHaveProperty("approvalMode");
-		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "bypass-permissions" }));
-		expect(task.launchSnapshot().approvalMode).toBe("bypass-permissions");
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "ask" }));
+		expect(task.launchSnapshot().approvalMode).toBe("ask");
 		await act(async () => { await task.launch("explicit policy"); });
-		expect(h.post).toHaveBeenLastCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "bypass-permissions" }) }));
-	});
-	it.each([
-		{ permissions: undefined, shown: "bypass-permissions" },
-		{ permissions: "accept-edits", shown: "accept-edits" },
-	])("shows $shown for a project set to $permissions when the app-wide default is bypass", async ({ permissions, shown }) => {
-		h.post.mockResolvedValue({ data: {} });
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "bypass-permissions" } } } };
-			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
-			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "claude-code", agentConfig: { permissions } } } } } };
-		});
-		let task!: ReturnType<typeof useTaskLaunch>;
-		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
-		render(<Wrap><Launcher /></Wrap>);
-		await waitFor(() => expect(task.canSubmit).toBe(true));
-		await waitFor(() => expect(task.turnSettings.approvalMode).toBe(shown));
-		expect(task.launchSnapshot().approvalMode).toBeUndefined();
+		expect(h.post).toHaveBeenLastCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "ask" }) }));
 	});
 	it("waits for this computer's settings before a launch, so the default it shows is the one the daemon applies", async () => {
 		let loadSettings!: (value: unknown) => void;
@@ -5178,15 +4996,15 @@ describe("Chat launch permission capability boundary", () => {
 		render(<Wrap><Launcher /></Wrap>);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(task.canSubmit).toBe(false);
-		loadSettings({ data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "bypass-permissions" } } } });
+		loadSettings({ data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"], harnessDefaults: { "claude-code": { permissions: "default" } } } });
 		await waitFor(() => expect(task.canSubmit).toBe(true));
-		expect(task.turnSettings.approvalMode).toBe("bypass-permissions");
+		expect(task.turnSettings.approvalMode).toBe("default");
 	});
 	it.each(["proj-1", "__standalone__"])("uses Kimi native permissions and preserves the chosen policy when switching back in %s", async (projectId) => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "kimi"], agent: "codex" } };
 			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
-			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex", agentConfig: { permissions: "auto" } } } } } };
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex", agentConfig: { permissions: "default" } } } } } };
 		});
 		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
 		let task!: ReturnType<typeof useTaskLaunch>;
@@ -5194,11 +5012,11 @@ describe("Chat launch permission capability boundary", () => {
 		render(<Wrap><Launcher /></Wrap>);
 		await waitFor(() => expect(task.canSubmit).toBe(true));
 		act(() => task.switchAgent("codex"));
-		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "accept-edits" }));
-		expect(task.turnSettings.approvalMode).toBe("accept-edits");
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "ask" }));
+		expect(task.turnSettings.approvalMode).toBe("ask");
 		const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
 		await act(async () => { await task.launch("supported permissions"); });
-		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "accept-edits" }) }));
+		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "ask" }) }));
 		act(() => task.switchAgent("kimi"));
 		await waitFor(() => expect(task.agent.value).toBe("kimi"));
 		expect(task.approvalModes).toEqual(["default"]);
@@ -5208,11 +5026,11 @@ describe("Chat launch permission capability boundary", () => {
 		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "default" }) }));
 		act(() => task.switchAgent("codex"));
 		await waitFor(() => expect(task.agent.value).toBe("codex"));
-		expect(task.approvalModes).toContain("auto");
-		expect(task.turnSettings.approvalMode).toBe("accept-edits");
-		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "auto" }));
-		await act(async () => { await task.launch("back on auto"); });
-		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "auto" }) }));
+		expect(task.approvalModes).toContain("ask");
+		expect(task.turnSettings.approvalMode).toBe("ask");
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "default" }));
+		await act(async () => { await task.launch("back on interactive"); });
+		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "default" }) }));
 	});
 });
 

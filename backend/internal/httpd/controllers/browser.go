@@ -55,7 +55,7 @@ type BrowserController struct {
 
 // Register adds browser status, command, and Chrome-mode routes to the API router.
 func (c *BrowserController) Register(r chi.Router) {
-	r.Post("/browser/remote-commands", c.executeRemote)
+
 	r.Get("/browser/status", c.status)
 	r.Post("/browser/commands", c.execute)
 	r.Get("/browser/chrome", c.chromeStatus)

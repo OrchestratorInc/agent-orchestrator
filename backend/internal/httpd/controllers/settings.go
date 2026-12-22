@@ -58,10 +58,9 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Get("/settings", c.get)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
-	r.Patch("/settings/skill-sharing", c.setSkillSharing)
-	c.registerSharedSkills(r)
+
 	r.Patch("/settings/canvas", c.setCanvas)
-	r.Patch("/settings/bots-experience", c.setBotsExperience)
+
 	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
 	r.Patch("/settings/orchestrator-notifications", c.setOrchestratorNotifications)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
@@ -72,7 +71,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
-	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
+
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 }
 

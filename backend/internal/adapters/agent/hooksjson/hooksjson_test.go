@@ -208,3 +208,35 @@ func TestErrorOriginStack(t *testing.T) {
 	err := (Manager{Label: "stack-test"}).Install(context.Background(), "")
 	errorstest.RequireOriginStack(t, err, "adapters/agent/hooksjson")
 }
+
+func TestLocalHooksRefuseLinkedSettings(t *testing.T) {
+	for _, link := range []string{".claude", ".claude/settings.local.json", ".claude/.gitignore"} {
+		t.Run(filepath.Base(link), func(t *testing.T) {
+			workspace, outside := t.TempDir(), t.TempDir()
+			destination := outside
+			if link != ".claude" {
+				if err := os.Mkdir(filepath.Join(workspace, ".claude"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				destination = filepath.Join(outside, "settings.local.json")
+			}
+			target := filepath.Join(outside, "settings.local.json")
+			if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(destination, filepath.Join(workspace, link)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			manager := Manager{Label: "test", Path: func(dir string) string { return filepath.Join(dir, ".claude", "settings.local.json") }, Managed: []HookSpec{{Event: "Stop", Command: "ao hooks test"}}}
+			if manager.Install(t.Context(), workspace) == nil || manager.Uninstall(t.Context(), workspace) == nil {
+				t.Fatal("accepted a linked settings path")
+			}
+			if _, err := manager.AreInstalled(t.Context(), workspace); err == nil {
+				t.Fatal("inspected a linked settings path")
+			}
+			if raw, err := os.ReadFile(target); err != nil || string(raw) != "{}" {
+				t.Fatal("changed external settings")
+			}
+		})
+	}
+}

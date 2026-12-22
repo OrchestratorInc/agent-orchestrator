@@ -60,7 +60,7 @@ describe("moveSession", () => {
 	});
 
 	it("keeps a session in Chat in Chat, with its approval mode, when Cloud runs its agent in Chat; otherwise in the terminal, and says so", async () => {
-		const chatExport = { ...exported, manifest: { ...exported.manifest, mode: "chat", permissions: "accept-edits" } };
+		const chatExport = { ...exported, manifest: { ...exported.manifest, mode: "chat", permissions: "default" } };
 		const run = async (chat: boolean) => {
 			const source = fakeDaemon({
 				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
@@ -72,10 +72,10 @@ describe("moveSession", () => {
 			return { request: cp.createSession.mock.calls[0][1], result };
 		};
 		const inChat = await run(true);
-		expect(inChat.request).toMatchObject({ interfaceMode: "chat", approvalMode: "accept-edits" });
+		expect(inChat.request).toMatchObject({ interfaceMode: "chat", approvalMode: "default" });
 		expect(inChat.result.warnings ?? []).toEqual([]);
 		const inTerminal = await run(false);
-		expect(inTerminal.request).toMatchObject({ interfaceMode: "tui", approvalMode: "accept-edits" });
+		expect(inTerminal.request).toMatchObject({ interfaceMode: "tui", approvalMode: "default" });
 		expect(inTerminal.result.warnings).toEqual([{ kind: "interface", reason: "claude-code" }]);
 	});
 
@@ -345,12 +345,12 @@ describe("moveSession", () => {
 	it("keeps the session's approval mode in Orchestrator Cloud", async () => {
 		const source = fakeDaemon({
 			"/api/v1/sessions/{sessionId}/exit-agent": ok(),
-			"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, permissions: "bypass-permissions" } }),
+			"/api/v1/sessions/{sessionId}/move/export": ok({ ...exported, manifest: { ...exported.manifest, permissions: "default" } }),
 			"/api/v1/sessions/{sessionId}/move/complete": ok(),
 		}, []);
 		const cp = cloud();
 		await moveSession({ sessionId: "app-1", moveId: "m-2", target }, { source, cloud: cp });
-		expect(cp.createSession.mock.calls[0][1]).toMatchObject({ approvalMode: "bypass-permissions" });
+		expect(cp.createSession.mock.calls[0][1]).toMatchObject({ approvalMode: "default" });
 		// Another agent's modes are its own, and an unknown one is left to Cloud.
 		const other = fakeDaemon({
 			"/api/v1/sessions/{sessionId}/exit-agent": ok(),

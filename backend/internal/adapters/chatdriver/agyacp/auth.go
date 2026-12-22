@@ -3,6 +3,7 @@ package agyacp
 import (
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func cliSignedIn(agyCLI func(context.Context) (string, error)) func(context.Cont
 			args = []string{agy.GeminiDirFlag(home), "models"}
 		}
 		cmd := aoprocess.CommandContext(probeCtx, path, args...)
-		cmd.Env = os.Environ()
+		cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 		for key, value := range env {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}

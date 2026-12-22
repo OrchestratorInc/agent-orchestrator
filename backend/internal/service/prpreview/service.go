@@ -18,7 +18,6 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -112,7 +111,7 @@ func (s *Service) Preview(ctx context.Context, rawURL string) (Preview, error) {
 	// The read is detached from the caller: leaving a link cancels only that
 	// hover's wait, and the result still lands in the cache for the next one.
 	ch := s.flight.DoChan(key, func() (any, error) {
-		defer sentryobs.RecoverBackground()
+
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.fetchTimeout)
 		defer cancel()
 		entry := s.read(readCtx, repo, number)

@@ -8,6 +8,44 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func (m *Manager) delegatedComposerBusy(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
+	if rec.Activity.State != domain.ActivityIdle || rec.Harness != domain.HarnessClaudeCode || rec.Kind != domain.KindWorker ||
+		rec.Mode != domain.SessionModeTUI || !rec.Metadata.IsDirectCheckout() || m.agents == nil ||
+		!m.checkProjectTrust(ctx, rec.ProjectID, rec.Metadata.WorkspacePath, false) {
+		return true, nil
+	}
+	agent, found := m.agents.Agent(rec.Harness)
+	inspector, canInspect := agent.(ports.TerminalSurfaceInspector)
+	reader, canRead := m.runtime.(ports.StyledTerminalOutputReader)
+	if !found || !canInspect || !canRead {
+		return true, nil
+	}
+	last, release := m.fenceTerminalInput(rec)
+	if release == nil {
+		return true, nil
+	}
+	poll, settle, limit := m.composerProbeTiming()
+	probe, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if !settleAfterInput(probe, last, settle) {
+		release()
+		return true, nil
+	}
+	for i := 0; i < sendComposerDraftSamples; i++ {
+		if i != 0 && sleepContext(probe, poll) != nil {
+			release()
+			return true, nil
+		}
+		screen, err := reader.GetStyledOutput(probe, runtimeHandle(rec.Metadata), sendComposerProbeLines)
+		surface := inspector.InspectTerminalSurface(screen)
+		if err != nil || surface.Work != ports.TerminalSurfaceWorkIdle || surface.Composer != ports.TerminalComposerEmpty || surface.NativeConversationNotStarted {
+			release()
+			return true, nil
+		}
+	}
+	return false, release
+}
+
 const (
 	// sendComposerDraftSamples is how many consecutive captures must show a draft
 	// before a send is refused. It mirrors the interface-transition drain

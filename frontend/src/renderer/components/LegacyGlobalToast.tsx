@@ -1,5 +1,4 @@
 import { useDocumentVisible } from "../lib/document-visibility";
-import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, LoaderCircle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -80,7 +79,6 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const { t } = useTranslation();
 	const [exiting, setExiting] = useState(false);
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
-	useTelemetrySurface("toast");
 	const isError = toast.tone === "error";
 	const isSuccess = toast.tone === "success";
 	const dismissMs = toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
@@ -146,7 +144,6 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			}`}
 			role={isError ? "alert" : "status"}
 			data-global-toast=""
-			data-telemetry-surface="toast"
 			onMouseEnter={() => setPaused(true)}
 			onMouseLeave={() => setPaused(false)}
 			onFocus={() => setPaused(true)}
@@ -164,7 +161,6 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 					size="xs"
 					onClick={runAction}
 					className="-my-1 font-medium"
-					data-telemetry-id="toast.action"
 					data-toast-action=""
 				>
 					{toast.action.label}
@@ -173,9 +169,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			{toast.dismissible ? (
 				<CloseButton
 					aria-label={t("shortcut.dismissNotification")}
-					data-telemetry-id="toast.dismiss"
 					onClick={() => {
-						uiUsage.dismissed("toast");
 						dismissGlobalToast(toast.nonce);
 					}}
 					size="icon-xs"

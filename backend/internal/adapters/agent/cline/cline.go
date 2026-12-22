@@ -83,6 +83,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // Prompted worker tasks are injected after startup; passing them in argv makes
 // Cline's startup parser reject short prompts such as "hi" as unknown commands.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("cline"); err != nil {
+		return nil, err
+	}
 	binary, err := p.clineBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -132,6 +135,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // because no prompt is supplied here. History validates the stored native id
 // and recovers missing or stale ids by this session's unique worktree.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("cline"); err != nil {
+		return nil, false, err
+	}
 	cmd, _, ok, err = p.GetRestoreCommandWithSessionID(ctx, cfg)
 	return cmd, ok, err
 }
@@ -139,6 +145,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 // GetRestoreCommandWithSessionID returns the native identity selected by the
 // command so the manager validates recovered history rather than stale metadata.
 func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, agentSessionID string, ok bool, err error) {
+	if err := cfg.Prepare("cline"); err != nil {
+		return nil, "", false, err
+	}
 	if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {
 		return p.importedRestoreCommand(ctx, cfg)
 	}
@@ -278,24 +287,7 @@ func appendModelFlag(cmd *[]string, cfg ports.AgentConfig) {
 }
 
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's Cline config/default behavior.
-	case ports.PermissionModeAcceptEdits:
-		// Edit-accepting mode: turn on Cline's auto-approval so edits are
-		// applied without prompting, matching the AcceptEdits semantics every
-		// other adapter uses (the more-permissive, edit-accepting mode).
-		*cmd = append(*cmd, "--auto-approve", "true")
-	case ports.PermissionModeAuto:
-		// Auto-approve every tool for unattended runs.
-		*cmd = append(*cmd, "--auto-approve", "true")
-	case ports.PermissionModeBypassPermissions:
-		// Bypass maps onto --auto-approve, not --yolo: Cline's --yolo forces
-		// headless plain-text output (exit-when-complete), which contradicts
-		// this adapter's TUI assumptions (readiness hints, terminal activity
-		// detection, and after-start prompt injection). See #4944.
-		*cmd = append(*cmd, "--auto-approve", "true")
-	}
+
 }
 
 // InvalidateBinaryResolution forgets the cached executable path, so the next

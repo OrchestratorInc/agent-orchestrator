@@ -101,6 +101,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // does not expose a system-prompt flag, so AO installs a per-session custom
 // agent profile in GetAgentHooks and selects it here.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("copilot"); err != nil {
+		return nil, err
+	}
 	binary, err := p.copilotBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -139,6 +142,9 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.Launch
 // `-p`; the manager re-sends the prompt through its own delivery path when one is
 // needed.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("copilot"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -474,17 +480,9 @@ func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
 // mode, so the terminal and Chat launches share one answer to what each mode
 // allows.
 func ApprovalArgs(permissions ports.PermissionMode) []string {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeAcceptEdits:
-		return []string{"--allow-tool", "write"}
-	case ports.PermissionModeAuto:
-		return []string{"--allow-all-tools"}
-	case ports.PermissionModeBypassPermissions:
-		return []string{"--allow-all"}
-	default:
-		// No flag: defer to the user's ~/.copilot config / interactive prompts.
-		return nil
-	}
+
+	// No flag: defer to the user's ~/.copilot config / interactive prompts.
+	return nil
 }
 
 // appendModelFlag appends `--model <trimmed>` when cfg.Model is set,

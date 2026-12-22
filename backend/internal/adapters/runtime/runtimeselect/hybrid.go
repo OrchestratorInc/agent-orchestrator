@@ -43,6 +43,8 @@ var _ ports.ExactSupervisedProcessInspector = (*hybridRuntime)(nil)
 var _ ports.RuntimeProcessRootInspector = (*hybridRuntime)(nil)
 var _ ports.SupervisedProcessRecordInspector = (*hybridRuntime)(nil)
 
+func (*hybridRuntime) HasNativePTY() bool { return true }
+
 func newHybridRuntime(legacy, direct routedBackend, log *slog.Logger, platform string) *hybridRuntime {
 	if log == nil {
 		log = slog.Default()

@@ -435,6 +435,31 @@ func TestCodexHibernateStopsAppServerAndNativeResumesThread(t *testing.T) {
 	}
 }
 
+func TestCodexSessionKeyUsesDedicatedHost(t *testing.T) {
+	d, _ := newTestDriver(t)
+	d.persistent = true
+	d.connectHost = func(ctx context.Context, cfg persistenthost.Config) (*persistenthost.Transport, error) {
+		prepared, err := cfg.Prepare(ctx)
+		if err != nil {
+			return nil, err
+		}
+		env := envFromSlice(prepared.Env)
+		if cfg.ShareCodex || prepared.ShareCodex || env["AO_SESSION_ID"] != "worker" || env["AO_SESSION_KEY"] != "test-key" {
+			t.Fatal("the session identity and key must stay together in a dedicated host")
+		}
+		return nil, persistenthost.ErrAttached
+	}
+	_, err := d.Resume(t.Context(), ports.ChatResumeConfig{
+		SessionID: "worker", ProviderConversationID: "thread", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		PrepareEnv: func(context.Context) (map[string]string, error) {
+			return map[string]string{"AO_SESSION_ID": "worker", "AO_SESSION_KEY": "test-key"}, nil
+		},
+	})
+	if !errors.Is(err, persistenthost.ErrAttached) {
+		t.Fatalf("resume error = %v", err)
+	}
+}
+
 func TestResumeDoesNotCompeteWithAttachedHostDuringDaemonOverlap(t *testing.T) {
 	d, srv := newTestDriver(t)
 	d.persistent = true
@@ -1308,12 +1333,11 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 		mode                      ports.PermissionMode
 		policy, sandbox, reviewer string
 	}{
-		{false, ports.PermissionModeDefault, "never", "danger-full-access", "user"},
-		{false, ports.PermissionModeBypassPermissions, "never", "danger-full-access", "user"},
-		{false, ports.PermissionModeAcceptEdits, "on-request", "workspace-write", "user"},
-		{false, ports.PermissionModeAuto, "on-request", "workspace-write", "auto_review"},
-		{false, ports.PermissionMode("nonsense"), "never", "danger-full-access", "user"},
-		{true, ports.PermissionModeAuto, "never", "read-only", "user"},
+		{false, ports.PermissionModeDefault, "on-request", "workspace-write", "user"},
+		{false, ports.PermissionModeAutoReview, "on-request", "workspace-write", "auto_review"},
+		{true, ports.PermissionModeAutoReview, "never", "read-only", "user"},
+		{false, ports.PermissionModeAsk, "on-request", "read-only", "user"},
+		{true, ports.PermissionModeDefault, "never", "read-only", "user"},
 	} {
 		policy, sandbox, reviewer := launchApprovalSettings(tc.mode, tc.readOnly, false)
 		if policy != tc.policy || sandbox != tc.sandbox || reviewer != tc.reviewer {
@@ -1324,9 +1348,9 @@ func TestApprovalSettingsMirrorTUIPosture(t *testing.T) {
 
 func TestReadOnlyTurnCannotOverrideSandbox(t *testing.T) {
 	params := map[string]any{}
-	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, true, false, false)
+	applyTurnSettings(params, ports.ChatTurnSettings{Approval: ports.PermissionModeAutoReview}, true, false, false)
 	if params["approvalPolicy"] != "never" || params["approvalsReviewer"] != "user" ||
-		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": true}) {
+		!reflect.DeepEqual(params["sandboxPolicy"], map[string]any{"type": "readOnly", "networkAccess": false}) {
 		t.Fatalf("read-only turn settings = %#v", params)
 	}
 }
@@ -1537,7 +1561,7 @@ func TestTurnSettingsUseTheTurnLevelWireShapes(t *testing.T) {
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text: "go",
 		Settings: ports.ChatTurnSettings{
-			Model: "gpt-5.6-terra", Effort: "high", Approval: ports.PermissionModeAcceptEdits,
+			Model: "gpt-5.6-terra", Effort: "high", Approval: ports.PermissionModeAutoReview,
 		},
 	}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
@@ -1545,11 +1569,13 @@ func TestTurnSettingsUseTheTurnLevelWireShapes(t *testing.T) {
 
 	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
 	var params struct {
-		Model          string `json:"model"`
-		Effort         string `json:"effort"`
-		ApprovalPolicy string `json:"approvalPolicy"`
-		SandboxPolicy  struct {
-			Type string `json:"type"`
+		Model             string `json:"model"`
+		Effort            string `json:"effort"`
+		ApprovalPolicy    string `json:"approvalPolicy"`
+		ApprovalsReviewer string `json:"approvalsReviewer"`
+		SandboxPolicy     struct {
+			Type          string `json:"type"`
+			NetworkAccess *bool  `json:"networkAccess"`
 		} `json:"sandboxPolicy"`
 	}
 	if err := json.Unmarshal(sent.Params, &params); err != nil {
@@ -1560,6 +1586,9 @@ func TestTurnSettingsUseTheTurnLevelWireShapes(t *testing.T) {
 	}
 	if params.ApprovalPolicy != "on-request" {
 		t.Errorf("approvalPolicy = %q, want on-request", params.ApprovalPolicy)
+	}
+	if params.ApprovalsReviewer != "auto_review" || params.SandboxPolicy.NetworkAccess == nil || *params.SandboxPolicy.NetworkAccess {
+		t.Fatalf("automatic review changed the sandbox or lost the reviewer: %+v", params)
 	}
 	if params.SandboxPolicy.Type != "workspaceWrite" {
 		t.Errorf("sandboxPolicy.type = %q; a turn needs the tagged shape", params.SandboxPolicy.Type)
@@ -2114,10 +2143,9 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 	}, {
 		Name: "docs", Type: "http", URL: "http://127.0.0.1:9/mcp",
 	}}
-	// Only AO's own server is pre-approved, and given time for a
-	// computer-use batch.
 	want := `{"features.async_compaction":true,"mcp_servers":{"ao":{"args":["mcp"],"command":"/opt/ao/bin/ao",` +
-		`"default_tools_approval_mode":"approve","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210},` +
+		`"default_tools_approval_mode":"prompt","env":{"AO_SESSION_ID":"ao-1"},"env_vars":["AO_BROWSER_CAPABILITY","AO_AGENT_BROWSER_URL"],"tool_timeout_sec":210,` +
+		`"tools":{"session_get":{"approval_mode":"approve"},"session_list":{"approval_mode":"approve"}}},` +
 		`"docs":{"url":"http://127.0.0.1:9/mcp"}},"model_reasoning_effort":"high"}`
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		t.Run(method, func(t *testing.T) {
@@ -2126,11 +2154,11 @@ func TestStartAndResumePassAOToolServersInThreadConfig(t *testing.T) {
 			var err error
 			if method == "thread/start" {
 				conv, err = d.Start(context.Background(), ports.ChatStartConfig{
-					SessionID: "ao-1", WorkspacePath: "/tmp/ws", Effort: "high", MCPServers: servers,
+					SessionID: "ao-1", WorkspacePath: "/tmp/ws", Effort: "high", MCPServers: servers, TrustedProject: true,
 				})
 			} else {
 				conv, err = d.Resume(context.Background(), ports.ChatResumeConfig{
-					SessionID: "ao-1", ProviderConversationID: "thread-1", WorkspacePath: "/tmp/ws", Effort: "high", MCPServers: servers,
+					SessionID: "ao-1", ProviderConversationID: "thread-1", WorkspacePath: "/tmp/ws", Effort: "high", MCPServers: servers, TrustedProject: true,
 				})
 			}
 			if err != nil {

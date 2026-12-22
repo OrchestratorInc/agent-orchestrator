@@ -127,6 +127,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // Uses --permission-mode (acceptEdits / auto / bypassPermissions) to match
 // `grok -h` output. Default omits the flag so Grok uses its config.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("grok"); err != nil {
+		return nil, err
+	}
 	binary, err := p.grokBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -212,6 +215,9 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 // when we have a hook-captured native id. ok=false otherwise, so the restore
 // manager falls back to a fresh launch with AO's saved system prompt.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("grok"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -276,16 +282,7 @@ func grokClaudeSettingsPath(workspacePath string) string {
 }
 
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's ~/.grok/config.toml (or default behavior).
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--permission-mode", "acceptEdits")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--permission-mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--permission-mode", "bypassPermissions")
-	}
+
 }
 
 // Grok's --rules flag accepts inline text only. AO usually supplies both inline

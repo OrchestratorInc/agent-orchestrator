@@ -35,6 +35,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 )
 
 const gateEnv = "AO_CHAT_E2E"
@@ -74,6 +76,21 @@ var (
 func buildDaemon(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
+		if binDir := os.Getenv("AO_E2E_LOCAL_BIN_DIR"); binDir != "" {
+			if !filepath.IsAbs(binDir) {
+				buildErr = fmt.Errorf("expected absolute AO_E2E_LOCAL_BIN_DIR")
+				return
+			}
+			for _, name := range []string{"ao", "ao-chat-host"} {
+				info, err := os.Stat(filepath.Join(binDir, name))
+				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+					buildErr = fmt.Errorf("missing test executable %s", name)
+					return
+				}
+			}
+			aoBinary = filepath.Join(binDir, "ao")
+			return
+		}
 		dir, err := os.MkdirTemp("", "ao-e2e-bin-")
 		if err != nil {
 			buildErr = err
@@ -110,6 +127,9 @@ type daemon struct {
 // daemon used is how the restart scenarios work: the second boot has to find the
 // first one's sessions on disk.
 func startDaemon(t *testing.T, dataDir string) *daemon {
+	if err := os.Chmod(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Helper()
 	bin := buildDaemon(t)
 	port := freePort(t)
@@ -262,6 +282,10 @@ func (d *daemon) tailLog() string {
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
 func (d *daemon) call(method, path string, body, out any) (int, error) {
+	return d.callAs("", method, path, body, out)
+}
+
+func (d *daemon) callAs(sessionID, method, path string, body, out any) (int, error) {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -276,6 +300,25 @@ func (d *daemon) call(method, path string, body, out any) (int, error) {
 	}
 	if body != nil {
 		req.Header.Set("content-type", "application/json")
+	}
+	if sessionID != "" {
+		if err := caller.LoadSessionSecret(d.dataDir); err != nil {
+			return 0, err
+		}
+		req.Header.Set(caller.Header, sessionID)
+		req.Header.Set("X-AO-Local-Token", caller.SessionKey(sessionID))
+	} else {
+		info, err := os.ReadFile(filepath.Join(d.dataDir, "running.json"))
+		if err != nil {
+			return 0, err
+		}
+		var discovery struct {
+			LocalToken string `json:"localToken"`
+		}
+		if err := json.Unmarshal(info, &discovery); err != nil {
+			return 0, err
+		}
+		req.Header.Set("X-AO-Local-Token", discovery.LocalToken)
 	}
 	res, err := httpClient.Do(req)
 	if err != nil {
@@ -364,11 +407,6 @@ func seedProject(t *testing.T, d *daemon, name string) string {
 	}
 	run("git", "add", "-A")
 	run("git", "commit", "-m", "init")
-	// Strict default-branch resolution deliberately refuses a local-only HEAD.
-	// Give the fixture a primary remote with a cached HEAD like a real project.
-	run("git", "remote", "add", "origin", dir)
-	run("git", "fetch", "origin", "main")
-	run("git", "remote", "set-head", "origin", "main")
 
 	var out struct {
 		Project struct{ ID string } `json:"project"`

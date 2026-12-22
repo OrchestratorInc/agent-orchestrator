@@ -220,12 +220,6 @@ func (m *Manager) Validate(ctx context.Context, in ImportValidationInput) (Impor
 	}
 
 	root := inspectImportRepo(ctx, path)
-	if importKind == ImportKindProject {
-		root.RequiredActions = addProjectRemoteRepositoryAction(root.RequiredActions)
-		if root.HasOrigin && root.HasCommit && importGitHubPreparationIncomplete(ctx, path) && !slices.Contains(root.RequiredActions, GitPreparationActionCreateRemoteRepository) {
-			root.RequiredActions = append(root.RequiredActions, GitPreparationActionCreateRemoteRepository)
-		}
-	}
 	result.Root = root
 	if len(root.BlockingErrors) > 0 {
 		result.BlockingErrors = append(result.BlockingErrors, root.BlockingErrors...)
@@ -420,9 +414,7 @@ func inspectImportRepo(ctx context.Context, path string) RepoGitStatus {
 	if !status.HasCommit {
 		status.RequiredActions = append(status.RequiredActions, GitPreparationActionCommit)
 	}
-	if !status.HasOrigin {
-		status.RequiredActions = append(status.RequiredActions, GitPreparationActionSetRemote)
-	}
+
 	return status
 }
 
@@ -546,12 +538,10 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 		if err != nil {
 			return errors.Errorf("initialize repository: %w", err)
 		}
-		if _, err := importGitOutput(ctx, path, "config", "--local", gitdefault.ManagedDefaultConfigKey, domain.DefaultBranchName); err != nil {
-			return errors.Errorf("record default branch: %w", err)
-		}
 	case GitPreparationActionCommit:
-		// Empty clones already have .git and skip the init action. Record their
-		// actual initial branch too, before committing so a retry cannot lose it.
+		if err := aoprocess.CheckGitRepository(ctx, path); err != nil {
+			return err
+		}
 		if err := gitdefault.New("git", nil).RecordInitialBranch(ctx, path); err != nil {
 			return err
 		}
@@ -565,52 +555,9 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 		if _, err := importGitOutput(ctx, path, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", msg); err != nil {
 			return errors.Errorf("create initial commit: %w", err)
 		}
-	case GitPreparationActionSetRemote:
-		if resolveImportOriginURL(path) != "" {
-			return nil
-		}
-		remoteURL := strings.TrimSpace(in.RemoteURL)
-		if err := setImportOriginURL(ctx, path, remoteURL); err != nil {
-			return err
-		}
-	case GitPreparationActionCreateRemoteRepository:
-		if in.GitHubRepository != nil {
-			owner := strings.TrimSpace(in.GitHubRepository.Owner)
-			name := strings.TrimSpace(in.GitHubRepository.Name)
-			if owner == "" || name == "" {
-				return errors.New("github repository owner and name are required")
-			}
-			repository := owner + "/" + name
-			remoteURL := "https://github.com/" + repository + ".git"
-			if currentRemoteURL := resolveImportOriginURL(path); currentRemoteURL == "" {
-				visibility := "--private"
-				if in.GitHubRepository.Private != nil && !*in.GitHubRepository.Private {
-					visibility = "--public"
-				}
-				if _, err := importGhOutputFunc(ctx, path, "repo", "create", repository, visibility); err != nil {
-					return errors.Errorf("create GitHub repository: %w", err)
-				}
-				if err := setImportOriginURL(ctx, path, remoteURL); err != nil {
-					return err
-				}
-			} else if currentRemoteURL != remoteURL {
-				return nil
-			}
-			if _, err := importGitOutputFunc(ctx, path, "config", "--local", importGitHubRepositoryConfigKey, repository); err != nil {
-				return errors.Errorf("record GitHub repository preparation: %w", err)
-			}
-			if _, err := importGitOutputFunc(ctx, path, "push", "-u", "origin", "HEAD"); err != nil {
-				return errors.Errorf("push initial commit: %w", err)
-			}
-			return nil
-		}
-		if resolveImportOriginURL(path) != "" {
-			return nil
-		}
-		remoteURL := strings.TrimSpace(in.RemoteURL)
-		if err := setImportOriginURL(ctx, path, remoteURL); err != nil {
-			return err
-		}
+	case GitPreparationActionSetRemote, GitPreparationActionCreateRemoteRepository:
+		return errors.New("managed imports are local only")
+
 	default:
 		return errors.Errorf("unsupported action %q", action)
 	}

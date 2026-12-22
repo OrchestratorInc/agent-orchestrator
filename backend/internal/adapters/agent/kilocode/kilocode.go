@@ -102,6 +102,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // leading "-" is not read as a flag). Non-default permission modes use the same
 // KILO_CONFIG_CONTENT env assignment rather than a flag.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("kilocode"); err != nil {
+		return nil, err
+	}
 	binary, err := p.kilocodeBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -129,6 +132,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // native session id has not landed yet, so callers fall back to fresh launch
 // behavior — mirroring the opencode adapter.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("kilocode"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -196,16 +202,8 @@ const kilocodePermissionEnvVar = "KILO_CONFIG_CONTENT"
 //     this is the closest analog its flat allow/ask/deny config can express.
 //   - bypass-permissions -> "*" wildcard-allows every tool: nothing prompts.
 func kilocodePermissionConfig(mode ports.PermissionMode) map[string]string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return map[string]string{"edit": "allow"}
-	case ports.PermissionModeAuto:
-		return map[string]string{"edit": "allow", "bash": "allow"}
-	case ports.PermissionModeBypassPermissions:
-		return map[string]string{"*": "allow"}
-	default:
-		return nil
-	}
+
+	return nil
 }
 
 type kilocodeInlineConfig struct {

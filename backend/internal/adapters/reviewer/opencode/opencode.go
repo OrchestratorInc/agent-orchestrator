@@ -59,7 +59,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		WorkspacePath:    inv.WorkspacePath,
 		Prompt:           prompt,
 		SystemPromptFile: inv.SystemPromptFile,
-		Permissions:      ports.PermissionModeAuto,
+		Permissions:      ports.PermissionModeDefault,
 	})
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
@@ -85,14 +85,14 @@ func buildReviewerConfig(taskPromptRoot string) (string, error) {
 		"glob": "allow",
 		"grep": "allow",
 		"bash": map[string]string{
-			"*":                             "deny",
-			"gh api *":                      "allow",
-			"git diff*":                     "allow",
-			"git log*":                      "allow",
-			"git show*":                     "allow",
-			"git status*":                   "allow",
-			"ao review submit *":            "allow",
-			"printf * | gh api *":           "allow",
+			"*": "deny",
+
+			"git diff*":          "allow",
+			"git log*":           "allow",
+			"git show*":          "allow",
+			"git status*":        "allow",
+			"ao review submit *": "allow",
+
 			"printf * | ao review submit *": "allow",
 		},
 	}
@@ -119,7 +119,7 @@ func (r *Reviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) 
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
 	restoreInv := inv
 	restoreInv.Prompt = ""
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, restoreInv, agentrestore.Options{Permissions: ports.PermissionModeAuto})
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, restoreInv, agentrestore.Options{Permissions: ports.PermissionModeDefault})
 	if err != nil || !ok {
 		return cmd, ok, err
 	}

@@ -6,7 +6,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import type { CloudCpClient, CloudCpProject } from "../lib/cloud-cp";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
-import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
@@ -40,13 +39,6 @@ type RemoveTarget = {
 };
 
 type CloudContext = { client: CloudCpClient; orgId?: string };
-
-const telemetryContext = (projectId: string) => ({
-	source: "project-remove",
-	operation: "project_remove",
-	surface: "project_board",
-	project_id: projectId,
-});
 
 function codedError(message: string, code?: string): Error & { code?: string } {
 	return Object.assign(new Error(message), code ? { code } : {});
@@ -174,13 +166,11 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			action: { label: t("shell.removeProjectRetry"), run: () => remove(projectId, hostId, isCloud) },
 		});
 		if (!hostId) {
-			void addRendererExceptionStep("Project removal requested", telemetryContext(projectId));
 		}
 		const orgId = cloud.orgId;
 		if (isCloud && !orgId) {
 			// Nothing was sent, so the project stays where it is.
 			const failure = codedError("The cloud control plane is not ready. Sign in and try again.", "cloud_not_ready");
-			void captureRendererException(failure, telemetryContext(projectId));
 			showFailure(failure.message);
 			return;
 		}
@@ -229,7 +219,6 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			await sendRemove(target, orgId);
 		} catch (cause) {
 			const failure = cause instanceof Error ? cause : new Error(t("shell.couldNotRemoveProject"));
-			if (!hostId) void captureRendererException(failure, telemetryContext(projectId));
 			clearOptimisticProjectRemoval(projectId, hostId, isCloud);
 			// The server decides: a teardown that finished after the request gave
 			// up has removed the project, and putting it back would be wrong.
@@ -250,8 +239,6 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			showFailure(failure.message || t("shell.couldNotRemoveProject"));
 			return;
 		}
-
-		if (!hostId) void captureRendererEvent("ao.projects.removed", { project_id: projectId });
 		// The control plane turned the deleted project's cloud automations off
 		// as it accepted the deletion: read them again now, not at the list's
 		// next poll, so their rows say Paused at once.

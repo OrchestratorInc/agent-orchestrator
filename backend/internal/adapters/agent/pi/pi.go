@@ -100,6 +100,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // not honor a `--` options terminator, so the prompt must not begin with "-".
 // Pi has no permission flags, so none are emitted.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("pi"); err != nil {
+		return nil, err
+	}
 	binary, err := p.piBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -129,6 +132,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // `--session <id>` (partial UUIDs accepted). Until that id exists, ok is false
 // and callers fall back to fresh launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("pi"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

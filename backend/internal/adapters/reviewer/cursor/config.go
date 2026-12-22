@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,8 +270,8 @@ func mcpDisableCommand(ctx context.Context, binary, id, workspacePath, profileDi
 	cmd := aoprocess.CommandContext(ctx, binary, "mcp", "disable", id) //nolint:gosec // binary is adapter-resolved, args are static.
 	cmd.Dir = workspacePath
 	prefix := cursorDataDirEnv + "="
-	env := make([]string, 0, len(os.Environ())+1)
-	for _, entry := range os.Environ() {
+	env := make([]string, 0, len(agentlaunch.EnvironmentFor("", os.Environ()))+1)
+	for _, entry := range agentlaunch.EnvironmentFor("", os.Environ()) {
 		if strings.HasPrefix(strings.ToUpper(entry), strings.ToUpper(prefix)) {
 			continue
 		}

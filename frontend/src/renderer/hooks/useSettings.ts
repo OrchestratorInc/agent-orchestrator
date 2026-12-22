@@ -12,7 +12,6 @@ import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
-import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
 /** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
@@ -319,7 +318,7 @@ export function useUpdateSkillSharing() {
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */
-export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
+export function useUpdateArchiveOnMerge(_source: string) {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
@@ -330,8 +329,7 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 			return data;
 		},
 		// Not awaited: the notice closes on the save, not on the refetch.
-		onSuccess: (_data, enabled) => {
-			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled, source });
+		onSuccess: (_data, _enabled) => {
 			void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
 		},
 	});

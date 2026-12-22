@@ -6,7 +6,6 @@ vi.mock("../lib/api-client", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../lib/api-client")>();
 	return { ...actual, apiClient: { GET: getMock }, hasTrustedApiBaseUrl: () => true };
 });
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn().mockResolvedValue(undefined) }));
 
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { isBotSession } from "../lib/bots";

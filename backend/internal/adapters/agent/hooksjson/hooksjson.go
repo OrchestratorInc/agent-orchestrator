@@ -13,6 +13,7 @@ package hooksjson
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -196,8 +197,12 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 		return errors.Errorf("%s.GetAgentHooks: WorkspacePath is required", m.Label)
 	}
 
-	hooksPath := m.Path(workspacePath)
-	topLevel, rawHooks, err := readHooksFile(hooksPath)
+	root, hooksPath, err := m.openWorkspace(workspacePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	topLevel, rawHooks, err := readHooksFile(root, hooksPath)
 	if err != nil {
 		return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 	}
@@ -223,10 +228,10 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 		}
 	}
 
-	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
+	if err := writeHooksFile(root, hooksPath, topLevel, rawHooks); err != nil {
 		return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), filepath.Base(hooksPath)); err != nil {
+	if err := writeHookIgnore(root, hooksPath); err != nil {
 		return errors.Errorf("%s.GetAgentHooks: gitignore: %w", m.Label, err)
 	}
 	return nil
@@ -269,11 +274,18 @@ func (m Manager) Uninstall(ctx context.Context, workspacePath string) error {
 		return errors.Errorf("%s.UninstallHooks: workspacePath is required", m.Label)
 	}
 
-	hooksPath := m.Path(workspacePath)
-	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
+	root, hooksPath, err := m.openWorkspace(workspacePath)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	topLevel, rawHooks, err := readHooksFile(hooksPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := root.Lstat(hooksPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	topLevel, rawHooks, err := readHooksFile(root, hooksPath)
 	if err != nil {
 		return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 	}
@@ -289,7 +301,7 @@ func (m Manager) Uninstall(ctx context.Context, workspacePath string) error {
 		}
 	}
 
-	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
+	if err := writeHooksFile(root, hooksPath, topLevel, rawHooks); err != nil {
 		return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 	}
 	return nil
@@ -305,11 +317,18 @@ func (m Manager) AreInstalled(ctx context.Context, workspacePath string) (bool, 
 		return false, errors.Errorf("%s.AreHooksInstalled: workspacePath is required", m.Label)
 	}
 
-	hooksPath := m.Path(workspacePath)
-	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
+	root, hooksPath, err := m.openWorkspace(workspacePath)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	_, rawHooks, err := readHooksFile(hooksPath)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := root.Lstat(hooksPath); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	_, rawHooks, err := readHooksFile(root, hooksPath)
 	if err != nil {
 		return false, errors.Errorf("%s.AreHooksInstalled: %w", m.Label, err)
 	}
@@ -353,14 +372,72 @@ func (m Manager) managedEvents() []string {
 	return events
 }
 
+func (m Manager) openWorkspace(workspace string) (*os.Root, string, error) {
+	rel, err := filepath.Rel(workspace, m.Path(workspace))
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return nil, "", errors.New("invalid workspace hook path")
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, file := range []string{rel, filepath.Join(filepath.Dir(rel), ".gitignore")} {
+		path := ""
+		for _, part := range strings.Split(file, string(filepath.Separator)) {
+			path = filepath.Join(path, part)
+			info, err := root.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || path == file && !info.Mode().IsRegular() {
+				_ = root.Close()
+				return nil, "", errors.New("workspace hook paths must use regular files and directories")
+			}
+		}
+	}
+	return root, rel, nil
+}
+
+func writeHookFile(root *os.Root, rel string, data []byte) error {
+	tmp := filepath.Join(filepath.Dir(rel), ".ao-tmp-"+rand.Text())
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Remove(tmp) }()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return root.Rename(tmp, rel)
+}
+
+func writeHookIgnore(root *os.Root, rel string) error {
+	path := filepath.Join(filepath.Dir(rel), ".gitignore")
+	data, err := root.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && !strings.Contains(string(data), hookutil.GitignoreSentinel) {
+		return nil
+	}
+	return writeHookFile(root, path, []byte(hookutil.GitignoreSentinel+"\n/.gitignore\n/"+filepath.Base(rel)+"\n"))
+}
+
 // readHooksFile loads the file into a top-level raw map plus the decoded "hooks"
 // sub-map, preserving every key AO doesn't manage. A missing or empty file
 // yields empty maps.
-func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMessage, err error) {
+func readHooksFile(root *os.Root, hooksPath string) (topLevel, rawHooks map[string]json.RawMessage, err error) {
 	topLevel = map[string]json.RawMessage{}
 	rawHooks = map[string]json.RawMessage{}
 
-	data, err := os.ReadFile(hooksPath) //nolint:gosec // path built from caller-owned workspace dir
+	data, err := root.ReadFile(hooksPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return topLevel, rawHooks, nil
 	}
@@ -389,7 +466,7 @@ func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 
 // writeHooksFile folds rawHooks back into topLevel and writes the file
 // atomically. An empty hooks map drops the "hooks" key entirely.
-func writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMessage) error {
+func writeHooksFile(root *os.Root, hooksPath string, topLevel, rawHooks map[string]json.RawMessage) error {
 	if len(rawHooks) == 0 {
 		delete(topLevel, "hooks")
 	} else {
@@ -400,7 +477,7 @@ func writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 		topLevel["hooks"] = hooksJSON
 	}
 
-	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
+	if err := root.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
 		return errors.Errorf("create hook dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
@@ -408,7 +485,7 @@ func writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
-	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
+	if err := writeHookFile(root, hooksPath, data); err != nil {
 		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil

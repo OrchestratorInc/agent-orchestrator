@@ -112,7 +112,8 @@ describe("Settings › Notifications on this computer", () => {
 		expect(screen.queryByRole("switch", { name: "CI failed" })).not.toBeInTheDocument();
 		// Without mentions on this control plane, there is nothing to point to.
 		expect(screen.queryByRole("button", { name: /Mentions/ })).not.toBeInTheDocument();
-		for (const machine of ["This computer", "Studio Mac", "Cloud"]) {
+		expect(screen.queryByRole("switch", { name: "Cloud" })).toBeNull();
+		for (const machine of ["This computer", "Studio Mac"]) {
 			expect(screen.getByRole("switch", { name: machine })).toBeChecked();
 		}
 

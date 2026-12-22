@@ -3,6 +3,7 @@ package stakpak
 import (
 	"bytes"
 	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"io"
 	"net/http"
 	"net/url"
@@ -46,7 +47,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	// Run the check in the environment Stakpak sessions receive, so a key AO
 	// withholds from this harness cannot make it read as signed in.
 	cmd := process.CommandContext(statusCtx, binary, "auth", "status")
-	cmd.Env = authprobe.Environ(ctx, os.Environ())
+	cmd.Env = authprobe.Environ(ctx, agentlaunch.EnvironmentFor("", os.Environ()))
 	out, runErr := cmd.CombinedOutput()
 	switch apiCheck(string(out)) {
 	case apiCheckPassed:

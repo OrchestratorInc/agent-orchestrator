@@ -164,6 +164,8 @@ func (m *Manager) loadSessionProject(ctx context.Context, rec domain.SessionReco
 		}
 		view.Path = path
 		view.Config.DefaultBranch = repo.DefaultBranch
+		view.Config.ScriptTrust = repo.Setup.ScriptTrust
+		view.Config.Env = repo.Setup.Env
 		view.Config.Symlinks = repo.Setup.Symlinks
 		view.Config.PostCreate = repo.Setup.PostCreate
 		view.Config.PreRemove = repo.Setup.PreRemove
@@ -200,6 +202,8 @@ func (m *Manager) sessionSetupView(ctx context.Context, project domain.ProjectRe
 		view.Path = source
 		view.RootManaged = false
 		view.Config.DefaultBranch = repo.DefaultBranch
+		view.Config.ScriptTrust = repo.Setup.ScriptTrust
+		view.Config.Env = repo.Setup.Env
 		view.Config.Symlinks = repo.Setup.Symlinks
 		view.Config.PostCreate = repo.Setup.PostCreate
 		view.Config.PreRemove = repo.Setup.PreRemove

@@ -116,6 +116,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // parsed as an option. Prime Agent has no safe CLI permission-mode equivalent,
 // so AO intentionally emits no permission arguments for any requested mode.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("prime-agent"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -198,6 +201,9 @@ func resolveSystemPrompt(ctx context.Context, inline, file string) (string, erro
 // GetRestoreCommand rebuilds the persistent Prime command and resumes the
 // native transcript captured by the managed extension.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("prime-agent"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/getsentry/sentry-go"
+	"runtime"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
@@ -16,11 +16,12 @@ func TestConvertedErrorCarriesCreationStack(t *testing.T) {
 		_, err := extendTree(nil, map[int]procmem.Identity{5: {PPID: procmem.UnknownPPID}})
 		return err
 	}()
-	st := sentry.ExtractStacktrace(err)
-	if st == nil || len(st.Frames) == 0 {
+	stack, ok := err.(interface{ StackTrace() []uintptr })
+	if !ok || len(stack.StackTrace()) == 0 {
 		t.Fatalf("error %v has no creation stack", err)
 	}
-	if got := st.Frames[len(st.Frames)-1].Function; !strings.HasSuffix(got, "extendTree") {
+	frame, _ := runtime.CallersFrames(stack.StackTrace()).Next()
+	if got := frame.Function; !strings.HasSuffix(got, "extendTree") {
 		t.Fatalf("innermost frame = %q, want extendTree", got)
 	}
 }

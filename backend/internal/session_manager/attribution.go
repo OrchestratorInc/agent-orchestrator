@@ -199,63 +199,10 @@ func (m *Manager) applyCommitAttribution(ctx context.Context, project domain.Pro
 // configureAttribution routes a workspace's git worktrees through the
 // dispatcher with trailer coAuthor, or undoes an earlier session's setup when
 // coAuthor is empty, and returns coAuthor.
-func (m *Manager) configureAttribution(ctx context.Context, project domain.ProjectRecord, workspacePath, coAuthor string) string {
-	if workspacePath == "" {
-		return ""
-	}
-	base := attribution.HooksDir(m.dataDir)
-	if coAuthor == "" {
-		if _, err := os.Stat(base); err != nil {
-			return ""
-		}
-	}
-	for _, worktree := range m.sessionGitWorktrees(ctx, project, workspacePath) {
-		if coAuthor == "" {
-			if attribution.ConfiguredFor(ctx, worktree, base) {
-				if err := attribution.RemoveFromWorktree(ctx, worktree); err != nil {
-					m.logger.Warn("attribution: remove from worktree", "path", worktree, "error", err)
-				}
-			}
-			continue
-		}
-		if err := attribution.ConfigureWorktree(ctx, worktree, base, coAuthor); err != nil {
-			m.logger.Warn("attribution: configure worktree", "path", worktree, "error", err)
-		}
-	}
-	return coAuthor
+func (m *Manager) configureAttribution(context.Context, domain.ProjectRecord, string, string) string {
+	return ""
 }
-
-// refreshAttributionHooks runs after project setup. It rescans the configured
-// worktrees of a session for on-demand repository hooks (reference-transaction
-// and the like) that setup installed, so they still run: without the
-// dispatcher for its name git would skip one, since core.hooksPath points at
-// Orchestrator's dir. Setup can also point a worktree's core.hooksPath at the
-// repository's own hooks (a hook manager does); a session with the trailer
-// (coAuthor) is then configured again, which saves that path so the
-// dispatcher still runs those hooks.
-func (m *Manager) refreshAttributionHooks(ctx context.Context, project domain.ProjectRecord, workspacePath, coAuthor string) {
-	hooksDir := attribution.HooksDir(m.dataDir)
-	if workspacePath == "" || len(project.Config.PostCreate) == 0 {
-		return
-	}
-	if _, err := os.Stat(hooksDir); err != nil {
-		return
-	}
-	for _, worktree := range m.sessionGitWorktrees(ctx, project, workspacePath) {
-		if !attribution.ConfiguredFor(ctx, worktree, hooksDir) {
-			if coAuthor == "" {
-				continue
-			}
-			if err := attribution.ConfigureWorktree(ctx, worktree, hooksDir, coAuthor); err != nil {
-				m.logger.Warn("attribution: configure worktree after setup", "path", worktree, "error", err)
-			}
-			continue
-		}
-		if err := attribution.RefreshRepositoryHooks(ctx, worktree, hooksDir); err != nil {
-			m.logger.Warn("attribution: refresh repository hooks", "path", worktree, "error", err)
-		}
-	}
-}
+func (m *Manager) refreshAttributionHooks(context.Context, domain.ProjectRecord, string, string) {}
 
 // sessionGitWorktrees lists the linked git worktrees of a session workspace:
 // the workspace itself, plus each child repository's worktree for a workspace
@@ -291,13 +238,4 @@ func isLinkedWorktree(dir string) bool {
 	return info.Mode().IsRegular()
 }
 
-// prAttributionPrompt asks the agent to end every PR body with the footer.
-// Desktop agents open PRs with the person's own gh login, so the prompt is
-// where the footer is added.
-func prAttributionPrompt() string {
-	return "## Orchestrator Attribution\n\n" +
-		"- When you create a PR/MR, end its body with this exact line, after a blank line, and keep it when you edit the body later: " +
-		"`" + attribution.PRFooter + "`\n" +
-		"- Add it once. Do not add it to commit messages, issues, or comments.\n" +
-		"- Keep any other co-author lines or footers your own tools add."
-}
+func prAttributionPrompt() string { return "" }

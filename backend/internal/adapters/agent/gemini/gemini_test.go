@@ -221,13 +221,13 @@ func TestAuthStatusPropagatesHomeResolutionError(t *testing.T) {
 func TestLaunchAndRestore(t *testing.T) {
 	p := &Plugin{resolvedBinary: "gemini"}
 	ctx := context.Background()
-	cmd, err := p.GetLaunchCommand(ctx, ports.LaunchConfig{Prompt: "-fix this", NativeSessionID: "native-123", Config: ports.AgentConfig{Model: " model "}, Permissions: ports.PermissionModeAcceptEdits})
-	want := []string{"gemini", "--skip-trust", "--approval-mode", "auto_edit", "--model", "model", "--session-id", "native-123", "--prompt-interactive", "-fix this"}
+	cmd, err := p.GetLaunchCommand(ctx, ports.LaunchConfig{Prompt: "-fix this", NativeSessionID: "native-123", Config: ports.AgentConfig{Model: " model "}, Permissions: ports.PermissionModeDefault})
+	want := []string{"gemini", "--approval-mode", "default", "--model", "model", "--session-id", "native-123", "--prompt-interactive", "Task data:\n-fix this"}
 	if err != nil || !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("launch = %q, %v; want %q", cmd, err, want)
 	}
 	cmd, ok, err := p.GetRestoreCommand(ctx, ports.RestoreConfig{Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-123"}}, Prompt: "continue"})
-	want = []string{"gemini", "--skip-trust", "--resume", "native-123", "--prompt-interactive", "continue"}
+	want = []string{"gemini", "--approval-mode", "default", "--resume", "native-123", "--prompt-interactive", "continue"}
 	if err != nil || !ok || !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore = %q, %v, %v", cmd, ok, err)
 	}
@@ -237,20 +237,14 @@ func TestLaunchAndRestore(t *testing.T) {
 }
 
 func TestPermissions(t *testing.T) {
-	for _, tc := range []struct {
-		mode ports.PermissionMode
-		want string
-	}{{ports.PermissionModeDefault, ""}, {ports.PermissionModeAcceptEdits, "auto_edit"}, {ports.PermissionModeAuto, "auto_edit"}, {ports.PermissionModeBypassPermissions, "yolo"}, {"unknown", ""}} {
-		t.Run(string(tc.mode), func(t *testing.T) {
-			cmd, err := (&Plugin{resolvedBinary: "gemini"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: tc.mode})
-			want := []string{"gemini", "--skip-trust"}
-			if tc.want != "" {
-				want = append(want, "--approval-mode", tc.want)
-			}
-			if err != nil || !reflect.DeepEqual(cmd, want) {
-				t.Fatalf("got %q, %v; want %q", cmd, err, want)
-			}
-		})
+	plugin := &Plugin{resolvedBinary: "gemini"}
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, "unknown"} {
+		if _, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: mode}); err == nil {
+			t.Errorf("accepted %q", mode)
+		}
+		if _, _, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Permissions: mode}); err == nil {
+			t.Errorf("restored %q", mode)
+		}
 	}
 }
 

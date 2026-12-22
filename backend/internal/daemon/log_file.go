@@ -1,9 +1,12 @@
 package daemon
 
 import (
+	"errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"io"
 	"os"
 	"sync"
+	"time"
 )
 
 const (
@@ -30,6 +33,20 @@ type rotatingLogFile struct {
 }
 
 func openRotatingLogFile(path string, maxBytes int64) (*rotatingLogFile, error) {
+	for _, file := range []string{path, path + ".1"} {
+		if err := runfile.Owned(file, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if info, err := os.Lstat(file); err == nil {
+			if time.Since(info.ModTime()) > 7*24*time.Hour {
+				if err := os.Remove(file); err != nil {
+					return nil, err
+				}
+			} else if err := os.Chmod(file, 0600); err != nil {
+				return nil, err
+			}
+		}
+	}
 	l := &rotatingLogFile{path: path, maxBytes: maxBytes}
 	if err := l.open(false); err != nil {
 		return nil, err

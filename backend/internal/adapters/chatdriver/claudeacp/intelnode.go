@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"io"
 	"os"
 	"os/exec"
@@ -244,7 +245,7 @@ func defaultRunNodeSmoke(ctx context.Context, node string) (int, string, error) 
 	cmd := aoprocess.CommandContext(ctx, node, "-e", jitSmokeScript) //nolint:gosec // AO's own packaged Node runtime.
 	// Start from a clean NODE_OPTIONS so the user's flags cannot mask or cause
 	// the result; the adapter launch keeps its own environment.
-	cmd.Env = append(os.Environ(), "NODE_OPTIONS=")
+	cmd.Env = append(agentlaunch.EnvironmentFor("", os.Environ()), "NODE_OPTIONS=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := cmd.Run()

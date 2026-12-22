@@ -33,10 +33,7 @@ import type {
 } from "../shared/browser-annotations";
 import { parseAgentBrowserJSON } from "./agent-browser-runtime";
 
-vi.mock("electron", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("electron")>();
-	return { ...actual, net: { fetch: vi.fn() } };
-});
+vi.mock("electron", () => ({ net: { fetch: vi.fn() } }));
 
 describe("browser URL sanitization", () => {
 	it.each([

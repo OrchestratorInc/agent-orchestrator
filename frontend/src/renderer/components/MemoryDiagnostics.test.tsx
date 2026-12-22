@@ -27,8 +27,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 const usage = { data: new Map() };
 vi.mock("../hooks/useSessionUsageSummaries", () => ({ useSessionUsageSummaries: () => usage }));
 
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
-
 const GIB = 1024 ** 3;
 
 function session(id: string): WorkspaceSession {

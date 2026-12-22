@@ -15,12 +15,6 @@ import {
 	type TerminalWriteSource,
 } from "./useTerminalSession";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
-import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
-
-vi.mock("../lib/session-management-telemetry", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../lib/session-management-telemetry")>()),
-	recordDirectWorkerInteraction: vi.fn(),
-}));
 
 const session: WorkspaceSession = {
 	id: "sess-1",
@@ -330,12 +324,10 @@ describe("useTerminalSession", () => {
 		// Replay is still being buffered behind the gate.
 		act(() => muxes[0].emitData("handle-1", "prompt$ "));
 		expect(view.result.current.replaySettled).toBe(false);
-		vi.mocked(recordDirectWorkerInteraction).mockClear();
 		const revealsBefore = terminal.latestOutputRequests;
 
 		act(() => terminal.hover("\x1b[<35;4;2M"));
 		expect(muxes[0].inputs).toEqual([["handle-1", "\x1b[<35;4;2M"]]);
-		expect(recordDirectWorkerInteraction).not.toHaveBeenCalled();
 		// Hover neither ends the gate nor flushes the buffered replay.
 		expect(view.result.current.replaySettled).toBe(false);
 		expect(terminal.lines).toEqual([]);
@@ -343,7 +335,6 @@ describe("useTerminalSession", () => {
 
 		// Typing is the user acting: it counts and ends the gate.
 		act(() => terminal.typeKeys("a"));
-		expect(recordDirectWorkerInteraction).toHaveBeenCalledTimes(1);
 		expect(view.result.current.replaySettled).toBe(true);
 		expect(terminal.lines).toEqual(["prompt$ "]);
 	});

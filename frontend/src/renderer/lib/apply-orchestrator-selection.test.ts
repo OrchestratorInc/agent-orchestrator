@@ -9,7 +9,7 @@ const session = { id: "orchestrator-1", provider: "codex", mode: "chat" } as Wor
 beforeEach(() => {
 	vi.resetAllMocks();
 	clientForSessionHost.mockReturnValue({ GET: get, POST: post, PATCH: patch });
-	get.mockResolvedValue({ data: { selected: { model: "old-model", reasoningEffort: "high", approvalMode: "auto" } } });
+	get.mockResolvedValue({ data: { selected: { model: "old-model", reasoningEffort: "high", approvalMode: "default" } } });
 	patch.mockResolvedValue({ data: { model: "picked-model" } });
 	post.mockResolvedValue({ data: { status: "ok" } });
 });
@@ -23,7 +23,7 @@ describe("applyOrchestratorSelection", () => {
 	});
 	it("preserves other Chat settings for a model-only change", async () => {
 		await expect(applyOrchestratorSelection(session, { agent: "codex", model: "picked-model" })).resolves.toBe("picked-model");
-		expect(patch).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/settings", { params: { path: { sessionId: session.id } }, body: { model: "picked-model", reasoningEffort: "high", approvalMode: "auto" } });
+		expect(patch).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/settings", { params: { path: { sessionId: session.id } }, body: { model: "picked-model", reasoningEffort: "high", approvalMode: "default" } });
 		expect(post).not.toHaveBeenCalled();
 	});
 	it("surfaces switch failures without writing settings", async () => {

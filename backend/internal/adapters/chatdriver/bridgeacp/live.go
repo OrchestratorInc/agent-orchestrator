@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"io"
 	"os"
 	"os/exec"
@@ -64,7 +65,7 @@ func (a *agent) startLive(ctx context.Context, turn Turn) (*liveProcess, error) 
 	cmd := aoprocess.CommandContext(procCtx, a.cfg.Provider, invocation.Args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = turn.Cwd
-	cmd.Env = mergeEnv(os.Environ(), invocation.Env)
+	cmd.Env = mergeEnv(agentlaunch.EnvironmentFor("", os.Environ()), invocation.Env)
 	stderr := &lockedBuffer{}
 	cmd.Stderr = &limitedWriter{w: stderr, n: 64 << 10}
 	stdin, err := cmd.StdinPipe()

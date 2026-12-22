@@ -77,7 +77,6 @@ import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
-import { useLendHosts } from "../hooks/useLendHosts";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -106,8 +105,6 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
-import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -282,7 +279,7 @@ export function useBrowserAnnotationQueue({
 				if (hostIdRef.current && sourcePreviewUrlRef.current) {
 					let pageUrl = "";
 					try {
-						pageUrl = await aoBridge.remotes.resolvePreviewUrl(hostIdRef.current, sendSessionId, payload.session.page.url);
+						pageUrl = await Promise.reject<string>(new Error("Offline"));
 					} catch { /* A disconnected host cannot resolve a preview capability. */ }
 					sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 				}
@@ -519,7 +516,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
 	// Counts a person picking a different device frame, not re-picking the same one.
 	const chooseDevicePreset = (preset: string | null) => {
-		if (preset !== devicePreset) uiUsage.browserUsed("device_preset_change");
 		setDevicePreset(preset);
 	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
@@ -761,17 +757,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
-	const [signinsOpen, setSigninsOpen] = useState(false);
+	const [, setSigninsOpen] = useState(false);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
 		try {
-			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			const cleared = { failed: 1 };
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
-			showGlobalToast(bridgeErrorMessage(reason), undefined, "top-center");
+			showGlobalToast(String(reason), undefined, "top-center");
 		}
 	}, [session?.workspaceName, showGlobalToast, signinsTarget?.orgId, signinsTarget?.projectId, t]);
 	const browserDownloads = useBrowserDownloads();
@@ -929,7 +925,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlInput(url);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
-		uiUsage.browserUsed("addressbar_navigation");
 		void navigateFromAddress(url);
 	};
 
@@ -983,23 +978,15 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlEditing(true);
 	};
 
-	// A remote preview's address works only in this panel, which trusts its
-	// certificate: outside AO it goes by its plain-http address.
-	const externalURL = async (url: string): Promise<string> => {
-		if (!session?.hostId) return url;
-		// A disconnected host has no other address for it: keep the one shown.
-		return aoBridge.remotes.externalUrl(session.hostId, url).catch(() => url);
-	};
-
 	const openCurrentPageExternally = async () => {
-		if (!isWebLink(navState.url) || pageOnHost) return;
-		await openLinkInSystemBrowser(await externalURL(navState.url));
+		if (!isWebLink(navState.url) || pageOnHost || session?.hostId) return;
+		await openLinkInSystemBrowser(navState.url);
 	};
 
 	const copyCurrentURL = async () => {
 		if (!navState.url) return;
 		try {
-			await aoBridge.clipboard.writeText(await externalURL(navState.url));
+			await aoBridge.clipboard.writeText(navState.url);
 			setUrlCopied(true);
 			clearTimeout(copyFeedbackTimeoutRef.current);
 			copyFeedbackTimeoutRef.current = setTimeout(() => setUrlCopied(false), 1_200);
@@ -1030,7 +1017,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
 	const handleOpenTab = useCallback(async () => {
-		uiUsage.browserUsed("tab_new");
 		await openTab();
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
@@ -1075,11 +1061,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							: "";
 	const agentStatusLabel = agentActivityLabel(agentBrowserActivity, agentBrowserActive);
 	const runtimeState = useBrowserRuntimeState();
-	// A handshake in flight (launch, Reconnect, a daemon restart's first redial) is
-	// not a disconnect yet; alarming then would flash the alert on every relink.
-	const sessionHostId = session?.hostId;
-	const { hosts: lendHosts } = useLendHosts(Boolean(sessionHostId));
-	const lentTo = sessionHostId ? lendHosts.find((host) => host.hostId === sessionHostId && host.lend?.browser)?.label : undefined;
+	const lentTo: string | undefined = undefined;
 	const runtimeDisconnected =
 		hasNativeBrowser && runtimeState !== null && !runtimeState.connected && !runtimeState.connecting;
 	const runtimeRejectedMessage = runtimeState?.rejected ? t(browserRuntimeRejectedKey(runtimeState.rejectionCode)) : null;
@@ -1796,18 +1778,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
-				{signinsTarget ? (
-					<CloudSigninsDialog
-						onOpenChange={setSigninsOpen}
-						onSent={(sites, failed) => {
-							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
-							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
-						}}
-						open={signinsOpen}
-						orgId={signinsTarget.orgId}
-						projectId={signinsTarget.projectId}
-					/>
-				) : null}
+				{signinsTarget ?null : null}
 		</>
 	);
 	const unifiedBrowserToolbar = (

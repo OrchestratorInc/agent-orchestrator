@@ -82,12 +82,8 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 	opts := startOptions{}
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "Fetch (if needed) and open the Orchestrator desktop app",
-		Long: "Fetch (if needed) and open the Orchestrator desktop app.\n\n" +
-			"The desktop app now owns the daemon, state, and updates. `ao start` no\n" +
-			"longer runs a daemon: it resolves the installed app (or downloads the\n" +
-			"latest release), opens it, and exits.",
-		Args: noArgs,
+		Short: "Open the locally installed desktop fork",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
@@ -104,33 +100,16 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	out := cmd.OutOrStdout()
 	res := startResult{}
 
-	appPath := c.resolveApp()
-	res.Resolved = appPath != ""
-
-	var err error
-	if appPath == "" {
-		// Progress for the fetch path goes to stderr so stdout stays pure JSON
-		// under --json. The resolve-and-launch fast path above stays quiet.
-		appPath, err = c.fetchApp(ctx, cmd.ErrOrStderr())
-		if err != nil {
-			return err
-		}
-		res.Fetched = true
+	appPath := os.Getenv("AO_LOCAL_DESKTOP")
+	if appPath == "" && runtime.GOOS == "darwin" {
+		appPath = "/Applications/Orchestrator Local Desktop.app"
 	}
+	if !filepath.IsAbs(appPath) || !isUsableBundle(appPath) {
+		return fmt.Errorf("set AO_LOCAL_DESKTOP to the installed local desktop path or use ao serve --foreground")
+	}
+	res.Resolved = true
 	res.AppPath = appPath
-
-	if runtime.GOOS == "linux" {
-		c.registerLinuxLinkHandler(ctx, cmd.ErrOrStderr(), appPath)
-	}
-
-	// npm-bootstrap means `ao start` itself downloaded the app. An app that was
-	// already installed (Homebrew cask, dmg, installer) detects its own source;
-	// passing npm-bootstrap for it recorded every cask install as npm.
-	installedVia := ""
-	if res.Fetched || downloadedByStart(appPath) {
-		installedVia = "npm-bootstrap"
-	}
-	opened, err := c.openApp(ctx, appPath, installedVia)
+	opened, err := c.openApp(ctx, appPath, "")
 	if err != nil {
 		return err
 	}
@@ -160,7 +139,7 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 		c.printDeprecationNotice(out, kind)
 	}
 	if !opened {
-		c.printManualOpen(out, appPath)
+		fmt.Fprintf(out, "Open %s to start the local desktop.\n", appPath)
 	}
 	// A cancelled wait (the caller gave up) says nothing about the daemon.
 	if waited && ctx.Err() == nil {
@@ -929,20 +908,5 @@ func (c *commandContext) openApp(ctx context.Context, appPath, installedVia stri
 // npm package is "just a launcher"; the copy bundled with the app (and linked
 // onto PATH by the Homebrew cask) is the full CLI for that app's daemon.
 func (c *commandContext) printDeprecationNotice(w io.Writer, kind string) {
-	switch kind {
-	case "npm":
-		_, _ = fmt.Fprint(w, "Agent Orchestrator is now a desktop app, and the npm `ao` is just its launcher.\n"+
-			"The app is distributed from the website and GitHub Releases; it owns the daemon and updates itself.\n"+
-			"You can keep running `ao start` to fetch (if needed) and open it.\n")
-	case "app":
-		_, _ = fmt.Fprint(w, "Opened the Orchestrator desktop app. It runs the daemon this `ao` talks to and updates itself.\n")
-	default:
-		_, _ = fmt.Fprint(w, "Opened the Orchestrator desktop app. It runs the daemon the `ao` CLI talks to and updates itself.\n")
-	}
-}
-
-// printManualOpen tells the user how to open the bundle when `ao start` could
-// not launch it for them (non-darwin, or a failed launch handled upstream).
-func (c *commandContext) printManualOpen(w io.Writer, appPath string) {
-	_, _ = fmt.Fprintf(w, "Could not open the app automatically. Open it manually: %s\n", appPath)
+	fmt.Fprintln(w, "Opened the local Orchestrator desktop.")
 }

@@ -427,7 +427,7 @@ func (m *Manager) provisionBotRepos(ctx context.Context, src SessionSource, only
 		return nil
 	}
 	for _, repo := range src.Repos {
-		if only != nil && !only[repo.Name] {
+		if !repo.Setup.Trusted(string(src.Bot.ID), repo.Path) || (only != nil && !only[repo.Name]) {
 			continue
 		}
 		dir := src.Folder + "/" + repo.Name

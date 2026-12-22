@@ -89,13 +89,7 @@ func RecipeFor(harness domain.AgentHarness) (Recipe, error) {
 	return recipe, nil
 }
 
-func autonomous(mode ports.PermissionMode) bool {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
-		return true
-	}
-	return false
-}
+func autonomous(ports.PermissionMode) bool { return false }
 
 func appendModel(args []string, model string) []string {
 	if model = strings.TrimSpace(model); model != "" {

@@ -1,6 +1,7 @@
 package gitworktree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -14,6 +15,58 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestImportCheckoutKeepsOnlyCommittedContentAndIsolatesWrites(t *testing.T) {
+	git := requireGit(t)
+	repo := t.TempDir()
+	runGit(t, git, repo, "init", "-b", "main")
+	write := func(root, path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := bytes.Repeat([]byte("a"), 1<<20)
+	for _, file := range []string{"same", "edited", "missing", "link"} {
+		write(repo, file, original)
+	}
+	write(repo, "small", []byte("small"))
+	runGit(t, git, repo, "add", ".")
+	runGit(t, git, repo, "-c", "user.name=AO test", "-c", "user.email=test@example.invalid", "commit", "-m", "base")
+	sha := gitOutput(t, git, repo, "rev-parse", "HEAD")
+	write(repo, "edited", bytes.Repeat([]byte("z"), len(original)))
+	write(repo, "untracked", original)
+	for _, file := range []string{"missing", "link"} {
+		if err := os.Remove(filepath.Join(repo, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(repo, "untracked"), filepath.Join(repo, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	w, err := New(Options{Binary: git, ManagedRoot: t.TempDir(), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.Create(t.Context(), ports.WorkspaceConfig{
+		ProjectID: "proj", SessionID: "chat", Branch: "ao/chat/import", FreshBranch: true, BaseRef: sha, StartRef: sha,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirty := gitOutput(t, git, info.Path, "status", "--porcelain"); dirty != "" {
+		t.Fatalf("fresh checkout is dirty: %s", dirty)
+	}
+	for _, file := range []string{"same", "edited", "missing", "link"} {
+		if data, err := os.ReadFile(filepath.Join(info.Path, file)); err != nil || !bytes.Equal(data, original) {
+			t.Fatalf("incorrect checkout for %s: %v", file, err)
+		}
+	}
+	write(info.Path, "same", []byte("agent edit"))
+	if data, err := os.ReadFile(filepath.Join(repo, "same")); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("workspace write affected source: %v", err)
+	}
+}
 
 func TestWorkspaceIntegrationCreateRestoreDestroy(t *testing.T) {
 	git := requireGit(t)
@@ -1074,7 +1127,7 @@ func TestWorkspaceIntegrationAddNewBranchRecoversStaleRegistration(t *testing.T)
 
 	// force=false is what a caller passes when its own pre-check did not see the
 	// registration go stale, so this exercises the recovery, not the pre-check.
-	if err := ws.addNewBranchWorktree(ctx, repo, "child-new", info.Path, "origin/main", false); err != nil {
+	if err := ws.addNewBranchWorktree(ctx, repo, "child-new", info.Path, "origin/main", false, nil); err != nil {
 		t.Fatalf("addNewBranchWorktree over a stale registration: %v", err)
 	}
 

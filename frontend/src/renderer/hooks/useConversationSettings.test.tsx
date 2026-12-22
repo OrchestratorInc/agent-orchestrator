@@ -22,7 +22,7 @@ describe("confirmed conversation permissions", () => {
 		const wrapper = ({ children }: { children: ReactNode }) =>
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
 		const { result, rerender } = renderHook(({ id }) => useConversationCommands(id), { wrapper, initialProps: { id: "session-a" } });
-		act(() => result.current.chooseSettings({ approvalMode: "auto" }));
+		act(() => result.current.chooseSettings({ approvalMode: "default" }));
 		await waitFor(() => expect(result.current.choosingSettings).toBe(true));
 		// Navigation during the write must not update the newly opened session.
 		rerender({ id: "session-b" });
@@ -30,10 +30,10 @@ describe("confirmed conversation permissions", () => {
 		rerender({ id: "session-a" });
 		expect(result.current.choosingSettings).toBe(true);
 		rerender({ id: "session-b" });
-		await act(async () => { finish({ data: { approvalMode: "auto" } }); });
+		await act(async () => { finish({ data: { approvalMode: "default" } }); });
 		await waitFor(() => expect(result.current.choosingSettings).toBe(false));
 		expect(client.getQueryData(conversationQueryKey("session-a"))).toMatchObject({
-			pages: [{ settings: { approvalMode: "auto" } }],
+			pages: [{ settings: { approvalMode: "default" } }],
 		});
 		expect(client.getQueryData(conversationQueryKey("session-b"))).toBeUndefined();
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project"] });

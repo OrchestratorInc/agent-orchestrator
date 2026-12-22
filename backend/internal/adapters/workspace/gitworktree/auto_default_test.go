@@ -92,7 +92,7 @@ func newAutoDefaultWorkspace(t *testing.T, origin *fakeOrigin) (*Workspace, stri
 	return ws, repo
 }
 
-func TestResolveDefaultBranchAnswersFromCacheAndLooksUpInBackground(t *testing.T) {
+func TestResolveDefaultBranchAnswersFromCacheWithoutBackgroundAccess(t *testing.T) {
 	origin := &fakeOrigin{cached: true, present: true}
 	ws, repo := newAutoDefaultWorkspace(t, origin)
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -106,8 +106,8 @@ func TestResolveDefaultBranchAnswersFromCacheAndLooksUpInBackground(t *testing.T
 		t.Fatalf("first resolve = %#v, want cached origin/main left for the caller to fetch", first)
 	}
 	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 0 {
-		t.Fatalf("background lookup ran ls-remote %d and fetch %d times, want 1 and 0 for a branch already present", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 0 || fetches != 0 {
+		t.Fatalf("background lookup ran ls-remote %d and fetch %d times, want no access", lsRemote, fetches)
 	}
 
 	now = now.Add(automaticDefaultRecheck - time.Minute)
@@ -115,7 +115,7 @@ func TestResolveDefaultBranchAnswersFromCacheAndLooksUpInBackground(t *testing.T
 		t.Fatalf("second resolve: %v", err)
 	}
 	ws.waitForHeadRefreshes()
-	if lsRemote, _ := origin.counts(); lsRemote != 1 {
+	if lsRemote, _ := origin.counts(); lsRemote != 0 {
 		t.Fatalf("resolve inside the window ran ls-remote %d times, want no new lookup", lsRemote)
 	}
 
@@ -128,24 +128,20 @@ func TestResolveDefaultBranchAnswersFromCacheAndLooksUpInBackground(t *testing.T
 		t.Fatalf("resolve after the window = %#v, want the cached answer at once", third)
 	}
 	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 2 || fetches != 0 {
-		t.Fatalf("after the window ran ls-remote %d and fetch %d times, want a second background lookup only", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 0 || fetches != 0 {
+		t.Fatalf("after the window ran ls-remote %d and fetch %d times, want no access", lsRemote, fetches)
 	}
 }
 
-func TestResolveDefaultBranchWaitsForLiveLookupWithoutCache(t *testing.T) {
+func TestResolveDefaultBranchRefusesRemoteLookupWithoutCache(t *testing.T) {
 	origin := &fakeOrigin{}
 	ws, repo := newAutoDefaultWorkspace(t, origin)
 
-	got, err := ws.ResolveDefaultBranch(context.Background(), repo, "")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
+	if _, err := ws.ResolveDefaultBranch(context.Background(), repo, ""); err == nil {
+		t.Fatal("invented missing base branch")
 	}
-	if got.BaseRef != "refs/remotes/origin/main" || !got.Fetched {
-		t.Fatalf("resolve = %#v, want live origin/main that was fetched", got)
-	}
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
-		t.Fatalf("resolve ran ls-remote %d and fetch %d times, want 1 and 1", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 0 || fetches != 0 {
+		t.Fatalf("unexpected remote lookup: %d, %d", lsRemote, fetches)
 	}
 }
 
@@ -164,59 +160,26 @@ func TestWorktreeRefsReuseTheRefreshLookup(t *testing.T) {
 		t.Fatalf("worktree base ref = %q, want origin/main", refs.baseRef)
 	}
 	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
-		t.Fatalf("refresh then worktree creation ran ls-remote %d and fetch %d times, want one background lookup and one synchronous fetch", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 0 || fetches != 0 {
+		t.Fatalf("refresh then worktree creation ran ls-remote %d and fetch %d times, want no access", lsRemote, fetches)
 	}
 }
 
-func TestBackgroundLookupFetchesARenamedDefault(t *testing.T) {
-	// The remote now names main, which this clone has never fetched.
-	origin := &fakeOrigin{}
+func TestConcurrentStartsMakeNoBackgroundLookups(t *testing.T) {
+	origin := &fakeOrigin{cached: true, present: true, advertised: "different"}
 	ws, repo := newAutoDefaultWorkspace(t, origin)
-
-	ws.refreshRemoteHeadInBackground(repo)
-	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
-		t.Fatalf("lookup ran ls-remote %d and fetch %d times, want the new branch fetched once", lsRemote, fetches)
-	}
-	got, err := ws.ResolveDefaultBranch(context.Background(), repo, "")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if got.BaseRef != "refs/remotes/origin/main" || got.Fetched {
-		t.Fatalf("resolve = %#v, want the cached new default", got)
-	}
-}
-
-func TestConcurrentStartsLaunchOneBackgroundLookup(t *testing.T) {
-	origin := &fakeOrigin{cached: true, present: true}
-	ws, repo := newAutoDefaultWorkspace(t, origin)
-
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ws.refreshRemoteHeadInBackground(repo)
-		}()
+	for range 8 {
+		wg.Go(func() {
+			got, err := ws.ResolveDefaultBranch(context.Background(), repo, "")
+			if err != nil || got.Fetched || got.BaseRef != "refs/remotes/origin/main" {
+				t.Errorf("local default: %#v %v", got, err)
+			}
+		})
 	}
 	wg.Wait()
-	ws.waitForHeadRefreshes()
-	if lsRemote, _ := origin.counts(); lsRemote != 1 {
-		t.Fatalf("eight concurrent starts ran ls-remote %d times, want one lookup per window", lsRemote)
-	}
-}
-
-func TestBackgroundLookupFetchesARenamedDefaultWithAnOldRef(t *testing.T) {
-	// The cached HEAD still names main; the remote now names develop, and an
-	// origin/develop ref from long ago is still present locally.
-	origin := &fakeOrigin{cached: true, present: true, advertised: "develop"}
-	ws, repo := newAutoDefaultWorkspace(t, origin)
-
-	ws.refreshRemoteHeadInBackground(repo)
-	ws.waitForHeadRefreshes()
-	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
-		t.Fatalf("lookup ran ls-remote %d and fetch %d times, want the renamed default fetched before it is cached", lsRemote, fetches)
+	if lsRemote, fetches := origin.counts(); lsRemote != 0 || fetches != 0 {
+		t.Fatalf("unexpected remote lookup: %d, %d", lsRemote, fetches)
 	}
 }
 

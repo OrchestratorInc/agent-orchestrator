@@ -5166,7 +5166,7 @@ describe("ChatWorkspace timeline", () => {
 							summary: "Switched provider from claude-code to pi",
 							detail: {
 								event: "provider_switch", silent: true, sourceHarness: "claude-code", targetHarness: "pi",
-								permissionMode: "bypass-permissions", chatPermissionMode: "auto",
+								permissionMode: "default", chatPermissionMode: "default",
 							},
 							createdAt: "2026-08-08T00:00:00Z",
 						}],

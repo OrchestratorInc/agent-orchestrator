@@ -23,7 +23,6 @@ import (
 const (
 	maxToolResultChars = 48_000
 	maxTurnTextChars   = 6_000
-	fullAccessMode     = "bypass-permissions"
 )
 
 type catalogTool struct {
@@ -150,7 +149,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
 	}
 	if t.act && !t.ungated {
-		gate := (*server).requireFullAccess
+		gate := (*server).requireInteractiveSession
 		if t.gate != nil {
 			gate = t.gate
 		}
@@ -225,32 +224,32 @@ func (s *server) callerSettings(ctx context.Context) (settings callerSettings, s
 	return settings, true, nil
 }
 
-// requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
 func (s *server) requireSpawn(ctx context.Context) error {
 	if os.Getenv(sessionenv.EnvBotID) != "" {
-		return s.requireFullAccess(ctx)
+		return s.requireInteractiveSession(ctx)
 	}
-	conversation, session, err := s.callerSettings(ctx)
-	if err == nil && session && conversation.Settings.PlanMode {
-		return errPlanMode
-	}
-	return err
-}
-
-var errPlanMode = errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")
-
-func (s *server) requireFullAccess(ctx context.Context) error {
 	conversation, session, err := s.callerSettings(ctx)
 	if err != nil || !session {
 		return err
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
-		if mode == "" {
-			mode = "not set"
-		}
-		return errors.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
-			"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode)
+	if err := domain.PermissionMode(conversation.Settings.ApprovalMode).ValidateFor(domain.AgentHarness(conversation.Harness)); err != nil {
+		return err
+	}
+	if conversation.Settings.PlanMode {
+		return errPlanMode
+	}
+	return nil
+}
+
+var errPlanMode = errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")
+
+func (s *server) requireInteractiveSession(ctx context.Context) error {
+	conversation, session, err := s.callerSettings(ctx)
+	if err != nil || !session {
+		return err
+	}
+	if mode := domain.PermissionMode(conversation.Settings.ApprovalMode); mode.ValidateFor(domain.AgentHarness(conversation.Harness)) != nil || mode == domain.PermissionModeAsk {
+		return errors.New("this action needs operator approval in the app")
 	}
 	if conversation.Settings.PlanMode {
 		return errPlanMode
@@ -631,13 +630,6 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callPendingList,
 	},
-	routed("pr_status", "Get a session's pull requests", "Returns the pull requests a session owns, with state, CI and review.", false,
-		map[string]any{"sessionId": sessionProp}, nil,
-		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/pr", pick: func(m map[string]any) any {
-			return map[string]any{"prs": each(m["prs"], func(pr map[string]any) map[string]any {
-				return keep(pr, "number", "title", "state", "htmlUrl", "sourceBranch", "targetBranch", "headSha", "mergeability", "ci", "review")
-			})}
-		}}),
 	routed("review_list", "List a session's reviews", "Lists Orchestrator's code reviews of a worker session's pull request.", false,
 		map[string]any{"sessionId": sessionProp}, nil,
 		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/reviews", pick: func(m map[string]any) any { return keep(m, "reviews", "runs", "reviewerHarness") }}),
@@ -669,8 +661,10 @@ var catalog = []catalogTool{
 	},
 	{
 		name: "session_spawn", title: "Start a session", act: true, gate: (*server).requireSpawn,
-		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
-			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
+		desc: "Starts a session and sends it the prompt. Ordinary Codex and Claude Code chats share the registered single-repository folder. " +
+			"Omit branch and baseBranch for the current checkout. In trusted folders delegated Claude Code runs interactively. " +
+			"The call returns as soon as the session exists. " +
+			"Call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
 			"The project, agent and model default to this session's project and that project's settings. " +
 			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
@@ -728,39 +722,6 @@ var catalog = []catalogTool{
 		}, []string{"sessionId", "harness"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/provider-switch", rename: map[string]string{"harness": "targetHarness"},
 			pick: func(m map[string]any) any { return keep(m, "status", "warnings", "settingsUpdated", "stoppedTurn") }})),
-	{
-		name: "pending_respond", title: "Answer a pending request", act: true, notSelf: true,
-		desc: "Answers an approval or a question from pending_list. For an approval, give one of its decision ids. " +
-			"For a question, give action accept with content, or decline.",
-		props: map[string]any{
-			"sessionId":  otherSessionProp,
-			"requestId":  stringProp("requestId from pending_list."),
-			"decisionId": stringProp("For an approval: the id of one offered decision."),
-			"action":     enumProp("For a question.", "accept", "decline", "cancel"),
-			"content":    map[string]any{"type": "object", "description": "For a question with action accept: the answer, in the shape its schema asks for."},
-		},
-		required: []string{"sessionId", "requestId"},
-		// Approvals keep needing full access.
-		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
-		call:        callPendingRespond,
-	},
-	ownSession(routed("session_move", "Ask to move this session to another computer",
-		"Asks the user to move THIS session to another of their computers, with its branch, uncommitted work and conversation. "+
-			"The user picks the computer in a card and accepts; nothing moves until then, and the move waits for your turn to end. "+
-			"Call this instead of asking in chat, then end your turn. When the user is leaving, stop at a safe point first. "+
-			"To run a task on another computer and report back here, do not move: start a session there with ao task start --host.", true,
-		map[string]any{
-			"host":   stringProp("The computer the user named, if any."),
-			"reason": stringProp("One line the user reads on the card."),
-		}, nil,
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/move-request",
-			pick: func(map[string]any) any { return map[string]any{"state": "proposed"} }})),
-	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
-		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
-		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
-			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
-			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
 		map[string]any{
 			"sessionId": sessionProp,

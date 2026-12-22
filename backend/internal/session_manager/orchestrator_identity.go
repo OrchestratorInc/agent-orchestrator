@@ -195,7 +195,7 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
 	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
 		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
-		m.chat == nil || !m.chat.SupportsChat(rec.Harness) {
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.trustedCodexOrchestrator(ctx, rec) {
 		return
 	}
 	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,

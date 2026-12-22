@@ -7,8 +7,8 @@ const hasCompute = (overrides: Partial<Parameters<typeof visibleGlobalSettings>[
 	visibleGlobalSettings({ ...context, ...overrides }).some((item) => item.id === "compute");
 
 describe("Settings > Compute", () => {
-	it("shows only with byo_compute for an admin, and only with Cloud on", () => {
-		expect(hasCompute({ byoCompute: true })).toBe(true);
+	it("stays unavailable with inherited administrative settings", () => {
+		expect(hasCompute({ byoCompute: true })).toBe(false);
 		expect(hasCompute({ byoCompute: false })).toBe(false);
 		expect(hasCompute({})).toBe(false);
 		expect(hasCompute({ cloudEnabled: false, byoCompute: true })).toBe(false);
@@ -23,9 +23,9 @@ describe("Settings > Upgrade", () => {
 	const hasUpgrade = (overrides: Partial<Parameters<typeof visibleGlobalSettings>[0]>) =>
 		visibleGlobalSettings({ ...context, ...overrides }).some((item) => item.id === "billing");
 
-	it("shows signed out and for a self-serve org, and never with Cloud off", () => {
-		expect(hasUpgrade({ signedOut: true })).toBe(true);
-		expect(hasUpgrade({ selfServeBilling: true })).toBe(true);
+	it("stays unavailable with inherited billing settings", () => {
+		expect(hasUpgrade({ signedOut: true })).toBe(false);
+		expect(hasUpgrade({ selfServeBilling: true })).toBe(false);
 		expect(hasUpgrade({})).toBe(false);
 		expect(hasUpgrade({ cloudEnabled: false, signedOut: true })).toBe(false);
 	});

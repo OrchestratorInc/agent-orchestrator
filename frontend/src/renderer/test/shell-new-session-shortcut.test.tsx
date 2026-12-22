@@ -270,11 +270,6 @@ vi.mock("../hooks/useRemoteHosts", async (importOriginal) => {
 	};
 });
 
-vi.mock("../hooks/useHostUpdates", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useHostUpdates")>()),
-	useHostUpdatePolling: () => {},
-}));
-
 vi.mock("../lib/cloud-session", () => ({
 	useCloudSession: () => {
 		useShellMockState();
@@ -348,13 +343,6 @@ vi.mock("../hooks/useAgentReadinessQuery", () => ({
 	useAgentReadinessQuery: () => ({ data: undefined }),
 	useEnsureAgentReadiness: vi.fn(),
 	useProjectAgentDefaults: () => async () => ({ workerAgent: "claude-code", orchestratorAgent: "claude-code", reviewerAgent: "claude-code" }),
-}));
-
-// ao.setup.checked reads the startup checks' react-query cache; these
-// shortcut tests render the shell without a QueryClient.
-vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useAgentInventoryTelemetry")>()),
-	useSetupCheckedTelemetry: () => undefined,
 }));
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
@@ -639,11 +627,12 @@ describe("shell workspace startup", () => {
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
 	}, 30_000);
-	it("reports the first frame that shows the workspace, for launch timing", async () => {
+	it("renders the workspace without tracking launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
 		await renderShell();
-		await waitFor(() => expect(shellMocks.reportSessionsShown).toHaveBeenCalledTimes(1));
+		expect(screen.queryByTestId("daemon-startup-loader")).not.toBeInTheDocument();
+		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
 	});
 
 	it("reports no frame while the daemon has failed, even with workspace data cached", async () => {
@@ -664,12 +653,12 @@ describe("shell workspace startup", () => {
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
 	});
 
-	it("acknowledges an update restart while the startup loader is up", async () => {
+	it("does not start the update handshake while the startup loader is up", async () => {
 		shellMocks.shellShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
 		await renderShell();
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
-		expect(shellMocks.shellShown).toHaveBeenCalledTimes(1);
+		expect(shellMocks.shellShown).not.toHaveBeenCalled();
 	});
 
 	it("opens the shared Project settings dialog for the selected remote host", async () => {

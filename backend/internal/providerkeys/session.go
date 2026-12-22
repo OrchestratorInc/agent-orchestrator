@@ -135,10 +135,7 @@ func loadClaims(dataDir string) (map[string][]string, error) {
 	return claims, nil
 }
 
-// ForSession splits the stored keys for a session of harness: inject holds
-// the keys it should receive, withhold the names it must not, so a key saved
-// for another harness cannot replace its subscription sign-in. An unknown
-// harness ("") receives every key.
+// ForSession shares stored credentials only with the harnesses explicitly recorded for each key.
 func ForSession(dataDir, harness string) (inject map[string]string, withhold []string, err error) {
 	keys, err := Load(dataDir)
 	if err != nil {
@@ -152,7 +149,7 @@ func ForSession(dataDir, harness string) (inject map[string]string, withhold []s
 	}
 	inject = make(map[string]string, len(keys))
 	for name, value := range keys {
-		if owner, ok := subscriptionKeys[name]; ok && harness != "" && owner == harness && !claimed(claims[name], harness) {
+		if harness == "" || !claimed(claims[name], harness) {
 			withhold = append(withhold, name)
 			continue
 		}
@@ -176,9 +173,16 @@ func Withheld(dataDir, harness string) map[string]string {
 	_, withhold, err := ForSession(dataDir, harness)
 	if err != nil {
 		withhold = SubscriptionKeys(harness)
+		for name := range stored {
+			withhold = append(withhold, name)
+		}
 	}
 	out := make(map[string]string, len(withhold))
 	for _, name := range withhold {
+		if owner := subscriptionKeys[name]; owner == "" || owner != harness {
+			out[name] = ""
+			continue
+		}
 		if value, set, exported := Inherited(name); exported {
 			if !set {
 				value = ""

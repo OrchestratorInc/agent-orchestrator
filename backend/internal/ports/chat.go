@@ -315,28 +315,13 @@ func MissingProductionCapabilities(caps ChatCapabilities) []ChatCapability {
 	return missing
 }
 
-// MissingCapabilitiesForPermissions applies the production floor for a
-// specific session permission mode. An explicit bypass-permissions choice does
-// not require an approval channel because the user has opted out of approvals.
-func MissingCapabilitiesForPermissions(caps ChatCapabilities, permissions PermissionMode) []ChatCapability {
-	missing := MissingProductionCapabilities(caps)
-	if NormalizePermissionMode(permissions) != PermissionModeBypassPermissions {
-		return missing
-	}
-	out := missing[:0]
-	for _, capability := range missing {
-		if capability != ChatCapabilityApprovals {
-			out = append(out, capability)
-		}
-	}
-	return out
+// MissingCapabilitiesForPermissions always requires an approval channel.
+func MissingCapabilitiesForPermissions(caps ChatCapabilities, _ PermissionMode) []ChatCapability {
+	return MissingProductionCapabilities(caps)
 }
 
-// PermissionModesStrictestFirst is AO's permission modes from the one that asks
-// before every action to the one that never asks.
-var PermissionModesStrictestFirst = []PermissionMode{
-	PermissionModeDefault, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeBypassPermissions,
-}
+// PermissionModesStrictestFirst lists the safe, portable approval policies.
+var PermissionModesStrictestFirst = []PermissionMode{PermissionModeAsk, PermissionModeDefault, PermissionModeAutoReview}
 
 // SkillsOf returns the session whose shared skills a provider gets.
 func SkillsOf(sessionID, skillSessionID domain.SessionID) domain.SessionID {
@@ -417,7 +402,9 @@ type ChatStartConfig struct {
 	MCPServers []ChatMCPServerConfig
 	// PromptSuggestions asks a provider that writes its own next-message
 	// suggestion after each turn to report it as ChatEventPromptSuggestion.
-	PromptSuggestions bool
+	PromptSuggestions  bool
+	TrustedProject     bool
+	ClaudeSettingsOnly bool
 }
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
@@ -461,8 +448,10 @@ type ChatResumeConfig struct {
 	SkillSessionID domain.SessionID
 	MCPServers     []ChatMCPServerConfig
 	// See ChatStartConfig.PromptSuggestions.
-	PromptSuggestions bool
-	RequireHistory    bool
+	PromptSuggestions  bool
+	RequireHistory     bool
+	TrustedProject     bool
+	ClaudeSettingsOnly bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool

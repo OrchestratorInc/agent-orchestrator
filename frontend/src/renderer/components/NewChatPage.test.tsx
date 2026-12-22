@@ -33,7 +33,7 @@ const h = vi.hoisted(() => ({
 	harness: "codex",
 	chatModels: [{ id: "gpt-6", displayName: "GPT-6", default: true }] as ChatModel[],
 	model: "gpt-6",
-	approvalMode: "auto" as ApprovalMode,
+	approvalMode: "default" as ApprovalMode,
 	approvalModes: undefined as ApprovalMode[] | undefined,
 	modelWarning: undefined as string | undefined,
 	modelWarningRetries: true,
@@ -149,7 +149,7 @@ beforeEach(() => {
 	modelPicker.current = undefined;
 	modelPicker.autoCompact = undefined;
 	h.autoCompact = undefined;
-	h.approvalMode = "auto";
+	h.approvalMode = "default";
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
@@ -224,7 +224,7 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.localEchos).toEqual([expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build" })]);
 		expect(h.workspace?.draftSettings).toEqual(expect.objectContaining({ props: expect.objectContaining({
 			harness: "codex",
-			settings: { model: "gpt-6", reasoningEffort: "high", approvalMode: "auto" },
+			settings: { model: "gpt-6", reasoningEffort: "high", approvalMode: "default" },
 		}) }));
 		expect(h.workspace?.openingStartedAt).toEqual(expect.any(String));
 		await waitFor(() => expect(h.launch).toHaveBeenCalledWith("Fix the build", {
@@ -238,7 +238,7 @@ describe("NewChatPage", () => {
 		});
 		expect(queryClient.getQueryData(["session-launch-settings", "sess-1"])).toEqual(expect.objectContaining({
 			harness: "codex",
-			settings: { model: "gpt-6", reasoningEffort: "high", approvalMode: "auto" },
+			settings: { model: "gpt-6", reasoningEffort: "high", approvalMode: "default" },
 		}));
 		expect(queryClient.getQueryData(["session-opening-started", "sess-1"])).toEqual(expect.any(String));
 		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
@@ -944,15 +944,15 @@ describe("New Chat permission menu capabilities", () => {
 			{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gpt-6", choices: [{ value: "gpt-6", name: "GPT-6" }] },
 			{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", choices: [
 				{ value: "default", name: "Default", permissionMode: "default" },
-				{ value: "auto", name: "Auto", permissionMode: "auto" },
-				{ value: "bypass", name: "Bypass", permissionMode: "bypass-permissions" },
+				{ value: "auto", name: "Auto", permissionMode: "default" },
+				{ value: "bypass", name: "Bypass", permissionMode: "default" },
 			] },
 		] });
 		const queryClient = renderPage();
 		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
 		await userEvent.click(screen.getByRole("button", { name: saved ? "Mode" : "Approval policy for the next turn" }));
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
-		expect(screen.getByRole("menuitemradio")).toHaveTextContent("Use agent permissions");
+		expect(screen.getByRole("menuitemradio")).toHaveTextContent(saved ? "Use agent permissions" : "Ask for approval");
 		expect(screen.queryByRole("menuitemradio", { name: /Auto-approve/ })).toBeNull();
 		expect(screen.queryByRole("menuitemradio", { name: /Bypass/ })).toBeNull();
 	});

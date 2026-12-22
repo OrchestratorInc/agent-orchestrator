@@ -40,7 +40,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
-import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { useRemoteHosts, type RemoteHost } from "../hooks/useRemoteHosts";
 import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
@@ -214,7 +214,6 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 		aoBridge: {
 			...actual.aoBridge,
 			updates: {
-				...actual.aoBridge.updates,
 				getStatus: updateStatusMock,
 				download: downloadUpdateMock,
 				check: checkUpdateMock,
@@ -623,7 +622,6 @@ beforeEach(() => {
 		path,
 		repos: [],
 	}));
-	window.ao!.app.getGitHubLogin = vi.fn().mockResolvedValue("test-user");
 	window.ao!.app.getRepositoryBranch = vi.fn().mockResolvedValue(undefined);
 	navigateMock.mockReset();
 	renameSessionMock.mockReset().mockResolvedValue(undefined);
@@ -700,31 +698,22 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("creates local or remote projects from the header button", async () => {
+	it("offers local project creation after a legacy remote-host refresh", async () => {
 		const user = userEvent.setup();
-		renderSidebar({
-			workspaces: [],
-			remoteHosts: [
-				{ hostId: "box-a", label: "Host A", url: "http://box-a:3011", status: "connected" },
-				{ hostId: "box-b", label: "Host B", url: "http://box-b:3011", status: "connected" },
-			],
-		});
-
-		await user.click(screen.getByRole("button", { name: "New project" }));
+		const { result } = renderHook(() => useRemoteHosts());
+		await result.current.refresh();
+		await result.current.retryNow();
+		expect(result.current.settled).toBe(true);
+		expect(result.current.hosts).toEqual([]);
+		renderSidebar({ workspaces: [], remoteHosts: result.current.hosts });
+		await openLocalProjectSources(user);
 		const chooser = await screen.findByRole("dialog");
-		// Remote machines are connected, so the local tile covers them too.
-		await user.click(within(chooser).getByRole("button", { name: "On your machines" }));
-		expect(screen.queryByRole("button", { name: "New project on Host B" })).not.toBeInTheDocument();
-		await user.click(within(chooser).getByRole("combobox", { name: "Machine" }));
-		await user.click(screen.getByRole("option", { name: "Host B" }));
-		expect(screen.getByRole("dialog")).toBe(chooser);
-		expect(within(chooser).getByRole("combobox", { name: "Machine" })).toHaveTextContent("Host B");
-		await user.click(within(chooser).getByRole("combobox", { name: "Machine" }));
-		await user.click(screen.getByRole("option", { name: "This computer" }));
-		expect(screen.getByRole("dialog")).toBe(chooser);
+		expect(within(chooser).getByRole("button", { name: "Open a local folder" })).toBeEnabled();
+		expect(within(chooser).queryByRole("combobox", { name: "Machine" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /New project on/ })).toBeNull();
 	});
 
-	it("lists remote projects beside local and Cloud projects with host-qualified sessions", () => {
+	it("displays only the local project when stale remote data shares its session IDs", () => {
 		mockParams.hostId = "box-b";
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = "proj-1-1";
@@ -744,174 +733,45 @@ describe("Sidebar", () => {
 		});
 
 		const projects = screen.getByTestId("sidebar-projects-scroller");
-		expect(within(projects).getByText("Host A")).toBeInTheDocument();
-		expect(within(projects).getByText("Host B")).toBeInTheDocument();
-		expect(screen.queryByText("Remote hosts")).not.toBeInTheDocument();
-		const remoteSessions = within(projects).getAllByTestId("remote-session-row");
-		expect(remoteSessions).toHaveLength(2);
-		expect(remoteSessions[0]).not.toHaveAttribute("aria-current");
-		expect(remoteSessions[1]).toHaveAttribute("aria-current", "page");
-		fireEvent.click(remoteSessions[0]);
+		expect(within(projects).queryByText("Host A")).toBeNull();
+		expect(within(projects).queryByText("Host B")).toBeNull();
+		expect(screen.queryByText("Remote hosts")).toBeNull();
+		expect(within(projects).queryByTestId("remote-session-row")).toBeNull();
+		const local = within(projects).getByRole("button", { name: "Open fix login" });
+		expect(local).not.toHaveAttribute("aria-current");
+		fireEvent.click(local);
 		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/host/$hostId/project/$projectId/session/$sessionId",
-			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "proj-1-1" },
 		});
 	});
 
-	it("shows the cloud sign-in entry point while signed out", () => {
-		cloudSessionState.configured = true;
-		renderSidebar();
-
-		const signInControls = screen.getAllByLabelText("Sign in");
-		expect(signInControls).toHaveLength(2);
-		const activeControl = signInControls.find((control) => control.tabIndex === 0);
-		expect(activeControl).toBeDefined();
-		fireEvent.click(activeControl!);
-		expect(cloudSessionState.signIn).toHaveBeenCalledOnce();
-	});
-
-	it("keeps cloud account controls visible while signed in", () => {
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
-	});
-
-	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
-
-		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
-		// The avatar alone: initials for a person without a picture, no name or email.
-		expect(account).not.toHaveTextContent("Ada Park");
-		expect(account).not.toHaveTextContent("ada@example.com");
-
-		await user.click(account);
-		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada Park")).toBeVisible();
-		expect(within(menu).getByText("ada@example.com")).toBeVisible();
-		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
-		// Signing out asks first, like logging out of an agent.
-		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
-		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
-	});
-
-	it("retries a footer picture that failed once the account menu draws it, or the network returns", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park", avatarUrl: "https://example.com/ada.png" } };
-		renderSidebar();
-
-		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
-		// Initials stay under the picture until it loads.
-		expect(account).toHaveTextContent("AP");
-		fireEvent.error(account.querySelector("img")!);
-		expect(account.querySelector("img")).toBeNull();
-		expect(account).toHaveTextContent("AP");
-
-		await user.click(account);
-		const menu = await screen.findByRole("menu");
-		fireEvent.load(menu.querySelector("img")!);
-		const retried = account.querySelector("img")!;
-		expect(retried).toHaveAttribute("src", "https://example.com/ada.png");
-		fireEvent.load(retried);
-		expect(account).not.toHaveTextContent("AP");
-
-		fireEvent.error(account.querySelector("img")!);
-		expect(account.querySelector("img")).toBeNull();
-		act(() => {
-			window.dispatchEvent(new Event("online"));
+	describe.each([true, false])("account controls with sidebar open %s", (initialOpen) => {
+		it.each([true, false])("ignores a stale signed-in account and its avatar when the Cloud flag is %s", (cloudEnabled) => {
+			cloudGateState.cloudEnabled = cloudEnabled;
+			cloudSessionState.configured = true;
+			cloudSessionState.status = "authenticated";
+			const avatarUrl = "https://example.invalid/ada.png";
+			cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park", avatarUrl } };
+			renderSidebar({ initialOpen });
+			fireEvent(window, new Event("online"));
+			expect(screen.queryByLabelText(/Signed in as/)).toBeNull();
+			expect(screen.queryByText(/ada@example.com|Ada Park/)).toBeNull();
+			expect(document.querySelector(`img[src="${avatarUrl}"]`)).toBeNull();
+			expect(screen.queryByRole("button", { name: /Sign out/ })).toBeNull();
+			expect(cloudSessionState.signOut).not.toHaveBeenCalled();
 		});
-		// The retried picture is new: initials stay until it loads too.
-		expect(account.querySelector("img")).not.toBeNull();
-		expect(account).toHaveTextContent("AP");
-		fireEvent.load(account.querySelector("img")!);
-		expect(account).not.toHaveTextContent("AP");
-	});
 
-	it("keeps the Cloud sign-in when the sign-out is cancelled", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
-
-		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
-		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
-	});
-
-	it("signs out once the sign-out is confirmed", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
-
-		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
-		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
-		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
-
-		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-	});
-
-	it("asks before signing out from the collapsed rail's account menu too", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar({ initialOpen: false });
-
-		await user.click(screen.getAllByLabelText("Signed in as user@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
-
-		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
-		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
-	});
-
-	it("opens the account menu from the collapsed rail avatar instead of signing out", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar({ initialOpen: false });
-
-		const railAvatar = screen.getAllByLabelText("Signed in as user@example.com").find((el) => el.tabIndex === 0)!;
-		await user.click(railAvatar);
-
-		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
-		expect(await screen.findByRole("menuitem", { name: "Sign out" })).toBeVisible();
-	});
-
-	it("keeps AO account controls visible for remote hosts when Cloud execution is off", () => {
-		cloudGateState.cloudEnabled = false;
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "user@example.com" } };
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
-	});
-
-	it("shows AO sign-in for remote hosts when Cloud execution is off", () => {
-		cloudGateState.cloudEnabled = false;
-		cloudSessionState.configured = true;
-		renderSidebar();
-
-		expect(screen.getAllByLabelText("Sign in")).toHaveLength(2);
+		it.each(["loading", "unauthenticated"] as const)("does not offer account sign-in while %s", (status) => {
+			cloudSessionState.configured = true;
+			cloudSessionState.status = status;
+			cloudGateState.cloudEnabled = false;
+			renderSidebar({ initialOpen });
+			expect(screen.queryByLabelText("Sign in")).toBeNull();
+			expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+			expect(cloudSessionState.signIn).not.toHaveBeenCalled();
+			expect(screen.getAllByRole("button", { name: "Settings" }).some((button) => button.tabIndex === 0)).toBe(true);
+		});
 	});
 
 	it("shows the Artifacts row under Automations with a count of every listed artifact, archived sessions' included", async () => {
@@ -1005,7 +865,8 @@ describe("Sidebar", () => {
 		expect(footer).not.toHaveClass("border-t");
 		expect(footer?.querySelector(".border-t")).toBeNull();
 		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveClass("h-9");
-		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-7.5");
+		expect(screen.getByTestId("footer-awake-menu")).toHaveClass("size-7.5");
+		expect(screen.queryByRole("button", { name: "Mobile" })).toBeNull();
 		expect(footer?.className).not.toContain("--size-center-panel-bottom-inset");
 		expect(footer?.className).not.toContain("--size-center-panel-inset-mac");
 	});
@@ -1018,7 +879,7 @@ describe("Sidebar", () => {
 		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
 
 		expect(screen.queryByTestId("awake-button")).not.toBeInTheDocument();
-		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "0");
+		expect(screen.getByTestId("footer-awake-menu")).toHaveAttribute("tabindex", "0");
 		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "0");
 		expect(expandedButton?.parentElement).not.toHaveAttribute("aria-hidden");
@@ -1033,7 +894,7 @@ describe("Sidebar", () => {
 		const expandedButton = settingsButtons.find((button) => button.textContent?.includes("Settings"));
 		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
 
-		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "-1");
+		expect(screen.getByTestId("footer-awake-menu")).toHaveAttribute("tabindex", "-1");
 		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "-1");
 		expect(expandedButton?.closest('[aria-hidden="true"]')).toBeInTheDocument();
@@ -1288,7 +1149,7 @@ describe("Sidebar", () => {
 		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
-	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
+	it("uses the local Scratchpad when a stale remote workspace exists", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
 			remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3011", status: "connected" }],
@@ -1296,12 +1157,11 @@ describe("Sidebar", () => {
 				{ id: STANDALONE_WORKSPACE_ID, name: "Scratchpad", kind: STANDALONE_PROJECT_KIND, path: "", hostId: "box-a", sessions: [] },
 			],
 		});
-		const row = document.querySelector<HTMLElement>(`li[data-project-id="${STANDALONE_WORKSPACE_ID}"][data-host-id="box-a"]`)!;
-
-		expect(within(row).queryByLabelText("Project actions for Scratchpad · Host A")).not.toBeInTheDocument();
-		await user.click(within(row).getByRole("button", { name: "Open a new agent" }));
-
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: STANDALONE_WORKSPACE_ID, hostId: "box-a" });
+		expect(document.querySelector('[data-host-id="box-a"]')).toBeNull();
+		expect(screen.queryByLabelText("Project actions for Scratchpad · Host A")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
+		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(useUiStore.getState().newTaskRequest?.hostId).toBeUndefined();
 	});
 
 	it("lists ad hoc agents in their own Scratchpad section, not under a project row", () => {
@@ -1734,7 +1594,6 @@ describe("Sidebar", () => {
 
 		const boardButton = screen.getByLabelText("Open Project One board");
 		expect(boardButton).toBeInTheDocument();
-		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 
@@ -2360,45 +2219,27 @@ describe("Sidebar", () => {
 		});
 	});
 
-	it("clones a Git URL into the selected folder before starting agents", async () => {
+	it("does not expose cloning or invoke a supplied legacy clone handler", async () => {
 		const user = userEvent.setup();
 		const onCloneProject = vi.fn().mockResolvedValue(undefined) as CloneProjectHandler;
 		const onCreateProject = vi.fn().mockResolvedValue(undefined) as CreateProjectHandler;
-		window.ao!.app.chooseDirectory = vi.fn().mockResolvedValue("/repo");
+		window.ao!.app.chooseDirectory = vi.fn().mockResolvedValue(null);
 		renderSidebar({ onCloneProject, onCreateProject });
-
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Import a repo" }));
-		expect(await screen.findByRole("dialog", { name: "Clone a Git repository" })).toBeInTheDocument();
-
-		await user.type(
-			await screen.findByRole("textbox", { name: "Repository URL" }),
-			"git@github.com:acme/web-app.git",
-		);
-		await user.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith({ title: "Choose where to clone the repository", defaultPath: "~/ao/projects" });
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		await user.click(screen.getByRole("button", { name: "Continue" }));
-
-		expect(await screen.findByRole("dialog", { name: "Set up project" })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Create and start" }));
-		await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith(expect.objectContaining({
-			path: "/repo/web-app",
-			clonePreparationId: "prep-web-app",
-			workerAgent: "claude-code",
-			orchestratorAgent: "claude-code",
-		})));
+		expect(screen.queryByRole("button", { name: /Import a repo|Clone a Git repository/ })).toBeNull();
+		expect(screen.queryByRole("textbox", { name: "Repository URL" })).toBeNull();
+		await user.click(screen.getByRole("button", { name: /^Open a local folder$/i }));
+		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith("Choose a project repository");
 		expect(onCloneProject).not.toHaveBeenCalled();
+		expect(onCreateProject).not.toHaveBeenCalled();
+		expect(postMock.mock.calls).toEqual([["/api/v1/agents/readiness/ensure", { body: { agentIds: [], purpose: "display" } }]]);
 	});
 
-	it("creates the selected local repository after backing out of a clone", async () => {
+	it("imports a chosen local repository without reusing a clone preparation", async () => {
 		const user = userEvent.setup();
 		const onCloneProject = vi.fn().mockResolvedValue(undefined) as CloneProjectHandler;
 		const onCreateProject = vi.fn().mockResolvedValue(undefined) as CreateProjectHandler;
-		window.ao!.app.chooseDirectory = vi
-			.fn()
-			.mockResolvedValueOnce("/repo")
-			.mockResolvedValueOnce("/repo/local-project");
+		window.ao!.app.chooseDirectory = vi.fn().mockResolvedValue("/repo/local-project");
 		window.ao!.app.scanImportFolder = vi.fn().mockResolvedValue({
 			path: "/repo/local-project",
 			repos: [
@@ -2416,17 +2257,6 @@ describe("Sidebar", () => {
 		renderSidebar({ onCloneProject, onCreateProject });
 
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Import a repo" }));
-		await user.type(
-			await screen.findByRole("textbox", { name: "Repository URL" }),
-			"git@github.com:acme/web-app.git",
-		);
-		await user.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		await user.click(await screen.findByRole("button", { name: "Continue" }));
-
-		await user.click(await screen.findByRole("button", { name: "Back to clone details" }));
-		await user.click(await screen.findByRole("button", { name: "Back to code source" }));
 		await user.click(await screen.findByRole("button", { name: /^Open a local folder$/i }));
 
 		expect(await screen.findByRole("dialog", { name: "Set up project" })).toBeInTheDocument();
@@ -2442,6 +2272,7 @@ describe("Sidebar", () => {
 			),
 		);
 		expect(onCloneProject).not.toHaveBeenCalled();
+		expect(onCreateProject).not.toHaveBeenCalledWith(expect.objectContaining({ clonePreparationId: expect.anything() }));
 	});
 
 	it("prioritizes authorized project agents by preferred agent order", async () => {
@@ -3011,27 +2842,21 @@ describe("Sidebar", () => {
 		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
-	it("opens the Mobile settings page from the footer and starts pairing", async () => {
-		const user = userEvent.setup();
-		renderSidebar();
-		await user.click((await screen.findAllByRole("button", { name: "Mobile" }))[0]);
-		await user.click(await screen.findByRole("menuitem", { name: "Connect mobile" }));
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "mobile", startPairing: true });
-		expect(navigateMock).not.toHaveBeenCalled();
+	it.each([true, false])("hides pairing without hiding local settings when expanded is %s", (initialOpen) => {
+		renderSidebar({ initialOpen });
+		expect(screen.queryByRole("button", { name: "Mobile" })).toBeNull();
+		expect(screen.queryByTestId("footer-mobile-menu")).toBeNull();
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(screen.getAllByRole("button", { name: "Settings" }).some((item) => item.tabIndex === 0)).toBe(true);
 	});
 
-	it("always shows the Mobile menu", () => {
-		renderSidebar();
-
-		expect(screen.getByRole("button", { name: "Mobile" })).toBeVisible();
-	});
-
-	it("keeps Stay Awake inside the Mobile menu", async () => {
+	it("keeps Stay Awake in its local menu without mobile pairing", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
-
-		expect(screen.queryByRole("button", { name: "Stay Awake" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Mobile" }));
+		const menu = screen.getByTestId("footer-awake-menu");
+		expect(menu).toHaveAccessibleName(/Stay awake/i);
+		await user.click(menu);
+		expect(screen.queryByRole("menuitem", { name: /Connect mobile/i })).toBeNull();
 		const awake = await screen.findByTestId("awake-menu-item");
 		expect(awake).toHaveTextContent("Stay Awake");
 		// A switch row, not a nested control: the row itself carries the checked state.
@@ -4675,7 +4500,7 @@ describe("Sidebar", () => {
 		expect(navigateMock).not.toHaveBeenCalledWith(expect.objectContaining({ to: "/projects/$projectId" }));
 	});
 
-	it("keeps pinned sessions with the same ID distinct across local and two hosts", () => {
+	it("keeps a local pin separate from matching IDs on two retired hosts", () => {
 		mockParams.hostId = "box-b";
 		mockParams.projectId = "proj-1";
 		mockParams.sessionId = "shared";
@@ -4691,19 +4516,13 @@ describe("Sidebar", () => {
 				{ ...workspace, hostId: "box-b", sessions: [{ ...pinned, hostId: "box-b" }] },
 			],
 		});
-		// Each copy is listed once, at the top of its own host's project.
 		const local = within(screen.getByTestId("session-list-proj-1")).getByRole("button", { name: "Open shared task" });
-		const hostA = within(screen.getByTestId(`session-list-${sessionUiKey("proj-1", "box-a")}`)).getByRole("button", { name: "Open shared task" });
-		const hostB = within(screen.getByTestId(`session-list-${sessionUiKey("proj-1", "box-b")}`)).getByRole("button", { name: "Open shared task" });
-		expect(screen.getAllByRole("button", { name: "Open shared task" })).toHaveLength(3);
+		expect(screen.getAllByRole("button", { name: "Open shared task" })).toHaveLength(1);
 		expect(screen.queryByTestId("pinned-session-list")).not.toBeInTheDocument();
 		expect(local).not.toHaveAttribute("aria-current");
-		expect(hostA).not.toHaveAttribute("aria-current");
-		expect(hostB).toHaveAttribute("aria-current", "page");
-		fireEvent.click(hostA);
-		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-a", projectId: "proj-1", sessionId: "shared" } });
-		fireEvent.click(hostB);
-		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-b", projectId: "proj-1", sessionId: "shared" } });
+		for (const hostId of ["box-a", "box-b"]) {
+			expect(screen.queryByTestId(`session-list-${sessionUiKey("proj-1", hostId)}`)).toBeNull();
+		}
 		fireEvent.click(local);
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "shared" } });
 	});
@@ -4776,212 +4595,25 @@ describe("Sidebar", () => {
 		resolveKill?.();
 	});
 
-	it("downloads the update from the available row's pill", async () => {
-		updateStatusMock.mockResolvedValue({ state: "available", version: "9.9.9", releaseNotes: "### Fixes\n- Faster boot" });
+	it.each([
+		{ state: "idle" },
+		{ state: "idle", checksFailing: true },
+		{ state: "checking", staged: { version: "9.9.9", stagedAt: 1, escalated: true } },
+		{ state: "available", version: "0.12.11-nightly.202609021713" },
+		{ state: "downloading", version: "9.9.9", percent: 42 },
+		{ state: "downloaded", version: "9.9.9" },
+		{ state: "failed", phase: "download" },
+		{ state: "failed", phase: "install" },
+	])("does not poll or expose an update action for a stale status %j", (status) => {
+		updateStatusMock.mockResolvedValue(status);
 		renderSidebar();
-
-		const availableRow = await screen.findByTestId("sidebar-update-available");
-		expect(availableRow).toHaveTextContent(/^Update available/);
-		// The whole row is the one action, and its label names the version.
-		const pill = availableRow;
-		expect(pill).toHaveRole("button");
-		expect(pill).toHaveAccessibleName("Download update v9.9.9");
-		// No dismiss control or second button inside it.
-		expect(within(availableRow).queryAllByRole("button")).toHaveLength(0);
-		// Nothing is staged yet, so the restart action must not be offered.
-		expect(screen.queryByLabelText(/Restart to install update/)).not.toBeInTheDocument();
-
-		await userEvent.click(pill);
-		expect(downloadUpdateMock).toHaveBeenCalledTimes(1);
-	});
-
-	it("says \"Update available\" in plain text with the dimmed base version beside it", async () => {
-		updateStatusMock.mockResolvedValue({ state: "available", version: "0.12.11-nightly.202609021713", releaseNotes: "Faster boot" });
-		renderSidebar();
-
-		const availableRow = await screen.findByTestId("sidebar-update-available");
-		const word = within(availableRow).getByText(/^Update available/);
-		expect(word).not.toHaveClass("decoration-dotted");
-		// The nightly's base version, one "v", no build stamp.
-		expect(within(availableRow).getByText("v0.12.11", { exact: true })).toHaveClass("text-passive");
-		expect(availableRow).not.toHaveTextContent(/Nightly|202609021713/);
-		await userEvent.hover(word);
-		expect(screen.queryByText("Faster boot")).not.toBeInTheDocument();
-		expect(document.querySelector('[data-slot="hover-card-content"]')).toBeNull();
-	});
-
-	it("shows download progress as a bar, not a percentage", async () => {
-		updateStatusMock.mockResolvedValue({ state: "downloading", version: "9.9.9", percent: 42 });
-		renderSidebar();
-
-		const downloadingRow = await screen.findByTestId("sidebar-update-downloading");
-		expect(within(downloadingRow).getByText("Downloading update")).toBeVisible();
-		expect(within(downloadingRow).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
-		expect(downloadingRow).not.toHaveTextContent("%");
-		// A download already in flight must not offer a second one.
-		expect(screen.queryByLabelText(/Download update/)).not.toBeInTheDocument();
-		expect(screen.queryByLabelText(/Restart to install update/)).not.toBeInTheDocument();
-	});
-
-	it("keeps failing update checks out of the sidebar", async () => {
-		updateStatusMock.mockResolvedValue({ state: "idle", checksFailing: true });
-		renderSidebar();
-
-		await waitFor(() => expect(updateStatusMock).toHaveBeenCalled());
-		expect(screen.queryByTestId("sidebar-update-failed")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Retry update")).not.toBeInTheDocument();
-	});
-
-	it("keeps a failed check's error out of the sidebar", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "error",
-			message: "net::ERR_SSL_PROTOCOL_ERROR",
-			netError: true,
-			errorInfo: { kind: "unreachable", phase: "check" },
-		});
-		renderSidebar();
-
-		await waitFor(() => expect(updateStatusMock).toHaveBeenCalled());
-		expect(screen.queryByText("net::ERR_SSL_PROTOCOL_ERROR")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("sidebar-update-failed")).not.toBeInTheDocument();
-	});
-
-	it("offers a retry when a download fails", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "error",
-			message: "Download failed.",
-			version: "9.9.9",
-			errorInfo: { kind: "generic", phase: "download" },
-		});
-		renderSidebar();
-
-		const failedRow = await screen.findByTestId("sidebar-update-failed");
-		expect(within(failedRow).getByText("Retry")).toBeVisible();
-		expect(failedRow).toHaveAccessibleName("Retry");
-		expect(failedRow).toHaveAccessibleDescription("Update failed · Couldn't download");
-		await userEvent.click(failedRow);
-		expect(downloadUpdateMock).toHaveBeenCalledTimes(1);
-	});
-
-	it("retries a failed install through the restart confirmation", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "error",
-			message: "Install failed.",
-			errorInfo: { kind: "generic", phase: "install" },
-			staged: { version: "9.9.9", stagedAt: Date.now(), escalated: false },
-		});
-		renderSidebar();
-
-		const failedRow = await screen.findByTestId("sidebar-update-failed");
-		expect(failedRow).toHaveTextContent("Update failed · Couldn't install");
-		await userEvent.click(failedRow);
-		expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
-		expect(downloadUpdateMock).not.toHaveBeenCalled();
-	});
-
-	it("checks for updates again when a failed install left nothing staged", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "error",
-			message: "Couldn't prepare the update.",
-			errorInfo: { kind: "generic", phase: "install" },
-		});
-		renderSidebar();
-
-		const failedRow = await screen.findByTestId("sidebar-update-failed");
-		await userEvent.click(failedRow);
-		expect(checkUpdateMock).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
+		expect(screen.queryByTestId(/^sidebar-update-/)).toBeNull();
+		expect(screen.queryByRole("button", { name: /Download update|Restart to install|Retry update/ })).toBeNull();
 		expect(useUiStore.getState().updateInstallPromptOpen).toBe(false);
+		expect(updateStatusMock).not.toHaveBeenCalled();
 		expect(downloadUpdateMock).not.toHaveBeenCalled();
-	});
-
-	it("keeps a ready install action when a later check fails", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "error",
-			message: "net::ERR_SSL_PROTOCOL_ERROR",
-			staged: { version: "9.9.9", stagedAt: Date.now(), escalated: false },
-		});
-		renderSidebar();
-
-		expect(await screen.findByTestId("sidebar-update-ready")).toBeVisible();
-		expect(screen.getAllByLabelText("Restart to install update v9.9.9")).not.toHaveLength(0);
-		expect(screen.queryByText("net::ERR_SSL_PROTOCOL_ERROR")).not.toBeInTheDocument();
-	});
-
-	it("keeps restart available for a stalled native stage", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "downloaded",
-			version: "9.9.9",
-			staged: { version: "9.9.9", stagedAt: Date.now(), escalated: false, ready: false },
-		});
-		renderSidebar();
-
-		expect(await screen.findByTestId("sidebar-update-ready")).toBeVisible();
-		expect(screen.getAllByLabelText("Restart to install update v9.9.9")).not.toHaveLength(0);
-	});
-
-	it("asks to restart a staged build from a neutral Restart button", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "downloaded",
-			version: "9.9.9",
-			stagedAt: Date.now(),
-			escalated: true,
-			checksFailing: true,
-		});
-		renderSidebar();
-
-		const readyRow = await screen.findByTestId("sidebar-update-ready");
-		expect(within(readyRow).getByText("Update ready")).toBeVisible();
-		// The next step is named in words, on the app's primary surface, not brand blue.
-		const action = within(readyRow).getByText("Restart");
-		expect(action).toHaveClass("button-raised", "[--button-color:var(--primary)]");
-		expect(readyRow.querySelector(".bg-logo-accent")).toBeNull();
-		const pill = readyRow;
-		expect(pill).toHaveRole("button");
-		expect(pill).toHaveAccessibleName("Restart to install update v9.9.9");
-		expect(screen.queryByTestId("sidebar-update-failed")).not.toBeInTheDocument();
-		// Sits above the account and Settings rows, not overlaid on them.
-		const settings = screen.getAllByRole("button", { name: "Settings" })[0];
-		expect(readyRow.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-		await userEvent.click(pill);
-		expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
-	});
-
-	it("keeps the staged restart row up while a background check runs", async () => {
-		// Regression: the row keyed off `state`, which a routine check drives
-		// through checking/available/not-available while the staged build is
-		// untouched, so the row blinked out of existence every 15 minutes on
-		// nightly. `staged` is stamped on every status for exactly this reason.
-		const stagedAt = Date.now();
-		updateStatusMock.mockResolvedValue({
-			state: "checking",
-			staged: { version: "9.9.9", stagedAt, escalated: false },
-		});
-		renderSidebar();
-
-		expect(await screen.findAllByLabelText("Restart to install update v9.9.9")).not.toHaveLength(0);
-		expect(screen.getByTestId("sidebar-update-ready")).toBeVisible();
-	});
-
-	it("names a staged nightly by its base version", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "downloaded",
-			version: "0.12.11-nightly.202609021713",
-			stagedAt: Date.now(),
-		});
-		renderSidebar();
-
-		const readyRow = await screen.findByTestId("sidebar-update-ready");
-		expect(within(readyRow).queryByText(/Nightly|Sep/)).not.toBeInTheDocument();
-		expect(screen.getAllByLabelText("Restart to install update v0.12.11")).not.toHaveLength(0);
-	});
-
-	it("shows nothing while AO is up to date", async () => {
-		updateStatusMock.mockResolvedValue({ state: "idle" });
-		renderSidebar();
-
-		await waitFor(() => expect(updateStatusMock).toHaveBeenCalled());
-		expect(screen.queryByTestId(/^sidebar-update-/)).not.toBeInTheDocument();
+		expect(checkUpdateMock).not.toHaveBeenCalled();
 	});
 
 	it("commits a project drop", () => {
@@ -5610,9 +5242,9 @@ describe("Memoized Sidebar with unchanged props", () => {
 			render(shell(client, <RemoteShell />));
 		}
 
-		it("drops a pinned row unpinned here while its host is offline, and restores it when the unpin is cleared", () => {
+		it("does not restore cached host pins when an offline unpin is cleared", () => {
 			renderRemote();
-			expect(pinnedRow()).toBeInTheDocument();
+			expect(pinnedRow()).not.toBeInTheDocument();
 
 			act(() => useRemoteUnpinStore.getState().add("box-a", "remote-1", pinnedAt));
 
@@ -5620,12 +5252,12 @@ describe("Memoized Sidebar with unchanged props", () => {
 
 			act(() => useRemoteUnpinStore.getState().remove([sessionUiKey("remote-1", "box-a")]));
 
-			expect(pinnedRow()).toBeInTheDocument();
+			expect(pinnedRow()).not.toBeInTheDocument();
 		});
 
-		it("drops a pinned remote row while its kill is in flight, before the host's lists change", () => {
+		it("does not restore cached host pins when an in-flight kill is cleared", () => {
 			renderRemote();
-			expect(pinnedRow()).toBeInTheDocument();
+			expect(pinnedRow()).not.toBeInTheDocument();
 			try {
 				act(() => trackOptimisticSessionKill("remote-1", "box-a"));
 
@@ -5633,7 +5265,7 @@ describe("Memoized Sidebar with unchanged props", () => {
 			} finally {
 				act(() => clearOptimisticSessionKill("remote-1", "box-a"));
 			}
-			expect(pinnedRow()).toBeInTheDocument();
+			expect(pinnedRow()).not.toBeInTheDocument();
 		});
 	});
 });
@@ -5822,24 +5454,24 @@ describe("Sidebar pins in their home group", () => {
 		expect(titlesIn("session-list-alpha")).toEqual(["pin b", "pin a", "plain"]);
 	});
 
-	it("opens a collapsed remote project to reveal a session opened on that host", async () => {
+	it("does not expand or reveal a retired host when navigating to its old session", async () => {
 		const hosts: RemoteHost[] = [{ hostId: "box-a", label: "Host A", url: "http://box-a:3011", status: "connected" }];
 		const remoteProject = (): WorkspaceSummary => {
 			const base = project("rproj", "Remote Project", [worker("r-1", "remote plain", 9), worker("r-2", "remote pin", 1, 1)]);
 			return { ...base, hostId: "box-a", sessions: base.sessions.map((item) => ({ ...item, hostId: "box-a" })) };
 		};
-		const view = mount([], [], { hosts, workspaces: [remoteProject()] });
-		fireEvent.click(screen.getByLabelText("Toggle Remote Project · Host A sessions"));
-		expect(screen.getByLabelText("Toggle Remote Project · Host A sessions")).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByRole("button", { name: /^Open remote pin/ })).not.toBeInTheDocument();
-
+		const local = project("local", "Local", [worker("l-1", "local pin", 1, 1)]);
+		const view = mount([local], ["local"], { hosts, workspaces: [remoteProject()] });
+		expect(titlesIn("session-list-local")).toEqual(["local pin"]);
+		expect(screen.queryByLabelText("Toggle Remote Project · Host A sessions")).toBeNull();
+		expect(screen.queryByRole("button", { name: /^Open remote pin/ })).toBeNull();
 		mockParams.hostId = "box-a";
 		mockParams.projectId = "rproj";
 		mockParams.sessionId = "r-2";
-		view.rerender([]);
+		view.rerender([local]);
 		await settle();
-		expect(screen.getByLabelText("Toggle Remote Project · Host A sessions")).toHaveAttribute("aria-expanded", "true");
-		expect(titlesIn(`session-list-${sessionUiKey("rproj", "box-a")}`).map((title) => title?.split(" · ")[0])).toEqual(["remote pin", "remote plain"]);
+		expect(screen.queryByTestId(`session-list-${sessionUiKey("rproj", "box-a")}`)).toBeNull();
+		expect(titlesIn("session-list-local")).toEqual(["local pin"]);
 	});
 
 	it("keeps every pin listed past the session cutoff and counts only the rest behind Show more", () => {

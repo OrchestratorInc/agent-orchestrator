@@ -917,7 +917,9 @@ func TestSpawnAsyncChat_FailedCleanupRetainsWorkspacePath(t *testing.T) {
 	ws.path = t.TempDir()
 	ws.destroyErr = errors.New("dirty worktree")
 	project := st.projects[string(chatTestProject)]
+	project.Path = t.TempDir()
 	project.Config.PostCreate = []string{"exit 3"}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects[string(chatTestProject)] = project
 	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
 	if err != nil {
@@ -1045,7 +1047,9 @@ func TestSpawnAsyncChat_PreparedProvisionFailureClearsRemovedWorkspace(t *testin
 	ws := m.workspace.(*fakeWorkspace)
 	ws.path = t.TempDir()
 	project := st.projects[string(chatTestProject)]
+	project.Path = t.TempDir()
 	project.Config.PostCreate = []string{"exit 3"}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects[string(chatTestProject)] = project
 	m.runBackground = func(work func()) { work() }
 	token, err := m.PrepareTaskWorkspace(context.Background(), project)

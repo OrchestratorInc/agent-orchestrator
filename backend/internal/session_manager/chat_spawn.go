@@ -165,6 +165,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	// This provider call is not the worker session. Suppress session-scoped hooks
 	// so its prompt and response cannot be projected into the worker's history.
 	deleteProtectedEnv(env, EnvSessionID, envKeysCaseInsensitive)
+	deleteProtectedEnv(env, "AO_SESSION_KEY", envKeysCaseInsensitive)
 	pinRuntimePermissionEnv(env, config.Permissions)
 
 	out, err := run(ctx, rec.Harness, ports.ChatStartConfig{
@@ -186,13 +187,8 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	return out, err
 }
 
-func backgroundTaskPermissions(harness domain.AgentHarness) ports.PermissionMode {
-	// Kimi and Grok ACP do not support accept-edits. Background tasks require
-	// disabled tools; each binding must enforce that restriction or reject it.
-	if harness == domain.HarnessKimi || harness == domain.HarnessGrok {
-		return ports.PermissionModeDefault
-	}
-	return ports.PermissionModeAcceptEdits
+func backgroundTaskPermissions(_ domain.AgentHarness) ports.PermissionMode {
+	return ports.PermissionModeDefault
 }
 
 // ChatControllerCommit carries the post-commit conversation state back to Chat
@@ -249,7 +245,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 
 	var diffBaseSHA, diffBaseRef string
-	if in.projectKind == domain.ProjectKindSingleRepo {
+	if in.workspace.DirectCheckout {
+		diffBaseSHA, diffBaseRef = in.workspace.BaseSHA, in.workspace.BaseRef
+	} else if in.projectKind == domain.ProjectKindSingleRepo {
 		diffBaseSHA, diffBaseRef = resolveSpawnDiffBase(
 			ctx, in.workspace.Path, in.workspace.BaseRef)
 	}
@@ -262,12 +260,9 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
-		// Chat launches go through the same workspace preparation as terminal
-		// launches: without the adapter's hooks (e.g. Command Code's
-		// SessionStart hook, which injects the standing instructions from the
-		// prompt file) a fresh chat session would start with no AO role or
-		// coordination context.
-		if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}); err != nil {
+		if in.workspace.DirectCheckout {
+			m.syncSkills(ctx, agent, id, in.workspace.Path, env)
+		} else if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}); err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnPrepare, err)
 		}
@@ -306,6 +301,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		CreatedBy:               in.cfg.CreatedBy,
 		DataDir:                 m.dataDir,
 		WorkspacePath:           in.workspace.Path,
+		CheckProjectTrust:       m.checkProjectTrust,
 		Env:                     env,
 		Model:                   agentConfig.Model,
 		Effort:                  agentConfig.Effort,
@@ -449,7 +445,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	// bot's session, which has no project, so session_spawn starts the bot's
 	// worker as `ao spawn` does.
 	serverEnv := make(map[string]string, 5)
-	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir, sessionenv.EnvBotID} {
+	for _, key := range []string{EnvSessionID, "AO_SESSION_KEY", EnvRunFile, EnvDataDir, sessionenv.EnvBotID} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
@@ -562,8 +558,6 @@ func (m *Manager) resolveSessionMode(ctx context.Context, kind domain.SessionKin
 	return startSessionMode(kind, requested, defaultMode)
 }
 
-// chatOnlyOrchestrator reports a V2 orchestrator, which always runs in Chat: its wakes reach the user only
-// through the replies its chat records, so a terminal one could never tell the user anything.
 func (m *Manager) chatOnlyOrchestrator(ctx context.Context, kind domain.SessionKind) bool {
 	return kind == domain.KindOrchestrator && m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 }
@@ -646,7 +640,22 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
 	agentConfig := restoredAgentConfig(rec, project.Config)
+	if err := validateRestoredAgent(rec, project.Config); err != nil {
+		return RestoreResult{}, err
+	}
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
+	if rec.Metadata.IsDirectCheckout() {
+		ws, err = m.restoreDirectCheckout(ctx, workspaceInfo(rec))
+		if err != nil {
+			return RestoreResult{}, relaunchFailed("workspace", err)
+		}
+	}
+	if ws.DirectCheckout {
+		systemPrompt = m.directCheckoutPrompt(rec.ID, systemPrompt)
+	}
+	if err := agentConfig.Permissions.ValidateFor(rec.Harness); err != nil {
+		return RestoreResult{}, err
+	}
 	folderOwner := rec
 	if rec.BorrowsWorkspace() {
 		folderOwner.ID = ws.SessionID
@@ -698,15 +707,15 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		// controller starts. Relocation can move the native home, so the config
 		// env is applied again first.
 		m.applyImportedConfigEnv(ctx, rec, env)
-		if agent, ok := m.agents.Agent(rec.Harness); ok {
+		if agent, ok := m.agents.Agent(rec.Harness); ok && !ws.DirectCheckout {
 			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, "", agentConfig, env, workspaceRestoreContext{}); err != nil {
 				return RestoreResult{}, relaunchFailed("import workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 		}
 	}
 	// An imported chat's workspace preparation above already shared the skills.
-	if agent, ok := m.agents.Agent(rec.Harness); ok && !reconnectOnly && !rec.NeedsImportResume() {
-		if prepareRestoredWorkspace {
+	if agent, ok := m.agents.Agent(rec.Harness); ok && !reconnectOnly && (ws.DirectCheckout || !rec.NeedsImportResume()) {
+		if prepareRestoredWorkspace && !ws.DirectCheckout {
 			systemPromptFile := ""
 			if m.dataDir != "" && strings.TrimSpace(systemPrompt) != "" {
 				var promptErr error
@@ -750,6 +759,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		Harness:                 rec.Harness,
 		DataDir:                 m.dataDir,
 		WorkspacePath:           launchPath,
+		CheckProjectTrust:       m.checkProjectTrust,
 		Env:                     env,
 		Model:                   agentConfig.Model,
 		Effort:                  agentConfig.Effort,
@@ -819,7 +829,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}
-			if ws.BaseSHA != "" {
+			if !ws.DirectCheckout && ws.BaseSHA != "" {
 				metadata.DiffBaseSHA, metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
 			}
 			if freshIfMissing && started.ProviderConversationID != rec.Metadata.ProviderConversationID {

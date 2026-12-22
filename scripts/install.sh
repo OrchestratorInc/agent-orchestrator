@@ -1,43 +1,11 @@
 #!/bin/sh
 # Orchestrator CLI installer: the `ao` command and its daemon, no desktop app.
 # shellcheck disable=SC2020 # tr maps several separators to newlines on purpose.
-#
-#   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
-#   curl -fsSL https://orchestrator.inc/cli/install.sh | sh -s -- --nightly
-#
-# Downloads the headless host package for this machine (macOS or Linux, arm64
-# or x64) from the latest GitHub release, checks its SHA-256, installs it under
-# ~/.ao/host and writes ~/.local/bin/ao, a three-line script that runs it. No
-# sudo, nothing outside ~/.ao and that one file. Safe to re-run: each run
-# installs the newest release next to the old one and switches
-# ~/.ao/host/current to it.
-#
-# Then run `ao setup` in your repository.
-#
-# Source: scripts/install.sh in github.com/OrchestratorInc/agent-orchestrator.
-# orchestrator.inc serves a byte-identical copy (ao-landing public/cli/install.sh).
-#
-# Options:
-#   --nightly         install the newest nightly instead of the latest stable
-#   --version X.Y.Z   install that release (e.g. 0.15.9 or v0.15.9)
-#   --bundle FILE     install a local ao-host-<os>-<arch>.tar.gz (no download)
-#   --sha256 HEX      with --bundle: refuse it unless its SHA-256 matches
-#   -h, --help        show this help
-#
-# Environment (all optional):
-#   AO_INSTALL_BIN_DIR   where `ao` goes (default: ~/.local/bin)
-#   AO_INSTALL_BASE_URL  release download base, for mirrors and tests
-#                        (default: https://github.com/OrchestratorInc/agent-orchestrator/releases)
-#   AO_INSTALL_API_URL   release API base (default: https://api.github.com/repos/OrchestratorInc/agent-orchestrator)
 
 set -eu
 
-# Everything runs from main, called on the last line, so a download cut off
-# partway defines a function that never runs instead of running half a script.
 main() {
-REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orchestrator/releases}"
-API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
-HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
+HOST_ROOT="${HOME:?HOME is not set}/.ao/local/host"
 BIN_DIR="${AO_INSTALL_BIN_DIR:-$HOME/.local/bin}"
 # Absolute, so the printed `<bin>/ao setup` and PATH line work from any folder.
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$(pwd)/$BIN_DIR" ;; esac
@@ -51,30 +19,24 @@ say() { printf '%s==>%s %s\n' "$GREEN" "$RESET" "$1" >&2; }
 warn() { printf '%swarning:%s %s\n' "$RED" "$RESET" "$1" >&2; }
 die() { printf '%serror:%s %s\n' "$RED" "$RESET" "$1" >&2; exit 1; }
 
-channel=stable
-version=""
 bundle=""
 bundle_sha=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--nightly) channel=nightly ;;
-		--version) [ $# -ge 2 ] || die "--version needs a value"; version="${2#v}"; [ -n "$version" ] || die "--version needs a value"; channel=version; shift ;;
-		--version=*) version="${1#--version=}"; version="${version#v}"; [ -n "$version" ] || die "--version needs a value"; channel=version ;;
 		--bundle) [ $# -ge 2 ] && [ -n "$2" ] || die "--bundle needs a file"; bundle="$2"; shift ;;
 		--bundle=*) bundle="${1#--bundle=}"; [ -n "$bundle" ] || die "--bundle needs a file" ;;
 		--sha256) [ $# -ge 2 ] && [ -n "$2" ] || die "--sha256 needs a value"; bundle_sha="$2"; shift ;;
 		--sha256=*) bundle_sha="${1#--sha256=}"; [ -n "$bundle_sha" ] || die "--sha256 needs a value" ;;
 		-h|--help)
-			printf '%s\n' 'Usage: install.sh [--nightly | --version X.Y.Z | --bundle FILE [--sha256 HEX]]' \
-				'Installs the Orchestrator CLI (ao) under ~/.ao/host and writes ~/.local/bin/ao.' \
+			printf '%s\n' 'Usage: install.sh --bundle FILE [--sha256 HEX]' \
+				'Installs the Orchestrator CLI (ao) under ~/.ao/local/host and writes ~/.local/bin/ao.' \
 				'Then run: ao setup'
 			exit 0 ;;
 		*) die "unknown option: $1 (see --help)" ;;
 	esac
 	shift
 done
-[ -z "$bundle" ] || [ "$channel" = stable ] || die "--bundle cannot be combined with --nightly or --version"
-[ -z "$bundle_sha" ] || [ -n "$bundle" ] || die "--sha256 only applies to --bundle"
+[ -n "$bundle" ] || die "Supply a locally built --bundle file. Online installation is unavailable."
 
 # --- platform -------------------------------------------------------------
 os="$(uname -s)"
@@ -83,7 +45,7 @@ case "$os" in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
 	MINGW*|MSYS*|CYGWIN*|Windows_NT)
-		die "Windows is not supported by this installer yet. Install the desktop app: https://orchestrator.inc/download" ;;
+		die "Windows is not supported by this installer yet. Build the desktop app from this checkout." ;;
 	*) die "unsupported OS: $os (supported: macOS and Linux)" ;;
 esac
 case "$arch" in
@@ -100,7 +62,6 @@ asset="ao-host-$target.tar.gz"
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but was not found"; }
 need uname; need tar; need gzip; need mkdir; need ln; need mv; need rm
-[ -n "$bundle" ] || need curl
 
 sha256_of() {
 	if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
@@ -110,34 +71,7 @@ sha256_of() {
 	fi
 }
 
-# Downloads run as a waited-on child: a shell runs its INT/TERM trap only after a
-# foreground command ends, so a killed install would otherwise keep downloading
-# (and hold the lock) until curl finished. The trap stops the child instead.
 child=""
-run_child() {
-	"$@" &
-	child=$!
-	child_rc=0
-	wait "$child" || child_rc=$?
-	child=""
-	return "$child_rc"
-}
-# An https URL stays on https, redirects included: the .sha256 comes from the
-# same place as the package, so TLS is what vouches for both. A plain http base
-# (a local mirror or test server) is fetched as given.
-tls_only() { # url
-	case "$1" in https://*) printf '%s' "--proto =https --proto-redir =https --tlsv1.2" ;; esac
-}
-fetch() { # url output
-	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
-	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
-}
-exists() { # url: a HEAD request, nothing downloaded
-	# shellcheck disable=SC2046 # as in fetch
-	run_child curl $(tls_only "$1") -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
-}
-# Signals the download and reaps it, so it neither keeps running nor lingers as a
-# zombie (a container without an init). One that ignores TERM is killed after 5 s.
 stop_child() {
 	[ -n "$child" ] || return 0
 	kill "$child" 2>/dev/null || { child=""; return 0; }
@@ -149,7 +83,7 @@ stop_child() {
 	child=""
 }
 
-# --- lock and staging under ~/.ao/host ------------------------------------
+# --- lock and staging under ~/.ao/local/host ------------------------------------
 umask 077
 # The folders this install creates, deepest first: a failed install removes them
 # again when they are still empty.
@@ -214,62 +148,10 @@ stage="$(mktemp -d "$HOST_ROOT/.install.XXXXXX")"
 # --- download and verify --------------------------------------------------
 archive="$stage/$asset"
 
-# Prints the SHA-256 the release API lists for $asset in release JSON $1, if any.
-api_digest() {
-	# One JSON member per line, pretty or minified.
-	tr ',{}[]' '\n\n\n\n\n' < "$1" | awk -v name="\"$asset\"" '
-		/"name": *"/ { found = (index($0, name) > 0) }
-		found && /"digest": *"sha256:/ { if (match($0, /sha256:[0-9a-f]+/)) { print substr($0, RSTART + 7, 64); exit } }
-	'
-}
-
-# Sets $tag to the newest nightly that carries $asset. Runs in this shell, not in
-# $(...), so its errors and the interrupt trap behave like the rest.
-newest_nightly() {
-	fetch "$API_URL/releases?per_page=30" "$stage/releases.json" || die "could not list releases from $API_URL"
-	tags="$(tr ',{}[]' '\n\n\n\n\n' < "$stage/releases.json" | sed -n 's/.*"tag_name": *"\([^"]*-nightly\.[^"]*\)".*/\1/p')"
-	for tag in $tags; do
-		exists "$REPO_URL/download/$tag/$asset" && return 0
-	done
-	die "no nightly release has $asset yet"
-}
-
-if [ -n "$bundle" ]; then
 	[ -f "$bundle" ] || die "bundle not found: $bundle"
 	cp "$bundle" "$archive"
 	label="local bundle $bundle"
 	expected="$bundle_sha"
-else
-	case "$channel" in
-		stable) base="$REPO_URL/latest/download"; label="latest release" ;;
-		nightly)
-			say "Looking up the newest nightly"
-			newest_nightly
-			base="$REPO_URL/download/$tag"; label="nightly $tag" ;;
-		version) tag="v$version"; base="$REPO_URL/download/$tag"; label="release $tag" ;;
-	esac
-	say "Downloading Orchestrator for $target ($label)"
-	if ! fetch "$base/$asset" "$archive"; then
-		die "could not download $asset from $base. If this release predates the CLI-only install, use the desktop app (https://orchestrator.inc/download) or try --nightly."
-	fi
-	expected=""
-	if fetch "$base/$asset.sha256" "$stage/asset.sha256" 2>/dev/null; then
-		expected="$(awk 'NR == 1 {print $1}' "$stage/asset.sha256")"
-	else
-		# Older releases have no .sha256 file; GitHub's release API lists a digest for every asset.
-		release_json="$stage/release.json"
-		api_ok=true
-		case "$channel" in
-			stable) fetch "$API_URL/releases/latest" "$release_json" 2>/dev/null || api_ok=false ;;
-			*) fetch "$API_URL/releases/tags/$tag" "$release_json" 2>/dev/null || api_ok=false ;;
-		esac
-		# An API that did not answer (it allows 60 requests an hour per address) is not
-		# the same as no checksum published.
-		"$api_ok" || die "$asset has no .sha256 file, and the GitHub API at $API_URL did not answer with its checksum (it may be rate-limiting this address). Try again in a few minutes; nothing was installed."
-		[ ! -s "$release_json" ] || expected="$(api_digest "$release_json")"
-	fi
-	[ -n "$expected" ] || die "no SHA-256 published for $asset; refusing to install an unverified download"
-fi
 
 actual="$(sha256_of "$archive")"
 if [ -n "$expected" ]; then
@@ -363,7 +245,7 @@ runs_here() { # file args...  (its stdout is left in $ran)
 }
 runs_here "$resources/daemon/ao" version
 new_version="$(printf '%s' "$ran" | awk 'NR == 1 {print $1}')"
-[ -n "$new_version" ] || die "the downloaded ao did not report a version"
+[ -n "$new_version" ] || die "the bundled ao did not report a version"
 runs_here "$resources/acp-runtime/node/bin/node" --version
 runs_here "$resources/tmux/bin/tmux" -V
 
@@ -383,7 +265,7 @@ resolve_path() {
 	[ -e "$d/${p##*/}" ] || return 0
 	printf '%s/%s\n' "$d" "${p##*/}"
 }
-# The release folder a path under ~/.ao/host/releases belongs to, links resolved.
+# The release folder a path under ~/.ao/local/host/releases belongs to, links resolved.
 real_release_of() {
 	real="$(resolve_path "$1")"
 	case "$real" in "$host_real"/releases/*) ;; *) return 0 ;; esac
@@ -393,7 +275,7 @@ real_release_of() {
 
 # Every running ao program of this user, as "pid path", by the file it really
 # executes (links resolved). That finds a daemon whatever path started it (a link
-# outside ~/.ao/host, an old `current`) and whatever data dir it uses. Fails when
+# outside ~/.ao/local/host, an old `current`) and whatever data dir it uses. Fails when
 # the process table cannot be read (no lsof, or no /proc).
 ao_processes() {
 	if [ "$os" = linux ]; then
@@ -460,7 +342,7 @@ case "$status_json" in
 		else
 			# Not in the process table (a pid hidden by a sandbox, or no lsof). A path
 			# with no link in it names what it runs (Linux reports one); a daemon that
-			# runs from outside ~/.ao/host, such as the app's, uses no release.
+			# runs from outside ~/.ao/local/host, such as the app's, uses no release.
 			# Otherwise prune nothing this time rather than guess.
 			exe_real="$(resolve_path "$running_exe")"
 			case "$exe_real" in
@@ -481,7 +363,7 @@ esac
 # --- put ao on PATH (prepared now, published after the switch) ---------------
 # A small script, not a symlink: the daemon finds its Node runtime and tmux next
 # to the path it was started from, and macOS reports that path unresolved.
-# Through ~/.ao/host/current it also keeps working across upgrades.
+# Through ~/.ao/local/host/current it also keeps working across upgrades.
 link="$BIN_DIR/ao"
 link_target="$HOST_ROOT/current/resources/daemon/ao"
 marker="# Orchestrator CLI (written by install.sh; safe to delete)"
@@ -572,7 +454,7 @@ $old
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
 		# A systemd unit may name it through %h (the home folder).
-		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null || grep -qF "%h/.ao/host/releases/$name/" "$f" 2>/dev/null; then in_use_by_service=true; fi
+		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null || grep -qF "%h/.ao/local/host/releases/$name/" "$f" 2>/dev/null; then in_use_by_service=true; fi
 	done <<EOF
 $service_files
 EOF
@@ -644,7 +526,6 @@ printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"
 printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
 printf 'It starts the daemon, picks your coding agent and registers the project.\n'
 printf 'Then hand it work:  %s task start "<what to do>" --wait\n' "$ao_cmd"
-printf 'Want the desktop app too? https://orchestrator.inc/download\n'
 }
 
 main "$@"

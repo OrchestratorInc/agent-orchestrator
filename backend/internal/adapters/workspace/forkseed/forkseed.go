@@ -270,7 +270,7 @@ var identityEnv = []string{
 
 func run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(aoprocess.GitEnvironment(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

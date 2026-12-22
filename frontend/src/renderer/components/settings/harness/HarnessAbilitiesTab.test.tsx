@@ -60,22 +60,22 @@ beforeEach(() => {
 });
 
 describe("Claude Code › Abilities", () => {
-	it("starts on Auto and saves the permissions new sessions start with", async () => {
+	it("offers only interactive permissions and saves the default for new sessions", async () => {
 		daemon(base);
 		const view = renderSection();
 		const picker = screen.getByRole("button", { name: "Default permissions" });
-		expect(picker).toHaveTextContent("Auto");
+		expect(picker).toHaveTextContent("Use Claude permissions");
 		await userEvent.click(picker);
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Use Claude permissions", "Accept edits", "Auto", "Bypass permissions",
+			"Use Claude permissions",
 		]);
-		await userEvent.click(screen.getByRole("menuitem", { name: "Bypass permissions" }));
-		expect(settingsMocks.updateHarness).toHaveBeenCalledWith({ agentId: "claude-code", permissions: "bypass-permissions" });
+		await userEvent.click(screen.getByRole("menuitem", { name: "Use Claude permissions" }));
+		expect(settingsMocks.updateHarness).toHaveBeenCalledWith({ agentId: "claude-code", permissions: "default" });
 
 		view.unmount();
-		settingsMocks.harnessDefaults = { "claude-code": { permissions: "bypass-permissions" } };
+		settingsMocks.harnessDefaults = { "claude-code": { permissions: "default" } };
 		renderSection();
-		expect(screen.getByRole("button", { name: "Default permissions" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Default permissions" })).toHaveTextContent("Use Claude permissions");
 	});
 
 	it("says what Follow gives a chat, and links to the extension and each overriding project", async () => {

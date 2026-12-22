@@ -890,7 +890,7 @@ export interface CloudCpCreateSessionRequest {
 	 * Approval mode the opening prompt's turn runs with, for a session that
 	 * starts in Chat. Omitted lets the worker derive it from the session's mode.
 	 */
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+	approvalMode?: "default" | "ask";
 	deniedCommands?: string[];
 	sandboxProviderConnectionId?: string;
 	/**
@@ -2258,7 +2258,7 @@ export interface CloudCpMoveExportResponse {
 		model?: string;
 		displayName?: string;
 		/** The session's approval mode (in Chat, its last turn's); absent from a control plane that does not carry it. */
-		permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+		permissions?: "default" | "ask";
 		/** The interface the session was in; absent from an older control plane. */
 		interface?: "chat" | "terminal";
 		/** The GitHub issue intake started the session for, as owner/repo#N. */
@@ -2341,7 +2341,7 @@ export interface CloudCpSendMessageRequest {
 	fastMode?: boolean;
 	/** Per-turn permission mode, capped by the session and share grant. */
 	mode?: "read-only" | "standard" | "trusted";
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+	approvalMode?: "default" | "ask";
 	/**
 	 * The composer lease grant the sender holds in a shared session. Omitted,
 	 * the message is accepted only while nobody holds the lease and nobody is
@@ -2418,7 +2418,7 @@ export interface CloudCpChatModelsResponse {
 		 * The approval modes a turn on this model can run, as its provider offers
 		 * them. Absent from an older worker: every mode the session allows is offered.
 		 */
-		approvalModes?: Array<"default" | "accept-edits" | "auto" | "bypass-permissions">;
+		approvalModes?: Array<"default" | "ask">;
 		/**
 		 * The model the account's provider listed behind this entry: its own ID,
 		 * or the model an alias such as "opus" resolves to. Absent when the
@@ -3097,7 +3097,7 @@ export interface CloudCpSessionChatSettings {
 	/** Sent only when on: a control plane that predates it refuses the field. */
 	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+	approvalMode?: "default" | "ask";
 }
 
 export type CloudCpShareRole = "viewer" | "editor";

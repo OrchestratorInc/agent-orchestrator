@@ -1239,11 +1239,10 @@ func TestBotRolePromptVariants(t *testing.T) {
 				"## Operating Rules", "Never ever make code changes directly in the orchestrator session.",
 				"## Core Commands", "- `ao session ls --mine` - list the sessions you started",
 				"`ao spawn --name \"<short title>\" --prompt \"<clear worker task>\"`", "in every repo listed in REPOS.md",
-				"`ao session interrupt <session-id>`", "`ao review trigger <worker-session-id>`",
+				"`ao session interrupt <session-id>`",
 				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
-				"## Review and CI Workflow", "supported by the repo's own agent rules",
+				"Check changes and local test results within the requested scope",
 				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
-				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
 			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "Link the worker's original deliverable", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
 		},
@@ -1302,19 +1301,13 @@ func TestBotRolePromptVariants(t *testing.T) {
 func TestBotOrchestratorSharesTheProjectOrchestratorText(t *testing.T) {
 	project := orchestratorSystemPrompt(promptProject{ID: "proj-1", Name: "Proj", Repo: "org/repo"})
 	bot := botOrchestratorRole()
-	shared := append(append(append([]string{}, orchestratorInspectCommands...), orchestratorSpawnRules...), orchestratorControlCommands...)
-	shared = append(shared,
-		"- For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.",
-		"- If a worker is stuck, first use `ao session interrupt <session-id>`",
-		"6. Route CI failures and review comments back to the responsible worker.",
-		"- An Orchestrator review approval is internal.",
-	)
+	shared := []string{"ao session get <worker-session-id>", "ao send --session", "ao session interrupt", "ao session kill", "Honor the requested --agent and --model", "Never write to a PTY"}
 	for _, line := range shared {
 		if !strings.Contains(project, line) || !strings.Contains(bot, line) {
 			t.Errorf("line not shared by both prompts: %q", line)
 		}
 	}
-	for _, projectOnly := range []string{"`ao status`", "`ao session claim-pr", "## In-App Session Links", "--no-takeover --review"} {
+	for _, projectOnly := range []string{"ao session ls --project proj-1", "ao://sessions/{project-id}/{session-id}", "ao spawn --project proj-1"} {
 		if !strings.Contains(project, projectOnly) {
 			t.Errorf("project orchestrator lost %q", projectOnly)
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Package reposetup turns a folder the user picks into a repo Orchestrator
@@ -107,7 +108,7 @@ var (
 	ErrFolderNotInitable    = errors.New("this folder cannot be made a repo")
 	ErrFolderHasGitignore   = errors.New("this folder already has a .gitignore")
 	ErrFolderNestedRepos    = errors.New("this folder has git repos inside it; add those repos instead")
-	ErrRemoteInvalid        = errors.New("give either a remote URL or a GitHub owner and name")
+	ErrRemoteInvalid        = errors.New("managed repositories are local only")
 	ErrRemoteExists         = errors.New("this repo already has an origin remote")
 	ErrRemoteNeedsCommit    = errors.New("this folder is not a repo with a commit yet")
 	ErrRemoteCreateFailed   = errors.New("could not create the remote repository")
@@ -143,14 +144,8 @@ var gitignoreHints = []struct {
 // Service turns a picked folder into a repo Orchestrator can add: it says what
 // the folder needs (CheckRepo), previews a fix (PlanRepoSetup) and runs it
 // (ApplyRepoSetup), and offers the lower-level folder steps those use.
-type Service struct {
-	git folderGit
-	// onRemoteSet hears each folder that got a new origin remote, so callers
-	// that hold that folder can re-read it.
-	onRemoteSet func(ctx context.Context, path string)
-}
+type Service struct{ git folderGit }
 
-// Deps configures a Service.
 type Deps struct {
 	// GH runs the gh CLI in a folder when a GitHub remote is created. Nil
 	// runs the real gh.
@@ -161,13 +156,7 @@ type Deps struct {
 }
 
 // New returns a Service.
-func New(deps Deps) *Service {
-	gh := deps.GH
-	if gh == nil {
-		gh = ghOutput
-	}
-	return &Service{git: folderGit{gh: gh}, onRemoteSet: deps.OnRemoteSet}
-}
+func New(Deps) *Service { return &Service{} }
 
 // InspectFolder says what a picked folder is and what making it a repo
 // would take. It never changes the folder.
@@ -184,24 +173,11 @@ func (s *Service) InitFolder(ctx context.Context, in InitFolderInput) (FolderFac
 	return s.git.initFolder(ctx, in, false)
 }
 
-// SetRemote gives a repo an origin remote, by URL or by creating a GitHub
-// repository.
-func (s *Service) SetRemote(ctx context.Context, in RemoteInput) (FolderFacts, error) {
-	facts, err := s.git.setRemote(ctx, in)
-	if err != nil {
-		return FolderFacts{}, err
-	}
-	if s.onRemoteSet != nil {
-		s.onRemoteSet(ctx, facts.Path)
-	}
-	return facts, nil
+func (s *Service) SetRemote(context.Context, RemoteInput) (FolderFacts, error) {
+	return FolderFacts{}, ErrRemoteInvalid
 }
 
-// folderGit runs the git and gh commands the folder helpers need. Tests swap
-// gh out; git always runs for real.
-type folderGit struct {
-	gh func(ctx context.Context, dir string, args ...string) (string, error)
-}
+type folderGit struct{}
 
 func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, error) {
 	path, err := cleanFolderPath(raw)
@@ -416,6 +392,9 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 			return facts, errors.Errorf("%w: init: %w", errFolderInitGitFailure, err)
 		}
 	}
+	if err := process.CheckGitRepository(ctx, path); err != nil {
+		return facts, err
+	}
 	if err := gitdefault.New("git", nil).RecordInitialBranch(ctx, path); err != nil {
 		return facts, errors.Errorf("%w: %w", errFolderInitGitFailure, err)
 	}
@@ -443,95 +422,13 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 	return g.inspectFolder(ctx, path)
 }
 
-// commitIdentity is the user's own git identity when they have one. Without
-// one it is their GitHub noreply address, as GitHub's own web commits use, so
-// a pushed first commit is still theirs; Orchestrator's placeholder is left
-// only for a folder set up with neither, so the commit never fails.
 func (g folderGit) commitIdentity(ctx context.Context, path string) []string {
 	name, nameErr := gitOutput(ctx, path, "config", "user.name")
 	email, emailErr := gitOutput(ctx, path, "config", "user.email")
 	if nameErr == nil && emailErr == nil && name != "" && email != "" {
 		return nil
 	}
-	if out, err := g.gh(ctx, "", "api", "user", "--jq", ".id,.login"); err == nil {
-		id, login, ok := strings.Cut(strings.TrimSpace(out), "\n")
-		login = strings.TrimSpace(login)
-		if ok && id != "" && githubNamePart(login) {
-			return []string{"-c", "user.name=" + login, "-c", "user.email=" + id + "+" + login + "@users.noreply.github.com"}
-		}
-	}
 	return []string{"-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com"}
-}
-
-func (g folderGit) setRemote(ctx context.Context, in RemoteInput) (FolderFacts, error) {
-	url := strings.TrimSpace(in.URL)
-	if (url == "") == (in.GitHub == nil) {
-		return FolderFacts{}, ErrRemoteInvalid
-	}
-	facts, err := g.inspectFolder(ctx, in.Path)
-	if err != nil {
-		return FolderFacts{}, err
-	}
-	if facts.Kind != FolderRepo {
-		return facts, ErrRemoteNeedsCommit
-	}
-	if facts.OriginURL != "" {
-		return facts, ErrRemoteExists
-	}
-	path := facts.Path
-	if url != "" {
-		if strings.HasPrefix(url, "-") {
-			return facts, ErrRemoteInvalid
-		}
-		if _, err := gitOutput(ctx, path, "remote", "add", "origin", url); err != nil {
-			return facts, errors.Errorf("add origin remote: %w", err)
-		}
-		return g.inspectFolder(ctx, path)
-	}
-
-	owner := strings.TrimSpace(in.GitHub.Owner)
-	name := strings.TrimSpace(in.GitHub.Name)
-	if !githubNamePart(owner) || !githubNamePart(name) {
-		return facts, ErrRemoteInvalid
-	}
-	visibility := "--private"
-	if in.GitHub.Private != nil && !*in.GitHub.Private {
-		visibility = "--public"
-	}
-	repository := owner + "/" + name
-	if in.onStep != nil {
-		in.onStep("github_created")
-	}
-	// gh creates the repository, adds it as origin and pushes in one go, by
-	// the protocol and credentials the user set up gh with (SSH or HTTPS).
-	if _, err := g.gh(ctx, path, "repo", "create", repository, visibility, "--source", path, "--remote", "origin", "--push"); err != nil {
-		// gh adds origin only once the repository exists, so an origin now
-		// means the push failed. Take it off again: a repo whose origin got
-		// nothing must not look set up to a retry.
-		if origin, _ := gitOutput(ctx, path, "remote", "get-url", "origin"); strings.TrimSpace(origin) != "" {
-			_, _ = gitOutput(ctx, path, "remote", "remove", "origin")
-			return facts, errors.Errorf("%w: %s was created on GitHub but nothing was pushed to it; delete it there or pick another name: %w", ErrRemotePushFailed, repository, err)
-		}
-		return facts, errors.Errorf("%w: %w", ErrRemoteCreateFailed, err)
-	}
-	if in.onStep != nil {
-		in.onStep("pushed")
-	}
-	return g.inspectFolder(ctx, path)
-}
-
-// githubNamePart accepts a GitHub owner or repository name.
-func githubNamePart(s string) bool {
-	if s == "" || len(s) > 100 || strings.HasPrefix(s, "-") || strings.HasPrefix(s, ".") {
-		return false
-	}
-	for _, r := range s {
-		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
-		if !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func cleanFolderPath(raw string) (string, error) {

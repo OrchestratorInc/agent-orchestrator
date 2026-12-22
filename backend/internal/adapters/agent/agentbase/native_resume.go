@@ -3,6 +3,7 @@ package agentbase
 import (
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"maps"
 	"os"
 	"slices"
@@ -25,7 +26,7 @@ func NativeJSONSessionExists(ctx context.Context, binary string, args []string, 
 	defer cancel()
 	cmd := aoprocess.CommandContext(ctx, binary, args...)
 	cmd.Dir = ref.WorkspacePath
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	// Sorted so duplicate spellings resolve the same way on every run.
 	for _, key := range slices.Sorted(maps.Keys(env)) {
 		cmd.Env = append(cmd.Env, key+"="+env[key])

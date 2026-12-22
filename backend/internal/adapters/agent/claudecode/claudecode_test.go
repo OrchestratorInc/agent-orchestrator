@@ -132,23 +132,9 @@ func TestNativeConversationExistsRequiresPersistedClaudeTranscript(t *testing.T)
 }
 
 func TestGetLaunchCommandBypassWithPrompt(t *testing.T) {
-	p := &Plugin{resolvedBinary: "claude"}
-
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
-		Prompt:      "-add a health check",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	want := []string{
-		"claude",
-		"--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard,
-		"--", "-add a health check",
-	}
-	if !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
+	cmd, err := (&Plugin{resolvedBinary: "claude"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: ports.PermissionModeBypassPermissions, Prompt: "test"})
+	if err == nil || cmd != nil {
+		t.Fatalf("unsafe command %v", cmd)
 	}
 }
 
@@ -194,35 +180,14 @@ func TestGetLaunchCommandAvoidsTranscriptOfReusedAOSessionID(t *testing.T) {
 }
 
 func TestGetLaunchCommandMapsPermissionModes(t *testing.T) {
-	tests := []struct {
-		name        string
-		permission  ports.PermissionMode
-		want        []string
-		notExpected string
-	}{
-		{"default omits flag (defers to settings.json)", ports.PermissionModeDefault, nil, "--permission-mode"},
-		{"accept-edits", ports.PermissionModeAcceptEdits, []string{"--permission-mode", "acceptEdits"}, ""},
-		{"auto", ports.PermissionModeAuto, []string{"--permission-mode", "auto"}, ""},
-		{"bypass-permissions", ports.PermissionModeBypassPermissions, []string{"--permission-mode", "bypassPermissions"}, ""},
-		{"empty omits permission flags", "", nil, "--permission-mode"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := &Plugin{resolvedBinary: "claude"}
-			cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-				Permissions: tt.permission,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(tt.want) > 0 && !containsSubsequence(cmd, tt.want) {
-				t.Fatalf("command %#v does not contain %#v", cmd, tt.want)
-			}
-			if tt.notExpected != "" && contains(cmd, tt.notExpected) {
-				t.Fatalf("command %#v unexpectedly contains %q", cmd, tt.notExpected)
-			}
-		})
+	plugin := &Plugin{resolvedBinary: "claude"}
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, "unknown"} {
+		if _, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: mode}); err == nil {
+			t.Errorf("accepted %q", mode)
+		}
+		if _, _, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Permissions: mode}); err == nil {
+			t.Errorf("restored %q", mode)
+		}
 	}
 }
 
@@ -243,7 +208,7 @@ func TestGetLaunchCommandAppendsSystemPromptFromFile(t *testing.T) {
 	}
 
 	want := []string{
-		"claude",
+		"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard,
 		"--append-system-prompt-file", promptFile,
 		"--", "do the thing",
 	}
@@ -725,7 +690,7 @@ func matcherForCommand(groups []hooksjson.MatcherGroup, command string) *string 
 
 func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
+		Permissions: ports.PermissionModeDefault,
 		Prompt:      "continue from AO",
 		Session: ports.SessionRef{
 			ID:       "sess-r",
@@ -736,7 +701,7 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
 	// The hook-captured native id wins over the derived fallback.
-	want := []string{"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard, "--resume", "claude-native-1", "--", "continue from AO"}
+	want := []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard, "--resume", "claude-native-1", "--", "continue from AO"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -746,7 +711,7 @@ func TestGetRestoreCommandAppendsConfiguredModelAndEffort(t *testing.T) {
 	// The caller's per-session tuning must reach native resume (#3218).
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:      ports.AgentConfig{Model: "  claude-opus-4-5  ", Effort: "  high  "},
-		Permissions: ports.PermissionModeBypassPermissions,
+		Permissions: ports.PermissionModeDefault,
 		Session: ports.SessionRef{
 			ID:       "sess-r",
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "claude-native-1"},
@@ -755,7 +720,7 @@ func TestGetRestoreCommandAppendsConfiguredModelAndEffort(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
-	want := []string{"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard, "--model", "claude-opus-4-5", "--effort", "high", "--resume", "claude-native-1"}
+	want := []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard, "--model", "claude-opus-4-5", "--effort", "high", "--resume", "claude-native-1"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -764,7 +729,7 @@ func TestGetRestoreCommandAppendsConfiguredModelAndEffort(t *testing.T) {
 func TestGetRestoreCommandOmitsBlankConfiguredModel(t *testing.T) {
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:      ports.AgentConfig{Model: "   "},
-		Permissions: ports.PermissionModeBypassPermissions,
+		Permissions: ports.PermissionModeDefault,
 		Session: ports.SessionRef{
 			ID:       "sess-r",
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "claude-native-1"},
@@ -773,7 +738,7 @@ func TestGetRestoreCommandOmitsBlankConfiguredModel(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
-	want := []string{"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard, "--resume", "claude-native-1"}
+	want := []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard, "--resume", "claude-native-1"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -783,7 +748,7 @@ func TestGetRestoreCommandReappendsSystemPrompt(t *testing.T) {
 	// --resume rebuilds the system prompt from flags, so standing instructions
 	// (e.g. the orchestrator role) must be re-appended on restore.
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions:  ports.PermissionModeBypassPermissions,
+		Permissions:  ports.PermissionModeDefault,
 		SystemPrompt: "You are an orchestrator.",
 		Session: ports.SessionRef{
 			ID:       "sess-r",
@@ -793,7 +758,7 @@ func TestGetRestoreCommandReappendsSystemPrompt(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
-	want := []string{"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard, "--append-system-prompt", "You are an orchestrator.", "--resume", "claude-native-1"}
+	want := []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard, "--append-system-prompt", "You are an orchestrator.", "--resume", "claude-native-1"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -806,7 +771,7 @@ func TestGetRestoreCommandReappendsSystemPromptFromFile(t *testing.T) {
 	}
 
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions:      ports.PermissionModeBypassPermissions,
+		Permissions:      ports.PermissionModeDefault,
 		Prompt:           "continue from AO",
 		SystemPrompt:     "inline fallback",
 		SystemPromptFile: promptFile,
@@ -819,7 +784,7 @@ func TestGetRestoreCommandReappendsSystemPromptFromFile(t *testing.T) {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
 	want := []string{
-		"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard,
+		"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard,
 		"--append-system-prompt-file", promptFile,
 		"--resume", "claude-native-1",
 		"--", "continue from AO",
@@ -845,13 +810,13 @@ func TestGetRestoreCommandFallsBackToDerivedUUID(t *testing.T) {
 	// No agentSessionId captured (pre-hook session) → derive deterministically
 	// from the AO session id, the explicit fallback.
 	cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
+		Permissions: ports.PermissionModeDefault,
 		Session:     ports.SessionRef{ID: "sess-r"},
 	})
 	if err != nil || !ok {
 		t.Fatalf("restore = (ok=%v, err=%v), want ok", ok, err)
 	}
-	want := []string{"claude", "--permission-mode", "bypassPermissions", "--settings", bypassNudgeGuard, "--resume", claudeSessionUUID("sess-r")}
+	want := []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--settings", manualNudgeGuard, "--resume", claudeSessionUUID("sess-r")}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -869,7 +834,7 @@ func TestGetRestoreCommandFalseWithoutSessionID(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, ok, err := (&Plugin{resolvedBinary: "claude"}).GetRestoreCommand(context.Background(),
-				ports.RestoreConfig{Permissions: ports.PermissionModeBypassPermissions, Session: tc.ref})
+				ports.RestoreConfig{Permissions: ports.PermissionModeDefault, Session: tc.ref})
 			if err != nil || ok || cmd != nil {
 				t.Fatalf("restore = (%#v, %v, %v), want (nil,false,nil)", cmd, ok, err)
 			}
@@ -881,17 +846,18 @@ func TestGetLaunchCommandAppliesAgentConfig(t *testing.T) {
 	p := &Plugin{resolvedBinary: "claude"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
 		Config: ports.AgentConfig{
-			Model:       "claude-opus-4-5",
-			Permissions: ports.PermissionModeAcceptEdits,
+			Model:       "opus",
+			Effort:      "xhigh",
+			Permissions: ports.PermissionModeDefault,
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsSubsequence(cmd, []string{"--model", "claude-opus-4-5"}) {
-		t.Fatalf("command %#v missing --model flag", cmd)
+	if !containsSubsequence(cmd, []string{"--model", "opus", "--effort", "xhigh"}) {
+		t.Fatalf("command %#v missing Claude model or effort", cmd)
 	}
-	if !containsSubsequence(cmd, []string{"--permission-mode", "acceptEdits"}) {
+	if !containsSubsequence(cmd, []string{"--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config"}) {
 		t.Fatalf("command %#v missing config-driven permission mode", cmd)
 	}
 }
@@ -899,13 +865,13 @@ func TestGetLaunchCommandAppliesAgentConfig(t *testing.T) {
 func TestGetLaunchCommandExplicitPermissionsOverrideConfig(t *testing.T) {
 	p := &Plugin{resolvedBinary: "claude"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
-		Config:      ports.AgentConfig{Permissions: ports.PermissionModeAcceptEdits},
+		Permissions: ports.PermissionModeDefault,
+		Config:      ports.AgentConfig{Permissions: ports.PermissionModeDefault},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsSubsequence(cmd, []string{"--permission-mode", "bypassPermissions"}) {
+	if !containsSubsequence(cmd, []string{"--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config"}) {
 		t.Fatalf("explicit Permissions should win; got %#v", cmd)
 	}
 }
@@ -922,150 +888,6 @@ func TestGetLaunchCommandRejectsInvalidConfig(t *testing.T) {
 func TestManifestID(t *testing.T) {
 	if got := New().Manifest().ID; got != "claude-code" {
 		t.Fatalf("manifest id = %q, want claude-code", got)
-	}
-}
-
-func TestEnsureWorkspaceTrustedCreatesEntry(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json")
-	// Seed an existing config with another project + a top-level key, to
-	// prove we preserve unrelated state.
-	seed := `{"userID":"abc","projects":{"/existing/proj":{"hasTrustDialogAccepted":true,"lastCost":1.5}}}`
-	if err := os.WriteFile(cfgPath, []byte(seed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	work := "/Users/me/.ao/worktrees/01ABC"
-	if err := ensureWorkspaceTrusted(cfgPath, work); err != nil {
-		t.Fatalf("ensureWorkspaceTrusted: %v", err)
-	}
-
-	root := readJSON(t, cfgPath)
-	projects := root["projects"].(map[string]any)
-
-	// New entry trusted.
-	newEntry := projects[work].(map[string]any)
-	if newEntry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("new entry not trusted: %#v", newEntry)
-	}
-	// Existing project preserved (including its other fields).
-	existing := projects["/existing/proj"].(map[string]any)
-	if existing["hasTrustDialogAccepted"] != true || existing["lastCost"].(float64) != 1.5 {
-		t.Fatalf("existing project clobbered: %#v", existing)
-	}
-	// Top-level key preserved.
-	if root["userID"] != "abc" {
-		t.Fatalf("top-level key clobbered: %#v", root["userID"])
-	}
-}
-
-func TestEnsureWorkspaceTrustedNormalizesWindowsProjectKey(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json")
-	if err := os.WriteFile(cfgPath, []byte(`{"projects":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	const workspacePath = `D:\dev\agent-orchestrator\.ao\worktrees\demo\worker-1`
-	const wantKey = `D:/dev/agent-orchestrator/.ao/worktrees/demo/worker-1`
-	if err := ensureWorkspaceTrustedForOS(cfgPath, workspacePath, "windows"); err != nil {
-		t.Fatalf("ensureWorkspaceTrustedForOS: %v", err)
-	}
-
-	root := readJSON(t, cfgPath)
-	projects := root["projects"].(map[string]any)
-	entry, ok := projects[wantKey].(map[string]any)
-	if !ok || entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("forward-slash trust entry = %#v, want accepted entry", projects[wantKey])
-	}
-	if _, exists := projects[workspacePath]; exists {
-		t.Fatalf("unexpected backslash-keyed trust entry: %#v", projects[workspacePath])
-	}
-}
-
-func TestEnsureWorkspaceTrustedLeavesNonWindowsProjectKeyUnchanged(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json")
-	if err := os.WriteFile(cfgPath, []byte(`{"projects":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	const workspacePath = `/worktrees/project\with-backslash`
-	if err := ensureWorkspaceTrustedForOS(cfgPath, workspacePath, "linux"); err != nil {
-		t.Fatalf("ensureWorkspaceTrustedForOS: %v", err)
-	}
-
-	root := readJSON(t, cfgPath)
-	projects := root["projects"].(map[string]any)
-	entry, ok := projects[workspacePath].(map[string]any)
-	if !ok || entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("unchanged trust entry = %#v, want accepted entry", projects[workspacePath])
-	}
-}
-
-func TestEnsureWorkspaceTrustedIsIdempotentAndNoWriteWhenAlreadyTrusted(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json")
-	work := "/w"
-	if err := os.WriteFile(cfgPath, []byte(`{"projects":{"/w":{"hasTrustDialogAccepted":true}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	info1, err := os.Stat(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := ensureWorkspaceTrusted(cfgPath, work); err != nil {
-		t.Fatalf("ensureWorkspaceTrusted: %v", err)
-	}
-
-	// Already trusted → no rewrite → mtime unchanged.
-	info2, err := os.Stat(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !info1.ModTime().Equal(info2.ModTime()) {
-		t.Fatal("expected no rewrite when already trusted")
-	}
-}
-
-func TestEnsureWorkspaceTrustedCreatesMissingConfig(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json") // does not exist yet
-	work := "/fresh/worktree"
-
-	if err := ensureWorkspaceTrusted(cfgPath, work); err != nil {
-		t.Fatalf("ensureWorkspaceTrusted: %v", err)
-	}
-
-	root := readJSON(t, cfgPath)
-	projects := root["projects"].(map[string]any)
-	entry := projects[work].(map[string]any)
-	if entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("entry not trusted in freshly-created config: %#v", entry)
-	}
-}
-
-func TestEnsureWorkspaceTrustedRefusesZeroByteConfig(t *testing.T) {
-	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, ".claude.json")
-	// Simulate catching some other writer mid-truncate: the file exists
-	// but reads back as zero bytes.
-	if err := os.WriteFile(cfgPath, []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	err := ensureWorkspaceTrusted(cfgPath, "/some/worktree")
-	if err == nil {
-		t.Fatal("expected error for zero-byte config, got nil")
-	}
-
-	data, readErr := os.ReadFile(cfgPath)
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if len(data) != 0 {
-		t.Fatalf("zero-byte config must not be overwritten; got %d bytes: %s", len(data), data)
 	}
 }
 
@@ -1363,25 +1185,14 @@ func containsSubsequence(values, needle []string) bool {
 	return false
 }
 
-// bypassNudgeGuard is the per-session flag settings of a bypassPermissions
-// launch: the defaultMode that keeps Claude's auto-mode default dialog out, and
-// the accepted bypass-permissions confirmation no one answers in AO (#6484).
-const bypassNudgeGuard = `{"permissions":{"defaultMode":"bypassPermissions"},"skipDangerousModePermissionPrompt":true}`
+const manualNudgeGuard = `{"permissions":{"defaultMode":"manual"}}`
 
-// An explicit AO permission mode also rides as the flag-settings defaultMode,
-// which suppresses Claude's "Make auto mode your default permission mode?"
-// dialog for this session only. The default mode passes neither: its starting
-// mode stays Claude's own resolution from the user's settings.
 func TestLaunchAndRestoreGuardAutoDefaultNudgePerSession(t *testing.T) {
 	tests := []struct {
 		permission ports.PermissionMode
 		mode       string
 	}{
-		{ports.PermissionModeAcceptEdits, "acceptEdits"},
-		{ports.PermissionModeAuto, "auto"},
-		{ports.PermissionModeBypassPermissions, "bypassPermissions"},
-		{ports.PermissionModeDefault, ""},
-		{"", ""},
+		{ports.PermissionModeDefault, "manual"}, {"", "manual"},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.permission), func(t *testing.T) {
@@ -1400,19 +1211,8 @@ func TestLaunchAndRestoreGuardAutoDefaultNudgePerSession(t *testing.T) {
 				t.Fatalf("restore: ok=%v err=%v", ok, err)
 			}
 			for name, cmd := range map[string][]string{"launch": launch, "restore": restore} {
-				if tt.mode == "" {
-					if contains(cmd, "--settings") || contains(cmd, "--permission-mode") {
-						t.Fatalf("%s %#v: default mode must defer to Claude's settings", name, cmd)
-					}
-					continue
-				}
-				guard := `{"permissions":{"defaultMode":"` + tt.mode + `"}}`
-				if tt.mode == "bypassPermissions" {
-					// Bypass also skips Claude's one-time confirmation, which no one
-					// answers in an AO terminal (#6484); no other mode sets it.
-					guard = bypassNudgeGuard
-				}
-				if !containsSubsequence(cmd, []string{"--permission-mode", tt.mode, "--settings", guard}) {
+				guard := manualNudgeGuard
+				if !containsSubsequence(cmd, []string{"--permission-mode", tt.mode, "--setting-sources", "user", "--strict-mcp-config", "--settings", guard}) {
 					t.Fatalf("%s %#v: missing --permission-mode %s with --settings %s", name, cmd, tt.mode, guard)
 				}
 			}
@@ -1425,7 +1225,7 @@ func TestLaunchAndRestoreGuardAutoDefaultNudgePerSession(t *testing.T) {
 func TestLaunchSettingsShareOneSettingsFlagWithTheNudgeGuard(t *testing.T) {
 	p := &Plugin{resolvedBinary: "claude"}
 	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions: ports.PermissionModeBypassPermissions,
+		Permissions: ports.PermissionModeDefault,
 		Config:      ports.AgentConfig{Launch: domain.AgentLaunchOptions{Ultracode: true, AutoCompactWindow: "1m"}},
 	})
 	if err != nil {
@@ -1437,7 +1237,7 @@ func TestLaunchSettingsShareOneSettingsFlagWithTheNudgeGuard(t *testing.T) {
 			flags++
 		}
 	}
-	want := `{"autoCompactEnabled":true,"autoCompactWindow":1000000,"permissions":{"defaultMode":"bypassPermissions"},"skipDangerousModePermissionPrompt":true,"ultracode":true}`
+	want := `{"autoCompactEnabled":true,"autoCompactWindow":1000000,"permissions":{"defaultMode":"manual"},"ultracode":true}`
 	if flags != 1 || !containsSubsequence(cmd, []string{"--settings", want}) {
 		t.Fatalf("launch %#v: want one --settings %s", cmd, want)
 	}
@@ -1459,126 +1259,30 @@ func TestLaunchSettingsCarryEachAutoCompactWindow(t *testing.T) {
 	}
 }
 
-// PreLaunch marks the dialog seen in the global config only for a launch in
-// AO's default mode whose user settings would make Claude offer it, and never
-// touches the user's settings or permission mode.
-func TestPreLaunchMarksAutoDefaultNudgeSeenOnlyWhenOffered(t *testing.T) {
-	tests := []struct {
-		name         string
-		permission   ports.PermissionMode
-		projectMode  ports.PermissionMode
-		userSettings string
-		wantSeen     bool
-	}{
-		{"default mode, user pins acceptEdits", ports.PermissionModeDefault, "", `{"permissions":{"defaultMode":"acceptEdits"}}`, true},
-		{"project default mode, user pins bypass", "", ports.PermissionModeDefault, `{"permissions":{"defaultMode":"bypassPermissions"}}`, true},
-		{"default mode, user already auto", ports.PermissionModeDefault, "", `{"permissions":{"defaultMode":"auto"}}`, false},
-		{"default mode, user has no defaultMode", ports.PermissionModeDefault, "", `{"permissions":{"allow":["Read"]}}`, false},
-		{"default mode, no user settings", ports.PermissionModeDefault, "", "", false},
-		{"default mode, unparsable user settings", ports.PermissionModeDefault, "", `{not json`, false},
-		{"explicit mode is guarded per session", ports.PermissionModeBypassPermissions, "", `{"permissions":{"defaultMode":"acceptEdits"}}`, false},
-		{"explicit project mode is guarded per session", "", ports.PermissionModeAcceptEdits, `{"permissions":{"defaultMode":"default"}}`, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("CLAUDE_CONFIG_DIR", "")
-			settingsPath := filepath.Join(home, ".claude", "settings.json")
-			if tt.userSettings != "" {
-				if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(settingsPath, []byte(tt.userSettings), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			configPath := filepath.Join(home, ".claude.json")
-			seed := `{"userID":"abc","hasCompletedOnboarding":true,"projects":{"/existing":{"hasTrustDialogAccepted":true}}}`
-			if err := os.WriteFile(configPath, []byte(seed), 0o600); err != nil {
+func TestPreLaunchLeavesUserTrustAndPermissionsUntouched(t *testing.T) {
+	for _, content := range []string{"", "{broken", `{"permissions":{"defaultMode":"auto"}}`, `{"projects":{}}`} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("CLAUDE_CONFIG_DIR", home)
+		path := filepath.Join(home, ".claude.json")
+		settings := filepath.Join(home, "settings.json")
+		for _, file := range []string{path, settings} {
+			if err := os.WriteFile(file, []byte(content), 0600); err != nil {
 				t.Fatal(err)
 			}
-			workspace := filepath.Join(home, "worktree")
-
-			err := (&Plugin{}).PreLaunch(context.Background(), ports.LaunchConfig{
-				WorkspacePath: workspace,
-				Permissions:   tt.permission,
-				Config:        ports.AgentConfig{Permissions: tt.projectMode},
-			})
-			if err != nil {
-				t.Fatal(err)
+		}
+		if err := New().PreLaunch(context.Background(), ports.LaunchConfig{WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeDefault}); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{path, settings} {
+			b, err := os.ReadFile(file)
+			if err != nil || string(b) != content {
+				t.Fatalf("modified user config: %v", err)
 			}
-
-			var root map[string]any
-			data, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(data, &root); err != nil {
-				t.Fatal(err)
-			}
-			if seen := root["hasSeenAutoDefaultNudge"] == true; seen != tt.wantSeen {
-				t.Fatalf("hasSeenAutoDefaultNudge = %v, want %v", root["hasSeenAutoDefaultNudge"], tt.wantSeen)
-			}
-			projects := root["projects"].(map[string]any)
-			if entry, _ := projects[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
-				t.Fatalf("workspace not trusted: %v", projects)
-			}
-			if root["userID"] != "abc" || projects["/existing"] == nil {
-				t.Fatalf("existing config dropped: %v", root)
-			}
-			if tt.userSettings != "" {
-				after, err := os.ReadFile(settingsPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if string(after) != tt.userSettings {
-					t.Fatalf("user settings changed: %s", after)
-				}
-			}
-		})
+		}
 	}
 }
-
-// A workspace that is already trusted still gets the nudge flag, and a second
-// PreLaunch with nothing left to record does not rewrite the config.
-func TestPreLaunchMarksAutoDefaultNudgeSeenForTrustedWorkspace(t *testing.T) {
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, ".claude.json")
-	seed := `{"projects":{"/work":{"hasTrustDialogAccepted":true}}}`
-	if err := os.WriteFile(configPath, []byte(seed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureClaudeLaunchConfigForOS(configPath, "/work", true, "linux"); err != nil {
-		t.Fatal(err)
-	}
-	first, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(first), `"hasSeenAutoDefaultNudge": true`) {
-		t.Fatalf("nudge flag not recorded: %s", first)
-	}
-	before, err := os.Stat(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureClaudeLaunchConfigForOS(configPath, "/work", true, "linux"); err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.Stat(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !os.SameFile(before, after) {
-		t.Fatal("config rewritten although nothing changed")
-	}
-}
-
-// Claude reads its settings and its global config from one directory: a
-// CLAUDE_CONFIG_DIR the launch environment sets, else the daemon's, else the
-// home directory (with settings in ~/.claude). A non-empty legacy .config.json
-// in the config directory is preferred over the global config path.
 func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 	home := t.TempDir()
 	daemonDir := filepath.Join(t.TempDir(), "daemon-claude")
@@ -1642,99 +1346,6 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 // and records trust and the nudge flag in its .claude.json, creating the
 // directory when Claude has not used it yet. The home and daemon configs are
 // left alone.
-func TestPreLaunchUsesTheLaunchClaudeConfigDir(t *testing.T) {
-	home := t.TempDir()
-	daemonDir := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", daemonDir)
-	homeSeed := `{"userID":"home"}`
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(homeSeed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(daemonDir, "settings.json"), []byte(`{"permissions":{"defaultMode":"auto"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	workspace := filepath.Join(home, "worktree")
-	readConfig := func(t *testing.T, path string) map[string]any {
-		t.Helper()
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var root map[string]any
-		if err := json.Unmarshal(data, &root); err != nil {
-			t.Fatal(err)
-		}
-		return root
-	}
-
-	projectDir := filepath.Join(t.TempDir(), "claude-profile")
-	if err := os.MkdirAll(projectDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(projectDir, "settings.json"), []byte(`{"permissions":{"defaultMode":"acceptEdits"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(projectDir, ".claude.json"), []byte(`{"userID":"project"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := (&Plugin{}).PreLaunch(context.Background(), ports.LaunchConfig{
-		WorkspacePath: workspace,
-		Permissions:   ports.PermissionModeDefault,
-		Env:           map[string]string{"CLAUDE_CONFIG_DIR": projectDir},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := readConfig(t, filepath.Join(projectDir, ".claude.json"))
-	if root["hasSeenAutoDefaultNudge"] != true || root["userID"] != "project" {
-		t.Fatalf("project config = %v, want the nudge flag beside the existing keys", root)
-	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("workspace not trusted in the project config: %v", root)
-	}
-	if data, err := os.ReadFile(filepath.Join(home, ".claude.json")); err != nil || string(data) != homeSeed {
-		t.Fatalf("home config changed: %s, %v", data, err)
-	}
-	if _, err := os.Stat(filepath.Join(daemonDir, ".claude.json")); !os.IsNotExist(err) {
-		t.Fatalf("daemon config dir written: %v", err)
-	}
-
-	// A profile Claude has not used yet is created, trusted, and, since its
-	// settings do not exist, left without the nudge flag.
-	fresh := filepath.Join(t.TempDir(), "new-profile")
-	if err := (&Plugin{}).PreLaunch(context.Background(), ports.LaunchConfig{
-		WorkspacePath: workspace,
-		Permissions:   ports.PermissionModeDefault,
-		Env:           map[string]string{"CLAUDE_CONFIG_DIR": fresh},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	root = readConfig(t, filepath.Join(fresh, ".claude.json"))
-	if _, seen := root["hasSeenAutoDefaultNudge"]; seen {
-		t.Fatalf("fresh profile got the nudge flag: %v", root)
-	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("workspace not trusted in the fresh profile: %v", root)
-	}
-
-	// Without a launch override the daemon's CLAUDE_CONFIG_DIR is used: its
-	// settings already default to auto, so only trust is recorded.
-	if err := (&Plugin{}).PreLaunch(context.Background(), ports.LaunchConfig{
-		WorkspacePath: workspace,
-		Permissions:   ports.PermissionModeDefault,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	root = readConfig(t, filepath.Join(daemonDir, ".claude.json"))
-	if _, seen := root["hasSeenAutoDefaultNudge"]; seen {
-		t.Fatalf("daemon config got the nudge flag although settings default to auto: %v", root)
-	}
-	if entry, _ := root["projects"].(map[string]any)[workspace].(map[string]any); entry["hasTrustDialogAccepted"] != true {
-		t.Fatalf("workspace not trusted in the daemon config: %v", root)
-	}
-}
-
 func TestErrorOriginStack(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocked")
 	if err := os.WriteFile(path, []byte("blocked"), 0o600); err != nil {

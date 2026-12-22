@@ -1,25 +1,6 @@
-/**
- * What the next turn will be sent with: model, reasoning effort, approval mode.
- *
- * All three are per-turn on the provider's side, so choosing one changes the next
- * message and never restarts the agent — the running turn keeps what it was
- * dispatched with. That is why this sits in the composer rather than in settings.
- *
- * The catalog comes from the provider, not from a list in AO. Models are added,
- * renamed, hidden per account and gated by entitlement AO cannot see, so a
- * hardcoded list would be wrong within a week. An agent whose provider cannot
- * enumerate models reports none and the model control hides itself.
- *
- * ACP agents advertise those same dimensions as live session options. They share
- * this chrome rather than each growing a row of pickers: model and thought level
- * club into the left-hand control, while a provider-owned mode (such as planning)
- * stays separate from AO's approval policy. The lists inside are still the
- * provider's; only the grouping of the triggers is AO's.
- */
 
-import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
+import { Check, ChevronDown, Eye, Hand, ListTodo, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	OptionMenu,
@@ -68,64 +49,17 @@ import type {
 	ModelReroute,
 	TurnSettings,
 } from "../../types/conversation";
+import { chatApprovalModes, isChatApprovalMode } from "../../types/conversation";
 
-/** AO's generic approval modes, used by harnesses without a native vocabulary. */
 const APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	default: { label: "Use agent permissions", description: "Follows the agent's own permission settings" },
-	"accept-edits": { label: "Accept edits", description: "File edits apply without asking" },
-	auto: { label: "Auto-approve", description: "Approves routine actions and asks about risky ones" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
+	default: { label: "Ask for approval", description: "The agent requests approval for privileged actions." },
+	"auto-review": { label: "Approve for me", description: "The agent reviews routine actions and can ask for your approval." },
+	ask: { label: "Read only", description: "Codex can inspect the project without writing files." },
 };
 
-const APPROVAL_ORDER: ApprovalMode[] = [
-	"default",
-	"accept-edits",
-	"auto",
-	"bypass-permissions",
-];
-
-const AGY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description?: string }> = {
-	...APPROVAL_COPY,
-	default: { label: "Ask for approval" },
-	auto: { label: "Auto-approve", description: "Edits files and runs commands without asking" },
-	"bypass-permissions": { label: "Auto-approve", description: "Edits files and runs commands without asking" },
-};
-
-// agy runs AO's bypass exactly as its auto, so its menus list one Auto-approve tier.
-const AGY_APPROVAL_ORDER = APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions");
-
-/** The tier a menu shows as on: agy's bypass is its Auto-approve. */
 function shownApprovalMode(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
-	return harness === "agy" && mode === "bypass-permissions" ? "auto" : mode;
+	return isChatApprovalMode(harness, mode) ? mode : "default";
 }
-
-// Hermes' default mode governs only its file-edit tool; ordinary shell commands
-// still run without asking, so the copy states what Default actually asks
-// about instead of reading stronger than Hermes behaves.
-const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	...APPROVAL_COPY,
-	default: {
-		label: "Use agent permissions",
-		description: "Asks before file edits; shell commands run without asking",
-	},
-};
-
-// Codex has three distinct permission profiles. Its default is already full
-// access in AO's isolated worktree posture, so expose it as that rather than a
-// fourth, ambiguous "default" option.
-const CODEX_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	default: { label: "Full access", description: "Edits files and runs commands without asking" },
-	"accept-edits": { label: "Ask for approval", description: "Asks before edits and commands that need it" },
-	auto: { label: "Approve for me", description: "Only asks about actions detected as potentially unsafe" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
-};
-
-const CODEX_APPROVAL_ORDER: ApprovalMode[] = [
-	"default",
-	"accept-edits",
-	"auto",
-	"bypass-permissions",
-];
 
 /** Approval modes the session allows that the selected model cannot run. */
 export interface ApprovalModeLimits {
@@ -254,7 +188,7 @@ export function TurnSettingsBar({
 		[harness, models],
 	);
 	const displayConfigOptions = useMemo(
-		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => AGY_APPROVAL_COPY[mode as ApprovalMode].label, settings.approvalMode),
+		() => sharedDisplayConfigOptions(configOptions ?? [], harness, displayModels, (mode) => APPROVAL_COPY[mode as ApprovalMode].label, settings.approvalMode),
 		[configOptions, harness, displayModels, settings.approvalMode],
 	);
 	const selected = displayModels.find((model) => model.id === settings.model);
@@ -274,12 +208,8 @@ export function TurnSettingsBar({
 			? settings.reasoningEffort
 			: (selected ?? fallback)?.defaultEffort;
 	const effortLabel = selectedEffort === "default" ? undefined : selectedEffort;
-	const approvalCopy =
-		harness === "codex" ? CODEX_APPROVAL_COPY
-		: harness === "agy" ? AGY_APPROVAL_COPY
-		: harness === "hermes" ? HERMES_APPROVAL_COPY
-		: APPROVAL_COPY;
-	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
+	const approvalCopy = APPROVAL_COPY;
+	const approvalOrder = chatApprovalModes(harness);
 	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
 	const approvalLabel = approvalCopy[activeApprovalMode].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
@@ -297,10 +227,6 @@ export function TurnSettingsBar({
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
-		if (harness === "agy" && onChange && optionId === "mode" && "value" in value && value.value === AGY_AO_APPROVAL_CHOICE) {
-			pickApprovalMode(settings.approvalMode === "bypass-permissions" ? "bypass-permissions" : "auto");
-			return;
-		}
 		if (!onChangeConfigOption) return;
 		const providerId = harness === "agy" && optionId === AGY_MODEL_EFFORT
 			? configOptions?.find(isModelOption)?.id ?? "model"
@@ -350,19 +276,8 @@ export function TurnSettingsBar({
 	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
 		: settings.approvalMode ?? "default";
-	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
-	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
-	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
-	// selection — where settings.approvalMode is accept-edits — saves accept-edits as before.
-	const rememberMode = harness === "agy" && catalogMode === "accept-edits" && modeOption &&
-		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
-		? settings.approvalMode
-		: catalogMode;
-	// Codex's default is Full access, which the project stores as bypass.
-	const remembered = rememberMode !== undefined && rememberedPermissionMode !== undefined && (
-		rememberedPermissionMode === rememberMode ||
-		(harness === "codex" && rememberMode === "default" && rememberedPermissionMode === "bypass-permissions")
-	);
+	const rememberMode = catalogMode;
+	const remembered = rememberMode !== undefined && rememberedPermissionMode === rememberMode;
 	const projectStored = rememberedPermissionMode !== undefined;
 	const rememberScope = remembered ? "project" : !projectStored && appPermissionMode === rememberMode ? "all" : "off";
 	const chooseRememberScope = async (scope: string) => {
@@ -376,16 +291,17 @@ export function TurnSettingsBar({
 		if (scope === "off" && appPermissionMode === rememberMode) await onRememberForAllProjects(null);
 	};
 	const rememberAction = onRememberPermissions && rememberMode && !planning ? onRememberForAllProjects ? (
-		<DropdownMenuSegmentedRow
-			label="Remember this mode"
-			value={rememberScope}
-			onValueChange={optionDisabled ? () => {} : (scope) => void chooseRememberScope(scope).catch(() => {})}
-			className="mt-1 border-t border-border px-1 pt-2"
-		>
-			{([["off", "Off"], ["project", "This project"], ["all", "All projects"]] as const).map(([value, label]) => (
-				<DropdownMenuSegment key={value} value={value} onSelect={(event) => event.preventDefault()}>{label}</DropdownMenuSegment>
-			))}
-		</DropdownMenuSegmentedRow>
+		<div className="mt-1 border-t border-border px-1 pt-2">
+			<DropdownMenuSegmentedRow
+				label="Remember this mode"
+				value={rememberScope}
+				onValueChange={optionDisabled ? () => {} : (scope) => void chooseRememberScope(scope).catch(() => {})}
+			>
+				{([["off", "Off"], ["project", "This project"], ["all", "All projects"]] as const).map(([value, label]) => (
+					<DropdownMenuSegment key={value} value={value} onSelect={(event) => event.preventDefault()}>{label}</DropdownMenuSegment>
+				))}
+			</DropdownMenuSegmentedRow>
+		</div>
 	) : (
 		<ToggleRow
 			label="Remember for this project"
@@ -410,21 +326,20 @@ export function TurnSettingsBar({
 	const shownModeOption = modeOption && planning && planLeaveValue
 		? { ...modeOption, currentValue: planLeaveValue }
 		: modeOption;
-	// With another agent picked, the permission control is the mode it will start in,
-	// which it may not share with the chat (Kimi runs only in its default, Pi only bypassed).
-	const refusedAuto = settings.approvalMode === "auto" && shownModeOption?.choices.find((choice) => choice.permissionMode === "auto" && choice.unavailableReason);
-	const modeNote = refusedAuto && shownModeOption ? `${refusedAuto.name} isn't available; using ${optionCurrentLabel(shownModeOption)}.` : undefined;
+	const modeNote = harness === "claude-code" && settings.approvalMode === "auto-review" &&
+		!planning && catalogMode === "default" && !modeOption?.choices.some((choice) => choice.permissionMode === "auto-review" && !choice.unavailableReason)
+		? "Approve for me is unavailable for this Claude Code session. Manual approval is active."
+		: undefined;
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
 		?? settings.approvalMode ?? "default";
-	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
-	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
-	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
-		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
-		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const pendingWanted = shownApprovalMode(pending?.harness, pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode);
+	const pendingMode = shownApprovalMode(pending?.harness, pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted);
+	const pendingCopy = APPROVAL_COPY;
+	const pendingOrder = chatApprovalModes(pending?.harness);
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
@@ -515,9 +430,8 @@ export function TurnSettingsBar({
 		}
 		: undefined;
 	// Given the picker's pick, so a setting changed here is a choice, not an abandoned menu.
-	const pickerExtras = hasPickerExtras ? (markPick: () => void) => {
+	const pickerExtras = hasPickerExtras ? () => {
 		const apply = (optionId: string, value: ChatConfigOptionValue) => {
-			markPick();
 			applyOption(optionId, value);
 		};
 		return (
@@ -733,17 +647,6 @@ export function TurnSettingsBar({
 	);
 }
 
-// The daemon's Auto-approve choice for agy acp, which has no mode that never asks:
-// AO runs its auto tiers in accept-edits and approves the rest itself.
-const AGY_AO_APPROVAL_CHOICE = "ao-auto-approve";
-
-/** Open state and picks of a model menu, for the model picker's usage counts. */
-function useModelPickerTelemetry() {
-	const [open, setOpen] = useState(false);
-	const markPick = useTelemetrySurface("model_picker", open, { choice: true });
-	return { onOpenChange: setOpen, markPick };
-}
-
 function ModelEffortPicker({
 	models,
 	settings,
@@ -782,11 +685,8 @@ function ModelEffortPicker({
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	const { t } = useTranslation();
-	const picker = useModelPickerTelemetry();
 	// Any applied choice is a pick; a different model is also a model change.
 	const change = (next: TurnSettings) => {
-		picker.markPick();
-		if (next.model !== settings.model) uiUsage.modelChanged();
 		onChange(next);
 	};
 	const catalog = useMemo(() => models.map((model) => ({ ...model, label: model.displayName })), [models]);
@@ -794,13 +694,12 @@ function ModelEffortPicker({
 	const savedEffort = settings.reasoningEffort === "default" ? "" : settings.reasoningEffort ?? "";
 
 	return (
-		<OptionMenu onOpenChange={picker.onOpenChange}>
+		<OptionMenu>
 				<OptionMenuTrigger variant="ghost"
 					showCaret={false}
 					disabled={disabled}
 					aria-label="Model and reasoning effort for the next turn"
 					data-shortcut-target="model-picker"
-					data-telemetry-id="composer.model_picker"
 					title={
 						reroute
 							? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}${
@@ -812,12 +711,12 @@ function ModelEffortPicker({
 				>
 					<span className="min-w-0 max-w-[38ch] truncate">{groupLabel}</span>
 				</OptionMenuTrigger>
-			<OptionMenuContent align="start" className={CHAT_MENU_CLASS} data-telemetry-surface="model_picker" onCloseAutoFocus={restoreComposerFocus}>
+			<OptionMenuContent align="start" className={CHAT_MENU_CLASS} onCloseAutoFocus={restoreComposerFocus}>
 				<OptionMenuSub closeOnSelect>
 					<OptionMenuSubTrigger label="Model" value={modelLabel} />
 					{/* Scroll on an inner strip: the surface utility caps height but wheel
 					    events do not reliably reach an outer overflow on nested submenus. */}
-					<OptionMenuSubContent data-telemetry-surface="model_picker" scrollable className={CHAT_MENU_CLASS} onFocus={focusModelSearch}>
+					<OptionMenuSubContent scrollable className={CHAT_MENU_CLASS} onFocus={focusModelSearch}>
 						<ModelMenuChoices models={catalog} selectedId={settings.model}>
 							{(matches, searchActiveID, optionID) => matches.map((model) => (
 								<OptionMenuItem
@@ -843,7 +742,7 @@ function ModelEffortPicker({
 							label={t("settings.models.effort")}
 							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}
 						/>
-						<OptionMenuSubContent data-telemetry-surface="model_picker" className={CHAT_MENU_CLASS}>
+						<OptionMenuSubContent className={CHAT_MENU_CLASS}>
 							<EffortMenuItems
 								value={savedEffort}
 								choices={effortChoices}
@@ -1397,18 +1296,13 @@ function ConfigOptionChoices({
 }
 
 /** setConfigToggle for a write the caller waits on; a toggle already set is not written. */
-/** Codex names its modes differently: its default has a free hand and its accept-edits asks first. */
 function permissionLook(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
-	if (harness !== "codex") return mode;
-	return mode === "default" ? "bypass-permissions" : mode === "accept-edits" ? "default" : mode;
+	return shownApprovalMode(harness, mode);
 }
 
 function permissionIcon(mode: ApprovalMode | undefined, refuses?: boolean): AppIcon {
 	if (refuses) return ShieldX;
-	if (mode === "bypass-permissions") return ShieldAlert;
-	if (mode === "accept-edits") return PencilLine;
-	if (mode === "auto") return ShieldCheck;
-	return Hand;
+	return mode === "auto-review" ? ShieldCheck : mode === "ask" ? Eye : Hand;
 }
 
 function modeChoiceIcon(choice: ChatConfigOption["choices"][number] | undefined): AppIcon {
@@ -1435,14 +1329,13 @@ function PermissionRow({
 	onSelect: () => void;
 }) {
 	const Icon = permissionIcon(mode, refuses);
-	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
-			<Icon aria-hidden="true" className={cn("size-icon-md shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+			<Icon aria-hidden="true" className={cn("size-icon-md shrink-0", "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
+				<span className={cn("text-xs", "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}

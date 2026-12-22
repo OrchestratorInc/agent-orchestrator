@@ -154,7 +154,7 @@ func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionI
 		}
 		workspacePath := ""
 		if found {
-			workspacePath = rec.Metadata.WorkspacePath
+			workspacePath = attachmentWorkspace(rec)
 		}
 		for _, name := range names {
 			// The claim is what makes deletion safe: an acceptance that commits

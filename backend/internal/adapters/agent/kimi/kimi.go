@@ -104,6 +104,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // instructions are installed by GetAgentHooks as a project instruction file
 // instead of being passed in argv.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("kimi"); err != nil {
+		return nil, err
+	}
 	binary, err := p.kimiBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -150,6 +153,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // to fresh launch behavior. Model and approval flags reapply the saved AO
 // configuration using the verified Kimi Code 2.2 CLI contract.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("kimi"); err != nil {
+		return nil, false, err
+	}
 	if IsImportedHome(cfg.Env[kimiCodeHomeEnv], cfg.DataDir) {
 		return nil, false, errors.New("kimi: imported conversations require Chat mode")
 	}
@@ -178,14 +184,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 // The strict native history probe rejects older incompatible CLI contracts
 // before an automatic refresh can stop the existing process.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch normalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's Kimi config/default behavior.
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "-y")
-	}
+
 }
 
 // appendModelFlag appends `--model <model>` when a role-specific model
@@ -199,10 +198,7 @@ func appendModelFlag(cmd *[]string, cfg ports.AgentConfig) {
 
 func normalizePermissionMode(mode ports.PermissionMode) ports.PermissionMode {
 	switch mode {
-	case ports.PermissionModeDefault,
-		ports.PermissionModeAcceptEdits,
-		ports.PermissionModeAuto,
-		ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeDefault:
 		return mode
 	default:
 		return ports.PermissionModeDefault

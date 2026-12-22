@@ -27,11 +27,11 @@ describe("isTeamsEnabled", () => {
 	const NIGHTLY = "0.14.2-nightly.202611050300";
 	const STABLE = "0.14.1";
 
-	it("with VITE_AO_TEAMS unset: on in dev and nightly builds, off in stable ones", () => {
+	it("keeps teams off in the local build even if the caller assumes development defaults", () => {
 		expect(isTeamsEnabled(NIGHTLY, false, "")).toBe(true);
 		expect(isTeamsEnabled(STABLE, false, "")).toBe(false);
 		expect(isTeamsEnabled(STABLE, true, "")).toBe(true);
-		expect(isTeamsEnabled(undefined, true, undefined)).toBe(true);
+		expect(isTeamsEnabled(undefined, true, undefined)).toBe(false);
 		// Before the version is known a packaged build has no Teams yet.
 		expect(isTeamsEnabled(undefined, false, "")).toBe(false);
 	});

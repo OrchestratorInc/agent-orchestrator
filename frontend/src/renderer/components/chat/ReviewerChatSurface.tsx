@@ -73,7 +73,7 @@ export function ReviewerChatSurface({
 			commandError={commands.error ?? catalog.error}
 			models={catalog.models}
 			onChooseSettings={commands.chooseSettings}
-			approvalModes={["auto"]}
+			approvalModes={["default"]}
 			hasOlder={hasOlder}
 			loadingOlder={isLoadingOlder}
 			onLoadOlder={loadOlder}

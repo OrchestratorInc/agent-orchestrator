@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,6 +85,9 @@ func (*Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (
 
 // GetLaunchCommand starts a new foreground native TUI session.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("tau"); err != nil {
+		return nil, err
+	}
 	cmd, err := p.command(ctx, cfg.WorkspacePath, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools, cfg.Env)
 	if err != nil {
 		return nil, err
@@ -95,6 +99,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand resumes only an exact persisted native identity.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("tau"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -266,7 +273,7 @@ func (p *Plugin) probe(ctx context.Context, binary string, env map[string]string
 		return p.run(probeCtx, binary, env, args...)
 	}
 	cmd := aoprocess.CommandContext(probeCtx, binary, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

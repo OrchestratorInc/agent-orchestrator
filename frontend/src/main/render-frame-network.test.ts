@@ -26,9 +26,9 @@ describe("isAgentPageUrl", () => {
 });
 
 describe("agentPageRequestAllowed", () => {
-	it("lets a page load public addresses, data and blob URLs", async () => {
-		expect(await agentPageRequestAllowed("https://cdn.example/chart.js", render, resolveTo("93.184.216.34"))).toBe(true);
-		expect(await agentPageRequestAllowed("https://93.184.216.34/x.png", render)).toBe(true);
+	it("blocks public addresses and allows data and blob URLs", async () => {
+		expect(await agentPageRequestAllowed("https://cdn.example/chart.js", render, resolveTo("93.184.216.34"))).toBe(false);
+		expect(await agentPageRequestAllowed("https://93.184.216.34/x.png", render)).toBe(false);
 		expect(await agentPageRequestAllowed("data:image/png;base64,iVBORw0KGgo=", render)).toBe(true);
 		expect(await agentPageRequestAllowed("blob:http://ao-inline-artifact.x.localhost:3042/1", inline)).toBe(true);
 	});
@@ -93,8 +93,8 @@ describe("a cloud session's render page", () => {
 		expect(nearestAgentPage(app)).toBeUndefined();
 	});
 
-	it("may load public addresses, but nothing on this computer or its network", async () => {
-		expect(await agentPageRequestAllowed("https://cdn.example/chart.js", cloud, resolveTo("93.184.216.34"))).toBe(true);
+	it("blocks public and local addresses", async () => {
+		expect(await agentPageRequestAllowed("https://cdn.example/chart.js", cloud, resolveTo("93.184.216.34"))).toBe(false);
 		expect(await agentPageRequestAllowed("http://127.0.0.1:3042/api/v1/sessions", cloud)).toBe(false);
 		expect(await agentPageRequestAllowed("http://127.0.0.1:3042/api/v1/sessions/p-1/renders/r1", cloud)).toBe(false);
 		expect(await agentPageRequestAllowed("http://localhost:8080/", cloud)).toBe(false);
@@ -102,9 +102,9 @@ describe("a cloud session's render page", () => {
 		expect(await agentPageRequestAllowed("http://router.lan/", cloud, resolveTo("10.0.0.1"))).toBe(false);
 	});
 
-	it("on a control plane on this computer, reaches only its own document there", async () => {
+	it("refuses control plane pages even at loopback", async () => {
 		const local = "http://localhost:8080/api/cloud/v1/render-pages/token-1";
-		expect(await agentPageRequestAllowed(local, local)).toBe(true);
+		expect(await agentPageRequestAllowed(local, local)).toBe(false);
 		expect(await agentPageRequestAllowed("http://localhost:8080/api/cloud/v1/me", local)).toBe(false);
 		expect(await agentPageRequestAllowed("http://localhost:3042/api/v1/sessions", local)).toBe(false);
 	});

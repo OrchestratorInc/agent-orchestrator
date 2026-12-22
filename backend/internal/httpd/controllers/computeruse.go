@@ -58,19 +58,11 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Get("/computer-use/doctor", c.doctor)
 	r.Get("/computer-use/agent-tools", c.agentTools)
 	r.Post("/computer-use/call", c.call)
-	r.Get("/computer-use/remote", c.remoteSettings)
-	r.Put("/computer-use/remote/devices/{deviceId}", c.setRemoteDevice)
-	r.Delete("/computer-use/remote/target", c.clearRemoteTarget)
-	r.Patch("/computer-use/remote/target", c.updateRemoteTarget)
-	r.Get("/computer-use/lent/tools", c.lentAgentTools)
-	r.Post("/computer-use/lent/call", c.lentCall)
+
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
 	r.Get("/computer-use/sessions/{sessionId}/target", c.sessionTarget)
 	r.Get("/computer-use/sessions/{sessionId}/screenshots/{name}", c.screenshot)
 
-	r.Get("/remote-computer-use/status", c.remoteOffer)
-	r.Get("/remote-computer-use/agent-tools", c.remoteAgentTools)
-	r.Post("/remote-computer-use/call", c.remoteCall)
 }
 
 func (c *ComputerUseController) status(w http.ResponseWriter, r *http.Request) {

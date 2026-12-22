@@ -1,3 +1,4 @@
+import { reviewProjectTrust } from "./project-trust";
 import { useEffect } from "react";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
@@ -9,7 +10,6 @@ import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "./api-client";
 import { apiErrorException } from "./api-error-exception";
 import { chosenProjectConfig, readProjectDefaults } from "./project-defaults";
-import { captureRendererEvent } from "./telemetry";
 
 export type ImportCandidate = components["schemas"]["SessionImportCandidate"];
 export type ImportResult = components["schemas"]["SessionImportResult"];
@@ -42,10 +42,9 @@ export type ImportSource = "home_folders" | "onboarding" | "project_offer" | "pr
 
 const reportedThisRun = new Set<string>();
 
-function captureOncePerRun(key: string, event: string, properties: Record<string, unknown>): void {
+function captureOncePerRun(key: string, _event: string, _properties: Record<string, unknown>): void {
 	if (reportedThisRun.has(key)) return;
 	reportedThisRun.add(key);
-	void captureRendererEvent(event, properties);
 }
 
 /** Installed agents whose earlier chats can be imported. A sign-in check that
@@ -63,16 +62,10 @@ export function useImportOfferShown(surface: "onboarding" | "project_board", sho
 	}, [surface, shown]);
 }
 
-export function trackImportFirstOpen(agent: string, opening: Promise<void>): void {
-	const started = Date.now();
+export function trackImportFirstOpen(_agent: string, opening: Promise<void>): void {
 	void opening.then(
-		() => captureRendererEvent("ao.session_imports.first_opened", { agent, outcome: "succeeded", duration_ms: Date.now() - started }),
-		(error: unknown) => captureRendererEvent("ao.session_imports.first_opened", {
-			agent,
-			outcome: apiErrorCode(error) === "SESSION_OPEN_ELSEWHERE" ? "open_elsewhere" : "failed",
-			error_code: apiErrorCode(error),
-			duration_ms: Date.now() - started,
-		}),
+		() => {},
+		(_error: unknown) => {},
 	);
 }
 
@@ -117,7 +110,6 @@ export function useImportedAgentBlock(
 
 export async function importChats(queryClient: QueryClient, source: ImportSource, ids: string[], folders: string[] = []): Promise<ImportResult[]> {
 	const results: ImportResult[] = [];
-	let threw = true;
 	try {
 		// Onboarding's import sits under its defaults page, whose choices are
 		// saved before the picker opens: its projects start with them.
@@ -125,6 +117,7 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 		for (const path of folders) {
 			const added = await apiClient.POST("/api/v1/projects", { body: { path, ...(Object.keys(config).length ? { config } : {}) } });
 			if (added.error && apiErrorCode(added.error) !== "PATH_ALREADY_REGISTERED") throw apiErrorException(added.error);
+			if (added.data?.project) await reviewProjectTrust(added.data.project, "import");
 		}
 		if (folders.length) {
 			await queryClient.cancelQueries({ queryKey: sessionImportPreviewQuery.queryKey });
@@ -142,19 +135,8 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 				break;
 			}
 		}
-		threw = false;
 		return results;
 	} finally {
-		const harness = new Map(queryClient.getQueryData(sessionImportPreviewQuery.queryKey)?.candidates.map((c) => [c.id, c.harness] as const));
-		const created = results.filter((r) => r.status === "created");
-		void captureRendererEvent("ao.session_imports.completed", {
-			source,
-			created_count: created.length,
-			existing_count: results.filter((r) => r.status === "already_imported").length,
-			failed_count: threw ? ids.length : results.filter((r) => r.status === "failed").length,
-			folder_count: folders.length,
-			agents: [...new Set(created.flatMap((r) => harness.get(r.id) ?? []))].sort().join(","),
-		});
 		const imported = new Map(results.flatMap((r) => (r.status !== "failed" && r.sessionId ? [[r.id, r.sessionId] as const] : [])));
 		if (imported.size) {
 			await queryClient.cancelQueries({ queryKey: sessionImportPreviewQuery.queryKey });

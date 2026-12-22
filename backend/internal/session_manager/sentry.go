@@ -2,10 +2,10 @@ package sessionmanager
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -24,14 +24,7 @@ func captureBackgroundFaultFor(ctx context.Context, err error, operation, reason
 	if isExpectedSessionFailure(err) {
 		return
 	}
-	extra := map[string]string{}
-	if reason != "" {
-		extra["reason"] = reason
-	}
-	if agent != "" {
-		extra["agent"] = string(agent)
-	}
-	sentryobs.CaptureBackground(ctx, err, "session_manager", operation, extra)
+	slog.WarnContext(ctx, "local agent operation failed", "operation", operation)
 }
 
 func isExpectedSessionFailure(err error) bool {

@@ -12,7 +12,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { MoveAccess } from "../hooks/useSessionMove";
 import { useCloudSession } from "../lib/cloud-session";
-import { noteSignInSource } from "../lib/cloud-telemetry";
 import { CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "./CloudProjectSetup";
 import { GitHubIcon } from "./GitHubIcon";
 import { Button } from "./ui/button";
@@ -47,7 +46,6 @@ export function useMoveSignIn(): { waiting: boolean; disabled: boolean; start: (
 		waiting,
 		disabled: waiting || status === "loading",
 		start: () => {
-			noteSignInSource("move");
 			setWaitingSince(Date.now());
 			signIn();
 		},

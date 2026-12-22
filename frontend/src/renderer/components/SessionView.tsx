@@ -92,7 +92,7 @@ import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestio
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
-import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
+import { useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
@@ -128,7 +128,6 @@ import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
 import { SessionTopbarHost, SessionTopbarScope } from "./SessionTopbarPortal";
 import { Button } from "./ui/button";
@@ -210,7 +209,6 @@ import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { canArchiveWorkerSession, isOrchestratorSession, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, sessionWorkspaceReady, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
-import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
 import { SessionNotificationReader } from "./SessionNotificationReader";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SessionPeopleControl } from "./SessionPeople";
@@ -446,7 +444,6 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button type="button" size="icon-sm"
-					data-telemetry-id="topbar.inspector"
 					aria-label={label}
 					aria-pressed={isOpen}
 					onClick={onToggle}
@@ -1186,7 +1183,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const chatWaking = chatWakingRef.current === sessionId && chatStartingInPlace;
 	// Paused because the free hour is used, or its wake was refused for it: the
 	// free-hour-used card says so under the topbar, and nothing is starting.
-	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
+	const freeCloudReason = useFreeCloudUsedSession(session);
 	// The account handoff owns restart progress while the current surface stays visible.
 	const showLifecycleLoader = !interfaceUi.accountMoveTarget && !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
@@ -2021,7 +2018,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button size="icon-sm"
-						data-telemetry-id="tab.new"
 						aria-label={t("shortcut.new-shell-terminal")}
 						data-terminal-focus-handoff="true"
 						onClick={addShellTerminal}
@@ -3745,15 +3741,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const view = (
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
 			{/* Opening a cloud session reads the mentions it raised for this person, while its conversation is in front (no file or other tab over it). */}
-			{session?.cloud && !hostId ? (
-				<CloudSessionNotificationReader
-					// Read only with the conversation in front: a file, PR or group tab, a
-					// reviewer chat, a split without the session's pane, or maximized Files covers it.
-					conversationShown={!(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}
-					orgId={session.cloud.orgId}
-					sessionId={session.id}
-				/>
-			) : session && !session.cloud && notificationsRevamp ? (
+			{session?.cloud && !hostId ?null : session && !session.cloud && notificationsRevamp ? (
 				<SessionNotificationReader
 					// The same rule, and the agent's own terminal must be the one shown.
 					conversationShown={routedTerminalTarget.kind === "worker" && !(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}
@@ -3802,7 +3790,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
-						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
+						{session && freeCloudReason ?null : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
@@ -4281,7 +4269,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}
 						onToggle={() => {
-							captureTopbarAction("quick_details", isOrchestrator ? "orchestrator" : "worker");
 							handleToggleQuickDetails();
 						}}
 					/>
@@ -4291,7 +4278,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						uiSessionId={uiSessionId}
 						showBrowserUnseen={browserOnly && browserUnseen}
 						onToggle={() => {
-							captureTopbarAction("inspector", isOrchestrator ? "orchestrator" : "worker");
 							handleToggleInspector();
 						}}
 					/>

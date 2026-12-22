@@ -8,7 +8,7 @@ package domain
 // builds may carry model, effort, and enabledModels keys; they are ignored.
 type HarnessDefault struct {
 	DisabledModels []string       `json:"disabledModels,omitempty" maxItems:"20000"`
-	Permissions    PermissionMode `json:"permissions,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Permissions    PermissionMode `json:"permissions,omitempty" enum:"default,ask,auto-review"`
 }
 
 // IsZero reports whether the preference holds nothing worth storing.

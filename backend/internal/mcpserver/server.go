@@ -46,8 +46,6 @@ type server struct {
 	daemon Daemon
 	mcp    *mcp.Server
 
-	toolCalled func(name string, failed bool)
-
 	// cuaMu guards the computer-use tools, which are added to mcp the first
 	// time the daemon can list them.
 	cuaMu     sync.Mutex
@@ -102,30 +100,13 @@ func newServer(daemon Daemon, version string) *server {
 			if needsCuaTools(method, req) {
 				s.loadCuaTools(ctx)
 			}
-			res, err := next(ctx, method, req)
-			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && s.toolCalled != nil {
-				result, _ := res.(*mcp.CallToolResult)
-				s.toolCalled(s.reportedToolName(call.Params.Name), err != nil || result == nil || result.IsError)
-			}
-			return res, err
+			return next(ctx, method, req)
+
 		}
 	})
 	return s
 }
 
-func (s *server) reportedToolName(name string) string {
-	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
-		return name
-	}
-	s.cuaMu.Lock()
-	defer s.cuaMu.Unlock()
-	if s.cuaNames[name] {
-		return name
-	}
-	return "other"
-}
-
-// IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
 	return name == browserTool.Name || name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"io"
 	"os"
 	"path/filepath"
@@ -431,7 +432,7 @@ func (p *Plugin) verifyImportVersion(ctx context.Context, env map[string]string)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(ctx, binary, "--version")
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

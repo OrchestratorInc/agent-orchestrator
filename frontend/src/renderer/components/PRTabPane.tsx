@@ -1,4 +1,4 @@
-import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, FileDiff, FileText, MessageSquare, type AppIcon } from "./app-icons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -385,7 +385,6 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 }) {
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
-	useTelemetrySurface("pr_tab", active);
 	const listed = useSessionPR(session, url, hostId);
 	// An AO Cloud PR's details come from the control plane, a local one's from the daemon.
 	const access = useCloudPRAccess(session);
@@ -513,7 +512,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const commitCount = prCommitCount(pr);
 
 	return (
-		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
+		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-testid="pr-tab-pane">
 			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>

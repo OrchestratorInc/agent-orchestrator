@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -67,8 +68,9 @@ var userSettingRoutes = map[string]string{
 // only the orchestrator starts workers. A worker still starts its own subagents, and a
 // standalone session, in a project with no orchestrator, keeps every command.
 type workerGuard struct {
-	routes chi.Routes
-	mode   func(context.Context) domain.OrchestratorMode
+	sessions guardSessions
+	routes   chi.Routes
+	mode     func(context.Context) domain.OrchestratorMode
 	// loadMode is mode with its read error, for refusals that must not read a failure as V1. Nil falls back to mode.
 	loadMode func(context.Context) (domain.OrchestratorMode, error)
 	// orchestratedWorker reports a worker session in a project with a live orchestrator, or a
@@ -79,27 +81,29 @@ type workerGuard struct {
 func (g *workerGuard) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := caller.From(r.Context())
-		if id == "" || g.mode == nil {
+		if id == "" {
+			if access.CallerFrom(r.Context()).Kind == access.CallerToken && ((r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/api/v1/access/check")) || r.Header.Get("Upgrade") != "") {
+				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "SESSION_SCOPE_REQUIRED", "Use a scoped session credential for agent actions.", nil)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
 		rctx := chi.NewRouteContext()
-		if !g.routes.Match(rctx, r.Method, routePath(r)) {
-			next.ServeHTTP(w, r)
+		if r.Header.Get("Upgrade") != "" || !g.routes.Match(rctx, r.Method, routePath(r)) {
+			notFoundJSON(w, r)
 			return
 		}
-		if code, message := userOnly(r, r.Method+" "+rctx.RoutePattern()); code != "" {
-			mode, err := g.currentMode(r.Context())
-			if err != nil {
-				envelope.WriteError(w, r, err)
-				return
-			}
-			if mode == domain.OrchestratorModeV2 {
-				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", code, message, nil)
-				return
-			}
+		route := r.Method + " " + rctx.RoutePattern()
+		if code, message := userOnly(r, route); code != "" {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", code, message, nil)
+			return
 		}
-		if g.orchestratedWorker == nil || r.Method != http.MethodPost {
+		if g.sessions == nil || !g.permitted(r, rctx, domain.SessionID(id)) {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "SESSION_SCOPE_REQUIRED", "Only the operator can authorize this action outside the current task.", nil)
+			return
+		}
+		if g.mode == nil || g.orchestratedWorker == nil || r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -138,32 +142,94 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	if command, ok := userSettingRoutes[route]; ok {
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
-	if route == "POST /api/v1/sessions/{sessionId}/provider-switch" && switchLoosens(r) {
-		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
-	}
 	return "", ""
 }
 
-// switchLoosens reports a session switch that asks for more than Auto, or that cannot be read.
-func switchLoosens(r *http.Request) bool {
-	body, err := peekBody(r)
-	if err != nil {
-		return true
+func (g *workerGuard) permitted(r *http.Request, rc *chi.Context, id domain.SessionID) bool {
+	if r.URL.Path == "/readyz" || r.URL.Path == "/healthz" {
+		return r.Method == http.MethodGet
 	}
-	var req struct {
-		TargetHarness  domain.AgentHarness   `json:"targetHarness"`
-		PermissionMode domain.PermissionMode `json:"permissionMode"`
-	}
-	if json.Unmarshal(body, &req) != nil || domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness))) == domain.HarnessUnreal {
-		return true
-	}
-	mode := domain.PermissionMode(strings.TrimSpace(string(req.PermissionMode)))
-	switch mode {
-	case "", domain.PermissionModeAcceptEdits, domain.PermissionModeAuto:
+	src, err := g.sessions.Get(r.Context(), id)
+	if err != nil || src.ID != id || src.IsTerminated {
 		return false
 	}
-	// "default" asks on most agents and is full access on Codex; with no agent named it could be either.
-	return req.TargetHarness == "" || domain.PortablePermissionMode(req.TargetHarness, mode) == domain.PermissionModeBypassPermissions
+	path := rc.RoutePattern()
+	if p := rc.URLParam("id"); strings.HasPrefix(path, "/api/v1/projects/") && p != "" && p != string(src.ProjectID) {
+		return false
+	}
+	if target := domain.SessionID(rc.URLParam("sessionId")); target != "" {
+		dst, err := g.sessions.Get(r.Context(), target)
+		if err != nil || dst.ProjectID != src.ProjectID || dst.ID != target {
+			return false
+		}
+		if target != id && dst.ParentSessionID != id && src.ParentSessionID != target && src.Kind != domain.KindOrchestrator {
+			return false
+		}
+		directChild := src.ProjectID != "" && dst.ParentSessionID == id && src.BotID == dst.BotID &&
+			(src.Kind == domain.KindOrchestrator && dst.Kind == domain.KindWorker || dst.Kind == domain.KindSubagent && src.Kind != domain.KindSubagent)
+		if r.Method == http.MethodGet {
+			switch path {
+			case "/api/v1/sessions/{sessionId}/conversation", "/api/v1/sessions/{sessionId}/history", "/api/v1/sessions/{sessionId}/task", "/api/v1/sessions/{sessionId}/background-tasks":
+				return id == target || directChild
+			}
+			switch path {
+			case "/api/v1/sessions/{sessionId}", "/api/v1/sessions/{sessionId}/activity", "/api/v1/sessions/{sessionId}/artifacts", "/api/v1/sessions/{sessionId}/diff", "/api/v1/sessions/{sessionId}/changes":
+				return true
+			}
+			return false
+		}
+		switch path {
+		case "/api/v1/sessions/{sessionId}/activity", "/api/v1/sessions/{sessionId}/activity/codewhale", "/api/v1/sessions/{sessionId}/artifact-registrations", "/api/v1/sessions/{sessionId}/preview":
+			return id == target
+		case "/api/v1/sessions/{sessionId}/send":
+			nativeWorker := src.Kind == domain.KindOrchestrator && dst.Kind == domain.KindWorker && dst.Mode == domain.SessionModeTUI &&
+				dst.Harness == domain.HarnessClaudeCode && dst.Metadata.IsDirectCheckout()
+			return directChild && target != id && (dst.Mode == domain.SessionModeChat || nativeWorker) && !dst.IsTerminated &&
+				(dst.Metadata.WorkspacePath != "" || dst.Kind == domain.KindSubagent && src.Metadata.WorkspacePath != "")
+		case "/api/v1/sessions/{sessionId}/reviews/trigger", "/api/v1/sessions/{sessionId}/stop-turn", "/api/v1/sessions/{sessionId}/follow-ups":
+			return src.Kind == domain.KindOrchestrator && dst.Kind == domain.KindWorker
+		}
+		return false
+	}
+	if r.Method == http.MethodGet {
+		switch path {
+		case "/api/v1/projects/{id}":
+			return src.ProjectID != "" && rc.URLParam("id") == string(src.ProjectID)
+		case "/api/v1/sessions":
+			return src.ProjectID != "" && r.URL.Query().Get("project") == string(src.ProjectID)
+		case "/api/v1/access/whoami", "/api/v1/access/actions", "/api/v1/agents":
+			return true
+		case "/api/v1/reports":
+			return src.ProjectID != "" && r.URL.Query().Get("projectId") == string(src.ProjectID)
+		}
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch path {
+	case "/api/v1/access/check":
+		return true
+	case "/api/v1/reports":
+		data, err := peekBody(r)
+		var req controllers.CreateReportRequest
+		return err == nil && json.Unmarshal(data, &req) == nil && src.ProjectID != "" && req.SessionID == string(id)
+	case "/api/v1/orchestrators/delegate":
+		data, err := peekBody(r)
+		var req controllers.DelegateTaskRequest
+		return src.Kind == domain.KindOrchestrator && err == nil && json.Unmarshal(data, &req) == nil && req.ProjectID == src.ProjectID && req.ApprovalMode == ""
+	case "/api/v1/sessions":
+		data, err := peekBody(r)
+		var req controllers.SpawnSessionRequest
+		if err != nil || json.Unmarshal(data, &req) != nil || src.ProjectID == "" || req.ParentSessionID != id || req.ApprovalMode != "" || req.SenderSessionID != "" && req.SenderSessionID != id {
+			return false
+		}
+		inheritsProject := req.Kind == domain.KindSubagent && req.ProjectID == "" && req.SenderSessionID == id
+		if !inheritsProject && req.ProjectID != src.ProjectID {
+			return false
+		}
+		return src.Kind == domain.KindOrchestrator && (req.Kind == "" || req.Kind == domain.KindWorker) || src.Kind != domain.KindSubagent && req.Kind == domain.KindSubagent
+	}
+	return false
 }
 
 // subagentSpawn reports a session start for a subagent, which a worker may make. It reads as much

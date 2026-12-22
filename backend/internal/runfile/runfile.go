@@ -18,6 +18,7 @@ import (
 
 // Info is the on-disk handshake payload.
 type Info struct {
+	LocalToken string `json:"localToken,omitempty"`
 	// PID is the daemon process id.
 	PID int `json:"pid"`
 	// Port is the loopback port the daemon bound.
@@ -51,7 +52,7 @@ type Info struct {
 // partial file and a stale running.json from a crashed predecessor is
 // overwritten without an intermediate "no file" window.
 func Write(path string, info Info) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return errors.Errorf("create run-file dir: %w", err)
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
@@ -88,6 +89,13 @@ func Read(path string) (*Info, error) {
 	var data []byte
 	var err error
 	for attempt := 0; attempt < 10; attempt++ {
+		info, checkErr := os.Lstat(path)
+		if errors.Is(checkErr, os.ErrNotExist) {
+			return nil, nil
+		}
+		if checkErr != nil || !info.Mode().IsRegular() || info.Size() > 8192 || !owned(path, info) {
+			return nil, errors.New("invalid daemon discovery file")
+		}
 		data, err = os.ReadFile(path)
 		if err == nil {
 			break
@@ -103,6 +111,11 @@ func Read(path string) (*Info, error) {
 	var info Info
 	if err := json.Unmarshal(data, &info); err != nil {
 		return nil, errors.Errorf("parse run-file: %w", err)
+	}
+	if info.LocalToken != "" {
+		if err := Private(path, false); err != nil {
+			return nil, err
+		}
 	}
 	return &info, nil
 }

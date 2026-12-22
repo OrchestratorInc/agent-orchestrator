@@ -23,7 +23,7 @@ func MergeEnv(project, child map[string]string) map[string]string {
 	env := make(map[string]string, len(project)+len(child))
 	for i, source := range []map[string]string{project, child} {
 		for key, value := range source {
-			if i == 0 && strings.HasPrefix(strings.ToUpper(key), "AO_") {
+			if i == 0 && !SafeProjectVariable(key) {
 				continue
 			}
 			if runtime.GOOS == "windows" {
@@ -108,10 +108,7 @@ func PinnedPATH(executable func() (string, error), getenv func(string) string, c
 	if dir == "" {
 		return "", errors.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
 	}
-	base := configuredPATH(configured, runtime.GOOS == "windows")
-	if base == "" {
-		base = getenv("PATH")
-	}
+	base := SafePath(getenv("PATH"))
 	if base == "" {
 		return dir, nil
 	}
@@ -193,7 +190,7 @@ func ProcessEnvForLaunchBinary(ctx context.Context, bin string) []string {
 	overlay := map[string]string{"PATH": os.Getenv("PATH")}
 	AugmentRuntimePATHForLaunchBinary(ctx, overlay, []string{bin}, exec.LookPath, "")
 	env := make([]string, 0, len(os.Environ())+1)
-	for _, entry := range os.Environ() {
+	for _, entry := range EnvironmentFor("", os.Environ()) {
 		key, _, _ := strings.Cut(entry, "=")
 		if key == "PATH" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
 			continue

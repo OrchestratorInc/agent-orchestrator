@@ -1,32 +1,17 @@
-// Package lifecyclelog keeps a small, local, crash-survivable record of why the
-// daemon started and stopped: signals received, loss of the desktop supervisor
-// link, shutdown requests, the error Run returned, and (through
-// runtime/debug.SetCrashOutput) the traceback of a fatal panic or runtime
-// fault. Before it existed the daemon logged only to stderr, which belongs to
-// the desktop app and disappears with it, so an exit left no evidence.
-//
-// Files live in <root>/logs, where root is the run-file directory (normally
-// ~/.ao, so ~/.ao/logs beside the desktop's logs): daemon-lifecycle.jsonl (rotated by size) and
-// daemon-crash.log (Go crash output, rotated at startup). Nothing here is
-// uploaded. Records hold fixed event names and scalar facts; free text such as
-// an error message passes through Scrub, which removes URLs, credentials,
-// long opaque tokens and long quoted strings, and folds the home directory to
-// "~". Prompts and terminal output must never be passed in.
+// Package lifecyclelog records local startup and shutdown facts.
 package lifecyclelog
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 const (
@@ -37,10 +22,8 @@ const (
 	// DefaultMaxBytes caps the live lifecycle file before it rotates.
 	DefaultMaxBytes = 2 << 20
 	// Keep is the number of rotated generations kept (.1 .. .Keep).
-	Keep = 2
-	// crashMaxBytes rotates the crash file at startup once it grows past this.
-	crashMaxBytes = 1 << 20
-	maxLineBytes  = 16 << 10
+	Keep         = 2
+	maxLineBytes = 16 << 10
 )
 
 var (
@@ -134,13 +117,15 @@ func (l *Log) write(event string, fields map[string]any, err error) {
 		case nil, bool, int, int32, int64, uint32, uint64, float64:
 			record[key] = v
 		case string:
-			record[key] = Scrub(v, l.homeDir, 200)
+			if key == "owner" && (v == "app" || v == "persistent") {
+				record[key] = v
+			}
 		case time.Duration:
 			record[key] = v.Milliseconds()
 		}
 	}
 	if err != nil {
-		record["error"] = Scrub(err.Error(), l.homeDir, 400)
+		record["error"] = true
 	}
 	line, mErr := json.Marshal(record)
 	if mErr != nil || len(line)+1 > maxLineBytes {
@@ -153,11 +138,16 @@ func (l *Log) write(event string, fields map[string]any, err error) {
 	if err := os.MkdirAll(l.dir, 0o700); err != nil {
 		return
 	}
+	if runfile.Owned(l.dir, true) != nil {
+		return
+	}
 	if info, err := os.Lstat(l.path); err == nil {
-		if !info.Mode().IsRegular() {
+		if runfile.Private(l.path, false) != nil {
 			return
 		}
-		if info.Size()+int64(len(line)) > l.maxBytes {
+		if l.now().Sub(info.ModTime()) > 7*24*time.Hour {
+			_ = os.Remove(l.path)
+		} else if info.Size()+int64(len(line)) > l.maxBytes {
 			rotate(l.path, Keep)
 		}
 	}
@@ -177,36 +167,6 @@ func rotate(path string, keep int) {
 		_ = os.Rename(path+"."+strconv.Itoa(generation), path+"."+strconv.Itoa(generation+1))
 	}
 	_ = os.Rename(path, path+".1")
-}
-
-// InstallCrashOutput sends Go's fatal crash output (unrecovered panics,
-// runtime faults such as SIGBUS/SIGSEGV, fatal errors) to daemon-crash.log in
-// addition to stderr. Without it that text went only to the desktop app's
-// pipe and was lost with it. The file is rotated once it exceeds 1 MiB.
-func (l *Log) InstallCrashOutput() error {
-	if l == nil {
-		return errors.New("lifecycle log unavailable")
-	}
-	if err := os.MkdirAll(l.dir, 0o700); err != nil {
-		return err
-	}
-	path := filepath.Join(l.dir, CrashFileName)
-	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() {
-			return errors.Errorf("%s is not a regular file", CrashFileName)
-		}
-		if info.Size() > crashMaxBytes {
-			rotate(path, 1)
-		}
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }() // SetCrashOutput keeps its own duplicate.
-	// A header per daemon start lets a crash be matched to its pid.
-	_, _ = fmt.Fprintf(f, "=== daemon pid %d version %s started %s\n", l.pid, Scrub(l.version, l.homeDir, 64), l.now().UTC().Format(time.RFC3339))
-	return debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 
 // ProcessContext reports, on Linux, the process's cgroup and OOM score

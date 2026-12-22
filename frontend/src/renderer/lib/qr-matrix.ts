@@ -1,4 +1,4 @@
-import qrcode from "qrcode-generator";
+
 
 /** A QR code as a module grid: the data, with no opinion on how it is drawn. */
 export interface QrMatrix {
@@ -25,46 +25,4 @@ export function modulesForVersion(version: number): number {
  * code carries the connection password and is never cached; `cache` is for
  * codes that are public.
  */
-export function encodeQr(value: string, options: { version?: number; cache?: boolean } = {}): QrMatrix {
-	const key = `${options.version ?? 0}|${value}`;
-	if (options.cache) {
-		const hit = cache.get(key);
-		if (hit) {
-			// Most recently used last.
-			cache.delete(key);
-			cache.set(key, hit);
-			return hit;
-		}
-	}
-	const matrix = encode(value, options.version);
-	if (options.cache) {
-		cache.set(key, matrix);
-		if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
-	}
-	return matrix;
-}
-
-/** Encoded matrices of codes that are not secret (the decoy, the store links), so
- *  reopening a page does not encode them again. Never used for a pairing code. */
-const cache = new Map<string, QrMatrix>();
-const CACHE_MAX = 6;
-
-function encode(value: string, version?: number): QrMatrix {
-	const build = (typeNumber: Parameters<typeof qrcode>[0]) => {
-		const qr = qrcode(typeNumber, "M");
-		qr.addData(value);
-		qr.make();
-		return qr;
-	};
-	const pinned = version as Parameters<typeof qrcode>[0] | undefined;
-	let qr: ReturnType<typeof qrcode>;
-	try {
-		qr = build(pinned ?? 0);
-	} catch (error) {
-		if (pinned === undefined) throw error;
-		// Payload too long for the pinned version: let the encoder pick.
-		qr = build(0);
-	}
-	const modules = qr.getModuleCount();
-	return { modules, version: (modules - 17) / 4, isDark: (row, col) => qr.isDark(row, col) };
-}
+export function encodeQr(_value: string, _options: { version?: number; cache?: boolean } = {}): QrMatrix { throw new Error("Mobile pairing is not available."); }

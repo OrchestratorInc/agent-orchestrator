@@ -27,8 +27,10 @@ import (
 func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, workspacePath string, workspace ports.Workspace) error {
 	projectPath := project.Path
 	includeFile := filepath.Join(projectPath, ".worktreeinclude")
-	if _, err := os.Lstat(includeFile); errors.Is(err, fs.ErrNotExist) {
+	if info, err := os.Lstat(includeFile); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
+		return errors.New("invalid .worktreeinclude file")
 	}
 	matched, err := worktreeIncludeGit(ctx, projectPath, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-from="+includeFile)
 	if err != nil || len(matched) == 0 {
@@ -49,8 +51,14 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 		if err != nil {
 			return errors.Errorf(".worktreeinclude %q: %w", rel, err)
 		}
+		if err := validateResource(projectPath, clean); err != nil {
+			return err
+		}
 		if _, err := os.Lstat(filepath.Join(workspacePath, clean)); err == nil {
 			continue
+		}
+		if err := validateResource(workspacePath, clean); err != nil {
+			return err
 		}
 		missing = append(missing, rel)
 	}

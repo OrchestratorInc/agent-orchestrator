@@ -5,6 +5,7 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"bufio"
@@ -61,7 +62,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	// adapter that emits `env KEY=value <bin>` (e.g. opencode, to set
 	// OPENCODE_CONFIG) would otherwise fail with "env: executable file not
 	// found". The assignments are added to the pty-host environment below, which
-	// the ConPTY child inherits (host_conpty_windows.go passes os.Environ()).
+	// the ConPTY child inherits (host_conpty_windows.go passes agentlaunch.EnvironmentFor("", os.Environ())).
 	envAssignments, argv := stripEnvAssignments(argv)
 
 	// Build: <exe> pty-host [--start=attach] <sessionID> <cwd> <shellCmd> <shellArgs...>
@@ -71,7 +72,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	}
 
 	// Merge and normalize the environment for an interactive true-color PTY.
-	merged := interactiveTerminalEnv(os.Environ(), env, envAssignments)
+	merged := interactiveTerminalEnv(agentlaunch.EnvironmentFor("", os.Environ()), env, envAssignments)
 
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:forbidigo // detached ConPTY host requires specialized creation flags
 	cmd.Dir = cwd

@@ -162,7 +162,6 @@ function BotsSection({ renderHeader, workspaces = [] }: SectionProps) {
 									<Button
 										size="icon-xs"
 										variant="quiet"
-										data-telemetry-id="sidebar.new_bot"
 										aria-label={t("bots.palette.new")}
 										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										onClick={() => void start()}
@@ -246,7 +245,6 @@ function LiveBotRow({ bot, active, working }: { bot: Bot; active: boolean; worki
 						<Pressable
 							aria-current={active ? "page" : undefined}
 							aria-label={t("bots.sidebar.open", { name: bot.name })}
-							data-telemetry-id="sidebar.bot_row"
 							className="relative z-[1] flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/bot-row:pr-9 group-focus-within/bot-row:pr-9"
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
@@ -268,7 +266,6 @@ function LiveBotRow({ bot, active, working }: { bot: Bot; active: boolean; worki
 									<Button
 										size="icon-xs"
 										variant="quiet"
-										data-telemetry-id="sidebar.bot_menu"
 										aria-label={t("bots.sidebar.actions", { name: bot.name })}
 										className="sidebar-icon-action [&_svg]:size-icon-sm"
 										type="button"

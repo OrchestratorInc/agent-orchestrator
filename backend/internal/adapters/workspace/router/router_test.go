@@ -2,12 +2,17 @@ package router_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	workspacerouter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/router"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 type projectStore struct {
@@ -207,6 +212,137 @@ func TestRouterPreservesWorkspaceProjectDelegation(t *testing.T) {
 	}
 	if scratch.createCalls != 0 {
 		t.Fatalf("scratch create calls = %d, want 0", scratch.createCalls)
+	}
+}
+
+func TestDirectCheckoutLeavesProjectAndIndexIntact(t *testing.T) {
+	ctx := t.Context()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := process.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(path, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-b", "work/local")
+	adapter, err := gitworktree.New(gitworktree.Options{ManagedRoot: t.TempDir(), RepoResolver: gitworktree.StaticRepoResolver{"repo": path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := workspacerouter.New(workspacerouter.Deps{
+		Git: adapter, Projects: projectStore{projects: map[string]domain.ProjectRecord{"repo": {ID: "repo", Path: path}}},
+	})
+	cfg := ports.WorkspaceConfig{ProjectID: "repo", SessionID: "first", DirectCheckout: true, Branch: "ao/new", FreshBranch: true}
+	first, err := r.Create(ctx, cfg)
+	if err != nil || first.Path != path || first.RepoPath != path || !first.DirectCheckout || first.Branch != "work/local" || first.BaseSHA != "" {
+		t.Fatalf("unborn checkout = %+v, %v", first, err)
+	}
+	write("tracked", "original")
+	if state, err := r.ObserveWorkspace(ctx, first); err != nil || !state.Untracked || state.HeadSHA != "" || len(state.Commits) != 0 {
+		t.Fatalf("unborn state = %+v, %v", state, err)
+	}
+	git("add", "tracked")
+	git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-m", "base")
+	head := git("rev-parse", "HEAD")
+	write("tracked", "staged")
+	git("add", "tracked")
+	write("tracked", "unstaged")
+	write("extra", "untracked")
+	snapshot := func() string {
+		return git("worktree", "list", "--porcelain") + git("show-ref") + git("diff", "--cached") + git("diff") + git("ls-files", "--others")
+	}
+	before := snapshot()
+	cfg.SessionID = "second"
+	second, err := r.Create(ctx, cfg)
+	if err != nil || second.Path != first.Path || second.BaseSHA != head || second.BaseRef != head || second.Branch != first.Branch {
+		t.Fatalf("second checkout = %+v, %v", second, err)
+	}
+	observed, err := r.ObserveWorkspace(ctx, first)
+	if err != nil || observed.HeadSHA != head || !observed.Dirty || !observed.Staged || !observed.Untracked {
+		t.Fatalf("observation = %+v, %v", observed, err)
+	}
+	if err := r.Destroy(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ForceDestroy(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot() != before {
+		t.Fatal("opening or closing a chat changed project Git state")
+	}
+	git("switch", "--detach", head)
+	cfg.Path, cfg.RepoPath = path, path
+	resumed, err := r.Restore(ctx, cfg)
+	if err != nil || resumed.Branch != "HEAD" || resumed.BaseSHA != head || git("branch", "--show-current") != "" {
+		t.Fatalf("detached restore = %+v, %v", resumed, err)
+	}
+}
+
+func TestDirectCheckoutRoutingRejectsOtherPathsAndGuardsAliases(t *testing.T) {
+	path := t.TempDir()
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	ctx := t.Context()
+	if err := process.CommandContext(ctx, "git", "-C", path, "init", "-b", "local").Run(); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(path, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git := &recordingWorkspace{}
+	r := workspacerouter.New(workspacerouter.Deps{Git: git, Projects: projectStore{projects: map[string]domain.ProjectRecord{
+		"repo":    {ID: "repo", Path: path},
+		"nested":  {ID: "nested", Path: nested},
+		"scratch": {ID: "scratch", Kind: domain.ProjectKindScratch, Path: path},
+	}}})
+	for _, cfg := range []ports.WorkspaceConfig{
+		{ProjectID: "repo", Path: t.TempDir(), DirectCheckout: true},
+		{ProjectID: "repo", RepoPath: t.TempDir(), DirectCheckout: true},
+		{ProjectID: "repo", Path: link},
+		{ProjectID: "nested", DirectCheckout: true},
+		{ProjectID: "scratch", DirectCheckout: true},
+		{ProjectID: "absent", DirectCheckout: true},
+	} {
+		cfg.SessionID = "worker"
+		if _, err := r.Restore(ctx, cfg); err == nil {
+			t.Fatalf("unexpected restore: %+v", cfg)
+		}
+	}
+	info := ports.WorkspaceInfo{ProjectID: "repo", SessionID: "worker", Path: link}
+	if got, err := r.DestroyReclaim(ctx, info); err != nil || got != ports.WorkspaceReclaimAlreadyAbsent {
+		t.Fatalf("reclaim = %v, %v", got, err)
+	}
+	if err := r.ForceDestroy(ctx, info); err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := r.StashUncommitted(ctx, info); err != nil || ref != "" {
+		t.Fatalf("stash = %q, %v", ref, err)
+	}
+	if err := r.ApplyPreserved(ctx, info, "refs/ao/preserved/worker"); err == nil {
+		t.Fatal("applying another checkout's edits must be refused")
+	}
+	if err := r.AddExclude(ctx, info, "extra"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DestroyWorkspaceProject(ctx, ports.WorkspaceProjectInfo{Worktrees: []ports.WorkspaceRepoInfo{{Path: link, RepoPath: path}}}); err == nil {
+		t.Fatal("cannot destroy an alias of the original checkout")
+	}
+	if git.restoreCalls+git.destroyCalls+git.forceDestroyCalls+git.stashCalls+git.applyCalls+git.addExcludeCalls != 0 {
+		t.Fatal("an alias of the project root reached worktree management")
 	}
 }
 

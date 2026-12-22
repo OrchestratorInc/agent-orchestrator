@@ -57,6 +57,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // GetLaunchCommand builds a fresh native conversation's argv. PrepareRuntimeLaunch
 // clears the identity pin so the new conversation's SessionStart can claim it.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("minimax-code"); err != nil {
+		return nil, err
+	}
 	if err := validateLaunch(ctx, cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return nil, err
 	}
@@ -74,6 +77,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // It must stay free of side effects: the update-when-idle gate also calls it as
 // a read-only probe on live sessions. PrepareRuntimeLaunch pins the identity.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("minimax-code"); err != nil {
+		return nil, false, err
+	}
 	if err := validateLaunch(ctx, cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile); err != nil {
 		return nil, false, err
 	}
@@ -102,7 +108,7 @@ func validateLaunch(ctx context.Context, mode ports.PermissionMode, prompt, file
 		return err
 	}
 	switch mode {
-	case "", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+	case "", ports.PermissionModeDefault:
 	default:
 		return errors.New("MiniMax TUI supports only default, auto, and bypassPermissions")
 	}

@@ -7877,22 +7877,18 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	for _, want := range []string{
 		"You are the human-facing orchestrator for project mer",
 		`ao spawn --project mer --name "<label>" --prompt "<clear worker task>"`,
-		"Before running `ao spawn`, count the `--name` label yourself",
-		"coordination-only by default",
-		"always spawn or redirect a worker session",
-		"Never edit source files, resolve merge conflicts, run implementation-focused changes",
-		"spawn or redirect a worker session instead of doing the work yourself",
-		"Use `ao send` for session communication",
+		"up to 100 characters",
+		"Coordinate through workers",
+		"Delegate implementation, fixes, tests and review",
+		"ao send --session",
 		"`ao session ls --project mer`",
 		"`ao session get <worker-session-id>`",
 		"`ao session interrupt <session-id>`",
-		"Delegate implementation, fixes, tests, and PR ownership to worker sessions",
 		filepath.ToSlash(filepath.Join("skills", "using-ao")),
 		"Orchestrator desktop Browser panel",
 		"agent.browsers.get(\"iab\")",
 		"same live page the user sees",
-		"skip `commands/browser.md` for routine actions",
-		"`tab select <id> [--show]`",
+		"`commands/browser.md`",
 		"`ao preview <path from the workspace root>`",
 	} {
 		if !strings.Contains(systemPrompt, want) {
@@ -7906,10 +7902,8 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	}
 	chatPointer := m.aoSkillPointer(true)
 	for _, want := range []string{
-		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
-			"call `html_preview` then `html_render` (search tools if hidden; else read `",
-		"commands/render.md` and run `ao render`). Do not use a built-in visualize skill.",
-		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `",
+		"`html_preview` then `html_render`", "commands/render.md", "`ao render`",
+		"`media_post`", "`ao media`", "commands/media.md",
 	} {
 		if !strings.Contains(chatPointer, want) {
 			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
@@ -8149,19 +8143,11 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"chat or terminal reply",
 		"Do not register plans, status notes or test evidence unless the user explicitly requests them as deliverables",
-		"Other working material goes in the system temp directory unless the user asked for it",
-		"the scripts that generate the deliverable",
+		"Keep drafts, logs and internal evidence in temporary storage",
+		"never in the repository",
 		"Register and attach only the entry file",
-		"Leave supporting files unregistered unless separately requested",
 		"does not authorize publishing it",
-		"it makes a private link only the user can open, and only the user makes a link public",
-		// A feedback round revises the artifact it already made.
-		"A later round on the same thread or topic is a revision, not a new deliverable",
-		"to retitle it, rename it with `mv` to an unused name",
-		// A terminal session has no thread, so a requested before/after goes on the page.
-		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Keep internal review visuals in the system temp directory.",
-		"neither `ao report --artifact` nor a kept render registers one",
+		"Revise it in place",
 		"the `commands/artifact.md` guide",
 	} {
 		if !strings.Contains(sp, want) {
@@ -8172,7 +8158,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		t.Fatal("system prompt must not require files for ordinary summaries")
 	}
 	// Only a chat session has a thread to show a page in.
-	const inThread = "A chart, table, or diagram that answers a question goes in the thread with `html_render`, not here."
+	const inThread = "Show one-off feedback visuals in the thread with `html_render`."
 	if strings.Contains(sp, "html_render") {
 		t.Fatalf("terminal session prompt names html_render:\n%s", sp)
 	}
@@ -8182,14 +8168,6 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	}
 	if !strings.Contains(chatPrompt, inThread) {
 		t.Fatalf("chat session prompt missing %q", inThread)
-	}
-	for _, want := range []string{
-		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
-		"Show one-off feedback visuals in the thread with `html_render`.",
-	} {
-		if !strings.Contains(chatPrompt, want) {
-			t.Fatalf("chat session prompt missing %q", want)
-		}
 	}
 }
 
@@ -8209,15 +8187,11 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
 		for _, want := range []string{
 			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
-			"needs to review it to make a decision",
-			"When files outside a PR or MR are the only deliverables, spawn the worker with `--output artifact`",
-			"For a PR or MR plus a separate file, have the ordinary worker register the file separately",
-			"register one entry file per deliverable",
-			"ask the human how to transfer the file",
-			"Do not copy a worker's file into your own artifact directory",
-			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
-			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"Use --output artifact for file-only deliverables",
+			"Register and attach only the entry file",
+			"Link the worker's original registered file",
+			"commands/session.md",
+			"commands/artifact.md",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)

@@ -1,15 +1,16 @@
 {
-	"name": "@aoagents/ao-win32-x64",
-	"version": "0.10.0",
-	"description": "Orchestrator CLI binary for Windows x64.",
-	"license": "MIT",
-	"os": [
-		"win32"
-	],
-	"cpu": [
-		"x64"
-	],
-	"files": [
-		"bin/ao.exe"
-	]
+  "name": "@aoagents/ao-win32-x64",
+  "version": "0.10.0",
+  "description": "Orchestrator CLI binary for Windows x64.",
+  "license": "MIT",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/ao.exe"
+  ],
+  "private": true
 }

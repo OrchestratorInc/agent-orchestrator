@@ -123,10 +123,11 @@ func (o WorkspaceRepoOrigin) WithDefault() WorkspaceRepoOrigin {
 // WorkspaceRepoSetup is the per-repo setup applied inside the repo's checkout,
 // after the project's own setup.
 type WorkspaceRepoSetup struct {
-	Env        map[string]string `json:"env,omitempty"`
-	Symlinks   []string          `json:"symlinks,omitempty"`
-	PostCreate []string          `json:"postCreate,omitempty"`
-	PreRemove  []string          `json:"preRemove,omitempty"`
+	ScriptTrust string            `json:"scriptTrust,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Symlinks    []string          `json:"symlinks,omitempty"`
+	PostCreate  []string          `json:"postCreate,omitempty"`
+	PreRemove   []string          `json:"preRemove,omitempty"`
 }
 
 // IsZero reports a setup with nothing in it.

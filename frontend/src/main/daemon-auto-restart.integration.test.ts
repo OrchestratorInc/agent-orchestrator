@@ -28,7 +28,7 @@ const controllerSource = source.statements.filter((node) => {
 	const call = node.expression;
 	const target = call.expression.getText(source);
 	const channel = call.arguments[0];
-	return ts.isStringLiteral(channel) && (
+	return channel !== undefined && ts.isStringLiteral(channel) && (
 		(target === "ipcMain.handle" && ["daemon:start", "daemon:stop", "daemon:restart", "daemon:getStatus"].includes(channel.text)) ||
 		(target === "app.on" && channel.text === "before-quit")
 	);
@@ -39,7 +39,7 @@ const probeSource = ts.transpileModule(source.statements.filter((node) =>
 ).map((node) => node.getText(source)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 function readProbeFromMain(request: (url: string, init: { signal: AbortSignal }) => Promise<unknown>) {
-	const context = vm.createContext({ AbortController, setTimeout, clearTimeout, fetch: request, DAEMON_PROBE_TIMEOUT_MS: 2_000 });
+	const context = vm.createContext({ AbortController, setTimeout, clearTimeout, daemonFetch: request, DAEMON_PROBE_TIMEOUT_MS: 2_000 });
 	vm.runInContext(probeSource, context);
 	return vm.runInContext("readDaemonProbe", context) as (
 		port: number, endpoint: "healthz" | "readyz", onTimeout?: () => void,
@@ -93,7 +93,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
-		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
+		console, Date, AbortSignal, daemonClient: () => fetch, desktopDataDir: "/owned", fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
@@ -155,29 +155,14 @@ function setup(platform: "linux" | "win32" = "linux") {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-describe("main.ts quit telemetry wiring", () => {
-	it("records a plain quit as other, and holds the daemon stop for the quit event", async () => {
+describe("local shutdown", () => {
+	it("does not request usage telemetry or wait for the retired quit event", async () => {
 		const h = setup();
-		const event = deferred<void>();
-		h.holdQuitEvent(event.promise);
-		h.quit();
-		expect(h.quitTelemetry.begin).toHaveBeenCalledWith("other");
-		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
-		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-		event.resolve();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
-	});
-
-	it("names an update restart and never holds it for the quit event", async () => {
-		const h = setup();
-		h.setUpdateRestart(true);
 		h.holdQuitEvent(new Promise<void>(() => {}));
 		h.quit();
-		expect(h.quitTelemetry.begin.mock.calls[0]).toEqual(["update_restart"]);
-		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
 		await vi.advanceTimersByTimeAsync(0);
+		expect(h.quitTelemetry.begin).not.toHaveBeenCalled();
+		expect(h.quitTelemetry.finish).not.toHaveBeenCalled();
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 	});
 });
@@ -206,64 +191,34 @@ describe("main.ts daemon HTTP probe", () => {
 });
 
 describe("main.ts desktop quit daemon cleanup", () => {
-	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {
+	it("waits for local side-chat cleanup once before stopping the daemon", async () => {
 		const h = setup();
 		h.enableQuitCleanup();
-		const event = deferred<void>();
-		h.holdQuitEvent(event.promise);
 		const retired = deferred<Response>();
-		const flushed = deferred<Response>();
-		h.fetch.mockImplementation((url) => {
-			if (url.endsWith("/side-chats/launch/retire")) return retired.promise;
-			if (url.endsWith("/telemetry/usage-flush")) return flushed.promise;
-			throw new Error(`Unexpected quit request: ${url}`);
-		});
-
+		h.fetch.mockImplementation(() => retired.promise);
 		h.quit();
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname).sort()).toEqual([
-			"/api/v1/side-chats/launch/retire", "/internal/telemetry/usage-flush",
-		]);
-		const retireRequest = h.fetch.mock.calls.find(([url]) => url.endsWith("/retire"))![1];
-		expect(JSON.parse(retireRequest.body as string)).toEqual({ appRunId: "test-app" });
-
+		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/api/v1/side-chats/launch/retire"]);
+		expect(JSON.parse(h.fetch.mock.calls[0][1].body as string)).toEqual({ appRunId: "test-app" });
 		retired.resolve(new Response(null, { status: 204 }));
-		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-
-		flushed.resolve(new Response(null, { status: 204 }));
-		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-
-		event.resolve();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 		expect(h.app.quit).toHaveBeenCalledOnce();
-
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.fetch).toHaveBeenCalledTimes(2);
+		expect(h.fetch).toHaveBeenCalledOnce();
 		expect(h.app.quit).toHaveBeenCalledTimes(2);
 	});
 
-	it.each(["update restart", "explicit preserve"] as const)("flushes usage but does not retire side chats on %s", async (transition) => {
+	it("retains side chats on explicit preserve", async () => {
 		const h = setup();
 		h.enableQuitCleanup();
-		if (transition === "update restart") h.setUpdateRestart(true);
-		else h.markPreserveAgentsOnQuit();
-		const flushed = deferred<Response>();
-		h.fetch.mockImplementation(() => flushed.promise);
-
+		h.markPreserveAgentsOnQuit();
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
-			"/internal/telemetry/usage-flush",
-		]);
-		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-		flushed.resolve(new Response(null, { status: 204 }));
-		await vi.advanceTimersByTimeAsync(0);
+		expect(h.fetch).not.toHaveBeenCalled();
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 	});
 
@@ -274,12 +229,12 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		h.holdQuitEvent(new Promise<void>(() => {}));
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
-		expect(h.fetch).toHaveBeenCalledTimes(2);
+		expect(h.quitTelemetry.finish).not.toHaveBeenCalled();
+		expect(h.fetch).toHaveBeenCalledOnce();
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 	});
 
-	it("still requests shutdown when both cleanup requests fail", async () => {
+	it("still requests shutdown when side chat cleanup fails", async () => {
 		const h = setup();
 		h.enableQuitCleanup();
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -287,7 +242,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 			h.fetch.mockRejectedValue(new Error("connection refused"));
 			h.quit();
 			await vi.advanceTimersByTimeAsync(0);
-			expect(h.fetch).toHaveBeenCalledTimes(2);
+			expect(h.fetch).toHaveBeenCalledOnce();
 			expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 			expect(h.app.quit).toHaveBeenCalledOnce();
 		} finally {
@@ -327,18 +282,13 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.spawn).toHaveBeenCalledTimes(1);
 	});
 
-	it("waits for the selected shell, not the closed port, on a Windows cold start", async () => {
+	it("never awaits a login shell on a Windows cold start", async () => {
 		const h = setup("win32");
 		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
 		h.direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
-		h.setShellEnvReady(new Promise((resolve) => { setTimeout(resolve, 3_000); }));
+		h.setShellEnvReady(new Promise(() => {}));
 		const starting = h.start();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.probe).toHaveBeenCalledTimes(1);
-		expect(h.spawn).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(2_999);
-		expect(h.spawn).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(1);
 		await starting;
 		expect(h.probe).toHaveBeenCalledTimes(2);
 		expect(h.spawn).toHaveBeenCalledOnce();

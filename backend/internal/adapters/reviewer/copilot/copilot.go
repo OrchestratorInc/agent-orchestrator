@@ -19,7 +19,7 @@ var allowedTools = []string{
 	"shell(git show:*)",
 	"shell(git status:*)",
 	"shell(printf:*)",
-	"shell(gh api:*)",
+
 	"shell(ao review submit:*)",
 }
 

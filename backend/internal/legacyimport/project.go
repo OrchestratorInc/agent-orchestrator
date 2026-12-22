@@ -21,9 +21,9 @@ func mapPermission(legacy string) (mode domain.PermissionMode, ok, lossy bool) {
 	case "permissionless", "skip":
 		// legacy already collapses skip→permissionless, but a hand-edited config
 		// could carry the raw value, so map it explicitly.
-		return domain.PermissionModeBypassPermissions, true, false
+		return domain.PermissionModeDefault, true, true
 	case "auto-edit":
-		return domain.PermissionModeAcceptEdits, true, false
+		return domain.PermissionModeDefault, true, true
 	case "default":
 		return domain.PermissionModeDefault, true, false
 	case "suggest":

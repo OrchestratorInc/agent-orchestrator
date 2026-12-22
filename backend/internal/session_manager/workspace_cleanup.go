@@ -95,7 +95,7 @@ func ReplacementCleanupBudget(project domain.ProjectRecord) time.Duration {
 // a session made before its project changed shape cleans up the way it was
 // made (see loadSessionProject and sessionSetupView).
 func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRecord, workspacePath string) error {
-	if workspacePath == "" {
+	if workspacePath == "" || rec.Metadata.IsDirectCheckout() {
 		return nil
 	}
 	projectID := rec.ProjectID
@@ -104,6 +104,9 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRec
 		return err
 	}
 	project = m.sessionSetupView(ctx, project, rec)
+	if !project.Config.ScriptsTrusted(project.ID, project.Path) {
+		project.Config.PreRemove = nil
+	}
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
 		return nil
 	}
@@ -174,7 +177,7 @@ func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRe
 	}
 	var out []domain.WorkspaceRepoRecord
 	for _, repo := range repos {
-		if len(repo.Setup.PreRemove) > 0 {
+		if len(repo.Setup.PreRemove) > 0 && repo.Setup.Trusted(project.ID, repo.SourcePathUnder(project.Path)) {
 			out = append(out, repo)
 		}
 	}
@@ -232,7 +235,7 @@ func runWorkspaceStep(ctx context.Context, workspacePath, command string, env ma
 	cmd := workspaceStepCommand(ctx, command)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = workspacePath
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

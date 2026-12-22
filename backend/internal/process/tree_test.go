@@ -91,3 +91,11 @@ func TestCommandTreeCancellationHelper(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestManagedGitLocalBoundary(t *testing.T) {
+	for _, argv := range [][]string{{"gh", "auth", "status"}, {"git", "fetch"}, {"git", "-C", "repo", "-c", "foo=true", "push"}, {"git", "clone", "--", "file://remote.invalid/path", "/tmp/fake"}, {"git", "clone", "--", "https://example.invalid", "/tmp/fake"}, {"glab", "auth", "status"}, {"git", "ls-remote"}, {"git", "pull"}, {"git", "remote", "add", "origin", "https://example.invalid"}} {
+		if cmd := aoprocess.Command(argv[0], argv[1:]...); cmd.Err == nil {
+			t.Errorf("unexpected managed command: %q", argv)
+		}
+	}
+}

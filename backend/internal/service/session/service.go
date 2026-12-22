@@ -19,7 +19,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -795,7 +794,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
-	s.recordCreatedBy(ctx, rec.ID, createdBy)
+
 	if acc.deferred {
 		acc.answer(answeredMs)
 		return rec, promptBytes, systemPromptBytes, nil
@@ -1080,7 +1079,7 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 // captureRelaunchError sends a relaunch failure through the daemon's gated,
 // privacy-safe Sentry boundary.
 var captureRelaunchError = func(ctx context.Context, err error, tags map[string]string, fingerprint string) {
-	sentryobs.CaptureError(ctx, err, tags, fingerprint, telemetrymeta.RoutePattern(nil), telemetrymeta.FailureSite{})
+	slog.WarnContext(ctx, "local session relaunch failed")
 }
 
 // emitRelaunchFailed records a failed agent relaunch. These answer 409
@@ -1216,7 +1215,7 @@ func (s *Service) spawnOrchestratorLocked(
 		retireCtx := context.WithoutCancel(ctx)
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
-			_ = s.sendRetireNotice(retireCtx, orch.ID)
+			_ = s.sendRetireNotice(retireCtx, orch)
 			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
@@ -1272,11 +1271,13 @@ func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.Proj
 	return s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
 }
 
-const orchestratorRetireNotice = "AO is replacing this project orchestrator. Stop coordinating new work now; a fresh orchestrator will take over in a new workspace."
-
-func (s *Service) sendRetireNotice(ctx context.Context, id domain.SessionID) error {
-	if err := s.manager.Send(ctx, id, orchestratorRetireNotice, nil); err != nil {
-		return errors.Errorf("send retire notice to %s: %w", id, err)
+func (s *Service) sendRetireNotice(ctx context.Context, sess domain.Session) error {
+	notice := "AO is replacing this project orchestrator. Stop coordinating new work now; a fresh orchestrator will take over in a new workspace."
+	if sess.Metadata.IsDirectCheckout() {
+		notice = "AO is replacing this project orchestrator. Stop coordinating new work now and leave the shared checkout unchanged."
+	}
+	if err := s.manager.Send(ctx, sess.ID, notice, nil); err != nil {
+		return errors.Errorf("send retire notice to %s: %w", sess.ID, err)
 	}
 	return nil
 }
@@ -1290,6 +1291,20 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	}
 	if expected := project.Config.Orchestrator.Harness; expected != "" && sess.Harness != expected {
 		return orchestratorReplacementUnverified("new session %s uses harness %q, want %q", sess.ID, sess.Harness, expected)
+	}
+	if sess.Metadata.IsDirectCheckout() {
+		if project.ID == "" || sess.ProjectID != domain.ProjectID(project.ID) || !project.ArchivedAt.IsZero() ||
+			project.Kind.WithDefault() != domain.ProjectKindSingleRepo || sess.Mode != domain.SessionModeChat ||
+			(sess.Harness != domain.HarnessCodex && sess.Harness != domain.HarnessClaudeCode) ||
+			!filepath.IsAbs(project.Path) || !filepath.IsAbs(sess.Metadata.WorkspacePath) {
+			return orchestratorReplacementUnverified("new session %s cannot share this project checkout", sess.ID)
+		}
+		root, rootErr := os.Stat(project.Path)
+		checkout, checkoutErr := os.Stat(sess.Metadata.WorkspacePath)
+		if rootErr != nil || checkoutErr != nil || !root.IsDir() || !os.SameFile(root, checkout) {
+			return orchestratorReplacementUnverified("new session %s is outside the registered project checkout", sess.ID)
+		}
+		return nil
 	}
 	expectedBranch := sessionmanager.DefaultOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
 	legacyBranch := sessionmanager.LegacyOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
@@ -2167,7 +2182,9 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	turnErrors := s.failedLatestTurns(ctx, filtered)
 	subagents := s.subagentActivity(ctx)
 	out := make([]domain.Session, 0, len(filtered))
+	branches := make(map[string]string)
 	for _, rec := range filtered {
+		rec = withCurrentCheckoutBranch(rec, branches)
 		rec = withSubagentActivity(rec, subagents)
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
@@ -2776,6 +2793,7 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
+	rec = withCurrentCheckoutBranch(rec, nil)
 	rec = withSubagentActivity(rec, s.subagentActivity(ctx))
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {

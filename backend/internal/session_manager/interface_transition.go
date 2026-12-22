@@ -104,7 +104,7 @@ func (m *Manager) InterfaceTransitionStatus(
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		status.ReasonCode = "BOT_CHAT_ONLY"
 		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
-	} else if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+	} else if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) && !m.trustedCodexOrchestrator(ctx, rec) {
 		status.ReasonCode = "ORCHESTRATOR_CHAT_ONLY"
 		status.Reason = "An orchestrator runs in Chat only. Its workers can switch to Terminal UI."
 	} else if rec.Kind == domain.KindSubagent {
@@ -206,7 +206,7 @@ func (m *Manager) StartInterfaceTransition(
 	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
 		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
 	}
-	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) && !m.trustedCodexOrchestrator(ctx, rec) {
 		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
 	}
 	if rec.Kind == domain.KindSubagent {
@@ -1179,11 +1179,11 @@ func (m *Manager) preflightTerminalLaunch(
 		return err
 	}
 	config := restoredAgentConfig(rec, project.Config)
-	config.Launch = m.sessionLaunchOptions(ctx, rec.ID)
 	_, launchPath, err := m.importLaunch(ctx, "preflight terminal", rec, rec.Metadata.WorkspacePath, env, false)
 	if err != nil {
 		return err
 	}
+	config.Launch = m.terminalLaunchOptions(ctx, rec, launchPath)
 	var cmd []string
 	if nativeConversationID == "" {
 		cmd, _, _, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath,

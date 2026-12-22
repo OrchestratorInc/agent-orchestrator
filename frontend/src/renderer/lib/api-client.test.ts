@@ -1,78 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	eventStreamBaseUrl,
-	mediaBaseUrl,
-	apiClient,
-	apiErrorDetails,
-	apiErrorMessage,
-	CLIENT_TIME_ZONE_HEADER,
-	getApiBaseUrl,
-	hasTrustedApiBaseUrl,
-	normalizeApiOperation,
-	reportingFetch,
-	setApiDaemonStatus,
-	setApiBaseUrl,
-	subscribeApiBaseUrl,
-} from "./api-client";
-import { captureRendererEvent } from "./telemetry";
-import { captureApiErrorToSentry } from "./sentry";
+import { eventStreamBaseUrl, mediaBaseUrl, apiClient, apiErrorDetails, apiErrorMessage, CLIENT_TIME_ZONE_HEADER, getApiBaseUrl, hasTrustedApiBaseUrl, reportingFetch, setApiDaemonStatus, setApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 
-vi.mock("./telemetry", () => ({
-	captureRendererEvent: vi.fn().mockResolvedValue(undefined),
-}));
+describe("direct local daemon fetch", () => {
+	beforeEach(() => { setApiBaseUrl("http://127.0.0.1:4123"); });
+	afterEach(() => { setApiBaseUrl(null); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
-vi.mock("./sentry", () => ({
-	captureApiErrorToSentry: vi.fn(),
-}));
-
-const captureMock = vi.mocked(captureRendererEvent);
-const sentryCaptureMock = vi.mocked(captureApiErrorToSentry);
-
-describe("remote daemon reporting fetch", () => {
-	afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
-
-	it("reports a failure once and leaves the response body available", async () => {
+	it("leaves the response body available", async () => {
 		const body = { code: "INTERNAL_ERROR", message: "private details" };
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 500 }));
 		const response = await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"));
 		expect(await response.json()).toEqual(body);
-		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined, "private details");
-	});
-
-	it.each(["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"])("keeps remote proxy state %s out of Sentry without consuming the response", async (code) => {
-		const body = { code, message: "private remote" };
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 502 }));
-		const response = await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"));
-		expect(await response.json()).toEqual(body);
-		expect(sentryCaptureMock).not.toHaveBeenCalled();
-		expect(captureMock).not.toHaveBeenCalled();
-	});
-
-	// The hover card's expected outcome for a page or PR its host would not
-	// return. The daemon already keeps these out of its own Sentry (AO-ELECTRON-42).
-	it.each([
-		["/api/v1/link-preview?url=https%3A%2F%2Fexample.test", "LINK_PREVIEW_FETCH_FAILED"],
-		["/api/v1/pr-preview?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1", "PR_PREVIEW_FETCH_FAILED"],
-	])("keeps an unreadable preview (%s, %s) out of Sentry", async (path, code) => {
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code, message: "could not be read" }), { status: 502 }));
-		const response = await reportingFetch(new Request(`http://127.0.0.1:4123${path}`));
-		expect(response.status).toBe(502);
-		expect(sentryCaptureMock).not.toHaveBeenCalled();
 	});
 
 	it("preserves cancellation without reporting an error", async () => {
 		const error = new DOMException("cancelled", "AbortError");
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(error);
 		await expect(reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"))).rejects.toBe(error);
-		expect(sentryCaptureMock).not.toHaveBeenCalled();
 	});
 });
 
 describe("client time zone header", () => {
-	afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+	beforeEach(() => { setApiBaseUrl("http://127.0.0.1:4123"); });
+	afterEach(() => { setApiBaseUrl(null); vi.restoreAllMocks(); vi.clearAllMocks(); });
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-	it("tags writes to a remote daemon with the app's time zone", async () => {
+	it("tags writes to a local daemon with the app's time zone", async () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
 		await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/sessions", { method: "POST", body: "{}" }));
 		const sent = fetchSpy.mock.calls[0]?.[0] as Request;
@@ -208,7 +160,7 @@ describe("apiClient runtime base URL", () => {
 		expect(seen[0]).toBeInstanceOf(Request);
 	});
 
-	it("passes the request through untouched when the base URL is empty", async () => {
+	it("rejects a request when the base URL is empty", async () => {
 		const seen: Request[] = [];
 		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
 			seen.push(input as Request);
@@ -220,13 +172,10 @@ describe("apiClient runtime base URL", () => {
 
 		setApiBaseUrl("");
 
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toBeUndefined();
+		const { response } = await apiClient.GET("/api/v1/projects");
+		expect(response.status).toBe(503);
 		expect(getApiBaseUrl()).toBe("");
-		// Empty base → no rewrite; openapi-fetch's own request reaches fetch as-is.
-		expect(seen).toHaveLength(1);
-		expect(seen[0].url).toContain("/api/v1/projects");
+		expect(seen).toHaveLength(0);
 	});
 
 	it("returns unavailable without fetching when the daemon base URL is untrusted", async () => {
@@ -331,246 +280,18 @@ describe("subscribeApiBaseUrl", () => {
 	});
 });
 
-describe("normalizeApiOperation", () => {
-    it("normalizes Stay Awake source identifiers", () => {
-        expect(normalizeApiOperation("POST", "/api/v1/awake/sessions/private-source/end")).toBe("POST /api/v1/awake/sessions/:id/end");
-        expect(normalizeApiOperation("GET", "/api/v1/awake")).toBe("GET /api/v1/awake");
-    });
-	it("never leaks identifiers from routes missing a template", () => {
-		expect(normalizeApiOperation("PUT", "/api/v1/sessions/ao-7/conversation/side-chats/24109bad-e350-4680-9ddd-76caf539d12a/draft")).toBe(
-			"PUT /api/v1/sessions/:id/conversation/side-chats/:id/draft",
-		);
-		expect(normalizeApiOperation("DELETE", "/api/v1/shell-terminals/shellterm-60e83cc6a8c245d9")).toBe("DELETE /api/v1/shell-terminals/:id");
-		expect(normalizeApiOperation("GET", "/api/v1/health")).toBe("GET /api/v1/health");
-	});
-	it("replaces identifier segments after resource collections", () => {
-		expect(normalizeApiOperation("get", "/api/v1/projects/my project id")).toBe("GET /api/v1/projects/:id");
-		expect(normalizeApiOperation("POST", "/api/v1/sessions/ao-42/kill")).toBe("POST /api/v1/sessions/:id/kill");
-		expect(normalizeApiOperation("PUT", "/api/v1/projects/p1/config")).toBe("PUT /api/v1/projects/:id/config");
-		expect(normalizeApiOperation("GET", "/api/v1/agents/claude-code/models")).toBe(
-			"GET /api/v1/agents/:id/models",
-		);
-		expect(normalizeApiOperation("POST", "/api/v1/agents/codex/models/refresh")).toBe(
-			"POST /api/v1/agents/:id/models/refresh",
-		);
-		expect(normalizeApiOperation("POST", "/api/v1/agents/codex/accounts/login-operations/72d4db6e-da2c-414c-a6a9-fdbd09a006b6/verify")).toBe(
-			"POST /api/v1/agents/codex/accounts/login-operations/:id/verify",
-		);
-	});
-
-	it("leaves collection and non-resource paths untouched", () => {
-		expect(normalizeApiOperation("GET", "/api/v1/projects")).toBe("GET /api/v1/projects");
-		expect(normalizeApiOperation("POST", "/api/v1/orchestrators")).toBe("POST /api/v1/orchestrators");
-	});
-
-	it("keeps static child routes instead of treating them as ids", () => {
-		// These match an exact OpenAPI template, so the trailing segment must not
-		// be collapsed to :id (which would break aggregation and hide the route).
-		expect(normalizeApiOperation("GET", "/api/v1/agents/readiness")).toBe("GET /api/v1/agents/readiness");
-		expect(normalizeApiOperation("POST", "/api/v1/agents/readiness/ensure")).toBe(
-			"POST /api/v1/agents/readiness/ensure",
-		);
-		expect(normalizeApiOperation("POST", "/api/v1/notifications/read-all")).toBe("POST /api/v1/notifications/read-all");
-		expect(normalizeApiOperation("POST", "/api/v1/projects/clone")).toBe("POST /api/v1/projects/clone");
-		expect(normalizeApiOperation("POST", "/api/v1/projects/initialize")).toBe("POST /api/v1/projects/initialize");
-		expect(normalizeApiOperation("POST", "/api/v1/sessions/cleanup")).toBe("POST /api/v1/sessions/cleanup");
-		expect(normalizeApiOperation("GET", "/api/v1/agents/auth-plans")).toBe("GET /api/v1/agents/auth-plans");
-	});
-
-	it("normalizes agent ids in authentication routes", () => {
-		expect(normalizeApiOperation("POST", "/api/v1/agents/claude-code/auth")).toBe(
-			"POST /api/v1/agents/:id/auth",
-		);
-	});
-
-	it.each([
-		["POST", "/api/v1/agents/claude-code/auth/operations", "POST /api/v1/agents/:id/auth/operations"],
-		["GET", "/api/v1/agents/claude-code/auth/operations/72d4db6e-da2c-414c-a6a9-fdbd09a006b6", "GET /api/v1/agents/:id/auth/operations/:id"],
-		["DELETE", "/api/v1/agents/codex/auth/operations/72d4db6e-da2c-414c-a6a9-fdbd09a006b6", "DELETE /api/v1/agents/:id/auth/operations/:id"],
-		["POST", "/api/v1/agents/codex/auth/operations/72d4db6e-da2c-414c-a6a9-fdbd09a006b6/code", "POST /api/v1/agents/:id/auth/operations/:id/code"],
-	])("normalizes sign-in operation identifiers for %s %s", (method, path, expected) => {
-		expect(normalizeApiOperation(method, path)).toBe(expected);
-	});
-
-	it("keeps workspace file routes aligned with the generated API schema", () => {
-		expect(normalizeApiOperation("GET", "/api/v1/sessions/ao-42/workspace/files")).toBe(
-			"GET /api/v1/sessions/:id/workspace/files",
-		);
-		expect(normalizeApiOperation("GET", "/api/v1/sessions/ao-42/workspace/file")).toBe(
-			"GET /api/v1/sessions/:id/workspace/file",
-		);
-		expect(normalizeApiOperation("POST", "/api/v1/sessions/ao-42/preview/server")).toBe(
-			"POST /api/v1/sessions/:id/preview/server",
-		);
-	});
-
-	it("normalizes ids for resources a collection heuristic would miss", () => {
-		expect(normalizeApiOperation("GET", "/api/v1/orchestrators/orch-abc")).toBe("GET /api/v1/orchestrators/:id");
-		expect(normalizeApiOperation("POST", "/api/v1/prs/pr-1/merge")).toBe("POST /api/v1/prs/:id/merge");
-		expect(normalizeApiOperation("POST", "/api/v1/sessions/ao-42/renders/r-1/artifact")).toBe("POST /api/v1/sessions/:id/renders/:id/artifact");
-		expect(normalizeApiOperation("POST", "/api/v1/agents/codex/accounts/ensure")).toBe("POST /api/v1/agents/codex/accounts/ensure");
-		expect(normalizeApiOperation("DELETE", "/api/v1/agents/codex/accounts/private-account-id")).toBe("DELETE /api/v1/agents/codex/accounts/:id");
-	});
-});
-
-describe("api error telemetry", () => {
-	// The dedupe window keys off Date.now(); jump the clock far past any
-	// earlier test's reports so each test starts with a clean window.
-	let clock = Date.UTC(2100, 0, 1);
-	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		clock += 10 * 60_000;
-		vi.setSystemTime(clock);
-		captureMock.mockClear();
-		sentryCaptureMock.mockClear();
-	});
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.restoreAllMocks();
-		setApiBaseUrl("http://127.0.0.1:3001");
-		setApiDaemonStatus({ state: "stopped" });
-	});
-
-	it("reports http_5xx with a normalized operation", async () => {
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("oops", { status: 500 }));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await apiClient.GET("/api/v1/agents");
-
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", {
-			operation: "GET /api/v1/agents",
-			error_category: "http_5xx",
-			status: 500,
-		});
-		expect(sentryCaptureMock).toHaveBeenCalledTimes(1);
-	});
-
-	it("keeps daemon unavailability and probe 4xx out of Sentry", async () => {
-		setApiBaseUrl(null);
-		setApiDaemonStatus({ state: "stopped" });
-		await apiClient.GET("/api/v1/agents");
-		expect(sentryCaptureMock).not.toHaveBeenCalled();
-
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("not found", { status: 404 }));
-		setApiBaseUrl("http://127.0.0.1:3037");
-		await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/models", { params: { path: { sessionId: "test" } } });
-		expect(sentryCaptureMock).not.toHaveBeenCalled();
-	});
-
-	it("reports a failed project or session list like any other request", async () => {
-		vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("oops", { status: 500 }));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await apiClient.GET("/api/v1/projects");
-		await apiClient.GET("/api/v1/sessions");
-
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", { operation: "GET /api/v1/projects", error_category: "http_5xx", status: 500 });
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", { operation: "GET /api/v1/sessions", error_category: "http_5xx", status: 500 });
-	});
-
-	it("drops expected Codex and closed-shell outcomes and still reports GitHub auth and other 401 and 404 responses", async () => {
-		const fetchMock = vi.spyOn(globalThis, "fetch");
-		setApiBaseUrl("http://127.0.0.1:3037");
-		for (const code of ["CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE", "SHELL_TERMINAL_NOT_FOUND", "UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"]) {
-			fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code, message: "expected" }), {
-				status: code === "CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE" ? 503 : ["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"].includes(code) ? 502 : 404,
-				headers: { "Content-Type": "application/json" },
-			}));
-			await apiClient.GET("/api/v1/agents");
+describe("daemon routing", () => {
+	it("rejects external API origins before attempting transport", async () => {
+		const send = vi.fn();
+		vi.stubGlobal("fetch", send);
+		try {
+			setApiBaseUrl("https://blocked.invalid");
+			expect(hasTrustedApiBaseUrl()).toBe(false);
+			await expect(reportingFetch(new Request("https://blocked.invalid/"))).rejects.toThrow();
+			expect(send).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
 		}
-		expect(captureMock).not.toHaveBeenCalled();
-		fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: "GITHUB_AUTH_INVALID", message: "reconnect" }), {
-			status: 401,
-			headers: { "Content-Type": "application/json" },
-		}));
-		await apiClient.GET("/api/v1/agents");
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", expect.objectContaining({ status: 401, error_category: "http_4xx", error_code: "GITHUB_AUTH_INVALID" }));
-		captureMock.mockClear();
-		fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: "conflict" }), {
-			status: 409,
-			headers: { "Content-Type": "application/json" },
-		}));
-		await apiClient.GET("/api/v1/agents/{agent}/models", { params: { path: { agent: "codex" } } });
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", expect.objectContaining({
-			operation: "GET /api/v1/agents/:id/models",
-			status: 409,
-			error_category: "http_4xx",
-		}));
-		captureMock.mockClear();
-		fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: "not ready" }), {
-			status: 409,
-			headers: { "Content-Type": "application/json" },
-		}));
-		await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/skills", { params: { path: { sessionId: "session-1" } } });
-		expect(captureMock).not.toHaveBeenCalled();
-		fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: "SESSION_GONE", message: "missing" }), {
-			status: 404,
-			headers: { "Content-Type": "application/json" },
-		}));
-		await apiClient.GET("/api/v1/agents");
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", expect.objectContaining({ status: 404, error_category: "http_4xx" }));
-	});
-
-	it("reports http_4xx with ids stripped from the operation", async () => {
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("nope", { status: 404 }));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await apiClient.POST("/api/v1/sessions/{sessionId}/kill", {
-			params: { path: { sessionId: "ao-raw-id" } },
-		});
-
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", {
-			operation: "POST /api/v1/sessions/:id/kill",
-			error_category: "http_4xx",
-			status: 404,
-		});
-	});
-
-	it("reports network_error and rethrows", async () => {
-		vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await expect(apiClient.GET("/api/v1/agents")).rejects.toThrow("Failed to fetch");
-
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", {
-			operation: "GET /api/v1/agents",
-			error_category: "network_error",
-			status: undefined,
-		});
-	});
-
-	it("does not report caller-initiated aborts", async () => {
-		vi.spyOn(globalThis, "fetch").mockRejectedValue(new DOMException("Aborted", "AbortError"));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await expect(apiClient.GET("/api/v1/agents")).rejects.toThrow("Aborted");
-
-		expect(captureMock).not.toHaveBeenCalled();
-	});
-
-	it("reports daemon_unavailable when the base URL is untrusted", async () => {
-		setApiBaseUrl(null);
-
-		await apiClient.GET("/api/v1/agents");
-
-		expect(captureMock).toHaveBeenCalledWith("ao.requests.failed", {
-			operation: "GET /api/v1/agents",
-			error_category: "daemon_unavailable",
-			status: 503,
-		});
-	});
-
-	it("dedupes repeated identical failures within the 30s window", async () => {
-		vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("oops", { status: 502 }));
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		await apiClient.GET("/api/v1/agents");
-		await apiClient.GET("/api/v1/agents");
-		expect(captureMock).toHaveBeenCalledTimes(1);
-
-		vi.setSystemTime(clock + 31_000);
-		await apiClient.GET("/api/v1/agents");
-		expect(captureMock).toHaveBeenCalledTimes(2);
 	});
 });
 

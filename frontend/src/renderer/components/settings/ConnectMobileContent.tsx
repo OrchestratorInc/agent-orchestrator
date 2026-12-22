@@ -16,7 +16,6 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { AccountHostSyncError, deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
 import { linkThisComputer } from "../../lib/link-this-computer";
 import { isDevelopmentBuild } from "../../lib/build-channel";
-import { captureRendererEvent } from "../../lib/telemetry";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
 import { type SetupMode } from "./ConnectMobileSetup";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
@@ -481,7 +480,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 		if (initialEnabled === undefined || reportedOpen.current) return;
 		reportedOpen.current = true;
-		void captureRendererEvent("ao.mobile.connect_opened", { bridge_enabled: initialEnabled });
 	}, [active, initialEnabled]);
 
 	const keepAwakeStatus = query.data?.keepAwake;
@@ -722,8 +720,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 	};
 
-	const reportToggle = (next: boolean, outcome: "succeeded" | "failed") => {
-		void captureRendererEvent("ao.mobile.bridge_toggled", { enabled: next, outcome });
+	const reportToggle = (_next: boolean, _outcome: "succeeded" | "failed") => {
 	};
 
 	const turnOn = (report: boolean) => {

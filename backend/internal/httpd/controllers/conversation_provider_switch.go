@@ -111,7 +111,7 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request *domain.ProviderSwitchRequest) ([]string, error) {
 	if !request.PermissionMode.Valid() {
 		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
-			Detail: fmt.Sprintf("permission mode %q is not one of default, accept-edits, auto, bypass-permissions", request.PermissionMode)}
+			Detail: fmt.Sprintf("unsupported permission mode %q", request.PermissionMode)}
 	}
 	if problem := domain.AutoCompactWindowProblem(request.TargetHarness, request.AutoCompactWindow); problem != "" {
 		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: problem}

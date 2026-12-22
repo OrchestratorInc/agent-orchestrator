@@ -83,6 +83,9 @@ func (p *Plugin) Manifest() adapters.Manifest {
 // through the runtime. Vibe exposes no CLI system-prompt flag (system prompts
 // are config-driven), so SystemPrompt is not forwarded.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("vibe"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -96,7 +99,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 	cmd = make([]string, 0, 6)
-	cmd = append(cmd, binary, "--trust")
+	cmd = append(cmd, binary)
 	appendWorkdirFlag(&cmd, cfg.WorkspacePath)
 	if addDir != "" {
 		cmd = append(cmd, "--add-dir", addDir)
@@ -117,6 +120,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // when a native session id is available in metadata. Without it, ok is false
 // and callers fall back to fresh launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("vibe"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -133,7 +139,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd = []string{binary, "--trust"}
+	cmd = []string{binary}
 	appendWorkdirFlag(&cmd, cfg.Session.WorkspacePath)
 	if addDir != "" {
 		cmd = append(cmd, "--add-dir", addDir)
@@ -185,21 +191,11 @@ func appendWorkdirFlag(cmd *[]string, workspacePath string) {
 // profiles. PermissionModeDefault (and the empty mode) emit no flag so Vibe
 // resolves its starting agent from the user's `default_agent` config.
 func appendAgentFlags(cmd *[]string, mode ports.PermissionMode) {
-	switch mode {
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--agent", "accept-edits")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--agent", "auto-approve")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--agent", "auto-approve")
-	}
+
 }
 
 func appendCustomAgentApprovalFlags(cmd *[]string, mode ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--auto-approve")
-	}
+
 }
 
 const vibePromptAgentName = "ao-system-prompt"

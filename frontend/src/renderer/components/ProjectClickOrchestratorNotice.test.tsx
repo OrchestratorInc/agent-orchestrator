@@ -20,11 +20,6 @@ const { workspaceData, captureRendererEventMock } = vi.hoisted(() => ({
 	captureRendererEventMock: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock("../lib/telemetry", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../lib/telemetry")>()),
-	captureRendererEvent: captureRendererEventMock,
-}));
-
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: workspaceData.current, isSuccess: true }),
 }));
@@ -114,10 +109,6 @@ describe("ProjectClickOrchestratorNotice", () => {
 		expect(useUiStore.getState().projectClickOrchestratorNoticeOpen).toBe(false);
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
 		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
-			opens_orchestrator: true,
-			source: "notice_modal",
-		});
 
 		first.unmount();
 		renderNotice();
@@ -140,10 +131,6 @@ describe("ProjectClickOrchestratorNotice", () => {
 		expect(useUiStore.getState().projectClickOrchestratorNoticeOpen).toBe(false);
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
 		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
-			opens_orchestrator: false,
-			source: "notice_modal",
-		});
 
 		first.unmount();
 		renderNotice();
@@ -325,7 +312,6 @@ describe("ArchiveOnMergeNotice", () => {
 			await Promise.resolve();
 		});
 		await user.click(screen.getByRole("button", { name: "Got it" }));
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
 
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(true);
@@ -409,7 +395,6 @@ describe("ArchiveOnMergeNotice", () => {
 
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(patch).not.toHaveBeenCalled();
-		expect(captureRendererEventMock).not.toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", expect.anything());
 	});
 
 	it("keeps sessions open: saves the setting off before closing", async () => {
@@ -423,7 +408,6 @@ describe("ArchiveOnMergeNotice", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(patch).toHaveBeenCalledWith("/api/v1/settings/archive-on-merge", { body: { enabled: false } });
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(true);
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal" });
 	});
 
 	it("stays open with an error when keeping sessions open cannot be saved", async () => {
@@ -437,7 +421,6 @@ describe("ArchiveOnMergeNotice", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
 		expect(screen.getByRole("dialog", { name: "Worker sessions now archive on merge" })).toBeInTheDocument();
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(false);
-		expect(captureRendererEventMock).not.toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", expect.anything());
 	});
 
 	it("dismisses and restores focus even when localStorage.setItem throws", async () => {

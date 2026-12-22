@@ -97,6 +97,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // native session id (captured by hooks into session metadata) keeps launch
 // consistent with GetRestoreCommand, which resumes using that native id.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("crush"); err != nil {
+		return nil, err
+	}
 	binary, err := p.crushBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -110,9 +113,6 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	// Handle permission modes
-	if cfg.Permissions == ports.PermissionModeBypassPermissions {
-		cmd = append(cmd, "--yolo")
-	}
 
 	return cmd, nil
 }
@@ -149,6 +149,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // It re-applies the permission flag but not the prompt, which the session
 // already carries. ok is false when the native session id is not available.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("crush"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -179,10 +182,6 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		// CLI dataDir wins over .crushrc/crushrc and JSON config, including
 		// on later adopted resumes (config/load.go:735-744).
 		cmd = append(cmd, "--data-dir", filepath.Join(cfg.Session.WorkspacePath, ".crush"))
-	}
-
-	if cfg.Permissions == ports.PermissionModeBypassPermissions {
-		cmd = append(cmd, "--yolo")
 	}
 
 	cmd = append(cmd, "--session", agentSessionID)

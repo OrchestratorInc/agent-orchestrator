@@ -360,7 +360,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 function ProjectRolePermissions({ role, agent, value, runtimeDefaults, onChange }: { role: ProjectSettingsRole; agent: string; value: string; runtimeDefaults?: boolean; onChange: (value: string) => void }) {
 	const { t } = useTranslation();
 	const label = t("settings.project.roleApproval", { role: t(`settings.models.${role}Role`) });
-	const values = runtimeDefaults ? ["", "default", "auto", ...(agent === "opencode" ? [] : ["accept-edits"]), "bypass-permissions"] : [...(agent === "codex" ? [] : ["default"]), "auto", "accept-edits", "bypass-permissions"];
-	const options = values.map((permission) => ({ value: permission, label: permission === "" ? t("settings.cloudProject.sessionPolicy") : permission === "default" ? t(agent === "claude-code" ? "settings.project.permissionUseClaude" : "settings.project.permissionUseAgent") : t(permission === "accept-edits" ? "settings.project.permissionAcceptEdits" : permission === "auto" ? "settings.project.permissionAuto" : "settings.project.permissionBypass") }));
-	return <SettingsOptionMenu aria-label={label} value={runtimeDefaults ? value : value === "default" && agent === "codex" ? "bypass-permissions" : value || "auto"} options={options} disabled={runtimeDefaults && !agent} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
+	const options = [
+		...(runtimeDefaults ? [{ value: "", label: t("settings.project.permissionUseAgent") }] : []),
+		{ value: "default", label: t("settings.project.interactive", { defaultValue: "Ask for approval" }) },
+		...(role !== "reviewer" && !runtimeDefaults && (agent === "codex" || agent === "claude-code") ? [{ value: "auto-review", label: "Approve for me" }] : []),
+		...(agent === "codex" ? [{ value: "ask", label: t("settings.project.readOnly", { defaultValue: "Read only" }) }] : []),
+	];
+	return <SettingsOptionMenu aria-label={label} value={options.some((item) => item.value === value) ? value : "default"} options={options} disabled={runtimeDefaults && !agent} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
 }

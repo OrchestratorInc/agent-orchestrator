@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	faults "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func searchContentPaths(t *testing.T, svc *Service, query string) ([]string, []WorkspaceContentHit) {
@@ -113,10 +113,10 @@ func TestGrepRecoveryRearmsOnlyGrep(t *testing.T) {
 		if _, err := grepWorkspace(t.Context(), workspaceGrepRoot{dir: root}, []string{term}, false); err != nil {
 			t.Fatal(err)
 		}
-		if sentryobs.IsRepeat(failure("grep")) {
+		if faults.IsRepeat(failure("grep")) {
 			t.Error("recovered grep stayed suppressed")
 		}
-		if !sentryobs.IsRepeat(failure("status")) {
+		if !faults.IsRepeat(failure("status")) {
 			t.Error("grep rearmed unrelated status failure")
 		}
 	}

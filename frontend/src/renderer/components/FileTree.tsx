@@ -406,7 +406,7 @@ function WorkspaceFileTree({
 	}, [drawsEmpty, onEmptyChange]);
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
 			{isPending ? <FileTreeSkeleton /> : null}
 			{activeError ? (
 				isWorkspaceNotFoundError(activeError) ? (
@@ -711,14 +711,14 @@ function ChangedFileTree({
 
 	if (files.length === 0) {
 		return (
-			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
+			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
 				<p className="p-3 text-xs text-muted-foreground">{filterText.trim() ? t("files.noFilterMatches") : t("files.explorer.empty")}</p>
 			</div>
 		);
 	}
 
 	return (
-		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree" ref={hostRef}>
+		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" ref={hostRef}>
 			<PierreFileTree
 			onPointerMove={prefetch}
 			onFocusCapture={prefetch}

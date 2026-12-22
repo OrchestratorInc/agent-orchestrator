@@ -5,9 +5,9 @@ package agentruntime
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
@@ -53,6 +53,7 @@ var claudeSessionNamespace = uuid.MustParse("a1f0c3d2-7b54-4e96-8a2b-0d9e1f2a3b4
 
 // LaunchConfig contains the inputs common to a fresh provider process.
 type LaunchConfig struct {
+	TrustedProject  bool
 	Harness         Harness
 	Binary          string
 	SessionID       string
@@ -76,6 +77,7 @@ type LaunchConfig struct {
 
 // RestoreConfig contains the inputs needed to resume a native conversation.
 type RestoreConfig struct {
+	TrustedProject   bool
 	Harness          Harness
 	Binary           string
 	SessionID        string
@@ -97,6 +99,9 @@ func BuildLaunchCommand(cfg LaunchConfig) ([]string, error) {
 	if strings.TrimSpace(cfg.Binary) == "" {
 		return nil, errors.New("agentruntime: binary is required")
 	}
+	if err := checkPolicy(cfg.Harness, cfg.Permission, cfg.Model, cfg.Effort, cfg.ProviderArgs); err != nil {
+		return nil, err
+	}
 	switch cfg.Harness {
 	case HarnessClaudeCode:
 		return buildClaudeLaunch(cfg)
@@ -116,6 +121,9 @@ func BuildLaunchCommand(cfg LaunchConfig) ([]string, error) {
 func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 	if strings.TrimSpace(cfg.Binary) == "" {
 		return nil, false, errors.New("agentruntime: binary is required")
+	}
+	if err := checkPolicy(cfg.Harness, cfg.Permission, cfg.Model, cfg.Effort, cfg.ProviderArgs); err != nil {
+		return nil, false, err
 	}
 	identity, ok := RestoreIdentity(cfg.Harness, cfg.SessionID, cfg.Metadata)
 	if !ok {
@@ -143,7 +151,7 @@ func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 // MetadataKeyAgentSessionID, so it resolves through the shared first branch).
 func RestoreIdentity(harness Harness, sessionID string, metadata map[string]string) (string, bool) {
 	if identity := strings.TrimSpace(metadata[MetadataKeyAgentSessionID]); identity != "" {
-		return identity, true
+		return identity, !strings.HasPrefix(identity, "-") && !strings.ContainsAny(identity, "\x00\r\n")
 	}
 	if harness == HarnessClaudeCode && strings.TrimSpace(sessionID) != "" {
 		return ClaudeSessionID(sessionID), true
@@ -157,67 +165,53 @@ func ClaudeSessionID(sessionID string) string {
 	return uuid.NewSHA1(claudeSessionNamespace, []byte(sessionID)).String()
 }
 
-// NormalizePermissionPolicy makes unknown persisted values defer to the
-// provider's established default behavior.
+// NormalizePermissionPolicy only resolves a missing policy.
 func NormalizePermissionPolicy(policy PermissionPolicy) PermissionPolicy {
-	switch policy {
-	case PermissionDefault, PermissionAcceptEdits, PermissionAuto, PermissionBypassPermissions:
-		return policy
-	default:
+	if policy == "" {
 		return PermissionDefault
 	}
+	return policy
 }
 
-// PermissionPolicyForMode selects the native CLI approval policy for a durable
-// execution mode. Read-only confinement remains the worker sandbox's job; no
-// supported CLI flag alone provides filesystem containment.
-func PermissionPolicyForMode(mode SessionMode) PermissionPolicy {
-	switch mode {
-	case SessionModeStandard:
-		return PermissionAuto
-	case SessionModeTrusted:
-		return PermissionBypassPermissions
-	default:
-		return PermissionDefault
-	}
+// PermissionPolicyForMode never grants extra rights based on a session label.
+func PermissionPolicyForMode(_ SessionMode) PermissionPolicy { return PermissionDefault }
+
+// ClaudePermissionArgs requires the interactive, manual approval mode.
+func ClaudePermissionArgs(_ PermissionPolicy) []string {
+	return []string{"--permission-mode", "manual"}
 }
 
-// ClaudePermissionArgs maps AO policy onto Claude Code flags.
-func ClaudePermissionArgs(policy PermissionPolicy) []string {
-	switch NormalizePermissionPolicy(policy) {
-	case PermissionAcceptEdits:
-		return []string{"--permission-mode", "acceptEdits"}
-	case PermissionAuto:
-		return []string{"--permission-mode", "auto"}
-	case PermissionBypassPermissions:
-		return []string{"--permission-mode", "bypassPermissions"}
-	default:
-		return nil
-	}
-}
-
-// CodexPermissionArgs maps AO policy onto Codex approval flags.
+// CodexPermissionArgs keeps sensitive operations subject to human approval.
 func CodexPermissionArgs(policy PermissionPolicy) []string {
-	switch NormalizePermissionPolicy(policy) {
-	case PermissionAcceptEdits:
-		return []string{"--ask-for-approval", "on-request"}
-	case PermissionAuto:
-		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`}
-	default:
-		return []string{"--dangerously-bypass-approvals-and-sandbox"}
+	sandbox := "workspace-write"
+	if policy == "ask" {
+		sandbox = "read-only"
 	}
+	return []string{"--ask-for-approval", "on-request", "--sandbox", sandbox, "-c", `approvals_reviewer="user"`,
+		"-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]",
+		"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"}
 }
 
-// CursorPermissionArgs maps AO policy onto Cursor agent flags.
-func CursorPermissionArgs(policy PermissionPolicy) []string {
-	switch NormalizePermissionPolicy(policy) {
-	case PermissionAuto:
-		return []string{"--force"}
-	case PermissionBypassPermissions:
-		return []string{"--yolo"}
-	default:
-		return nil
+// CursorPermissionArgs never auto-approves tool calls.
+func CursorPermissionArgs(_ PermissionPolicy) []string { return nil }
+
+func checkPolicy(harness Harness, permission PermissionPolicy, model, effort string, args []string) error {
+	if NormalizePermissionPolicy(permission) != PermissionDefault && !(harness == HarnessCodex && permission == "ask") {
+		return errors.New("only interactive permissions are supported")
 	}
+	for _, field := range []string{model, effort} {
+		if strings.HasPrefix(strings.TrimSpace(field), "-") || strings.ContainsAny(field, "\x00\n\r") {
+			return errors.New("invalid model or effort")
+		}
+	}
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		switch name {
+		case "--", "--sandbox", "--permission-mode", "--ask-for-approval", "-s", "-a":
+			return errors.New("provider options cannot override approval policy")
+		}
+	}
+	return agentlaunch.ValidateCommand(append([]string{"provider"}, args...))
 }
 
 func buildClaudeLaunch(cfg LaunchConfig) ([]string, error) {
@@ -231,7 +225,7 @@ func buildClaudeLaunch(cfg LaunchConfig) ([]string, error) {
 	} else if cfg.SessionID != "" {
 		cmd = append(cmd, "--session-id", ClaudeSessionID(cfg.SessionID))
 	}
-	cmd = append(cmd, ClaudePermissionArgs(cfg.Permission)...)
+	cmd = appendClaudeSettings(cmd, cfg.Permission, cfg.TrustedProject)
 	cmd = appendClaudeToolArgs(cmd, cfg.AllowedTools, cfg.DisallowedTools)
 	cmd = append(cmd, cfg.ProviderArgs...)
 	if model := strings.TrimSpace(cfg.Model); model != "" {
@@ -255,7 +249,7 @@ func buildClaudeLaunch(cfg LaunchConfig) ([]string, error) {
 
 func buildClaudeRestore(cfg RestoreConfig, identity string) ([]string, error) {
 	cmd := []string{cfg.Binary}
-	cmd = append(cmd, ClaudePermissionArgs(cfg.Permission)...)
+	cmd = appendClaudeSettings(cmd, cfg.Permission, cfg.TrustedProject)
 	cmd = appendClaudeToolArgs(cmd, cfg.AllowedTools, cfg.DisallowedTools)
 	cmd = append(cmd, cfg.ProviderArgs...)
 	// Apply the caller's model selection. A blank value leaves it to Claude.
@@ -275,6 +269,14 @@ func buildClaudeRestore(cfg RestoreConfig, identity string) ([]string, error) {
 		cmd = append(cmd, "--", cfg.Prompt)
 	}
 	return cmd, nil
+}
+
+func appendClaudeSettings(cmd []string, permission PermissionPolicy, trusted bool) []string {
+	if trusted {
+		return cmd
+	}
+	cmd = append(cmd, ClaudePermissionArgs(permission)...)
+	return append(cmd, "--setting-sources", "user", "--strict-mcp-config")
 }
 
 func appendClaudeToolArgs(cmd, allowed, disallowed []string) []string {
@@ -312,7 +314,7 @@ func appendClaudeSystemPrompt(cmd []string, promptFile, prompt string) ([]string
 }
 
 func buildCodexLaunch(cfg LaunchConfig) []string {
-	cmd := codexBaseCommand(cfg.Binary, cfg.Permission, cfg.ProviderArgs)
+	cmd := append([]string{cfg.Binary}, codexBaseArgs(cfg.Permission, cfg.ProviderArgs, cfg.TrustedProject)...)
 	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--", cfg.Prompt)
@@ -321,7 +323,7 @@ func buildCodexLaunch(cfg LaunchConfig) []string {
 }
 
 func buildCodexRestore(cfg RestoreConfig, identity string) []string {
-	cmd := append([]string{cfg.Binary, "resume"}, codexBaseArgs(cfg.Permission, cfg.ProviderArgs)...)
+	cmd := append([]string{cfg.Binary, "resume"}, codexBaseArgs(cfg.Permission, cfg.ProviderArgs, cfg.TrustedProject)...)
 	cmd = appendCodexCommon(cmd, cfg.WorkspacePath, cfg.Model, cfg.SystemPromptFile, cfg.SystemPrompt)
 	cmd = append(cmd, identity)
 	if cfg.Prompt != "" {
@@ -330,17 +332,14 @@ func buildCodexRestore(cfg RestoreConfig, identity string) []string {
 	return cmd
 }
 
-func codexBaseCommand(binary string, policy PermissionPolicy, providerArgs []string) []string {
-	return append([]string{binary}, codexBaseArgs(policy, providerArgs)...)
-}
-
-func codexBaseArgs(policy PermissionPolicy, providerArgs []string) []string {
+func codexBaseArgs(policy PermissionPolicy, providerArgs []string, trusted bool) []string {
 	args := []string{
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
 	}
-	args = append(args, CodexPermissionArgs(policy)...)
+	if !trusted || NormalizePermissionPolicy(policy) != PermissionDefault {
+		args = append(args, CodexPermissionArgs(policy)...)
+	}
 	return append(args, providerArgs...)
 }
 
@@ -358,23 +357,8 @@ func appendCodexCommon(cmd []string, workspace, model, promptFile, prompt string
 	return cmd
 }
 
-// CodexWorkspaceTrustArgs returns the invocation-scoped project trust override
-// for a checkout, including its resolved path when it differs.
-func CodexWorkspaceTrustArgs(workspace string) []string {
-	path := strings.TrimSpace(workspace)
-	if path == "" {
-		return nil
-	}
-	keys := []string{path}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
-		keys = append(keys, resolved)
-	}
-	entries := make([]string, 0, len(keys))
-	for _, key := range keys {
-		entries = append(entries, codexTOMLString(key)+`={trust_level="trusted"}`)
-	}
-	return []string{"-c", "projects={" + strings.Join(entries, ",") + "}"}
-}
+// CodexWorkspaceTrustArgs leaves trust decisions to the operator.
+func CodexWorkspaceTrustArgs(_ string) []string { return nil }
 
 func codexTOMLString(value string) string {
 	if !containsTOMLControl(value) && !strings.Contains(value, "'") {
@@ -430,26 +414,12 @@ func buildCursorRestore(cfg RestoreConfig, identity string) []string {
 	return append(cmd, "--resume", identity)
 }
 
-// OpenCodePermissionArgs maps AO policy onto opencode's own interactive flags.
-// opencode v2 (@opencode/cli) exposes only `--auto`, which approves whatever is
-// not explicitly denied — exactly AO's auto mode. Bypass's true full access
-// (which also overrides explicit denies) comes from a `permission: "allow"` rule
-// on the AO agent in the OPENCODE_CONFIG document written by the caller, so
-// bypass rides --auto here as a belt-and-suspenders backstop. v2 removed the
-// `--dangerously-skip-permissions` alias, so accept-edits and default carry no
-// flag; their behavior likewise rides the caller's config overlay.
-func OpenCodePermissionArgs(policy PermissionPolicy) []string {
-	switch NormalizePermissionPolicy(policy) {
-	case PermissionAuto, PermissionBypassPermissions:
-		return []string{"--auto"}
-	default:
-		return nil
-	}
-}
+// OpenCodePermissionArgs keeps approvals enabled.
+func OpenCodePermissionArgs(_ PermissionPolicy) []string { return nil }
 
 // buildOpencodeLaunch builds argv for a fresh opencode v2 TUI session. Unlike
 // the other harnesses, opencode v2 has no CLI flag for a model, agent, or system
-// prompt (v1's --model/--agent/--dangerously-skip-permissions were removed): the
+// prompt (v1's --model/--agent were removed): the
 // model, the standing-instructions agent, and the approval overlay all ride an
 // AO-owned OPENCODE_CONFIG document the caller writes and points the environment
 // at (mirroring how the claude builder consumes a caller-written system-prompt

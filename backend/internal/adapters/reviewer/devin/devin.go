@@ -55,7 +55,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, err
 	}
 	return ports.ReviewCommandSpec{
-		Argv:           []string{binary, "--permission-mode", "auto"},
+		Argv:           []string{binary, "--permission-mode", "default"},
 		InitialMessage: message,
 	}, nil
 }

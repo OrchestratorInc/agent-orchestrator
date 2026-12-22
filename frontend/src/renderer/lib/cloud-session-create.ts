@@ -1,7 +1,6 @@
 import { CloudCpError } from "./cloud-cp";
 import type { CloudCpClient, CloudCpCreateSessionRequest, CloudCpCreateStandaloneAgentRequest, CloudCpInterfaceMode, CloudCpMutationOptions, CloudCpSessionResponse, CloudCpStandaloneAgentResponse } from "./cloud-cp";
 import type { Settings } from "../hooks/useSettings";
-import { reportCloudSessionCreateRequested } from "./cloud-telemetry";
 
 /**
  * The default session interface a new cloud orchestrator is created with: the
@@ -35,7 +34,6 @@ export async function createCloudSession(
 	options?: CloudCpMutationOptions,
 ): Promise<CloudCpSessionResponse> {
 	try {
-		reportCloudSessionCreateRequested(body);
 	} catch {
 		// Telemetry must never break the create.
 	}

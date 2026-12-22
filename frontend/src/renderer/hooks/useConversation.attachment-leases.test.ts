@@ -13,7 +13,6 @@ vi.mock("../lib/attachment-uploads", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../lib/attachment-uploads")>();
 	return { ...actual, toWireAttachments: async (items: unknown[]) => items };
 });
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 beforeEach(() => post.mockReset());
 

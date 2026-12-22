@@ -205,7 +205,7 @@ func (s *Service) coldSwitchProvider(
 		if request.ResetContext && record.Harness == request.TargetHarness {
 			preserveResetSettings(&request, conversation.Settings)
 		}
-		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
+		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeDefault))
 		permissions, chatPermissions := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
 		if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
 			kind := domain.ProviderSwitchRefusalUnavailable

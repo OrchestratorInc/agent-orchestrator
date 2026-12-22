@@ -189,6 +189,9 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 // GetRestoreCommand restores Aider's native Markdown into its own message
 // history. Explicit flags pin the file in the AO worktree, overriding config.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("aider"); err != nil {
+		return nil, false, err
+	}
 	id := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	if !aiderHistoryID.MatchString(id) {
 		if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {

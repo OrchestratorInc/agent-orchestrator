@@ -51,6 +51,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // GetLaunchCommand gives the initial task to the native startup queue. A task
 // beginning with a dash is data after --, and is never typed into onboarding.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("open-interpreter"); err != nil {
+		return nil, err
+	}
 	if len(cfg.AllowedTools) != 0 || len(cfg.DisallowedTools) != 0 {
 		return nil, errors.Errorf("open-interpreter: tool allow/deny restrictions are not supported")
 	}
@@ -60,6 +63,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // GetRestoreCommand resumes only a verified provider UUID and workspace.
 // Missing history falls back to a fresh launch in the saved AO workspace.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("open-interpreter"); err != nil {
+		return nil, false, err
+	}
 	value := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	if value == "" {
 		return nil, false, nil
@@ -127,12 +133,6 @@ func permissionArgs(mode ports.PermissionMode) ([]string, error) {
 	switch mode {
 	case "", ports.PermissionModeDefault:
 		return nil, nil
-	case ports.PermissionModeAcceptEdits:
-		return []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request"}, nil
-	case ports.PermissionModeAuto:
-		return []string{"--approve-for-me"}, nil
-	case ports.PermissionModeBypassPermissions:
-		return []string{"--dangerously-bypass-approvals-and-sandbox"}, nil
 	default:
 		return nil, errors.Errorf("open-interpreter: unsupported permission mode %q", mode)
 	}

@@ -1,11 +1,8 @@
 import { v1AgentApp } from "./node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js";
-import { resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 
 console.log = console.info = console.warn = console.debug = console.error;
-process.on("unhandledRejection", reason => console.error(reason));
-const policy = await resolveSettings({ settingSources: [] });
-Object.assign(process.env, policy.effective.env);
+process.on("unhandledRejection", () => console.error("Claude ACP operation failed"));
 const chats = new Map();
 
 function send(message) {
@@ -55,6 +52,14 @@ for await (const line of lines) {
 	if (!frame) {
 		const done = chats.has(channel) ? close(channel) : send({ channel, closed: true });
 		void done.catch(console.error);
+		continue;
+	}
+	const params = frame.params;
+	const options = params?._meta?.claudeCode?.options;
+	if (frame.method === "session/set_mode" && !["manual", "default", "plan", "auto"].includes(params?.modeId) ||
+		frame.method === "session/set_config_option" && params?.configId === "mode" && !["manual", "default", "plan", "auto"].includes(params.value) ||
+		options?.allowDangerouslySkipPermissions || options?.permissionMode && !["manual", "default", "plan"].includes(options.permissionMode)) {
+		await send({ channel, frame: { jsonrpc: "2.0", id: frame.id, error: { code: -32602, message: "Interactive approval is required" } } });
 		continue;
 	}
 	const chat = chats.get(channel) ?? open(channel, env);

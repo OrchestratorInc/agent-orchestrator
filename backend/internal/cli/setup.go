@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // `ao setup` takes a machine from "Orchestrator is installed" to "ready to
@@ -162,7 +161,7 @@ func newSetupCommand(ctx *commandContext) *cobra.Command {
 		Use:   "setup",
 		Short: "Set up Orchestrator on this machine and project in one command",
 		Long: "Set up Orchestrator so it is ready to take a task: start (or reuse) the daemon, pick and check\n" +
-			"a coding agent, check GitHub access, and register the project.\n\n" +
+			"a coding agent and register the project.\n\n" +
 			"--worker-agent and --orchestrator-agent set one role each and take priority over --agent,\n" +
 			"which sets the roles they leave. Without them, the agents an already registered project runs,\n" +
 			"otherwise the coding agent running this command (from its environment, AI_AGENT first),\n" +
@@ -319,7 +318,7 @@ func (c *commandContext) runSetup(ctx context.Context, errOut io.Writer, opts se
 			}
 		}
 	}
-	add(c.setupGitHubStep(ctx, opts))
+
 	projectStep := add(c.setupProjectStep(ctx, opts, &res))
 	setupRecheckAgentStep(&res, opts)
 	add(setupFirstRunStep(projectStep, res.Project))
@@ -1432,7 +1431,7 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 			switch {
 			case branch == "":
 				step.Status = setupNeedsHuman
-				step.Detail = fmt.Sprintf("project %s: %s, so Orchestrator cannot pick a base branch", project.ID, plan.why) + plan.manual(project.ID)
+				step.Detail = fmt.Sprintf("project %s: %s, so Orchestrator cannot pick a base branch", project.ID, plan.why)
 				step.Fix = c.branchFix(ctx, plan, project.Path, project.ID)
 				res.Project = setupProjectFrom(project, reused)
 				return step
@@ -1715,41 +1714,12 @@ func (c *commandContext) setupCheckRepo(ctx context.Context, path string) *setup
 	return nil
 }
 
-// setupCurrentBranch returns the checked-out branch, or "" when HEAD is
-// detached.
-func (c *commandContext) setupCurrentBranch(ctx context.Context, path string) string {
-	out, err := c.deps.CommandOutputInDir(ctx, path, "git", "symbolic-ref", "--short", "-q", "HEAD")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// setupRemoteHeadTimeout bounds the one network call setup makes to learn a
-// remote's default branch.
-var setupRemoteHeadTimeout = 15 * time.Second
-
-// setupBranchPlan is what setup does about a project's "auto" default branch:
-// nothing (why is empty), set branch, or ask a person (why set, branch empty).
 type setupBranchPlan struct {
 	branch string
 	why    string
-	// remote is the remote the base comes from, "" for a repo with none.
-	remote string
-	// lookupFailed is set when git could not list the remotes.
-	lookupFailed bool
 }
 
-// fix is the command a person runs when the plan asks for a branch: fetch
-// the remote and record its default branch, or name a branch for a repo with
-// no remote and no branch checked out.
-func (c *commandContext) branchFix(ctx context.Context, p setupBranchPlan, path, projectID string) string {
-	if p.lookupFailed {
-		return fmt.Sprintf("git -C %s remote -v", setupShellQuote(path))
-	}
-	if p.remote != "" {
-		return fmt.Sprintf("git -C %s fetch %s && git -C %s remote set-head %s --auto", setupShellQuote(path), setupShellQuote(p.remote), setupShellQuote(path), setupShellQuote(p.remote))
-	}
+func (c *commandContext) branchFix(ctx context.Context, _ setupBranchPlan, path, projectID string) string {
 	for _, branch := range []string{"main", "master"} {
 		if _, err := c.deps.CommandOutputInDir(ctx, path, "git", "rev-parse", "-q", "--verify", "refs/heads/"+branch); err == nil {
 			if projectID != "" {
@@ -1761,120 +1731,17 @@ func (c *commandContext) branchFix(ctx context.Context, p setupBranchPlan, path,
 	return fmt.Sprintf("git -C %s switch -c main", setupShellQuote(path))
 }
 
-// manual is the hand-set alternative to fix, for when the remote is
-// unreachable.
-func (p setupBranchPlan) manual(projectID string) string {
-	if p.remote == "" || projectID == "" {
-		return ""
-	}
-	return fmt.Sprintf("; if %s is unreachable, set the base yourself with `ao project set-config %s --default-branch <branch>`", p.remote, projectID)
-}
-
-// setupNewProjectBranch is the base branch a first registration saves: none
-// when the daemon resolves one from the repository's own metadata.
 func (c *commandContext) setupNewProjectBranch(ctx context.Context, path string) setupBranchPlan {
-	if found, err := gitdefault.New("git", nil).Inspect(ctx, path); err == nil && found.Branch != "" {
-		return setupBranchPlan{}
-	}
 	return c.setupBaseBranch(ctx, projectDetails{Path: path})
 }
 
-// setupBaseBranch decides the base branch for an "auto" default branch, which
-// a session start resolves from the primary remote's HEAD.
-//   - No remote: the checked-out branch is the only base there is.
-//   - origin's HEAD resolves (cached, or ls-remote answers): nothing to do,
-//     the session start resolves it the same way.
-//   - Another remote only (upstream): its HEAD's branch, when it resolves.
-//   - Otherwise the remote's main or master, when the repo has them locally.
-//     Never the checked-out branch, which may be a feature branch every worker
-//     would then start from. Otherwise a person must say.
 func (c *commandContext) setupBaseBranch(ctx context.Context, project projectDetails) setupBranchPlan {
-	remote := ""
-	out, err := c.deps.CommandOutputInDir(ctx, project.Path, "git", "remote")
-	if err != nil {
-		// Unknown is not "no remote": never save the checked-out branch.
-		return setupBranchPlan{why: "the repository's remotes could not be listed (" + strings.TrimSpace(err.Error()) + ")", lookupFailed: true}
+	if found, err := gitdefault.New("git", nil).Inspect(ctx, project.Path); err == nil && found.Branch != "" {
+		return setupBranchPlan{}
 	}
-	for _, name := range strings.Fields(string(out)) {
-		if name == "origin" {
-			remote = name
-			break
-		}
-		if remote == "" {
-			remote = name
-		}
-	}
-	if remote == "" {
-		branch := c.setupCurrentBranch(ctx, project.Path)
-		why := "the repository has no remote"
-		if branch == "" {
-			why += " and no branch is checked out"
-		}
-		return setupBranchPlan{branch: branch, why: why}
-	}
-	// A bare branch name means an origin branch to the daemon's resolver, so
-	// another remote's branch is saved remote-qualified (upstream/trunk).
-	qualify := func(branch string) string {
-		if remote == "origin" {
-			return branch
-		}
-		return remote + "/" + branch
-	}
-	if out, err := c.deps.CommandOutputInDir(ctx, project.Path, "git", "symbolic-ref", "-q", "refs/remotes/"+remote+"/HEAD"); err == nil {
-		// The cached HEAD counts only if its target still exists: a deleted
-		// branch leaves a dangling symref the daemon cannot resolve.
-		if _, verr := c.deps.CommandOutputInDir(ctx, project.Path, "git", "rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/HEAD^{commit}"); verr == nil {
-			if remote == "origin" {
-				return setupBranchPlan{}
-			}
-			if branch := strings.TrimPrefix(strings.TrimSpace(string(out)), "refs/remotes/"+remote+"/"); branch != "" {
-				return setupBranchPlan{branch: qualify(branch), why: fmt.Sprintf("the repository has no origin; using %s's default branch", remote), remote: remote}
-			}
-		}
-	}
-	if branch, ok := setupRemoteHead(ctx, project.Path, remote); ok {
-		if remote == "origin" {
-			return setupBranchPlan{}
-		}
-		return setupBranchPlan{branch: qualify(branch), why: fmt.Sprintf("the repository has no origin; using %s's default branch", remote), remote: remote}
-	}
-	for _, candidate := range []string{"main", "master"} {
-		if _, err := c.deps.CommandOutputInDir(ctx, project.Path, "git", "rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/"+candidate); err == nil {
-			return setupBranchPlan{branch: qualify(candidate), why: fmt.Sprintf("%s's default branch could not be resolved; using %s/%s", remote, remote, candidate), remote: remote}
-		}
-	}
-	return setupBranchPlan{why: fmt.Sprintf("%s's default branch could not be resolved (the remote was never fetched or is unreachable)", remote), remote: remote}
+	return setupBranchPlan{why: "no default branch is available from local refs"}
 }
 
-// setupRemoteHead asks a remote for its HEAD branch without ever prompting:
-// no terminal credential prompt, and SSH in batch mode (unless the person set
-// their own SSH command, which is kept).
-func setupRemoteHead(ctx context.Context, path, remote string) (string, bool) {
-	runCtx, cancel := context.WithTimeout(ctx, setupRemoteHeadTimeout)
-	defer cancel()
-	cmd := aoprocess.CommandContext(runCtx, "git", "-c", "core.askPass=true", "ls-remote", "--symref", "--", remote, "HEAD")
-	cmd.Dir = path
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if os.Getenv("GIT_SSH_COMMAND") == "" {
-		if out, err := aoprocess.CommandContext(runCtx, "git", "-C", path, "config", "core.sshCommand").Output(); err != nil || strings.TrimSpace(string(out)) == "" {
-			cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-		}
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
-			branch, _, _ := strings.Cut(ref, "\t")
-			return strings.TrimSpace(branch), strings.TrimSpace(branch) != ""
-		}
-	}
-	return "", false
-}
-
-// findProjectByPath returns the registered project whose path is the same
-// directory as path.
 func (c *commandContext) findProjectByPath(ctx context.Context, path string) (projectDetails, bool, error) {
 	// The list carries each project's path, so only a match is read in full.
 	// A summary without one (an older daemon) is read to compare.

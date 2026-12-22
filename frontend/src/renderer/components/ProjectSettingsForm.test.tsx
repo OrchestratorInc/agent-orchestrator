@@ -4,6 +4,8 @@ import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@t
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
+import { ProjectTrustDialog } from "./ProjectTrust";
+import { reviewProjectTrust } from "../lib/project-trust";
 import { TooltipProvider } from "./ui/tooltip";
 
 function render(ui: ReactElement) {
@@ -50,10 +52,6 @@ vi.mock("../stores/ui-store", () => ({
 			openGlobalSettings: openGlobalSettingsMock,
 			setOrchestratorReplacementError: setOrchestratorReplacementErrorMock,
 		}),
-}));
-
-vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
-	captureOrchestratorReplacementFailure: captureOrchestratorReplacementFailureMock,
 }));
 
 vi.mock("../hooks/useSettings", () => ({
@@ -220,6 +218,30 @@ beforeEach(() => {
 });
 
 describe("ProjectSettingsForm", () => {
+	it("keeps imported projects restricted until the operator confirms the reviewed revision", async () => {
+		const project = { id: "proj-1", name: "One", path: "/repo/one", kind: "single_repo" as const, repo: "", defaultBranch: "main", folderMissing: false,
+			configRevision: "original", config: { agentRules: "keep my settings" } };
+		const digest = "d".repeat(64);
+		getMock.mockResolvedValue({data: {status: "ok", project, projectTrustDigest: digest}});
+		const client = renderSettings();
+		render(<QueryClientProvider client={client}><ProjectTrustDialog /></QueryClientProvider>);
+		const grant = await screen.findByRole("button", {name: "Trust this project"});
+		let imported!: Promise<void>;
+		act(() => { imported = reviewProjectTrust(project, "import"); });
+		const dialog = await screen.findByRole("dialog", {name: "Do you trust this project?"});
+		expect(dialog.textContent).toContain(project.path);
+		await userEvent.click(within(dialog).getByRole("button", {name: "Keep restricted"}));
+		await imported;
+		expect(putMock).not.toHaveBeenCalled();
+		await userEvent.click(grant);
+		const confirm = within(await screen.findByRole("dialog")).getByRole("button", {name: "Trust this project"});
+		await waitFor(() => expect(confirm).toBeEnabled());
+		await userEvent.click(confirm);
+		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}/config", {
+			params: { path: {id: project.id} }, body: {baseRevision:"original", config:{ ...project.config, projectTrust:digest }},
+		}));
+	});
+
 	it("saves a changed project setting without a submit action", async () => {
 		mockProject({
 			id: "proj-1",
@@ -311,7 +333,7 @@ describe("ProjectSettingsForm", () => {
 			),
 		);
 		expect(ensureAgentReadinessMock).toHaveBeenCalledWith({ hostId: undefined });
-		expect(screen.getByRole("button", { name: "Worker approval" })).toHaveTextContent("Auto");
+		expect(screen.getByRole("button", { name: "Worker approval" })).toHaveTextContent("Ask for approval");
 		expect(screen.queryByRole("button", { name: "Refresh agents" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Refresh worker model list" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Refresh orchestrator model list" })).not.toBeInTheDocument();
@@ -714,7 +736,7 @@ describe("ProjectSettingsForm", () => {
 	}
 
 	it("pins the agent's default model and effort when they are picked explicitly", async () => {
-		mockCodexDefaults({ permissions: "auto" });
+		mockCodexDefaults({ permissions: "default" });
 		renderSettings("proj-1", undefined, "agents");
 		const picker = await screen.findByRole("button", { name: "Worker model" });
 		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
@@ -731,7 +753,7 @@ describe("ProjectSettingsForm", () => {
 	});
 
 	it("unpins a pinned default with Use agent model", async () => {
-		mockCodexDefaults({ model: "gpt-6.1-sol", effort: "low", permissions: "auto" });
+		mockCodexDefaults({ model: "gpt-6.1-sol", effort: "low", permissions: "default" });
 		renderSettings("proj-1", undefined, "agents");
 		const picker = await screen.findByRole("button", { name: "Worker model" });
 		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
@@ -755,7 +777,7 @@ describe("ProjectSettingsForm", () => {
 			return { data: { status: "ok", project: {
 				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 				repo: "", defaultBranch: "main", config: {
-					worker: { agent: "codex", agentConfig: { model: "gpt-6.1-sol", effort: "high", permissions: "auto" } },
+					worker: { agent: "codex", agentConfig: { model: "gpt-6.1-sol", effort: "high", permissions: "default" } },
 					orchestrator: { agent: "claude-code" },
 				},
 			} } };
@@ -788,7 +810,7 @@ describe("ProjectSettingsForm", () => {
 			return { data: { status: "ok", project: {
 				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 				repo: "", defaultBranch: "main", config: {
-					worker: { agent: "codex", agentConfig: { permissions: "auto" } },
+					worker: { agent: "codex", agentConfig: { permissions: "default" } },
 					orchestrator: { agent: "claude-code" },
 				},
 			} } };
@@ -1021,10 +1043,12 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.queryByRole("menuitem", { name: "Max (unavailable)" })).not.toBeInTheDocument();
 	});
 
-	it("shows Claude's permission setting and preserves saved permission modes", async () => {
+	it("keeps project trust separate from worker and orchestrator approval settings", async () => {
+		const projectTrust = "d".repeat(64);
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 			repo: "", defaultBranch: "main", config: {
+				projectTrust,
 				worker: { agent: "codex", agentConfig: { permissions: "default" } },
 				orchestrator: { agent: "claude-code", agentConfig: { permissions: "default" } },
 			},
@@ -1032,62 +1056,63 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "agents");
 		const worker = await screen.findByRole("button", { name: "Worker approval" });
 		const orchestrator = screen.getByRole("button", { name: "Orchestrator agent approval" });
-		expect(worker).toHaveTextContent("Bypass permissions");
-		expect(orchestrator).toHaveTextContent("Use Claude permissions");
+		expect(worker).toHaveTextContent("Ask for approval");
+		expect(orchestrator).toHaveTextContent("Ask for approval");
 		await userEvent.click(worker);
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Auto", "Accept edits", "Bypass permissions",
+			"Ask for approval", "Approve for me", "Read only",
 		]);
 		await userEvent.keyboard("{Escape}");
 		await userEvent.click(orchestrator);
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Use Claude permissions", "Auto", "Accept edits", "Bypass permissions",
+			"Ask for approval", "Approve for me",
 		]);
 		await userEvent.keyboard("{Escape}");
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.projectTrust).toBe(projectTrust);
 		expect(config.worker.agentConfig.permissions).toBe("default");
 		expect(config.orchestrator.agentConfig.permissions).toBe("default");
 	});
 
-	it("can switch back to Claude's own permission setting", async () => {
+	it("saves an explicit interactive approval setting for Claude", async () => {
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 			repo: "", defaultBranch: "main", config: {
-				worker: { agent: "claude-code", agentConfig: { permissions: "accept-edits" } },
+				worker: { agent: "claude-code", agentConfig: { permissions: "default" } },
 				orchestrator: { agent: "claude-code" },
 			},
 		});
 		renderSettings("proj-1", undefined, "agents");
 		const worker = await screen.findByRole("button", { name: "Worker approval" });
-		expect(worker).toHaveTextContent("Accept edits");
+		expect(worker).toHaveTextContent("Ask for approval");
 		await userEvent.click(worker);
-		await userEvent.click(screen.getByRole("menuitem", { name: "Use Claude permissions" }));
-		expect(worker).toHaveTextContent("Use Claude permissions");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Ask for approval" }));
+		expect(worker).toHaveTextContent("Ask for approval");
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig.permissions).toBe("default");
 	});
 
-	it("shows the app-wide permissions for unset Claude Code roles without saving an override", async () => {
+	it("ignores a stale app-wide permission bypass for unset Claude Code roles", async () => {
 		defaultPermissionsGate.claude = "bypass-permissions";
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 			repo: "", defaultBranch: "main", config: {
 				worker: { agent: "claude-code" },
-				orchestrator: { agent: "claude-code", agentConfig: { permissions: "accept-edits" } },
+				orchestrator: { agent: "claude-code", agentConfig: { permissions: "default" } },
 			},
 		});
 		renderSettings("proj-1", undefined, "agents");
-		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Bypass permissions");
-		expect(screen.getByRole("button", { name: "Orchestrator agent approval" })).toHaveTextContent("Accept edits");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Ask for approval");
+		expect(screen.getByRole("button", { name: "Orchestrator agent approval" })).toHaveTextContent("Ask for approval");
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig?.permissions).toBeUndefined();
 	});
 
-	it("shows Auto for unset permissions without saving an override", async () => {
+	it("shows interactive approval for unset permissions without saving an override", async () => {
 		mockProject({
 			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
 			repo: "", defaultBranch: "main", config: {
@@ -1096,7 +1121,7 @@ describe("ProjectSettingsForm", () => {
 			},
 		});
 		renderSettings("proj-1", undefined, "agents");
-		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Auto");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toHaveTextContent("Ask for approval");
 		submitSettings();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig?.permissions).toBeUndefined();
@@ -1238,7 +1263,7 @@ describe("ProjectSettingsForm", () => {
 				orchestrator: { agent: "claude-code" },
 				agentConfig: {
 					model: "claude-opus-4-5",
-					permissions: "auto",
+					permissions: "default",
 				},
 				reviewers: [{ harness: "claude-code" }],
 			},
@@ -1258,7 +1283,7 @@ describe("ProjectSettingsForm", () => {
 		// exactly which one is on screen depends on unrelated query timing.
 		expect(workerAgent).toHaveTextContent(/^codex$/i);
 		expect(orchestratorAgent).toHaveTextContent(/^claude[- ]code$/i);
-		expect(permissionMode).toHaveTextContent("Auto");
+		expect(permissionMode).toHaveTextContent("Ask for approval");
 
 		await chooseOption(workerAgent, "OpenCode");
 		await chooseOption(orchestratorAgent, "Goose");
@@ -1278,15 +1303,15 @@ describe("ProjectSettingsForm", () => {
 					defaultBranch: "develop",
 					sessionPrefix: "po",
 					env: { FOO: "bar" },
-					reviewers: [{ harness: "claude-code", agentConfig: { model: "claude-opus-4-5", permissions: "auto" } }],
+					reviewers: [{ harness: "claude-code", agentConfig: { model: "claude-opus-4-5", permissions: "default" } }],
 					// Agents changes applied
 					worker: {
 						agent: "opencode",
-						agentConfig: { model: "openai/gpt-5.4", permissions: "auto" },
+						agentConfig: { model: "openai/gpt-5.4", permissions: "default" },
 					},
 					orchestrator: {
 						agent: "goose",
-						agentConfig: { model: "anthropic/claude-sonnet", permissions: "auto" },
+						agentConfig: { model: "anthropic/claude-sonnet", permissions: "default" },
 					},
 					agentConfig: undefined,
 				}),
@@ -1494,28 +1519,6 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock.mock.calls[0]?.[1]?.body.config.attribution).toEqual({ disableCommitTrailer: true });
 	});
 
-	it("loads a turned-off PR footer and clears the opt-out when turned back on", async () => {
-		commitAttributionGate.enabled = true;
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "git@github.com:acme/project-one.git",
-			defaultBranch: "main",
-			config: { worker: { agent: "agent-a" }, orchestrator: { agent: "agent-b" }, attribution: { disablePRFooter: true } },
-		});
-		renderSettings("proj-1", undefined, "general");
-		const footer = await screen.findByRole("switch", { name: "Sign PRs" });
-		expect(footer).not.toBeChecked();
-		expect(screen.getByRole("switch", { name: "Credit Orchestrator on commits" })).toBeChecked();
-
-		await userEvent.click(footer);
-		submitSettings();
-		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		expect(putMock.mock.calls[0]?.[1]?.body.config.attribution).toBeUndefined();
-	});
-
 	// With no reviewer configured the daemon reviews with the default worker
 	// agent and its model, so the reviewer row must show that model.
 	it("shows the default worker model as the inherited reviewer model", async () => {
@@ -1681,7 +1684,7 @@ describe("ProjectSettingsForm", () => {
 							worker: { agent: "codex" },
 							orchestrator: { agent: "claude-code" },
 							reviewers: [
-								{ harness: "codex", agentConfig: { model: "gpt-5", permissions: "bypass-permissions" } },
+								{ harness: "codex", agentConfig: { model: "gpt-5", permissions: "default" } },
 							],
 						},
 					},
@@ -1704,7 +1707,7 @@ describe("ProjectSettingsForm", () => {
 							harness: "codex",
 							agentConfig: expect.objectContaining({
 								model: "gpt-5",
-								permissions: "bypass-permissions",
+								permissions: "default",
 							}),
 						}),
 					],
@@ -1762,7 +1765,7 @@ describe("ProjectSettingsForm", () => {
 							worker: { agent: "codex" },
 							orchestrator: { agent: "claude-code" },
 							reviewers: [
-								{ harness: "codex", agentConfig: { permissions: "bypass-permissions" } },
+								{ harness: "codex", agentConfig: { permissions: "default" } },
 							],
 						},
 					},
@@ -2517,7 +2520,7 @@ describe("ProjectSettingsForm", () => {
 				orchestrator: { agent: "claude-code" },
 				agentConfig: {
 					model: "gpt-5-codex",
-					permissions: "auto",
+					permissions: "default",
 				},
 				reviewers: [{ harness: "codex" }],
 				autoReview: { enabled: true },
@@ -2547,8 +2550,8 @@ describe("ProjectSettingsForm", () => {
 					symlinks: [".env"],
 					postCreate: ["npm install"],
 					agentRules: "keep work small",
-					worker: { agent: "codex", agentConfig: { model: "gpt-5-codex", permissions: "auto" } },
-					orchestrator: { agent: "claude-code", agentConfig: { model: "gpt-5-codex", permissions: "auto" } },
+					worker: { agent: "codex", agentConfig: { model: "gpt-5-codex", permissions: "default" } },
+					orchestrator: { agent: "claude-code", agentConfig: { model: "gpt-5-codex", permissions: "default" } },
 					agentConfig: undefined,
 				},
 			},

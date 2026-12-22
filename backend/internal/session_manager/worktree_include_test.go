@@ -13,23 +13,23 @@ import (
 
 func TestCopyWorktreeInclude(t *testing.T) {
 	project := newManagerGitRepo(t)
-	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env\n*.local\nsecrets/\nnot-included\n")
+	writeTestFile(t, filepath.Join(project, ".gitignore"), "palette.txt\n*.local\nassets/\nnot-included\n")
 	runManagerGit(t, project, "add", ".gitignore")
 	runManagerGit(t, project, "commit", "-m", "ignore")
-	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n*.local\nsecrets/*\n!secrets/skip.txt\nREADME.md\nuntracked.txt\n")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), "palette.txt\n*.local\nassets/*\n!assets/skip.txt\nREADME.md\nuntracked.txt\n")
 
-	writeTestFile(t, filepath.Join(project, ".env"), "X=1")
+	writeTestFile(t, filepath.Join(project, "palette.txt"), "X=1")
 	writeTestFile(t, filepath.Join(project, "a.local"), "project")
-	writeTestFile(t, filepath.Join(project, "secrets", "key.txt"), "key")
-	if err := os.Chmod(filepath.Join(project, "secrets", "key.txt"), 0o600); err != nil {
+	writeTestFile(t, filepath.Join(project, "assets", "key.txt"), "key")
+	if err := os.Chmod(filepath.Join(project, "assets", "key.txt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, filepath.Join(project, "secrets", "skip.txt"), "skip")
+	writeTestFile(t, filepath.Join(project, "assets", "skip.txt"), "skip")
 	writeTestFile(t, filepath.Join(project, "not-included"), "n")
 	writeTestFile(t, filepath.Join(project, "untracked.txt"), "u")
 	writeTestFile(t, filepath.Join(project, "README.md"), "project edit\n")
 	if runtime.GOOS != "windows" {
-		if err := os.Symlink(filepath.Join(project, ".env"), filepath.Join(project, "link.local")); err != nil {
+		if err := os.Symlink(filepath.Join(project, "palette.txt"), filepath.Join(project, "link.outside")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,10 +42,10 @@ func TestCopyWorktreeInclude(t *testing.T) {
 	}
 
 	want := map[string]string{
-		".env":                              "X=1",
-		"a.local":                           "keep",
-		filepath.Join("secrets", "key.txt"): "key",
-		"README.md":                         "hello\n",
+		"palette.txt":                      "X=1",
+		"a.local":                          "keep",
+		filepath.Join("assets", "key.txt"): "key",
+		"README.md":                        "hello\n",
 	}
 	for rel, content := range want {
 		data, err := os.ReadFile(filepath.Join(workspace, rel))
@@ -53,18 +53,18 @@ func TestCopyWorktreeInclude(t *testing.T) {
 			t.Errorf("%s = %q err=%v, want %q", rel, data, err, content)
 		}
 	}
-	for _, rel := range []string{filepath.Join("secrets", "skip.txt"), "not-included", "untracked.txt", "link.local"} {
+	for _, rel := range []string{filepath.Join("assets", "skip.txt"), "not-included", "untracked.txt", "link.outside"} {
 		if _, err := os.Lstat(filepath.Join(workspace, rel)); !os.IsNotExist(err) {
 			t.Errorf("%s should not have been copied (err=%v)", rel, err)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Join(workspace, "secrets", "key.txt"))
+		info, err := os.Stat(filepath.Join(workspace, "assets", "key.txt"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if info.Mode().Perm() != 0o600 {
-			t.Errorf("secrets/key.txt mode = %v, want 0600", info.Mode().Perm())
+			t.Errorf("assets/key.txt mode = %v, want 0600", info.Mode().Perm())
 		}
 	}
 }
@@ -109,22 +109,56 @@ func TestProvisionWorkspaceSymlinkWinsOverWorktreeInclude(t *testing.T) {
 		t.Skip("Windows symlink creation requires a host privilege outside this unit test")
 	}
 	project := newManagerGitRepo(t)
-	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env\n")
+	writeTestFile(t, filepath.Join(project, ".gitignore"), "palette.txt\n")
 	runManagerGit(t, project, "add", ".gitignore")
 	runManagerGit(t, project, "commit", "-m", "ignore")
-	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n")
-	writeTestFile(t, filepath.Join(project, ".env"), "X=1")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), "palette.txt\n")
+	writeTestFile(t, filepath.Join(project, "palette.txt"), "X=1")
 	workspace := t.TempDir()
 
-	record := domain.ProjectRecord{Path: project, Config: domain.ProjectConfig{Symlinks: []string{".env"}}}
+	record := domain.ProjectRecord{ID: "project", Path: project, Config: domain.ProjectConfig{Symlinks: []string{"palette.txt"}}}
+	record.Config.ScriptTrust = domain.ScriptTrustDigest(record.ID, record.Path, record.Config)
 	if err := (&Manager{}).provisionWorkspace(context.Background(), record, "", workspace); err != nil {
 		t.Fatalf("provisionWorkspace: %v", err)
 	}
-	info, err := os.Lstat(filepath.Join(workspace, ".env"))
+	info, err := os.Lstat(filepath.Join(workspace, "palette.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf(".env mode = %v, want the configured symlink", info.Mode())
+		t.Fatalf("palette.txt mode = %v, want the configured symlink", info.Mode())
+	}
+}
+
+func TestLocalResourcePolicy(t *testing.T) {
+	project, workspace := t.TempDir(), t.TempDir()
+	for _, name := range []string{".env", ".env.production", ".aws/credentials", ".kube/config", ".ssh/id_ed25519", ".config/gh/hosts.yml", ".m2/settings.xml", ".npmrc", "secrets.yaml", "a/private.pem"} {
+		if err := validateResource(project, name); err == nil {
+			t.Errorf("permitted %s", name)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(t.TempDir(), filepath.Join(workspace, "alias")); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateResource(workspace, "alias/palette.txt"); err == nil {
+			t.Fatal("accepted symlink ancestor")
+		}
+	}
+}
+
+func TestLocalWorktreeIncludeRejectsSecret(t *testing.T) {
+	project := newManagerGitRepo(t)
+	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env\n")
+	runManagerGit(t, project, "add", ".gitignore")
+	runManagerGit(t, project, "commit", "-m", "ignore")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n")
+	writeTestFile(t, filepath.Join(project, ".env"), "FAKE_SECRET_MARKER")
+	workspace, adapter := newIncludedWorktree(t, project)
+	if err := copyWorktreeInclude(context.Background(), domain.ProjectRecord{Path: project}, workspace, adapter); err == nil {
+		t.Fatal("accepted secret rule")
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, ".env")); !os.IsNotExist(err) {
+		t.Fatal("copied private file")
 	}
 }

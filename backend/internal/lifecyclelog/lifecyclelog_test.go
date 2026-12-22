@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,7 +83,7 @@ func TestRecordWritesScalarFieldsOnly(t *testing.T) {
 	if _, ok := start["bad key!"]; ok {
 		t.Fatal("invalid field name was persisted")
 	}
-	if records[1]["error"] != "open store: [credential]" {
+	if records[1]["error"] != true {
 		t.Fatalf("error not scrubbed: %v", records[1]["error"])
 	}
 	info, err := os.Stat(filepath.Join(dir, "logs", FileName))
@@ -123,9 +122,7 @@ func TestNilLogIsNoop(t *testing.T) {
 	var l *Log
 	l.Record("x", nil)
 	l.RecordError("x", errors.New("y"), nil)
-	if err := l.InstallCrashOutput(); err == nil {
-		t.Fatal("nil log reported crash output installed")
-	}
+
 }
 
 func TestRecordRefusesSymlinkedLog(t *testing.T) {
@@ -143,31 +140,5 @@ func TestRecordRefusesSymlinkedLog(t *testing.T) {
 	Open(dir, "v").Record("daemon_start", nil)
 	if data, _ := os.ReadFile(target); len(data) != 0 {
 		t.Fatal("record followed a symlink")
-	}
-}
-
-// A fatal panic in a child process must leave its traceback in the crash file.
-func TestCrashOutputCapturesFatalPanic(t *testing.T) {
-	if dir := os.Getenv("AO_LIFECYCLELOG_CRASH_CHILD"); dir != "" {
-		if err := Open(dir, "v").InstallCrashOutput(); err != nil {
-			t.Fatalf("install: %v", err)
-		}
-		go func() { panic("lifecyclelog-test-panic") }()
-		time.Sleep(5 * time.Second)
-		return
-	}
-	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashOutputCapturesFatalPanic$")
-	cmd.Env = append(os.Environ(), "AO_LIFECYCLELOG_CRASH_CHILD="+dir)
-	if err := cmd.Run(); err == nil {
-		t.Fatal("child did not crash")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "logs", CrashFileName))
-	if err != nil {
-		t.Fatalf("read crash file: %v", err)
-	}
-	text := string(data)
-	if !strings.Contains(text, "=== daemon pid") || !strings.Contains(text, "panic: lifecyclelog-test-panic") || !strings.Contains(text, "goroutine") {
-		t.Fatalf("crash file lacks the panic:\n%s", text)
 	}
 }

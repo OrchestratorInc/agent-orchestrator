@@ -5,7 +5,6 @@ import { CLOUD_AGENT_PROVIDERS } from "./cloud-agents";
 import { selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
-import { captureRendererEvent } from "./telemetry";
 import { cloudDefaultInterfaceMode, createCloudSession } from "./cloud-session-create";
 
 // A cloud project has no locally-configured orchestrator agent (that config
@@ -108,10 +107,8 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 			defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
 		});
 		seedCreatedFreestyleSession(queryClient, baseUrl, orgId, session);
-		void captureRendererEvent("ao.renderer.cloud_orchestrator_spawn_succeeded", { project_id: projectId });
 		return session.id;
 	} catch (error) {
-		void captureRendererEvent("ao.renderer.cloud_orchestrator_spawn_failed", { project_id: projectId });
 		throw error;
 	}
 }

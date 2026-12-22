@@ -5,14 +5,12 @@ import type { TFunction } from "i18next";
 import { useCloudBilling, cloudBillingQueryKey, usePublicPlans } from "../../hooks/useCloudBilling";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
-import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { aoBridge } from "../../lib/bridge";
 import { formatMoney } from "../../lib/cloud-billing-format";
 import { freeCloudFromSummary, freeCloudOffered, usePublicFreeCloud } from "../../lib/cloud-free";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
 import { useCloudSession } from "../../lib/cloud-session";
-import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
 import { noteUpgradeSignIn } from "../../lib/cloud-upgrade";
 import { runningSlots } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
@@ -59,7 +57,7 @@ function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
 	const publicPlans = usePublicPlans(true);
 	const publicFree = usePublicFreeCloud();
 	const { signIn } = useCloudSession();
-	const { available: localAuthAvailable } = useCloudLocalAuth();
+	const localAuthAvailable = false;
 	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
 	const [interval, setChosenInterval] = useState<CloudCpBillingInterval>("month");
 	const title = t("settings.billing.title");
@@ -142,8 +140,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const upgradeNudge = useUpgradeNudge("settings");
 	// The Upgrade page is the paywall's landing: count each visit once mounted.
 	useEffect(() => {
-		// Where it was opened from: a refusal, a limit notice, the free hour, or the Settings rail.
-		if (status === "authenticated") reportUpgradeViewed(takeUpgradeSource());
 	}, [status]);
 
 	const title = t("settings.billing.title");

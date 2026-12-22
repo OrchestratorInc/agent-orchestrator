@@ -2,6 +2,7 @@ package mimocode
 
 import (
 	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"regexp"
 	"strings"
@@ -28,7 +29,7 @@ var runAuthProbe = func(ctx context.Context, binary string, args ...string) ([]b
 	// `mimo` is a Node wrapper that waits on the real binary. Killing only the
 	// wrapper would leave that binary running with our stdout pipe open.
 	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.Env = append(os.Environ(), disableClaudeImportEnv+"=1")
+	cmd.Env = append(agentlaunch.EnvironmentFor("", os.Environ()), disableClaudeImportEnv+"=1")
 	return cmd.CombinedOutput()
 }
 

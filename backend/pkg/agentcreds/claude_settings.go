@@ -14,7 +14,13 @@ import (
 type ClaudeSettings struct {
 	Env                      map[string]string `json:"-"`
 	Model                    string            `json:"-"`
+	AvailableModels          []string          `json:"-"`
 	WorkspaceProviderRouting bool              `json:"-"`
+}
+
+func (s ClaudeSettings) FirstParty() bool {
+	provider, ok := ResolveProvider("", ResolveOptions{Env: func(key string) string { return s.Env[key] }})
+	return ok && provider == ProviderFirstParty
 }
 
 // Only these environment keys may be read from a Claude settings file. Other
@@ -22,7 +28,7 @@ type ClaudeSettings struct {
 var claudeSettingsEnvKeys = []string{
 	"ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
 	"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
-	"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
 }
 
 // These additional provider inputs are accepted only from the launch/process
@@ -83,6 +89,9 @@ func ResolveClaudeSettings(ctx context.Context, workingDir string, explicitEnv m
 		if settings.Model != "" {
 			resolved.Model = settings.Model
 		}
+		if settings.AvailableModels != nil {
+			resolved.AvailableModels = append(settings.AvailableModels, resolved.AvailableModels...)
+		}
 		for key, value := range settings.Env {
 			resolved.Env[key] = value
 		}
@@ -134,13 +143,17 @@ func readClaudeSettings(ctx context.Context, path string) ClaudeSettings {
 		return ClaudeSettings{}
 	}
 	var payload struct {
-		Model string                     `json:"model"`
-		Env   map[string]json.RawMessage `json:"env"`
+		Model           string                     `json:"model"`
+		AvailableModels json.RawMessage            `json:"availableModels"`
+		Env             map[string]json.RawMessage `json:"env"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
 		return ClaudeSettings{}
 	}
 	resolved := ClaudeSettings{Model: strings.TrimSpace(payload.Model), Env: make(map[string]string)}
+	if payload.AvailableModels != nil && json.Unmarshal(payload.AvailableModels, &resolved.AvailableModels) != nil {
+		resolved.AvailableModels = []string{}
+	}
 	for _, key := range claudeSettingsEnvKeys {
 		var value string
 		if rawValue, ok := payload.Env[key]; ok && json.Unmarshal(rawValue, &value) == nil {

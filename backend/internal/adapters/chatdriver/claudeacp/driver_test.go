@@ -235,7 +235,7 @@ func TestClaudeACPLaunchEnvAddsSelectedProviderModelAsCustomOption(t *testing.T)
 func TestClaudeACPLaunchEnvDoesNotAddNativeAliasesAsCustomOptions(t *testing.T) {
 	t.Setenv("CLAUDE_MODEL_CONFIG", "")
 	t.Setenv("ANTHROPIC_CUSTOM_MODEL_OPTION", "")
-	for _, alias := range []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]"} {
+	for _, alias := range []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]", "sonnet[1m]"} {
 		t.Run(alias, func(t *testing.T) {
 			env := claudeACPLaunchEnv(nil, "/opt/claude", alias, []ports.AgentModelInfo{{ID: alias}})
 			if got := env["ANTHROPIC_CUSTOM_MODEL_OPTION"]; got != "" {
@@ -535,10 +535,10 @@ func TestClaudeSessionMetaNeverIncludesReplayContext(t *testing.T) {
 
 func TestClaudeSessionModeUsesAdapterModeIDs(t *testing.T) {
 	tests := map[ports.PermissionMode]string{
-		ports.PermissionModeDefault:           "",
-		ports.PermissionModeAcceptEdits:       "acceptEdits",
-		ports.PermissionModeAuto:              "auto",
-		ports.PermissionModeBypassPermissions: "bypassPermissions",
+		ports.PermissionModeDefault:           "default",
+		ports.PermissionModeAutoReview:        "auto",
+		ports.PermissionModeAuto:              "default",
+		ports.PermissionModeBypassPermissions: "default",
 	}
 	for permission, want := range tests {
 		if got := claudeSessionMode(permission); got != want {
@@ -616,6 +616,9 @@ func TestHistoryCheckedLoadDoesNotShareAHost(t *testing.T) {
 	cfg := acpdriver.LaunchConfig{SessionID: "s", SkillSessionID: "s", DataDir: "/data"}
 	if !sharesClaudeHost(cfg, nil) {
 		t.Fatal("an ordinary chat should share a host")
+	}
+	if sharesClaudeHost(cfg, map[string]string{"AO_SESSION_KEY": "test-key"}) {
+		t.Fatal("a session key would reach a shared Claude host")
 	}
 	cfg.RequireHistory = true
 	if sharesClaudeHost(cfg, nil) {
@@ -924,8 +927,17 @@ func TestClaudeSessionMetaDeniesWorkspaceEditsWithoutFileEdits(t *testing.T) {
 	if !reflect.DeepEqual(options["disallowedTools"], []string{"Edit(//work/repo/**)", "Write(//work/repo/**)"}) {
 		t.Fatalf("orchestrator options = %#v, want workspace edits denied", options)
 	}
-	if !reflect.DeepEqual(options["allowedTools"], []string{"mcp__ao__subagent_start"}) {
-		t.Fatalf("orchestrator lost its allowed tools: %#v", options)
+	if _, granted := options["allowedTools"]; granted || options["strictMcpConfig"] != true || options["permissionMode"] != "default" {
+		t.Fatalf("Claude must keep tool approvals and strict MCP configuration: %#v", options)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{
+		{TrustedClaudeProject: true}, {ClaudeSettingsOnly: true}, {TrustedClaudeProject: true, NoFileEdits: true, WorkspacePath: "/work/repo"},
+	} {
+		meta := claudeNestedMap(claudeNestedMap(claudeSessionMeta(cfg), "claudeCode"), "options")
+		_, pinned := meta["permissionMode"]
+		if pinned != (cfg.ClaudeSettingsOnly || cfg.NoFileEdits) || meta["strictMcpConfig"] != cfg.NoFileEdits {
+			t.Fatalf("unexpected trusted session settings: %#v", meta)
+		}
 	}
 	worker := claudeNestedMap(claudeNestedMap(claudeSessionMeta(acpdriver.LaunchConfig{}), "claudeCode"), "options")
 	if _, denied := worker["disallowedTools"]; denied {

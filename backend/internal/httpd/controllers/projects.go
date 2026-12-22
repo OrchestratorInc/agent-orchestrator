@@ -7,6 +7,7 @@ package controllers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"net/http"
 	"sync"
 
@@ -28,11 +29,7 @@ type ProjectsController struct {
 func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/projects", c.list)
 	r.Post("/projects", c.add)
-	r.Post("/projects/clone", c.clone)
-	r.Post("/projects/clone/prepare", c.prepareClone)
-	r.Post("/projects/clone/prepare/stream", c.prepareCloneStream)
-	r.Post("/projects/clone/check", c.checkCloneDestination)
-	r.Post("/projects/clone/cleanup", c.cleanupPreparedClone)
+
 	r.Post("/projects/initialize", c.initialize)
 	r.Get("/projects/{id}", c.get)
 	r.Put("/projects/{id}", c.updateSettings)
@@ -235,10 +232,31 @@ func (c *ProjectsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	if caller.From(r.Context()) != "" {
+		project := got.Project
+		if project == nil || project.ID != projectID(r) {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "SESSION_SCOPE_REQUIRED", "Project unavailable", nil)
+			return
+		}
+		summary := projectsvc.Project{ID: project.ID, Kind: project.Kind, Name: project.Name, DefaultBranch: project.DefaultBranch}
+		if cfg := project.Config; cfg != nil {
+			summary.Config = &domain.ProjectConfig{}
+			summary.Config.Worker.Harness = cfg.Worker.Harness
+			summary.Config.Orchestrator.Harness = cfg.Orchestrator.Harness
+		}
+		got.Project = &summary
+		got.Degraded = nil
+	}
 	resp, err := newGetProjectResponse(got)
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "INTERNAL_ERROR", "Internal server error", nil)
 		return
+	}
+	if r.URL.Query().Get("reviewClaude") == "true" && got.Project != nil {
+		resp.ClaudeSettingsDigest = got.Project.SettingsDigest(r.Context(), false)
+	}
+	if r.URL.Query().Get("reviewTrust") == "true" && got.Project != nil {
+		resp.ProjectTrustDigest = got.Project.SettingsDigest(r.Context(), true)
 	}
 	envelope.WriteJSON(w, http.StatusOK, resp)
 }

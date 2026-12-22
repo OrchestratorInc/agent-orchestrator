@@ -1,13 +1,11 @@
-import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { patchMutationObserverForActivity } from "./mutation-observer-activity-fix";
-import { captureRendererException } from "./telemetry";
-import { queryKeyHash } from "../../shared/sentry-config";
 
 patchMutationObserverForActivity();
 
 export const queryClient = new QueryClient({
-	queryCache: new QueryCache({ onError: (error, { queryKey: [root] }) => { void captureRendererException(error, { operation: "query", ...(typeof root === "string" ? { query_key_hash: queryKeyHash(root) } : {}) }); } }),
-	mutationCache: new MutationCache({ onError: (error) => { void captureRendererException(error, { operation: "mutation" }); } }),
+
+
 	defaultOptions: {
 		queries: {
 			staleTime: 10_000,

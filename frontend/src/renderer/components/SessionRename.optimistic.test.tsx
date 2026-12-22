@@ -24,7 +24,6 @@ vi.mock("../lib/api-client", async (importOriginal) => ({
 	hasTrustedApiBaseUrl: () => true,
 }));
 vi.mock("../lib/rename-session", () => ({ renameSession: h.renameSessionMock, renameCloudSession: vi.fn() }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, isLoading: false, error: undefined, ready: false }) }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));

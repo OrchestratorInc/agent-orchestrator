@@ -34,20 +34,20 @@ describe("project permission persistence", () => {
 		patch.mockImplementation(async (_path, { body }) => { stored = body.permissions; return { data: { project: {} } }; });
 		const { result, invalidate } = setup();
 		expect(patch).not.toHaveBeenCalled();
-		await act(async () => { await result.current.remember("bypass-permissions"); });
+		await act(async () => { await result.current.remember("default"); });
 		expect(patch).toHaveBeenCalledWith("/api/v1/projects/{id}/permissions", {
-			params: { path: { id: "project-one" } }, body: { permissions: "bypass-permissions" },
+			params: { path: { id: "project-one" } }, body: { permissions: "default" },
 		});
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "project-one"] });
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
-		await waitFor(() => expect(result.current.savedMode).toBe("bypass-permissions"));
+		await waitFor(() => expect(result.current.savedMode).toBe("default"));
 	});
 
 	it("reads the project's remembered mode and forgets it", async () => {
-		stored = "auto";
+		stored = "ask";
 		del.mockImplementation(async () => { stored = undefined; return { data: { project: {} } }; });
 		const { result, invalidate } = setup();
-		await waitFor(() => expect(result.current.savedMode).toBe("auto"));
+		await waitFor(() => expect(result.current.savedMode).toBe("ask"));
 		await act(async () => { await result.current.remember(null); });
 		expect(del).toHaveBeenCalledWith("/api/v1/projects/{id}/permissions", { params: { path: { id: "project-one" } } });
 		expect(patch).not.toHaveBeenCalled();
@@ -56,20 +56,20 @@ describe("project permission persistence", () => {
 	});
 
 	it("reports errors without claiming success and allows an explicit retry", async () => {
-		patch.mockResolvedValueOnce({ error: { message: "Project not found" } }).mockImplementationOnce(async () => { stored = "auto"; return {}; });
+		patch.mockResolvedValueOnce({ error: { message: "Project not found" } }).mockImplementationOnce(async () => { stored = "ask"; return {}; });
 		const { result, invalidate } = setup();
-		await act(async () => { await expect(result.current.remember("auto")).rejects.toEqual({ message: "Project not found" }); });
+		await act(async () => { await expect(result.current.remember("ask")).rejects.toEqual({ message: "Project not found" }); });
 		await waitFor(() => expect(result.current.error).toBe("Project not found"));
 		expect(result.current.savedMode).toBeUndefined();
 		expect(invalidate).not.toHaveBeenCalled();
-		await act(async () => { await result.current.remember("auto"); });
-		await waitFor(() => expect(result.current.savedMode).toBe("auto"));
+		await act(async () => { await result.current.remember("ask"); });
+		await waitFor(() => expect(result.current.savedMode).toBe("ask"));
 		expect(result.current.error).toBeUndefined();
 	});
 });
 
 
-it("sends source harness context so the daemon can preserve Full access across providers", async () => {
+it("sends source harness context so the daemon can check provider compatibility", async () => {
 	patch.mockResolvedValue({});
 	const { result } = setup("codex");
 	await act(async () => { await result.current.remember("default"); });
@@ -78,21 +78,14 @@ it("sends source harness context so the daemon can preserve Full access across p
 	});
 });
 
-it("reads a Codex Full access write as the bypass mode the project stores", async () => {
-	patch.mockImplementation(async () => { stored = "bypass-permissions"; return {}; });
-	const { result } = setup("codex");
-	await act(async () => { await result.current.remember("default"); });
-	await waitFor(() => expect(result.current.savedMode).toBe("bypass-permissions"));
-});
-
 it("shows a mode changed elsewhere once the project refetches", async () => {
 	patch.mockImplementation(async (_path, { body }) => { stored = body.permissions; return {}; });
 	const { result, client } = setup();
-	await act(async () => { await result.current.remember("auto"); });
-	await waitFor(() => expect(result.current.savedMode).toBe("auto"));
-	stored = "bypass-permissions";
+	await act(async () => { await result.current.remember("ask"); });
+	await waitFor(() => expect(result.current.savedMode).toBe("ask"));
+	stored = "default";
 	await act(async () => { await client.invalidateQueries({ queryKey: ["project", "project-one"] }); });
-	await waitFor(() => expect(result.current.savedMode).toBe("bypass-permissions"));
+	await waitFor(() => expect(result.current.savedMode).toBe("default"));
 });
 
 it("does not read a project for a Scratchpad session", async () => {

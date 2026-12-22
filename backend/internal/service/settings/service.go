@@ -688,7 +688,7 @@ func (s *Service) UpdateHarnessDefault(ctx context.Context, agent domain.AgentHa
 		value.DisabledModels = disabled
 	}
 	if permissions != nil {
-		if *permissions != "" && (agent != domain.HarnessClaudeCode || !slices.Contains(ports.PermissionModesStrictestFirst, *permissions)) {
+		if *permissions != "" && (agent != domain.HarnessClaudeCode || permissions.ValidateFor(agent) != nil || !slices.Contains(ports.PermissionModesStrictestFirst, *permissions)) {
 			return Snapshot{}, errors.Errorf("%w: %s does not take default permissions %q", ErrInvalidHarnessDefault, agent, *permissions)
 		}
 		value.Permissions = *permissions

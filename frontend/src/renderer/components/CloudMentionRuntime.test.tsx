@@ -41,7 +41,6 @@ vi.mock("../lib/cloud-mention-open", async (original) => ({
 	...await original<typeof import("../lib/cloud-mention-open")>(),
 	prefetchMentionedSession: mocks.prefetch,
 }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 const row = (overrides: Partial<CloudCpNotification> = {}): CloudCpNotification => ({
 	id: "n-1",

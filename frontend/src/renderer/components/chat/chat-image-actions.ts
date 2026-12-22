@@ -138,7 +138,7 @@ async function readArtifactMedia(url: string, cors: boolean, kind: "image" | "vi
 		// The bytes come without a type; an SVG decodes only with its own, which its name gives.
 		const extension = resolved.pathname.slice(resolved.pathname.lastIndexOf(".") + 1).toLowerCase();
 		const mimeType = Object.keys(EXTENSION_BY_MIME).find((type) => EXTENSION_BY_MIME[type] === extension || (extension === "jpeg" && type === "image/jpeg")) ?? "";
-		return { bytes: await aoBridge.cloudArtifact.fetch(resolved.toString()), mimeType };
+		return { bytes: await Promise.reject<Uint8Array>(new Error("Offline")), mimeType };
 	}
 	if (kind === "image") return aoBridge.chatImage.fetch(resolved.toString());
 	throw new AoError("ARTIFACT_MEDIA_UNREADABLE", "This file can't be read");

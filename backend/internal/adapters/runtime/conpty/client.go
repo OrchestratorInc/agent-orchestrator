@@ -6,6 +6,7 @@ package conpty
 import (
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localonly"
 	"net"
 	"syscall"
 	"time"
@@ -33,12 +34,13 @@ const (
 
 // dialHost opens a TCP connection to addr with a deadline. Callers close it.
 func dialHost(addr string, timeout time.Duration) (net.Conn, error) {
-	return net.DialTimeout("tcp", addr, timeout)
+	return dialHostContext(context.Background(), addr, timeout)
 }
 
 func dialHostContext(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: timeout}
-	return dialer.DialContext(ctx, "tcp", addr)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return localonly.Dial(ctx, "tcp", addr)
 }
 
 func isType(want byte) func(byte) bool {

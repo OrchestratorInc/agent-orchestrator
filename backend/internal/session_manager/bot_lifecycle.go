@@ -160,9 +160,11 @@ type pendingBotCleanup struct {
 }
 
 type pendingBotCleanupRepo struct {
-	Name      string   `json:"name"`
-	Path      string   `json:"path"`
-	PreRemove []string `json:"preRemove"`
+	BotID     domain.BotID        `json:"botID"`
+	Setup     domain.BotRepoSetup `json:"setup"`
+	Name      string              `json:"name"`
+	Path      string              `json:"path"`
+	PreRemove []string            `json:"preRemove"`
 }
 
 // pendingBotCleanupPath sits beside the session folder, in the bot's folder,
@@ -176,8 +178,8 @@ func pendingBotCleanupPath(folder string) string {
 func savePendingBotCleanup(src SessionSource) error {
 	saved := pendingBotCleanup{Env: src.Env}
 	for _, repo := range src.Repos {
-		if len(repo.Setup.PreRemove) > 0 {
-			saved.Repos = append(saved.Repos, pendingBotCleanupRepo{Name: repo.Name, Path: repo.Path, PreRemove: repo.Setup.PreRemove})
+		if len(repo.Setup.PreRemove) > 0 && repo.Setup.Trusted(string(src.Bot.ID), repo.Path) {
+			saved.Repos = append(saved.Repos, pendingBotCleanupRepo{Name: repo.Name, Path: repo.Path, BotID: src.Bot.ID, Setup: repo.Setup})
 		}
 	}
 	if len(saved.Repos) == 0 {
@@ -204,9 +206,10 @@ func loadPendingBotCleanup(folder string) (SessionSource, bool, error) {
 	}
 	src := SessionSource{Kind: domain.KindWorker, Folder: folder, Env: saved.Env}
 	for _, repo := range saved.Repos {
+		src.Bot.ID = repo.BotID
 		src.Repos = append(src.Repos, SourceRepo{
 			Repo:  botrepos.Repo{Name: repo.Name, Path: repo.Path},
-			Setup: domain.BotRepoSetup{PreRemove: repo.PreRemove},
+			Setup: repo.Setup,
 		})
 	}
 	return src, true, nil
@@ -275,7 +278,7 @@ func (m *Manager) runBotPreRemove(src SessionSource) error {
 	// Cleanup belongs to the daemon, not the request or its teardown deadline.
 	ctx := m.backgroundContext
 	for _, repo := range src.Repos {
-		if len(repo.Setup.PreRemove) == 0 {
+		if len(repo.Setup.PreRemove) == 0 || !repo.Setup.Trusted(string(src.Bot.ID), repo.Path) {
 			continue
 		}
 		dir := filepath.Join(src.Folder, repo.Name)

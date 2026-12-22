@@ -49,17 +49,17 @@ func TestHarnessDefaultPermissionsAndModelsKeepEachOther(t *testing.T) {
 	if got := svc.DefaultPermissions(ctx, domain.HarnessClaudeCode); got != "" {
 		t.Fatalf("unset permissions = %q", got)
 	}
-	if _, err := svc.UpdateHarnessDefault(ctx, domain.HarnessClaudeCode, nil, ptr(domain.PermissionModeBypassPermissions)); err != nil {
+	if _, err := svc.UpdateHarnessDefault(ctx, domain.HarnessClaudeCode, nil, ptr(domain.PermissionModeAutoReview)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateHarnessDefault(ctx, domain.HarnessClaudeCode, ptr([]string{"haiku"}), nil); err != nil {
 		t.Fatal(err)
 	}
-	want := domain.HarnessDefault{DisabledModels: []string{"haiku"}, Permissions: domain.PermissionModeBypassPermissions}
+	want := domain.HarnessDefault{DisabledModels: []string{"haiku"}, Permissions: domain.PermissionModeAutoReview}
 	if got := harnessDefault(t, svc, domain.HarnessClaudeCode); !reflect.DeepEqual(got, want) {
 		t.Fatalf("saved = %+v, want %+v", got, want)
 	}
-	if got := svc.DefaultPermissions(ctx, domain.HarnessClaudeCode); got != domain.PermissionModeBypassPermissions {
+	if got := svc.DefaultPermissions(ctx, domain.HarnessClaudeCode); got != domain.PermissionModeAutoReview {
 		t.Fatalf("permissions = %q", got)
 	}
 	if _, err := svc.UpdateHarnessDefault(ctx, domain.HarnessClaudeCode, nil, ptr(domain.PermissionMode(""))); err != nil {
@@ -70,6 +70,7 @@ func TestHarnessDefaultPermissionsAndModelsKeepEachOther(t *testing.T) {
 	}
 	for agent, mode := range map[domain.AgentHarness]domain.PermissionMode{
 		domain.HarnessClaudeCode: "yolo", domain.HarnessCodex: domain.PermissionModeAuto,
+		domain.HarnessOpenCode: domain.PermissionModeAutoReview, domain.HarnessCopilot: domain.PermissionModeBypassPermissions,
 	} {
 		if _, err := svc.UpdateHarnessDefault(ctx, agent, nil, &mode); !errors.Is(err, ErrInvalidHarnessDefault) {
 			t.Fatalf("%s %q: %v", agent, mode, err)

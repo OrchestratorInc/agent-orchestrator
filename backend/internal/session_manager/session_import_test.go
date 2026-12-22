@@ -278,7 +278,9 @@ func TestImportedWorkspaceSetupRetriesWithoutRecopy(t *testing.T) {
 	m, st, _ := newChatManager(t, launcher)
 	workspace := t.TempDir()
 	project := st.projects["mer"]
+	project.Path = t.TempDir()
 	project.Config.PostCreate = []string{"exit 9"}
+	project.Config.ScriptTrust = domain.ScriptTrustDigest(project.ID, project.Path, project.Config)
 	st.projects["mer"] = project
 	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
 	rec.Metadata = domain.SessionMetadata{WorkspacePath: workspace, Branch: "ao/import", ProviderConversationID: "thread-1", ImportSource: &domain.SessionImportSource{NativeID: "thread-1", ConfigDir: "/provider-home", Transferred: true}}

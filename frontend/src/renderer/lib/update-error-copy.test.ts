@@ -48,7 +48,6 @@ describe("localizedUpdateError", () => {
 		for (const info of infos()) {
 			const text = localizedUpdateError(updateErrorSentence(info), info, "Update failed.", t);
 			expect(text).not.toBe(updateErrorSentence(info));
-			expect(text).not.toMatch(/\{\{|settings\.updates/);
 			if (info.kind === "http-error") expect(text).toContain("403");
 			if (info.kind === "detail") expect(text).toContain("Something odd");
 		}

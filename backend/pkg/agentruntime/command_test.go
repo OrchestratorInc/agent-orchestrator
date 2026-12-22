@@ -26,7 +26,7 @@ func TestBuildLaunchCommands(t *testing.T) {
 				Harness:          HarnessClaudeCode,
 				Binary:           "/usr/bin/claude",
 				SessionID:        "session-1",
-				Permission:       PermissionAcceptEdits,
+				Permission:       PermissionDefault,
 				AllowedTools:     []string{"Read", "Bash(git diff:*)"},
 				DisallowedTools:  []string{"Write"},
 				Model:            " claude-sonnet ",
@@ -36,7 +36,7 @@ func TestBuildLaunchCommands(t *testing.T) {
 			want: []string{
 				"/usr/bin/claude",
 				"--session-id", ClaudeSessionID("session-1"),
-				"--permission-mode", "acceptEdits",
+				"--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config",
 				"--allowedTools", "Read,Bash(git diff:*)",
 				"--disallowedTools", "Write",
 				"--model", "claude-sonnet",
@@ -50,7 +50,7 @@ func TestBuildLaunchCommands(t *testing.T) {
 				Harness:       HarnessCodex,
 				Binary:        "/usr/bin/codex",
 				WorkspacePath: "/workspace",
-				Permission:    PermissionAuto,
+				Permission:    PermissionDefault,
 				ProviderArgs:  []string{"-c", "hooks.SessionStart=[]"},
 				Model:         " gpt-5 ",
 				SystemPrompt:  "act as worker",
@@ -60,11 +60,11 @@ func TestBuildLaunchCommands(t *testing.T) {
 				"/usr/bin/codex",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
-				"--ask-for-approval", "on-request",
-				"-c", `approvals_reviewer="auto_review"`,
+
+				"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`, "-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+
 				"-c", "hooks.SessionStart=[]",
-				"-c", "projects={'/workspace'={trust_level=\"trusted\"}}",
+
 				"--model", "gpt-5",
 				"-c", "developer_instructions='act as worker'",
 				"--", "fix auth",
@@ -75,13 +75,13 @@ func TestBuildLaunchCommands(t *testing.T) {
 			cfg: LaunchConfig{
 				Harness:    HarnessCursor,
 				Binary:     "/usr/bin/cursor-agent",
-				Permission: PermissionBypassPermissions,
+				Permission: PermissionDefault,
 				Model:      " claude-4 ",
 				Prompt:     "-fix auth",
 			},
 			want: []string{
 				"/usr/bin/cursor-agent",
-				"--yolo",
+
 				"--model", "claude-4",
 				"--", "-fix auth",
 			},
@@ -91,17 +91,17 @@ func TestBuildLaunchCommands(t *testing.T) {
 			// caller-written OPENCODE_CONFIG (v2 has no flags for them), so the argv
 			// is just the approval flag plus the task prompt. Auto and bypass both
 			// map to --auto.
-			name: "opencode auto",
+			name: "opencode interactive",
 			cfg: LaunchConfig{
 				Harness:    HarnessOpenCode,
 				Binary:     "/usr/bin/opencode",
-				Permission: PermissionAuto,
+				Permission: PermissionDefault,
 				Model:      "anthropic/claude-opus-4-8",
 				Prompt:     "fix auth",
 			},
 			want: []string{
 				"/usr/bin/opencode",
-				"--auto",
+
 				"--prompt", "fix auth",
 			},
 		},
@@ -143,12 +143,12 @@ func TestBuildRestoreCommands(t *testing.T) {
 				Harness:    HarnessClaudeCode,
 				Binary:     "claude",
 				SessionID:  "session-1",
-				Permission: PermissionBypassPermissions,
+				Permission: PermissionDefault,
 				Prompt:     "continue",
 			},
 			want: []string{
 				"claude",
-				"--permission-mode", "bypassPermissions",
+				"--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config",
 				"--resume", ClaudeSessionID("session-1"),
 				"--", "continue",
 			},
@@ -161,11 +161,11 @@ func TestBuildRestoreCommands(t *testing.T) {
 				SessionID:  "session-1",
 				Model:      "  claude-opus-4-5  ",
 				Effort:     "  high  ",
-				Permission: PermissionBypassPermissions,
+				Permission: PermissionDefault,
 			},
 			want: []string{
 				"claude",
-				"--permission-mode", "bypassPermissions",
+				"--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config",
 				"--model", "claude-opus-4-5",
 				"--effort", "high",
 				"--resume", ClaudeSessionID("session-1"),
@@ -177,14 +177,14 @@ func TestBuildRestoreCommands(t *testing.T) {
 				Harness:    HarnessCodex,
 				Binary:     "codex",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "thread-1"},
-				Permission: PermissionAcceptEdits,
+				Permission: PermissionDefault,
 			},
 			want: []string{
 				"codex", "resume",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
-				"--ask-for-approval", "on-request",
+
+				"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`, "-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 				"thread-1",
 			},
 		},
@@ -194,9 +194,9 @@ func TestBuildRestoreCommands(t *testing.T) {
 				Harness:    HarnessCursor,
 				Binary:     "cursor-agent",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "chat-1"},
-				Permission: PermissionAuto,
+				Permission: PermissionDefault,
 			},
-			want: []string{"cursor-agent", "--force", "--resume", "chat-1"},
+			want: []string{"cursor-agent", "--resume", "chat-1"},
 		},
 		{
 			// opencode resumes by its plugin-captured native id via --session; bypass
@@ -206,10 +206,10 @@ func TestBuildRestoreCommands(t *testing.T) {
 				Harness:    HarnessOpenCode,
 				Binary:     "opencode",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "ses_abc"},
-				Permission: PermissionBypassPermissions,
+				Permission: PermissionDefault,
 				Prompt:     "keep going",
 			},
-			want: []string{"opencode", "--auto", "--session", "ses_abc", "--prompt", "keep going"},
+			want: []string{"opencode", "--session", "ses_abc", "--prompt", "keep going"},
 		},
 	}
 
@@ -243,9 +243,9 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 				Binary:     "claude",
 				SessionID:  "session-1",
 				Model:      "claude-4-5",
-				Permission: PermissionBypassPermissions,
+				Permission: PermissionDefault,
 			},
-			want: []string{"claude", "--permission-mode", "bypassPermissions", "--model", "claude-4-5", "--resume", ClaudeSessionID("session-1")},
+			want: []string{"claude", "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config", "--model", "claude-4-5", "--resume", ClaudeSessionID("session-1")},
 		},
 		{
 			name: "codex",
@@ -255,15 +255,15 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 				SessionID:  "session-1",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "thread-1"},
 				Model:      "gpt-5",
-				Permission: PermissionAuto,
+				Permission: PermissionDefault,
 			},
 			want: []string{
 				"codex", "resume",
 				"-c", "check_for_update_on_startup=false",
 				"-c", "notice.hide_rate_limit_model_nudge=true",
-				"--dangerously-bypass-hook-trust",
-				"--ask-for-approval", "on-request",
-				"-c", `approvals_reviewer="auto_review"`,
+
+				"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`, "-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+
 				"--model", "gpt-5",
 				"thread-1",
 			},
@@ -276,9 +276,9 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 				SessionID:  "session-1",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "chat-1"},
 				Model:      "claude-4",
-				Permission: PermissionAuto,
+				Permission: PermissionDefault,
 			},
-			want: []string{"cursor-agent", "--force", "--model", "claude-4", "--resume", "chat-1"},
+			want: []string{"cursor-agent", "--model", "claude-4", "--resume", "chat-1"},
 		},
 	}
 	for _, test := range tests {
@@ -310,8 +310,8 @@ func TestRestoreIdentityRequiresCapturedIDOutsideClaude(t *testing.T) {
 func TestPermissionPolicyForMode(t *testing.T) {
 	tests := map[SessionMode]PermissionPolicy{
 		SessionModeReadOnly: PermissionDefault,
-		SessionModeStandard: PermissionAuto,
-		SessionModeTrusted:  PermissionBypassPermissions,
+		SessionModeStandard: PermissionDefault,
+		SessionModeTrusted:  PermissionDefault,
 		"unknown":           PermissionDefault,
 	}
 	for mode, want := range tests {
@@ -332,7 +332,7 @@ func TestClaudeNativeSessionIDValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(cmd, []string{"claude", "--session-id", id}) {
+	if !reflect.DeepEqual(cmd, []string{"claude", "--session-id", id, "--permission-mode", "manual", "--setting-sources", "user", "--strict-mcp-config"}) {
 		t.Fatalf("command = %#v", cmd)
 	}
 
@@ -383,5 +383,16 @@ func TestClaudeEffortFlag(t *testing.T) {
 				t.Fatalf("--effort must be omitted entirely, got %q in %v", found, cmd)
 			}
 		})
+	}
+}
+
+func TestUnsafePermissionRejectedOnLaunchAndResume(t *testing.T) {
+	for _, policy := range []PermissionPolicy{PermissionAcceptEdits, PermissionAuto, PermissionBypassPermissions, "unknown"} {
+		if _, err := BuildLaunchCommand(LaunchConfig{Harness: HarnessCodex, Binary: "codex", Permission: policy}); err == nil {
+			t.Errorf("accepted %q on start", policy)
+		}
+		if _, _, err := BuildRestoreCommand(RestoreConfig{Harness: HarnessCodex, Binary: "codex", Permission: policy, Metadata: map[string]string{MetadataKeyAgentSessionID: "thread"}}); err == nil {
+			t.Errorf("accepted %q on resume", policy)
+		}
 	}
 }

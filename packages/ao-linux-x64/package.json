@@ -1,15 +1,16 @@
 {
-	"name": "@aoagents/ao-linux-x64",
-	"version": "0.10.0",
-	"description": "Orchestrator CLI binary for Linux x64.",
-	"license": "MIT",
-	"os": [
-		"linux"
-	],
-	"cpu": [
-		"x64"
-	],
-	"files": [
-		"bin/ao"
-	]
+  "name": "@aoagents/ao-linux-x64",
+  "version": "0.10.0",
+  "description": "Orchestrator CLI binary for Linux x64.",
+  "license": "MIT",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/ao"
+  ],
+  "private": true
 }

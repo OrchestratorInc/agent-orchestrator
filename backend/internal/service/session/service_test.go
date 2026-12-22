@@ -20,10 +20,10 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	faults "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -6963,12 +6963,12 @@ func TestWorkspaceGitReadFailureReportsOncePerStateChange(t *testing.T) {
 		if !errors.As(err, &apiErr) || apiErr.Code != "WORKSPACE_GIT_READ_FAILED" {
 			t.Fatalf("%s: client sees %v, want WORKSPACE_GIT_READ_FAILED", step.name, err)
 		}
-		if got := sentryobs.IsRepeat(err); got != step.repeat {
+		if got := faults.IsRepeat(err); got != step.repeat {
 			t.Errorf("%s: skipped by Sentry = %v, want %v", step.name, got, step.repeat)
 		}
 	}
 	other := classifyWorkspaceGitError(context.Background(), filepath.Join(t.TempDir(), "w-2"), "status", errors.New("git exit"), "fatal: bad object HEAD")
-	if sentryobs.IsRepeat(other) {
+	if faults.IsRepeat(other) {
 		t.Error("a second workspace's first failure was skipped")
 	}
 }
@@ -6990,10 +6990,10 @@ func TestWorkspaceGitRecoveryIsScopedToOperation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if sentryobs.IsRepeat(read("status")) {
+		if faults.IsRepeat(read("status")) {
 			t.Error("recovered status was still suppressed")
 		}
-		if !sentryobs.IsRepeat(read("diff")) {
+		if !faults.IsRepeat(read("diff")) {
 			t.Error("successful status rearmed unrelated diff")
 		}
 	}

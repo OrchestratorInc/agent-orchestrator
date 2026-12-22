@@ -295,10 +295,10 @@ describe("ApiKeysSection", () => {
 });
 
 describe("Settings > API keys", () => {
-	it("shows only in Developer mode, with Cloud on and the control plane offering keys", () => {
+	it("keeps hosted keys hidden even with legacy developer and Cloud settings", () => {
 		const shows = (developerMode: boolean, apiKeys: boolean) =>
 			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false, developerMode, apiKeys }).some((item) => item.id === "apiKeys");
-		expect(shows(true, true)).toBe(true);
+		expect(shows(true, true)).toBe(false);
 		expect(shows(false, true)).toBe(false);
 		expect(shows(true, false)).toBe(false);
 	});

@@ -49,7 +49,9 @@ function fakeContext() {
 }
 
 const SIZE = 240;
-const PAYLOAD = "aomobile://pair#abc";
+it("refuses mobile pairing payloads before generating a matrix", () => {
+	expect(() => encodeQr("aomobile://pair#fixture")).toThrow("Mobile pairing is not available");
+});
 
 beforeEach(() => {
 	vi.stubGlobal("Path2D", FakePath2D);
@@ -59,8 +61,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function paint(options: { showLogo: boolean; logo?: HTMLImageElement | null }, payload = PAYLOAD) {
-	const matrix = encodeQr(payload, { version: 17 });
+function paint(options: { showLogo: boolean; logo?: HTMLImageElement | null }) {
+	const matrix = { modules: 85, version: 17, isDark: (row: number, col: number) => (row + col) % 2 === 0 };
 	const margin = quietZonePx(SIZE, matrix.modules);
 	const { ctx, events } = fakeContext();
 	paintQr(ctx, matrix, { size: SIZE, margin, ...options });

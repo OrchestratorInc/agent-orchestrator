@@ -42,13 +42,14 @@ type ChatControllerStart struct {
 	Harness   domain.AgentHarness
 	// CreatedBy is who started the session, when the caller knows it; empty means
 	// read it from the store.
-	CreatedBy     domain.SessionCreator
-	DataDir       string
-	WorkspacePath string
-	Env           map[string]string
-	Model         string
-	Effort        string
-	Permissions   PermissionMode
+	CreatedBy         domain.SessionCreator
+	DataDir           string
+	WorkspacePath     string
+	Env               map[string]string
+	Model             string
+	Effort            string
+	Permissions       PermissionMode
+	CheckProjectTrust func(context.Context, domain.ProjectID, string, bool) bool
 	// ReadOnly forces the provider's native sandbox to reject workspace writes.
 	// Reviewer-owned conversations set this independently of approval behavior.
 	ReadOnly bool

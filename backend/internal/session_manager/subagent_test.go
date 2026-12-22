@@ -233,6 +233,20 @@ func TestSubagentRefusedInPlanModeOrWithoutARunningParent(t *testing.T) {
 	}
 }
 
+func TestAutoReviewModeDoesNotGrantChildApproval(t *testing.T) {
+	m := &Manager{}
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		project := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAutoReview}}
+		ceiling := m.childPermissionCeiling(domain.PermissionModeAutoReview, harness, project)
+		if got, err := clampPermission(harness, "", "", ceiling, nil); err != nil || got != domain.PermissionModeDefault {
+			t.Fatalf("%s child inherited %q, %v", harness, got, err)
+		}
+		if _, err := clampPermission(harness, domain.PermissionModeAutoReview, "", ceiling, nil); !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+			t.Fatalf("%s child requested automatic review, got %v", harness, err)
+		}
+	}
+}
+
 func TestClampPermission(t *testing.T) {
 	const (
 		ask    = ports.PermissionModeDefault

@@ -14,7 +14,6 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { useUiStore } from "../stores/ui-store";
@@ -28,6 +27,7 @@ import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettin
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
+import { ProjectTrustSettings } from "./ProjectTrust";
 import { Button } from "./ui/button";
 
 type Project = components["schemas"]["Project"];
@@ -295,10 +295,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		try {
 			const result = await persist(values, baseline);
-			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {
-			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId });
 			throw error;
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
@@ -318,11 +316,14 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		reviewerWarning={reviewerTrustWarning} intakeWarning={otherIntake.length ? t("settings.project.intakeElsewhere", { computers: otherIntake.join(", ") }) : undefined} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
-		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
+		generalExtra={<>
+			{!hostId && project.kind === "single_repo" && <ProjectTrustSettings project={project} />}
+			{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
+		</>}
 		renderAgent={(props) => <LocalAgentPicker {...props} projectId={projectId} hostId={hostId} agentsQuery={agentsQuery} />} />;
 }
 

@@ -31,9 +31,11 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-// configure mirrors the TUI launch: the session workspace is trusted for this process only (--skip-trust), and AO's mode selects --approval-mode.
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	args := []string{"--acp", "--skip-trust", "--approval-mode", approvalMode(cfg.Permissions)}
+	if err := cfg.Permissions.ValidateFor("gemini"); err != nil {
+		return nil, nil, err
+	}
+	args := []string{"--acp", "--approval-mode", approvalMode(cfg.Permissions)}
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		args = append(args, "--model", model)
 	}
@@ -42,13 +44,6 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 
 // approvalMode maps AO's permission mode onto Gemini's --approval-mode.
 func approvalMode(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		// Like the TUI, auto keeps Gemini's shell and tool approvals; only bypass is yolo.
-		return "auto_edit"
-	case ports.PermissionModeBypassPermissions:
-		return "yolo"
-	default:
-		return "default"
-	}
+
+	return "default"
 }

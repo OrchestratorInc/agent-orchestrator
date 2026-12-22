@@ -130,6 +130,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // --interactive to land in an input-ready terminal without inventing an initial
 // task.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("goose"); err != nil {
+		return nil, err
+	}
 	binary, err := p.gooseBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -165,6 +168,9 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 // interactive session command. Unlike run, this stays ready for new input.
 // --system is supported by session as well as run (verified session --help).
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("goose"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -264,16 +270,8 @@ func gooseModeEnvPrefix(mode ports.PermissionMode) []string {
 //   - bypass-permissions → auto: Goose's fully-autonomous mode is the nearest
 //     equivalent to bypass.
 func gooseMode(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return "smart_approve"
-	case ports.PermissionModeAuto:
-		return "auto"
-	case ports.PermissionModeBypassPermissions:
-		return "auto"
-	default:
-		return ""
-	}
+
+	return ""
 }
 
 // gooseBinarySpec locates the goose binary: PATH first, then the install

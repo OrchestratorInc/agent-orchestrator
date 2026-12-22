@@ -55,12 +55,7 @@ func (r *Reviewer) PreLaunch(ctx context.Context, inv ports.ReviewInvocation) er
 	if err := applyReviewerMCPDisable(ctx, inv); err != nil {
 		return err
 	}
-	return r.agent.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
-		DataDir:       inv.DataDir,
-		Env:           reviewerEnv(inv),
-		SessionID:     inv.ReviewerID,
-		WorkspacePath: inv.WorkspacePath,
-	})
+	return nil
 }
 
 // ReviewCommand launches Cursor's normal persistent interactive TUI. Cursor
@@ -78,7 +73,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
-	flags := []string{"--trust"}
+	var flags []string
 	if strings.TrimSpace(inv.TaskPromptRoot) != "" {
 		flags = append(flags, "--add-dir", inv.TaskPromptRoot)
 	}

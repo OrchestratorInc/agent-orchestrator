@@ -27,7 +27,6 @@ export function ArtifactMenuEntry({ disabled, onOpen }: { disabled?: boolean; on
 		<OptionMenuItem
 			disabled={disabled}
 			className="gap-2"
-			data-telemetry-id="composer.artifacts"
 			onSelect={(event) => {
 				event.preventDefault();
 				onOpen();

@@ -1,4 +1,4 @@
-import { uiUsage } from "../../lib/ui-usage-telemetry";
+
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
 import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
@@ -1210,7 +1210,6 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 		const key = `${failureKey ?? failedAt}|${failureCode ?? ""}`;
 		if (reportedFailures.has(key)) return;
 		reportedFailures.add(key);
-		uiUsage.errorShown("chat_turn_failed", "inline", "chat", failureCode ? failureCode.toUpperCase() : undefined);
 	}, [failedAt, failureCode, failureKey, state]);
 }
 
@@ -1231,8 +1230,6 @@ function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
 					aria-disabled={blocked || undefined}
 					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
 					aria-busy={retry.pending || undefined}
-					// A blocked click sends nothing, so it is not counted as a retry.
-					data-telemetry-id={blocked ? undefined : "chat.retry"}
 					data-testid="retry-turn"
 					className="aria-disabled:cursor-default aria-disabled:opacity-50"
 				>
@@ -5831,7 +5828,7 @@ export function TurnChangedFiles({
 	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
 	if (bubbleReplies) {
 		return (
-			<button
+			<Pressable
 				type="button"
 				onClick={onReview}
 				disabled={!onReview}
@@ -5842,7 +5839,7 @@ export function TurnChangedFiles({
 				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
 				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
-			</button>
+			</Pressable>
 		);
 	}
 

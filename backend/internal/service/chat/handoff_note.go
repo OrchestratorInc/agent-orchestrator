@@ -294,6 +294,9 @@ func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRec
 		Terminal:      domain.NormalizeSessionMode(record.Mode) == domain.SessionModeTUI,
 		HistoryFiles:  s.handoffHistoryFiles(record, turns),
 	}
+	if record.Metadata.IsDirectCheckout() {
+		input.Branch = ""
+	}
 	if reset {
 		input.SessionTitle = ""
 		input.OriginalTask = ""

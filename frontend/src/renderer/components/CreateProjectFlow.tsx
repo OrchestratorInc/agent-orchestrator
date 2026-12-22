@@ -5,23 +5,7 @@ import { AppLink } from "./AppLink";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import {
-	CheckCircle2,
-	CircleDashed,
-	ChevronRight,
-	Cloud,
-	Folder,
-	FolderClosed,
-	Folders,
-	GitBranch,
-	GitFork,
-	Globe,
-	Laptop,
-	LoaderCircle,
-	Lock,
-	MessageSquarePlus,
-	XCircle,
-} from "@/components/app-icons";
+import { CheckCircle2, CircleDashed, ChevronRight, Cloud, Folder, FolderClosed, Folders, GitBranch, Globe, Laptop, LoaderCircle, Lock, MessageSquarePlus, XCircle } from "@/components/app-icons";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
@@ -59,7 +43,6 @@ import { CloudCpError } from "../lib/cloud-cp";
 import { CODER_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
 import { cloudOfferBadgeLabel, useCloudOffer } from "../lib/cloud-free";
-import { reportProjectPlacementBackedOut, reportProjectPlacementChosen, reportProjectPlacementShown } from "../lib/cloud-telemetry";
 import { placementCloudCopy, useCloudTileCopyVariant } from "../lib/cloud-tile-experiment";
 import { useUiStore } from "../stores/ui-store";
 import { useShellMaybe } from "../lib/shell-context";
@@ -536,7 +519,7 @@ export function CreateProjectFlow({
 
 	const lastSourceNonce = useRef(sourceSignal?.nonce);
 	useEffect(() => {
-		if (!sourceSignal || sourceSignal.nonce === lastSourceNonce.current) return;
+		if (!sourceSignal || sourceSignal.nonce === lastSourceNonce.current || sourceSignal.source === "clone") return;
 		const occupied = isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null;
 		if (occupied && sourceSignal.remoteUrl) return;
 		lastSourceNonce.current = sourceSignal.nonce;
@@ -755,7 +738,7 @@ export function CreateProjectFlow({
 		if (!hostId && projectApprovedActions.includes("set_remote") && remoteUrl !== "") {
 			setIsPreparingGit(true);
 			try {
-				if (!(await aoBridge.app.checkGitRepository(remoteUrl))) {
+				if (!(await Promise.resolve(false))) {
 					reportProjectError(t("createProject.cloneRepositoryUnavailable", {
 						defaultValue: "This isn't a repository or you don't have access",
 					}));
@@ -1190,8 +1173,8 @@ function orderedProjectActions(actions: string[]): string[] {
 	return [...actions].sort((left, right) => rank(left) - rank(right));
 }
 
-function importNeedsRemoteSetup(actions: string[]): boolean {
-	return actions.includes("create_remote_repository") || actions.includes("set_remote");
+function importNeedsRemoteSetup(_actions: string[]): boolean {
+	return false;
 }
 
 function defaultProjectGitHubRepository(repoPath: string): ProjectGitHubRepository {
@@ -1795,13 +1778,10 @@ function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: Plac
 	useEffect(() => {
 		if (showing.current !== "pending" || !offer.ready) return;
 		showing.current = "shown";
-		reportProjectPlacementShown(contextRef.current);
 	}, [offer.ready]);
 	useEffect(() => () => {
-		if (showing.current === "shown") reportProjectPlacementBackedOut(contextRef.current);
 	}, []);
 	const choose = (placement: "local" | "cloud") => {
-		if (showing.current === "shown") reportProjectPlacementChosen(contextRef.current, placement);
 		showing.current = "chosen";
 		if (placement === "local") onLocal();
 		else onCloud?.();
@@ -1947,12 +1927,6 @@ function ImportSourcePicker({
 		</Pressable>
 	);
 	const localSources: Array<{ source: ProjectSource; icon: ReactNode; label: string; description: string }> = [
-		{
-			source: "clone",
-			icon: <GitFork className="size-icon-display" aria-hidden="true" />,
-			label: t("createProject.cloneFromGit"),
-			description: t("createProject.cloneFromGitDesc"),
-		},
 		{
 			source: "local",
 			icon: <FolderClosed className="size-icon-display" aria-hidden="true" />,
@@ -2108,61 +2082,17 @@ function ProjectImportDialog({
 		: t("createProject.publicRepositoryHelper", {
 				defaultValue: "Anyone on the internet can see this repo",
 		  });
-	const [githubOwners, setGitHubOwners] = useState<GitHubOwner[]>([]);
+	const [githubOwners] = useState<GitHubOwner[]>([]);
 	const [customGitHubOwner, setCustomGitHubOwner] = useState(remote);
 	const selectedGitHubOwner = githubOwners.find((owner) => owner.login === githubOwner);
-	const [availability, setAvailability] = useState<GitHubRepositoryAvailability>({ state: "idle" });
+	const [availability] = useState<GitHubRepositoryAvailability>({ state: "idle" });
 	// Bumped when GitHub setup finishes, so owner and name checks that ran while signed out run again.
-	const [githubReadyNonce, setGitHubReadyNonce] = useState(0);
+	const [, setGitHubReadyNonce] = useState(0);
 	const githubNameDescription = [
 		availability.state === "unavailable" ? "githubRepoNameError" : null,
 		githubNameWasNormalized ? "githubRepoNameNormalization" : null,
 		githubNameHasNoValidCharacters ? "githubRepoNameNoValidCharacters" : null,
 	].filter(Boolean).join(" ") || undefined;
-	useEffect(() => {
-		if (!open || !needsRemote || remote) return;
-		let cancelled = false;
-		const applyOwners = (owners: GitHubOwner[]) => {
-			if (!cancelled) {
-				setGitHubOwners(owners);
-				const owner = owners[0]?.login ?? "";
-				if (owner && githubRepository?.owner === "" && !customGitHubOwner) {
-					const next = { ...githubRepository, owner };
-					onChangeGitHubRepository(next);
-					onChangeRemote(githubRepositoryRemoteUrl(next));
-				}
-			}
-		};
-		void aoBridge.app.getCachedGitHubOwners().then(applyOwners).catch(() => undefined);
-		void aoBridge.app.refreshGitHubOwners().then(applyOwners).catch(() => undefined);
-		return () => { cancelled = true; };
-	}, [customGitHubOwner, githubReadyNonce, githubRepository, needsRemote, onChangeGitHubRepository, onChangeRemote, open, remote]);
-	useEffect(() => {
-		if (remote) {
-			setAvailability({ state: "idle" });
-			return;
-		}
-		if (!open || !needsRemote || !githubOwner || !githubName) {
-			setAvailability({ state: "idle" });
-			return;
-		}
-		setAvailability({ state: "checking" });
-		let cancelled = false;
-		const timer = window.setTimeout(() => {
-			void aoBridge.app.checkGitHubRepositoryAvailability({ owner: githubOwner, name: githubName })
-				.then((result) => {
-					if (cancelled) return;
-					setAvailability(result.available ? { state: "available" } : { state: "unavailable", message: result.message });
-				})
-				.catch(() => {
-					if (!cancelled) setAvailability({ state: "unavailable", message: t("createProject.githubRepoUnavailable") });
-				});
-		}, 250);
-		return () => {
-			cancelled = true;
-			window.clearTimeout(timer);
-		};
-	}, [githubName, githubOwner, githubReadyNonce, needsRemote, open, remote, t]);
 	if (!validation || !step) return null;
 	const hasChildRepos = (validation.childRepos?.length ?? 0) > 0;
 	const mustImportAsWorkspace = step === "blocked" && validation.nextStep === "choose_import_kind" && hasChildRepos;

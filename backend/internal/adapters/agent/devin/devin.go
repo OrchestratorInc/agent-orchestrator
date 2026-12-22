@@ -86,6 +86,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // The `-- <prompt>` form starts an interactive session. Do not use `-p`, which
 // is Devin's non-interactive print mode.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("devin"); err != nil {
+		return nil, err
+	}
 	binary, err := p.devinBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -118,21 +121,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if cfg.WorkspacePath == "" {
-		return nil
-	}
-	nativePath, err := devinTrustedWorkspacesPath()
-	if err != nil {
-		return err
-	}
-	if err := ensureDevinNativeWorkspaceTrusted(nativePath, cfg.WorkspacePath); err != nil {
-		return err
-	}
-	cfgPath, err := devinClaudeConfigPath()
-	if err != nil {
-		return err
-	}
-	return ensureDevinWorkspaceTrusted(cfgPath, cfg.WorkspacePath)
+	return cfg.Prepare("devin")
 }
 
 // GetAgentHooks installs Devin's AO-managed workspace hook configuration.
@@ -144,6 +133,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 // when we have a hook-captured native id. ok=false otherwise (fall back to fresh
 // launch in the manager).
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("devin"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -199,16 +191,7 @@ func (p *Plugin) devinBinary(ctx context.Context) (string, error) {
 // appendApprovalFlags maps AO's permission modes onto Devin's native permission
 // values.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to Devin's config.
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--permission-mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--permission-mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--permission-mode", "dangerous")
-	}
+
 }
 
 func devinClaudeConfigPath() (string, error) {

@@ -10,11 +10,8 @@ import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } fr
 import { apiClient, apiErrorCode } from "../../lib/api-client";
 import { writeChatComposerText } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, INTRO_CHAT_DRAFT_ID as DRAFT_ID, INTRO_CHAT_DRAFT_SCOPE as DRAFT_SCOPE, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat } from "../../lib/intro-chat";
-import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
-import { reportOnboardingStep } from "../../lib/onboarding-telemetry";
 import { readProjectDefaults } from "../../lib/project-defaults";
 import { isChatPreflightCode, spawnOrchestrator } from "../../lib/spawn-orchestrator";
-import { captureRendererEvent } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspace";
@@ -63,7 +60,6 @@ export function IntroChat() {
 		return () => setIntroChatHighlightHandler(null);
 	}, []);
 	useEffect(() => {
-		reportOnboardingStep("intro_chat", "viewed");
 	}, []);
 
 	// A project added while the chat is up ends it. The Add Project flow lands
@@ -81,7 +77,6 @@ export function IntroChat() {
 		// Added through Add Project: the funnel closes the chat and the flow lands on the orchestrator.
 		if (useUiStore.getState().projectCreationPending || !getIntroChat().open) return;
 		setFunnelEntry("chat_agent");
-		reportOnboardingStep("intro_chat", "completed");
 		closeIntroChat();
 		void spawnOrchestrator(added.id, "project_add")
 			.then((sessionId) => navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: added.id, sessionId } }))
@@ -100,22 +95,17 @@ export function IntroChat() {
 		if (current.sessionId || current.starting) return;
 		const index = current.messagesSent + 1;
 		if (index === 1) {
-			void captureRendererEvent("ao.onboarding.chat_problem_picked", { typed_length_bucket: typedLengthBucket(text.length) });
 		} else {
-			void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index, typed_length_bucket: typedLengthBucket(text.length) });
 		}
 		const pendingStart = current.pendingStart?.text === text ? current.pendingStart : { text, id: crypto.randomUUID() };
 		updateIntroChat({ messagesSent: index, starting: text, pendingStart });
-		const started = Date.now();
 		const agent = harness();
 		// The agent did not start: the message goes back into the chat box to send again.
 		const fail = (errorCode: string) => {
-			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
 			const detail = errorCode === "CHAT_AUTH_REQUIRED" || errorCode === "AGENT_AUTH_REQUIRED" ? t("inspector.resumeAuthRequired") : undefined;
 			useUiStore.getState().showGlobalToast(t("cloud.startupError.title"), detail, "error");
 			// The agent picked in setup cannot run a chat, and would refuse every retry: the old landing.
 			if (isChatPreflightCode(errorCode) && errorCode !== "CHAT_AUTH_REQUIRED") {
-				reportOnboardingStep("intro_chat", "abandoned");
 				closeIntroChat();
 				openAddProjectForFunnel();
 				return;
@@ -164,7 +154,7 @@ export function IntroChat() {
 	}, [agentId, chat.starting]);
 
 	return (
-		<div className="flex h-full min-h-0 flex-1 flex-col" data-telemetry-surface="intro_chat">
+		<div className="flex h-full min-h-0 flex-1 flex-col">
 			{session ? (
 				<SessionChatSurface
 					key={session.id}

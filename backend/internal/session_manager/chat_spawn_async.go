@@ -59,11 +59,9 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	if !in.retry && len(in.cfg.Attachments) > 0 {
 		stageStarted := time.Now()
-		for i, attachment := range in.cfg.Attachments {
-			if err := m.attachments.PutCanonicalSource(ctx, id, spawnAttachmentName(i, attachment), attachmentSource(attachment)); err != nil {
-				rollback()
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
-			}
+		if _, err := m.writeSpawnAttachments(ctx, id, "", in.cfg.Attachments); err != nil {
+			rollback()
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
 	}
@@ -141,7 +139,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	var workspaceProject *ports.WorkspaceProjectInfo
 	var err error
 	reusePublishedWorkspace := in.retry && in.record.Metadata.WorkspacePath != ""
-	if reusePublishedWorkspace {
+	if reusePublishedWorkspace && !in.record.Metadata.IsDirectCheckout() {
 		if missing, _ := workspacePathMissing(in.record.Metadata.WorkspacePath); missing {
 			// A saved worktree that no longer exists (removed by hand, or left
 			// mid-move by an older build) is created again, with every step shown.
@@ -149,6 +147,9 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		}
 	}
 	plan := provisionPlan(in, reusePublishedWorkspace)
+	if in.record.Metadata.IsDirectCheckout() || (!reusePublishedWorkspace && m.usesDirectCheckout(in.project, in.cfg)) {
+		plan = []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}
+	}
 	progress := m.startProvisionProgress(ctx, id, plan)
 	if reusePublishedWorkspace {
 		ws = workspaceInfo(in.record)
@@ -184,11 +185,10 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	releaseWorkspaceGate := sync.OnceFunc(m.acquireWorkspaceGate(in.cfg.ProjectID))
 	ctx = context.WithValue(ctx, spawnWorkspaceGateKey{}, releaseWorkspaceGate)
 	defer releaseWorkspaceGate()
-	if ws.Path == "" {
-		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
-		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
-		fetched(nil)
+	if ws.DirectCheckout {
+		ws, err = m.restoreDirectCheckout(ctx, ws)
+	} else if ws.Path == "" {
+		baseRefs := m.spawnBaseRefs(ctx, in.project, in.cfg)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)
 		progress.complete(ctx, domain.SessionProvisionStepFetch)
 		stageStarted = time.Now()
@@ -214,7 +214,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "workspace_create", stageStarted)
 	progress.complete(ctx, domain.SessionProvisionStepWorktree)
 	stageStarted = time.Now()
-	if !reusePublishedWorkspace || slices.Contains(plan, domain.SessionProvisionStepSetup) {
+	if !ws.DirectCheckout && (!reusePublishedWorkspace || slices.Contains(plan, domain.SessionProvisionStepSetup)) {
 		provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
 		err := m.provisionSpawnWorkspace(ctx, in.project, id, ws.Path, in.attribution)
 		provisioned(err)
@@ -223,7 +223,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrWorkspaceProvision, err))
 			return
 		}
-	} else {
+	} else if !ws.DirectCheckout {
 		// A reused workspace skips Setup but still credits Orchestrator.
 		if in.attribution.decided {
 			m.configureAttribution(ctx, in.project, ws.Path, in.attribution.coAuthor)
@@ -524,17 +524,11 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
-	// The retry reuses the original session id, so this rewrites the same
-	// prompt file the SessionStart hook reads; without it a retried chat
-	// session would start with hooks but no standing instructions.
-	systemPromptFile, err := m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt)
-	if err != nil {
-		return RestoreResult{}, false, wrapSpawnStage(rec.ID, ErrSpawnSystemPrompt, err)
-	}
 	config := restoredAgentConfig(rec, project.Config)
 	cfg := ports.SpawnConfig{
 		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
-		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
+		AutomationRunID: rec.AutomationRunID,
+		Harness:         rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
 	}
 	if m.forkRetry != nil && m.isSessionFork(ctx, rec.ID) {
@@ -563,8 +557,17 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	}
 	projectKind := projectKindForSession(project, rec.ProjectID)
 	branch := rec.Metadata.Branch
-	if branch == "" {
+	if !rec.Metadata.IsDirectCheckout() {
+		cfg.Branch = branch
+	}
+	if rec.Metadata.IsDirectCheckout() || (rec.Metadata.WorkspacePath == "" && m.usesDirectCheckout(project, cfg)) {
+		systemPrompt = m.directCheckoutPrompt(rec.ID, systemPrompt)
+	} else if branch == "" {
 		branch = DefaultSpawnBranch(rec.ID, rec.Kind, sessionPrefix(project), projectKind, m.dataDir)
+	}
+	systemPromptFile, err := m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt)
+	if err != nil {
+		return RestoreResult{}, false, wrapSpawnStage(rec.ID, ErrSpawnSystemPrompt, err)
 	}
 	retried, _, _, err := m.beginAsyncChatSpawn(ctx, asyncChatSpawn{
 		cfg: cfg, project: project, projectKind: projectKind,

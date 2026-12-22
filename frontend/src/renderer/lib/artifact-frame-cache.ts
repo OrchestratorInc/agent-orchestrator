@@ -1,4 +1,4 @@
-import { aoBridge } from "./bridge";
+
 
 type AtomicMoveElement = Element & {
 	moveBefore?: (node: Node, child: Node | null) => void;
@@ -75,9 +75,7 @@ function syncParkedNavWatch(): void {
 		}
 	}
 	if (hasParked && !stopParkedNavWatch) {
-		stopParkedNavWatch = aoBridge.cloudArtifact.onFrameNavigated((navigation) => {
-			if (navigation.frameName) invalidateArtifactFrameByName(navigation.frameName);
-		});
+		stopParkedNavWatch = () => undefined;
 	} else if (!hasParked && stopParkedNavWatch) {
 		stopParkedNavWatch();
 		stopParkedNavWatch = null;

@@ -175,6 +175,12 @@ func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, 
 	if len(texts) == 0 || len(joined) <= attachmentstore.AgentTextLimit || c.workspaceDir == "" || c.dataDir == "" {
 		return items
 	}
+	if sessions, ok := c.store.(sessionAutoInjectStore); ok {
+		rec, found, err := sessions.GetSession(ctx, c.sessionID)
+		if err != nil || !found || rec.Metadata.IsDirectCheckout() || rec.BorrowsWorkspace() {
+			return items
+		}
+	}
 	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts, attachmentstore.AgentTextLimit)
 	if err != nil {
 		c.log.Warn("chat: PR feedback stays inline; overflow file write failed", "session", c.sessionID, "err", err)

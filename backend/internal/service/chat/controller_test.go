@@ -7779,7 +7779,7 @@ func TestPermissionModeCatalogMatchesPreflight(t *testing.T) {
 	}{
 		{"kimi", kimiacp.New(kimiCapabilityPlugin{}, nil), []ports.PermissionMode{ports.PermissionModeDefault}},
 		{"full approvals", fakeDriver{}, ports.PermissionModesStrictestFirst},
-		{"no approval channel", fakeDriver{caps: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}}, []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
+		{"no approval channel", fakeDriver{caps: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := chatsvc.New(chatsvc.Options{Store: openStore(t), Drivers: fakeRegistry{driver: tc.driver}, Log: slog.New(slog.DiscardHandler)})

@@ -109,7 +109,8 @@ type sessionDTO struct {
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
-	LastTurnError string `json:"lastTurnError,omitempty"`
+	LastTurnError   string `json:"lastTurnError,omitempty"`
+	NativeSessionID string `json:"nativeSessionId,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -306,10 +307,10 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionRenameCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))
-	cmd.AddCommand(newSessionClaimPRCommand(ctx))
+
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
-	cmd.AddCommand(newSessionMoveCommand(ctx))
+
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
 	cmd.AddCommand(newSessionWaitCommand(ctx))
 	cmd.AddCommand(newSessionAnswerCommand(ctx))
@@ -1637,6 +1638,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"start failed", startFailure},
 		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},
+		{"mode", sess.Mode},
 		{"model", model},
 		{"effort", sess.Effort},
 		{"issue", sess.IssueID},
@@ -1649,6 +1651,14 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		}
 		if _, err := fmt.Fprintf(out, "%s: %s\n", field[0], field[1]); err != nil {
 			return err
+		}
+	}
+	if sess.NativeSessionID != "" {
+		resume := map[string]string{"claude-code": "claude --resume", "codex": "codex resume"}
+		if command := resume[sess.Harness]; command != "" {
+			if _, err := fmt.Fprintf(out, "after agent exit: %s %s\n", command, sess.NativeSessionID); err != nil {
+				return err
+			}
 		}
 	}
 	if !sess.CreatedAt.IsZero() {

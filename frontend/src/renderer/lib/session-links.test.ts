@@ -23,8 +23,8 @@ describe("session links", () => {
 		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBeUndefined();
 	});
 
-	it("builds the Cloud web link the CLI prints", () => {
-		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");
+	it("keeps a legacy Cloud session reference in the local app and omits organization data", () => {
+		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("ao://sessions/prj_1/ses_1");
 	});
 
 	it("trims adjacent punctuation while preserving encoded IDs", () => {

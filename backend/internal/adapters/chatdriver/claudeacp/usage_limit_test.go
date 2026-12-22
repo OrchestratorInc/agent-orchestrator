@@ -81,11 +81,10 @@ func TestClaudeDriverNativeQuotaWireAndRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if os.Getenv("CLAUDE_CODE_EXECUTABLE") == executable {
+				t.Fatal("Claude fixture re-entered the test runner")
+			}
 			t.Setenv("AO_CLAUDE_ACP_COMMAND", executable)
-			t.Setenv("AO_TEST_CLAUDE_USAGE_LIMIT_RESPONSE", tc.response)
-			t.Setenv("AO_TEST_CLAUDE_USAGE_LIMIT_RATE_LIMIT", tc.rateLimit)
-			// Avoid model discovery or any call to the installed Claude executable.
-			t.Setenv("CLAUDE_MODEL_CONFIG", `{"availableModels":["fixture-model"]}`)
 			var authRejected atomic.Int32
 			driver := New(quotaFixtureClaudePlugin{binary: executable}, nil, func() { authRejected.Add(1) })
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -94,6 +93,11 @@ func TestClaudeDriverNativeQuotaWireAndRecovery(t *testing.T) {
 			t.Cleanup(func() { _ = persistenthost.Shutdown(context.Background(), dataDir, "claude-quota-fixture") })
 			conversation, err := driver.Start(ctx, ports.ChatStartConfig{
 				SessionID: "claude-quota-fixture", DataDir: dataDir, WorkspacePath: t.TempDir(),
+				Env: map[string]string{
+					"AO_TEST_CLAUDE_USAGE_LIMIT_RESPONSE":   tc.response,
+					"AO_TEST_CLAUDE_USAGE_LIMIT_RATE_LIMIT": tc.rateLimit,
+					"CLAUDE_MODEL_CONFIG":                   `{"availableModels":["fixture-model"]}`,
+				},
 			})
 			if err != nil {
 				t.Fatalf("Start: %v", err)
@@ -198,6 +202,11 @@ func serveClaudeUsageLimitFixture(firstResponse string) error {
 			result = `{"protocolVersion":1,"agentCapabilities":{}}`
 		case "session/new":
 			result = `{"sessionId":"native-claude-session"}`
+		case "session/set_mode":
+			var params acpsdk.SetSessionModeRequest
+			if err := json.Unmarshal(request.Params, &params); err != nil || params.ModeId != "default" {
+				return errors.New("expected the default Claude permission mode")
+			}
 		case "session/prompt":
 			prompts++
 			result = `{"stopReason":"end_turn"}`

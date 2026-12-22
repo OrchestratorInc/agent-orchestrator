@@ -5,7 +5,6 @@ import { useCloudGate } from "../../hooks/useCloudGate";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useCloudSession } from "../../lib/cloud-session";
-import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
@@ -52,7 +51,6 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 		if (status !== "authenticated") {
 			const startedAt = Date.now();
 			useCloudSuggestionsStore.getState().setSigningIn({ key: `header:${session.id}`, surface: "session_header", startedAt, sessionIds: [session.id] });
-			noteSignInSource("cloud_suggestion");
 			startSignIn(`header:${session.id}`, startedAt);
 			return;
 		}

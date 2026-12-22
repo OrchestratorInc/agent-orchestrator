@@ -73,6 +73,9 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 
 // RenameTaskBranch delegates task branch naming to the Git adapter.
 func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspaceProjectInfo, branch string) (ports.WorkspaceProjectInfo, error) {
+	if err := w.requireManaged(ctx, info.Root, info.Worktrees...); err != nil {
+		return info, err
+	}
 	namer, ok := w.git.(ports.WorkspaceTaskNamer)
 	if !ok {
 		return info, errors.New("workspace router: Git adapter does not support task naming")
@@ -82,6 +85,12 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 
 // RevertTaskBranch delegates an exact task branch undo to the Git adapter.
 func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original ports.WorkspaceProjectInfo) (ports.WorkspaceProjectInfo, error) {
+	if err := w.requireManaged(ctx, renamed.Root, renamed.Worktrees...); err != nil {
+		return renamed, err
+	}
+	if err := w.requireManaged(ctx, original.Root, original.Worktrees...); err != nil {
+		return renamed, err
+	}
 	namer, ok := w.git.(ports.WorkspaceTaskNamer)
 	if !ok {
 		return renamed, errors.New("workspace router: Git adapter does not support task naming")
@@ -92,7 +101,7 @@ func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original port
 // Create delegates session workspace creation to the project-appropriate
 // workspace adapter.
 func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
-	adapter, err := w.adapterForProject(ctx, cfg.ProjectID)
+	adapter, err := w.adapterFor(ctx, ports.WorkspaceInfo{ProjectID: cfg.ProjectID, Path: cfg.Path, RepoPath: cfg.RepoPath, DirectCheckout: cfg.DirectCheckout})
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -102,7 +111,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 // Restore delegates session workspace restoration to the project-appropriate
 // workspace adapter.
 func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
-	adapter, err := w.adapterForProject(ctx, cfg.ProjectID)
+	adapter, err := w.adapterFor(ctx, ports.WorkspaceInfo{ProjectID: cfg.ProjectID, Path: cfg.Path, RepoPath: cfg.RepoPath, DirectCheckout: cfg.DirectCheckout})
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
@@ -112,7 +121,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 // Destroy delegates normal session workspace cleanup to the
 // project-appropriate workspace adapter.
 func (w *Workspace) Destroy(ctx context.Context, info ports.WorkspaceInfo) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -124,7 +133,7 @@ func (w *Workspace) Destroy(ctx context.Context, info ports.WorkspaceInfo) error
 // not report reclaim outcomes falls back to Destroy, whose nil error keeps the
 // pre-existing meaning of a completed removal.
 func (w *Workspace) DestroyReclaim(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return ports.WorkspaceReclaimAlreadyAbsent, err
 	}
@@ -136,7 +145,7 @@ func (w *Workspace) DestroyReclaim(ctx context.Context, info ports.WorkspaceInfo
 
 // DeletePreparedBranch delegates safe speculative-branch cleanup to Git workspaces.
 func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.WorkspaceInfo) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -149,7 +158,7 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 // ForceDestroy delegates forced session workspace cleanup to the
 // project-appropriate workspace adapter.
 func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -159,7 +168,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 // StashUncommitted delegates preservation of dirty workspace state to the
 // project-appropriate workspace adapter.
 func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return "", err
 	}
@@ -169,7 +178,7 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 // ApplyPreserved delegates restored dirty workspace state application to the
 // project-appropriate workspace adapter.
 func (w *Workspace) ApplyPreserved(ctx context.Context, info ports.WorkspaceInfo, ref string) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -179,7 +188,7 @@ func (w *Workspace) ApplyPreserved(ctx context.Context, info ports.WorkspaceInfo
 // AddExclude delegates local workspace ignore updates to the project-appropriate
 // workspace adapter.
 func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, patterns ...string) error {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -190,7 +199,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 // project adapter. Adapters that cannot observe state return a clear error
 // instead of fabricating repository facts.
 func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceObservation, error) {
-	adapter, err := w.adapterForProject(ctx, info.ProjectID)
+	adapter, err := w.adapterFor(ctx, info)
 	if err != nil {
 		return ports.WorkspaceObservation{}, err
 	}
@@ -214,6 +223,9 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 // DestroyWorkspaceProject delegates root-as-repo workspace project cleanup to
 // the git adapter.
 func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.WorkspaceProjectInfo) error {
+	if err := w.requireManaged(ctx, info.Root, info.Worktrees...); err != nil {
+		return err
+	}
 	gitProject, err := w.gitWorkspaceProject()
 	if err != nil {
 		return err
@@ -221,22 +233,52 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 	return gitProject.DestroyWorkspaceProject(ctx, info)
 }
 
-func (w *Workspace) adapterForProject(ctx context.Context, projectID domain.ProjectID) (ports.Workspace, error) {
+func (w *Workspace) requireManaged(ctx context.Context, info ports.WorkspaceInfo, worktrees ...ports.WorkspaceRepoInfo) error {
+	for _, repo := range worktrees {
+		if sameDirectory(repo.Path, repo.RepoPath) {
+			return errors.Errorf("workspace router: cannot manage a repository's own checkout: %w", ports.ErrWorkspaceUnsafePath)
+		}
+	}
+	if info.Path == "" && !info.DirectCheckout {
+		return nil
+	}
+	adapter, err := w.adapterFor(ctx, info)
+	if err != nil {
+		return err
+	}
+	if _, direct := adapter.(projectCheckout); direct {
+		return errors.Errorf("workspace router: cannot manage a project's own checkout: %w", ports.ErrWorkspaceUnsafePath)
+	}
+	return nil
+}
+
+func (w *Workspace) adapterFor(ctx context.Context, info ports.WorkspaceInfo) (ports.Workspace, error) {
 	if w == nil {
 		return nil, errors.New("workspace router: nil router")
 	}
+	projectID := info.ProjectID
+	direct := info.DirectCheckout || sameDirectory(info.Path, info.RepoPath)
 	// Projectless sessions use AO-managed plain directories. They deliberately
 	// have no Git worktree, branch, tracker, or project row behind them.
 	if projectID == "" {
+		if direct {
+			return nil, errors.New("workspace router: direct checkout requires a project")
+		}
 		if w.scratch == nil {
 			return nil, errors.New("workspace router: standalone workspace is not configured")
 		}
 		return w.scratch, nil
 	}
-	if w.projects != nil && projectID != "" {
+	if w.projects != nil {
 		project, ok, err := w.projects.GetProject(ctx, string(projectID))
 		if err != nil {
 			return nil, errors.Errorf("workspace router: project %q: %w", projectID, err)
+		}
+		if direct || ok && project.Kind.WithDefault() == domain.ProjectKindSingleRepo && sameDirectory(info.Path, project.Path) {
+			if !ok || project.ID != string(projectID) || project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
+				return nil, errors.New("workspace router: direct checkout requires a registered single repository")
+			}
+			return projectCheckout{project: project, git: w.git}, nil
 		}
 		if ok && project.Kind.WithDefault() == domain.ProjectKindScratch {
 			if w.scratch == nil {
@@ -244,6 +286,9 @@ func (w *Workspace) adapterForProject(ctx context.Context, projectID domain.Proj
 			}
 			return w.scratch, nil
 		}
+	}
+	if direct {
+		return nil, errors.New("workspace router: project lookup required for direct checkout")
 	}
 	if w.git == nil {
 		return nil, errors.New("workspace router: git workspace is not configured")

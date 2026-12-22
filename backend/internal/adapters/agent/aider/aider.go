@@ -79,6 +79,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // replacement. The --no-check-update --no-stream --no-pretty flags keep the
 // terminal output stable in AO's captured-output context.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("aider"); err != nil {
+		return nil, err
+	}
 	binary, err := p.aiderBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -127,15 +130,6 @@ func appendApprovalFlags(cmd *[]string, mode ports.PermissionMode) {
 		// No flags: Aider's interactive confirmation prompts apply. In headless
 		// -m mode an unanswered confirm can hang; this is acceptable and
 		// documented, deferring the choice to the user's own Aider config.
-	case ports.PermissionModeAcceptEdits:
-		// Apply edits without prompting but leave them uncommitted.
-		*cmd = append(*cmd, "--yes-always", "--no-auto-commits")
-	case ports.PermissionModeAuto:
-		// Apply edits without prompting and keep Aider's default auto-commit.
-		*cmd = append(*cmd, "--yes-always")
-	case ports.PermissionModeBypassPermissions:
-		// Lossy: Aider has no sandbox/bypass, so this is identical to auto.
-		*cmd = append(*cmd, "--yes-always")
 	default:
 		// Unhandled/future modes: no flags, deferring to the user's Aider config.
 	}

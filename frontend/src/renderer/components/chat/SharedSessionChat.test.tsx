@@ -367,8 +367,8 @@ describe("RemoteDraft", () => {
 
 describe("session chat settings mapping", () => {
 	it("round-trips the composer's settings, plan mode as a read-only turn", () => {
-		const settings = { model: "opus", reasoningEffort: "high", approvalMode: "auto" as const, executionMode: "plan" as const };
-		expect(toSessionChatSettings(settings)).toEqual({ model: "opus", reasoningEffort: "high", approvalMode: "auto", mode: "read-only" });
+		const settings = { model: "opus", reasoningEffort: "high", approvalMode: "default" as const, executionMode: "plan" as const };
+		expect(toSessionChatSettings(settings)).toEqual({ model: "opus", reasoningEffort: "high", approvalMode: "default", mode: "read-only" });
 		expect(fromSessionChatSettings(toSessionChatSettings(settings))).toEqual(settings);
 		expect(toSessionChatSettings({ executionMode: "agent" })).toEqual({});
 		expect(fromSessionChatSettings(undefined)).toEqual({});

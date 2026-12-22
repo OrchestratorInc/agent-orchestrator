@@ -52,7 +52,7 @@ func New() *Reviewer {
 		resolveBinary: agentagy.ResolveAgyBinary,
 		run: func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
 			cmd := aoprocess.CommandContext(ctx, binary, args...)
-			cmd.Env = appendEnvironment(os.Environ(), env)
+			cmd.Env = appendEnvironment(agentlaunch.EnvironmentFor("", os.Environ()), env)
 			return cmd.CombinedOutput()
 		},
 		hostHome: os.UserHomeDir,
@@ -428,7 +428,7 @@ func writePrivateJSON(path string, value any) error {
 func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
 	// Agy's default and accept-edits modes ask before every shell command, which
 	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
-	argv := []string{binary, "--sandbox", "--mode", "auto"}
+	argv := []string{binary, "--sandbox"}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
 	if model = strings.TrimSpace(model); model != "" {

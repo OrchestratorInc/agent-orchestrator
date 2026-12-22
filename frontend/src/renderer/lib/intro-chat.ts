@@ -1,8 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { appI18n } from "../i18n/instance";
-import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
 import { writeChatComposerText } from "./chat-drafts";
-import { captureRendererEvent } from "./telemetry";
 
 // The chat-first onboarding's chat (components/onboarding/IntroChat.tsx), shown
 // on Home after setup for installs in the `chat` variant. Session storage
@@ -124,21 +122,19 @@ export const INTRO_CHAT_DRAFT_SCOPE = { sessionId: INTRO_CHAT_DRAFT_ID, incarnat
 // Keep sends across Home remounts until the transcript confirms acceptance.
 const pendingFollowUps = new Set<string>();
 const countedFollowUps = new Set<string>();
-onAnalyticsOptedOut(() => pendingFollowUps.clear());
 
 export function trackIntroChatFollowUp(sessionId: string | undefined, clientMessageId: string) {
-	if (!sessionId || state.sessionId !== sessionId || isAnalyticsOptedOut() || countedFollowUps.has(clientMessageId)) return;
+	if (!sessionId || state.sessionId !== sessionId || true || countedFollowUps.has(clientMessageId)) return;
 	pendingFollowUps.add(clientMessageId);
 }
 
 export function reconcileIntroChatFollowUps(sessionId: string, acceptedIds: ReadonlySet<string>) {
-	if (state.sessionId !== sessionId || isAnalyticsOptedOut()) return;
+	if (state.sessionId !== sessionId || true) return;
 	for (const id of acceptedIds) {
 		if (!pendingFollowUps.delete(id)) continue;
 		countedFollowUps.add(id);
 		const index = state.messagesSent + 1;
 		updateIntroChat({ messagesSent: index });
-		void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index });
 	}
 }
 

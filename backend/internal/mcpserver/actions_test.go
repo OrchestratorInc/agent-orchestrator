@@ -12,7 +12,7 @@ const testAgentToken = "aoa_0123456789abcdef"
 
 func asTokenCaller(t *testing.T, token string) {
 	t.Helper()
-	t.Setenv("AO_SESSION_ID", "")
+	setTestSession(t, "")
 	t.Setenv("AO_TOKEN", token)
 }
 
@@ -82,19 +82,20 @@ func TestEveryToolRouteIsACatalogAction(t *testing.T) {
 		}
 	}
 	for name, route := range map[string][2]string{
-		"capabilities (agents)":      {http.MethodGet, "agents"},
-		"capabilities (accounts)":    {http.MethodGet, "agents/accounts"},
-		"session_read (history)":     {http.MethodGet, "sessions/{sessionId}/history"},
-		"session_read (chat)":        {http.MethodGet, "sessions/{sessionId}/conversation"},
-		"session_wait":               {http.MethodGet, "sessions/{sessionId}"},
-		"pending_respond (approval)": {http.MethodPost, "sessions/{sessionId}/conversation/approvals/{requestId}/resolve"},
-		"pending_respond (input)":    {http.MethodPost, "sessions/{sessionId}/conversation/inputs/{requestId}/resolve"},
-		"session_spawn":              {http.MethodPost, "sessions"},
-		"session_fork":               {http.MethodPost, "sessions/{sessionId}/fork"},
-		"session_restore (read)":     {http.MethodGet, "sessions/{sessionId}"},
-		"session_restore":            {http.MethodPost, "sessions/{sessionId}/restore"},
-		"session_restore (resume)":   {http.MethodPost, "sessions/{sessionId}/resume-agent"},
-		"report":                     {http.MethodPost, "reports"},
+		"capabilities (agents)":       {http.MethodGet, "agents"},
+		"capabilities (accounts)":     {http.MethodGet, "agents/accounts"},
+		"session_read (history)":      {http.MethodGet, "sessions/{sessionId}/history"},
+		"session_read (chat)":         {http.MethodGet, "sessions/{sessionId}/conversation"},
+		"project_instructions_get":    {http.MethodGet, "projects/{id}"},
+		"project_instructions_update": {http.MethodPatch, "projects/{id}/instructions"},
+		"session_wait (done)":         {http.MethodGet, "sessions/{sessionId}/task"},
+		"session_wait":                {http.MethodGet, "sessions/{sessionId}"},
+		"session_spawn":               {http.MethodPost, "sessions"},
+		"session_fork":                {http.MethodPost, "sessions/{sessionId}/fork"},
+		"session_restore (read)":      {http.MethodGet, "sessions/{sessionId}"},
+		"session_restore":             {http.MethodPost, "sessions/{sessionId}/restore"},
+		"session_restore (resume)":    {http.MethodPost, "sessions/{sessionId}/resume-agent"},
+		"report":                      {http.MethodPost, "reports"},
 	} {
 		routes[name] = route
 	}
@@ -132,7 +133,7 @@ func TestCallBuildsTheRequestOfTheAction(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/access/actions/session.rename": fixed(200, renameAction),
 		"GET /api/v1/access/actions/session.list":   fixed(200, listAction),
-		"GET /api/v1/sessions/ao-1/conversation":    fixed(200, bypassConversation),
+		"GET /api/v1/sessions/ao-1/conversation":    fixed(200, interactiveConversation),
 		"PATCH /api/v1/sessions/ao-2":               fixed(200, `{"session":{"id":"ao-2"}}`),
 		"GET /api/v1/sessions":                      fixed(200, `{"sessions":[]}`),
 	})
@@ -154,15 +155,15 @@ func TestCallBuildsTheRequestOfTheAction(t *testing.T) {
 	}
 }
 
-func TestCallHoldsASessionToFullAccessForActionsThatChangeSomething(t *testing.T) {
+func TestCallRefusesSessionChangesInReadOnlyMode(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/access/actions/session.rename": fixed(200, renameAction),
 		"GET /api/v1/access/actions/session.list":   fixed(200, listAction),
-		"GET /api/v1/sessions/ao-1/conversation":    fixed(200, `{"settings":{"approvalMode":"default"}}`),
+		"GET /api/v1/sessions/ao-1/conversation":    fixed(200, `{"harness":"codex","settings":{"approvalMode":"ask"}}`),
 		"GET /api/v1/sessions":                      fixed(200, `{"sessions":[]}`),
 	})
 	text, isError := callTool(t, "call", map[string]any{"action": "session.rename", "input": map[string]any{"sessionId": "ao-2", "displayName": "Checkout"}})
-	if !isError || !strings.Contains(text, "full access") {
+	if !isError || !strings.Contains(text, "operator approval") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
 	for _, call := range daemon.seen() {

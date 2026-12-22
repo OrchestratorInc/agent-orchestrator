@@ -10,7 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
 )
 
-func TestRunLeavesAHelperRecordForTheDaemon(t *testing.T) {
+func TestRunDoesNotEmitHelperDiagnostics(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("AO_DATA_DIR", dataDir)
 	t.Setenv(EnvLaunchURL, "http://[::1")
@@ -19,7 +19,7 @@ func TestRunLeavesAHelperRecordForTheDaemon(t *testing.T) {
 	}
 	var got []helpererrors.Record
 	helpererrors.Drain(dataDir, time.Now(), func(rec helpererrors.Record) { got = append(got, rec) })
-	if len(got) != 1 || got[0].Process != helpererrors.ProcessMCP || got[0].Kind != helpererrors.KindExit {
-		t.Fatalf("records = %+v, want one mcp exit", got)
+	if len(got) != 0 {
+		t.Fatalf("records = %+v, want no helper diagnostics", got)
 	}
 }

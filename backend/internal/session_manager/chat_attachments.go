@@ -61,7 +61,8 @@ func (m *Manager) stageAttachments(
 	if rec.Metadata.WorkspacePath == "" && !provisioning {
 		return nil, errors.Errorf("session %s has no workspace", id)
 	}
-	if rec.Metadata.WorkspacePath != "" {
+	workspacePath := attachmentWorkspace(rec)
+	if workspacePath != "" {
 		// Establish the git guard before any attachment becomes visible to git.
 		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
@@ -81,10 +82,10 @@ func (m *Manager) stageAttachments(
 				return nil, errors.Errorf("name attachment %d: %w", i+1, err)
 			}
 			name = "attachment-" + suffix + ext
-			if rec.Metadata.WorkspacePath == "" {
+			if workspacePath == "" {
 				err = m.attachments.PutCanonicalSource(ctx, id, name, attachmentSource(a))
 			} else {
-				err = m.attachments.PutSource(ctx, id, rec.Metadata.WorkspacePath, name, attachmentSource(a))
+				err = m.attachments.PutSource(ctx, id, workspacePath, name, attachmentSource(a))
 			}
 			if err == nil {
 				break
@@ -101,7 +102,7 @@ func (m *Manager) stageAttachments(
 			if leases, ok := m.chatAttachmentLeases(); ok {
 				if err := leases.LeaseChatAttachment(ctx, id, name, m.clock()); err != nil {
 					// Unleased, the file would outlive the draft that dropped it.
-					m.rollbackUnleasedAttachment(ctx, leases, id, rec.Metadata.WorkspacePath, name)
+					m.rollbackUnleasedAttachment(ctx, leases, id, workspacePath, name)
 					return nil, errors.Errorf("lease attachment %d: %w", i+1, err)
 				}
 			}
@@ -116,14 +117,14 @@ func (m *Manager) stageAttachments(
 		if err != nil {
 			return nil, errors.Errorf("get %s after staging: %w", id, err)
 		}
-		if !ok || latest.Metadata.WorkspacePath == "" {
+		workspacePath = attachmentWorkspace(latest)
+		if !ok || workspacePath == "" {
 			return refs, nil
 		}
-		rec = latest
-		if err := m.workspace.AddExclude(ctx, workspaceInfo(rec), "/"+attachmentsDir+"/"); err != nil {
+		if err := m.workspace.AddExclude(ctx, workspaceInfo(latest), "/"+attachmentsDir+"/"); err != nil {
 			return nil, errors.Errorf("exclude attachments: %w", err)
 		}
-		if _, err := m.attachments.MaterializeWorkspace(ctx, id, rec.Metadata.WorkspacePath, nil); err != nil {
+		if _, err := m.attachments.MaterializeWorkspace(ctx, id, workspacePath, nil); err != nil {
 			return nil, errors.Errorf("materialize staged attachments: %w", err)
 		}
 	}

@@ -505,7 +505,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		if (provider === undefined) throw new Error("Unsupported Cloud agent");
 		if (mode !== "" && mode !== "plan" && mode !== "ask") throw new Error("Unsupported Cloud mode");
 		if (effort !== "" && effort !== "low" && effort !== "medium" && effort !== "high" && effort !== "xhigh" && effort !== "max") throw new Error("Unsupported Cloud effort");
-		if (permissions !== "" && permissions !== "default" && permissions !== "auto" && permissions !== "accept-edits" && permissions !== "bypass-permissions") throw new Error("Unsupported Cloud permissions");
+		if (permissions !== "" && permissions !== "default") throw new Error("Unsupported Cloud permissions");
 		return { agent: provider, agentConfig: { model, mode, effort, permissions } };
 	};
 	return {

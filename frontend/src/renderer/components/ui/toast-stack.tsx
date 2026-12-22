@@ -285,7 +285,6 @@ function ToastCard({ item, muted, front, height, swipe, swipeDirection }: {
 	return (
 		<article ref={ref} role={error ? "alert" : "status"} aria-label={item.title} data-toast-card="" data-front={front || undefined}
 			data-compact={item.compact || undefined}
-			data-telemetry-surface="toast"
 			data-openable={item.onOpen ? "" : undefined}
 			onClick={item.onOpen ? (event) => {
 				// The title button opens the card itself (keyboard), so it is skipped here.
@@ -322,15 +321,15 @@ function ToastCard({ item, muted, front, height, swipe, swipeDirection }: {
 				</div>
 				{action && !actionAsClose ? (
 					<Button size="xs" variant="secondary" className="relative z-10" aria-busy={action.busy || undefined} disabled={action.busy}
-						onClick={action.busy ? undefined : action.run} data-toast-action="" data-telemetry-id="toast.action">
+						onClick={action.busy ? undefined : action.run} data-toast-action="">
 						{action.busy ? <LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" /> : null}
 						{action.label}
 					</Button>
 				) : null}
 				{actionAsClose ? (
-					<CloseButton aria-label={actionAsClose.label} className="relative z-10" data-toast-close="" data-toast-action="" data-telemetry-id="toast.action" onClick={actionAsClose.run} size="icon-xs" />
+					<CloseButton aria-label={actionAsClose.label} className="relative z-10" data-toast-close="" data-toast-action="" onClick={actionAsClose.run} size="icon-xs" />
 				) : (
-					<CloseButton aria-label={item.dismissLabel ?? t("shortcut.dismissNotification")} className="relative z-10" data-toast-close="" data-telemetry-id="toast.dismiss" onClick={leave} size="icon-xs" />
+					<CloseButton aria-label={item.dismissLabel ?? t("shortcut.dismissNotification")} className="relative z-10" data-toast-close="" onClick={leave} size="icon-xs" />
 				)}
 			</div>
 		</article>

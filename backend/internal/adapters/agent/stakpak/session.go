@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -178,7 +179,7 @@ func (p *Plugin) listSessions(ctx context.Context, env map[string]string) ([]nat
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := process.CommandContext(ctx, binary, "sessions", "list", "--json", "--limit", fmt.Sprint(sessionListLimit))
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
@@ -370,7 +371,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := process.CommandContext(ctx, binary, "sessions", "show", nativeID, "--limit", "1")
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

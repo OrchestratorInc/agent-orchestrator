@@ -1,21 +1,13 @@
 import createClient from "openapi-fetch";
-import type { components, paths } from "../../api/schema";
+import type { paths } from "../../api/schema";
 import type { DaemonStatus } from "../../shared/daemon-status";
 import { daemonFailureMessage } from "./daemon-failure";
 import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim";
 import { IS_DEV } from "./is-dev";
-import { captureRendererEvent } from "./telemetry";
-import { captureApiErrorToSentry } from "./sentry";
-import { isExpectedTimeout, markApiError, withApiErrorOwnership } from "./reported-errors";
+import { markApiError, withApiErrorOwnership } from "./reported-errors";
 
-function devApiBaseUrl(): string {
-	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
-}
-
-const explicitApiBaseUrl = import.meta.env.VITE_AO_API_BASE_URL;
-const initialApiBaseUrl = explicitApiBaseUrl ?? (import.meta.env.DEV ? devApiBaseUrl() : "http://127.0.0.1:3001");
-
-let runtimeApiBaseUrl: string | null = explicitApiBaseUrl ?? null;
+const initialApiBaseUrl = "http://127.0.0.1:3001";
+let runtimeApiBaseUrl: string | null = null;
 let daemonStatus: DaemonStatus = { state: "stopped" };
 
 const baseUrlListeners = new Set<() => void>();
@@ -83,7 +75,7 @@ export function subscribeApiBaseUrl(listener: () => void): () => void {
 }
 
 export function setApiBaseUrl(nextBaseUrl: string | null): void {
-	const normalized = (nextBaseUrl ?? explicitApiBaseUrl ?? null)?.replace(/\/+$/, "") ?? null;
+	const normalized = nextBaseUrl && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/*$/.test(nextBaseUrl) ? nextBaseUrl.replace(/\/+$/, "") : null;
 	if (normalized === runtimeApiBaseUrl) return;
 	runtimeApiBaseUrl = normalized;
 	baseUrlListeners.forEach((listener) => listener());
@@ -95,291 +87,6 @@ export function setApiBaseUrl(nextBaseUrl: string | null): void {
 export function setApiDaemonStatus(nextStatus: DaemonStatus): void {
 	daemonStatus = nextStatus;
 	daemonServesIPv6Loopback = nextStatus.state === "ready" && nextStatus.ipv6Loopback === true;
-}
-
-// Route templates from the generated OpenAPI schema (frontend/src/api/schema.ts).
-// Operation strings sent to telemetry must never contain raw IDs (project IDs
-// are user-chosen strings), so we match each request path against these
-// templates and report the template — collapsing `{param}` to `:id` — rather
-// than guessing which segments are identifiers. Matching from the schema keeps
-// static child routes (notifications/read-all, sessions/cleanup) intact and
-// still normalizes IDs for every resource, including ones a segment heuristic
-// would miss (orchestrators/{id}). Keep in sync with schema.ts.
-const ROUTE_TEMPLATES = [
-    "/api/v1/awake/observations", "/api/v1/awake", "/api/v1/awake/sessions", "/api/v1/awake/settings",
-    "/api/v1/awake/rules", "/api/v1/awake/stop", "/api/v1/awake/resume",
-    "/api/v1/awake/recover", "/api/v1/awake/history", "/api/v1/awake/downloads",
-    "/api/v1/awake/low-power/authorize", "/api/v1/awake/low-power/revoke", "/api/v1/awake/sessions/{awakeId}/end",
-    "/api/v1/awake/sessions/{awakeId}/extend",
-    "/api/v1/session-import",
-	"/api/v1/agents",
-	"/api/v1/attachment-uploads",
-	"/api/v1/agents/install-jobs",
-	"/api/v1/agents/auth-plans",
-	"/api/v1/agents/installers",
-	"/api/v1/agents/refresh",
-	"/api/v1/agents/readiness",
-	"/api/v1/agents/readiness/ensure",
-	"/api/v1/agents/{agent}/auth",
-	"/api/v1/agents/{agent}/endpoint",
-	"/api/v1/agents/{agent}/auth/operations",
-	"/api/v1/agents/{agent}/auth/operations/{operationId}",
-	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
-	"/api/v1/agents/{agent}/logout",
-	"/api/v1/settings/harness-defaults/{agent}",
-	"/api/v1/settings/cloud-skills/local", "/api/v1/settings/cloud-skills/local/{folder}/bundle",
-	"/api/v1/agents/{agent}/install",
-	"/api/v1/agents/codex/accounts",
-	"/api/v1/agents/codex/accounts/{accountId}",
-	"/api/v1/agents/codex/accounts/ensure",
-	"/api/v1/agents/codex/accounts/{accountId}/login-terminal",
-	"/api/v1/agents/codex/accounts/{accountId}/logout",
-	"/api/v1/agents/codex/accounts/{accountId}/reset-credit/consume",
-	"/api/v1/agents/codex/accounts/events",
-	"/api/v1/agents/codex/accounts/login-terminal",
-	"/api/v1/agents/codex/accounts/login-operations/{operationId}/verify",
-	"/api/v1/agents/codex/accounts/login-operations/{operationId}/cancel",
-	"/api/v1/agents/codex/account-switches",
-	"/api/v1/agents/codex/account-switches/{switchId}",
-	"/api/v1/agents/accounts",
-	"/api/v1/agents/accounts/usage",
-	"/api/v1/agents/accounts/login",
-	"/api/v1/agents/accounts/login/{operationId}/verify",
-	"/api/v1/agents/accounts/login/{operationId}/cancel",
-	"/api/v1/agents/accounts/sessions/{sessionId}",
-	"/api/v1/agents/accounts/{accountId}",
-	"/api/v1/agents/accounts/{accountId}/default",
-	"/api/v1/agents/accounts/{accountId}/reset-credit",
-	"/api/v1/agents/{agent}/models",
-	"/api/v1/agents/{agent}/models/refresh",
-	"/api/v1/agents/{agent}/probe",
-	"/api/v1/agents/{agent}/skills",
-	"/api/v1/agents/{agent}/verify",
-	"/api/v1/desktop/sessions/{sessionId}/workspace",
-	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice",
-	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests",
-	"/api/v1/desktop/cloud-suggestions/state",
-	"/api/v1/desktop/cloud-suggestions/requests",
-	"/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome",
-	"/api/v1/events",
-	"/api/v1/import",
-	"/api/v1/imports/prepare-git",
-	"/api/v1/imports/validate",
-	"/api/v1/notifications",
-	"/api/v1/notifications/{id}",
-	"/api/v1/notifications/read-all",
-	"/api/v1/notifications/stream",
-	"/api/v1/orchestrators",
-	"/api/v1/orchestrators/{id}",
-	"/api/v1/projects",
-"/api/v1/projects/clone",
-	"/api/v1/projects/clone/prepare",
-	"/api/v1/projects/clone/prepare/stream",
-	"/api/v1/projects/clone/check",
-	"/api/v1/projects/clone/cleanup",
-	"/api/v1/projects/initialize",
-	"/api/v1/projects/{id}",
-	"/api/v1/projects/{id}/config",
-	"/api/v1/prs/{id}/merge",
-	"/api/v1/prs/{id}/resolve-comments",
-	"/api/v1/prs/{id}/state",
-	"/api/v1/prs/{id}/comments",
-	"/api/v1/prs/{id}/attachment-access",
-	"/api/v1/prs/{id}/merge-access",
-	"/api/v1/sessions",
-	"/api/v1/sessions/background-tasks",
-	"/api/v1/sessions/{sessionId}/background-tasks",
-	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/output",
-	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop",
-	"/api/v1/sessions/{sessionId}",
-	"/api/v1/sessions/{sessionId}/activity",
-	"/api/v1/sessions/{sessionId}/canvas",
-	"/api/v1/sessions/{sessionId}/canvas/comments",
-	"/api/v1/sessions/{sessionId}/canvas/comments/resolve",
-	"/api/v1/sessions/{sessionId}/canvas/comments/sent",
-	"/api/v1/sessions/{sessionId}/canvas/events",
-	"/api/v1/sessions/{sessionId}/canvas/export",
-	"/api/v1/sessions/{sessionId}/canvas/frames",
-	"/api/v1/sessions/{sessionId}/canvas/frames/delete",
-	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}",
-	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source",
-	"/api/v1/sessions/{sessionId}/exit-agent",
-	"/api/v1/sessions/{sessionId}/interface-transition",
-	"/api/v1/sessions/{sessionId}/kill",
-	"/api/v1/sessions/{sessionId}/media/{mediaId}/artifact",
-	"/api/v1/sessions/{sessionId}/pr",
-	"/api/v1/sessions/{sessionId}/pr/claim",
-	"/api/v1/sessions/{sessionId}/preview",
-	"/api/v1/sessions/{sessionId}/preview/files/*",
-	"/api/v1/sessions/{sessionId}/preview/server",
-	"/api/v1/sessions/{sessionId}/provider-switch",
-	"/api/v1/sessions/{sessionId}/renders/{renderId}/artifact",
-	"/api/v1/sessions/{sessionId}/resume-agent",
-	"/api/v1/sessions/{sessionId}/restore",
-	"/api/v1/sessions/{sessionId}/reviews",
-	"/api/v1/sessions/{sessionId}/reviews/cancel",
-	"/api/v1/sessions/{sessionId}/reviews/comments/resolve",
-	"/api/v1/sessions/{sessionId}/reviews/submit",
-	"/api/v1/sessions/{sessionId}/reviews/trigger",
-	"/api/v1/sessions/{sessionId}/rollback",
-	"/api/v1/sessions/{sessionId}/send",
-	"/api/v1/sessions/{sessionId}/workspace/events",
-	"/api/v1/sessions/{sessionId}/workspace/file",
-	"/api/v1/sessions/{sessionId}/workspace/files",
-	"/api/v1/sessions/cleanup",
-] as const;
-
-// Resource collections whose next path segment is an identifier. Only used as a
-// defensive fallback for paths not covered by ROUTE_TEMPLATES; keeps IDs out of
-// telemetry for known collections even if a route is ever missed above.
-const RESOURCE_SEGMENTS = new Set([
-	"agents",
-	"projects",
-	"sessions",
-	"notifications",
-	"workspaces",
-	"prs",
-	"media",
-	"orchestrators",
-]);
-
-// Match a path against one template. `{param}` matches any single segment
-// (reported as `:id`), a trailing `*` matches the remaining path, and every
-// other segment must match literally. Returns the normalized template plus a
-// score = number of literal segments matched, so the most specific template
-// wins when several match (e.g. `read-all` beats `{id}`).
-function matchRouteTemplate(pathname: string, template: string): { normalized: string; score: number } | null {
-	const pathSegs = pathname.split("/");
-	const tmplSegs = template.split("/");
-	const out: string[] = [];
-	let score = 0;
-	for (let i = 0; i < tmplSegs.length; i += 1) {
-		const t = tmplSegs[i];
-		if (t === "*") {
-			out.push("*");
-			return { normalized: out.join("/"), score };
-		}
-		const p = pathSegs[i];
-		if (p === undefined) return null;
-		if (t.startsWith("{") && t.endsWith("}")) {
-			out.push(":id");
-		} else if (t === p) {
-			out.push(t);
-			score += 1;
-		} else {
-			return null;
-		}
-	}
-	if (pathSegs.length !== tmplSegs.length) return null;
-	return { normalized: out.join("/"), score };
-}
-
-function fallbackNormalize(pathname: string): string {
-	const segments = pathname.split("/");
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		if (RESOURCE_SEGMENTS.has(segments[i]) && segments[i + 1]) {
-			segments[i + 1] = ":id";
-			i += 1;
-		}
-	}
-	// Route words never contain a digit, apart from the API version; any other
-	// segment with one is an identifier (a side-chat UUID, a shell terminal ID).
-	return segments.map((segment) => (/\d/.test(segment) && !/^v\d+$/.test(segment) ? ":id" : segment)).join("/");
-}
-
-export function normalizeApiOperation(method: string, pathname: string): string {
-	let best: { normalized: string; score: number } | null = null;
-	for (const template of ROUTE_TEMPLATES) {
-		const match = matchRouteTemplate(pathname, template);
-		if (match && (best === null || match.score > best.score)) best = match;
-	}
-	return `${method.toUpperCase()} ${best?.normalized ?? fallbackNormalize(pathname)}`;
-}
-
-type ApiErrorCategory = "daemon_unavailable" | "network_error" | "http_4xx" | "http_5xx";
-
-// One event per (operation, category, status) per window: a daemon outage
-// makes every polling query fail at once and on every retry — the failure
-// signal matters, the storm does not.
-const API_ERROR_DEDUPE_MS = 30_000;
-// These codes are the successful or expected outcome of a probe: Codex is not
-// wired in this process, or a shell the user already closed. Other 401 and
-// 404 responses still report, including an expired GitHub token.
-const EXPECTED_API_ERROR_CODES = new Set([
-	"UPSTREAM_UNAVAILABLE",
-	"HOST_IDENTITY_UNVERIFIED",
-	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
-	"SHELL_TERMINAL_NOT_FOUND",
-	// A page or pull request its host would not return to a link hover. The
-	// daemon keeps these 502s out of its own Sentry too.
-	"LINK_PREVIEW_FETCH_FAILED",
-	"PR_PREVIEW_FETCH_FAILED",
-]);
-
-// Conversation probes that 409 while the chat controller is not ready.
-// Exact normalized operations only, so a later 409 on another skills or
-// models route still reports.
-const EXPECTED_PROBE_CONFLICTS = new Set([
-	"POST /api/v1/sessions/:id/workspace/diffs",
-	"GET /api/v1/sessions/:id/conversation/config-options",
-	"GET /api/v1/sessions/:id/conversation/models",
-	"GET /api/v1/sessions/:id/conversation/skills",
-	// A remote host older than the new chat page's skill scan answers 404; the
-	// page keeps the list a session last reported.
-	"GET /api/v1/agents/:id/skills",
-]);
-
-function expectedProbeConflict(operation: string, status?: number): boolean {
-	return status === 409 && EXPECTED_PROBE_CONFLICTS.has(operation);
-}
-const lastApiErrorAt = new Map<string, number>();
-
-function reportApiError(
-	operation: string,
-	category: ApiErrorCategory,
-	status?: number,
-	code?: string,
-	requestId?: string,
-	message?: string,
-): void {
-	const key = `${operation}|${category}|${status ?? ""}`;
-	const now = Date.now();
-	const last = lastApiErrorAt.get(key);
-	if (last !== undefined && now - last < API_ERROR_DEDUPE_MS) return;
-	lastApiErrorAt.set(key, now);
-	void captureRendererEvent("ao.requests.failed", {
-		operation,
-		error_category: category,
-		status,
-		error_code: code,
-	});
-	if (category !== "daemon_unavailable" && !(status !== undefined && status >= 400 && status < 500 && EXPECTED_PROBE_CONFLICTS.has(operation))) {
-		captureApiErrorToSentry(operation, category, status, code, requestId, message);
-	}
-}
-
-// Reads the daemon error envelope's `code` (via a clone so the caller still
-// gets an unconsumed body) and reports the failure unless it is expected.
-async function reportResponseError(operation: string, response: Response): Promise<void> {
-	let code: string | undefined;
-	let requestId: string | undefined;
-	let message: string | undefined;
-	try {
-		const body = (await response.clone().json()) as Partial<components["schemas"]["APIError"]>;
-		if (typeof body?.code === "string" && body.code !== "") code = body.code;
-		if (typeof body?.message === "string") message = body.message;
-		if (typeof body?.requestId === "string" && body.requestId !== "") requestId = body.requestId;
-	} catch {
-		// Non-JSON or empty body: fall back to status-only classification.
-	}
-	if (!(code && EXPECTED_API_ERROR_CODES.has(code)) && !expectedProbeConflict(operation, response.status)) reportApiError(
-		operation,
-		response.status >= 500 ? "http_5xx" : "http_4xx",
-		response.status,
-		code,
-		requestId,
-		message,
-	);
 }
 
 // Agent prompts name the user's time zone. The daemon may run on a remote host
@@ -403,37 +110,33 @@ export function tagClientTimeZone(input: Request): void {
 	try { input.headers.set(CLIENT_TIME_ZONE_HEADER, zone); } catch { /* immutable headers: send without it */ }
 }
 
-// A fetch for clients that talk to a daemon directly (a connected remote host)
-// rather than through runtimeFetch's rebasing. Failures are reported the same
-// way the local client reports them; they used to be invisible.
 export async function reportingFetch(input: Request): Promise<Response> {
+	const url = new URL(input.url);
+	if (url.origin !== runtimeApiBaseUrl || url.username || url.password) throw new Error("Local daemon is unavailable");
 	tagClientTimeZone(input);
-	const operation = normalizeApiOperation(input.method, new URL(input.url).pathname);
-	let response: Response;
 	try {
-		response = await fetch(input);
+		return await fetch(input, { redirect: "error" });
 	} catch (error) {
 		markApiError(error);
-		if (!(error instanceof DOMException && error.name === "AbortError")) reportApiError(operation, "network_error");
 		throw error;
 	}
-	if (!response.ok) await reportResponseError(operation, response);
-	return response;
 }
 
 async function runtimeFetch(input: Request): Promise<Response> {
 	tagClientTimeZone(input);
-	const operation = normalizeApiOperation(input.method, new URL(input.url).pathname);
 	const baseUrl = runtimeApiBaseUrl;
 	const send = async (): Promise<Response> => {
 		if (!baseUrl) {
-			return fetch(input);
+			return fetch(input, { redirect: "error" });
 		}
 
 		const url = new URL(input.url);
-		const target = new URL(url.pathname + url.search + url.hash, baseUrl);
+		const target = new URL(baseUrl);
+		target.pathname = url.pathname;
+		target.search = url.search;
+		target.hash = url.hash;
 		if (target.href === input.url) {
-			return fetch(input);
+			return fetch(input, { redirect: "error" });
 		}
 
 		// Rebase onto the runtime base URL by copying fields explicitly and
@@ -450,7 +153,7 @@ async function runtimeFetch(input: Request): Promise<Response> {
 			signal: input.signal,
 			credentials: input.credentials,
 			cache: input.cache,
-			redirect: input.redirect,
+			redirect: "error",
 			referrerPolicy: input.referrerPolicy,
 			integrity: input.integrity,
 			keepalive: input.keepalive,
@@ -467,27 +170,18 @@ async function runtimeFetch(input: Request): Promise<Response> {
 	}
 
 	if (baseUrl === null) {
-		if (daemonStatus.state !== "starting") reportApiError(operation, "daemon_unavailable", 503);
 		return new Response(JSON.stringify({ message: daemonFailureMessage(daemonStatus), code: daemonStatus.code }), {
 			status: 503,
 			headers: { "Content-Type": "application/json" },
 		});
 	}
 
-	let response: Response;
 	try {
-		response = await send();
+		return await send();
 	} catch (error) {
 		markApiError(error);
-		// Caller-initiated aborts (unmounted components cancelling queries) are not
-		// failures, nor is a deadline the caller set and shows (Try again).
-		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) {
-			reportApiError(operation, "network_error");
-		}
 		throw error;
 	}
-	if (!response.ok) await reportResponseError(operation, response);
-	return response;
 }
 
 export const apiClient = withApiErrorOwnership(createClient<paths>({

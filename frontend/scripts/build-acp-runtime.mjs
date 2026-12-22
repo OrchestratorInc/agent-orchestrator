@@ -1,19 +1,17 @@
+import { buildEnvironment } from "./build-environment.mjs";
 import { createHash } from "node:crypto";
 import {
 	cpSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-	archiveExtraction,
-	createWorkDirectory,
 	npmInvocation,
 	patchClaudeHibernationCheck,
 	patchClaudeMcpServers,
@@ -21,12 +19,11 @@ import {
 	patchClaudeHistoryReplay,
 	patchClaudeSharedHost,
 	patchClaudePermissionFallback,
-	pruneNodeDistribution,
 	runtimeSourceFiles,
 } from "./build-acp-runtime-helpers.mjs";
 
-const NODE_VERSION = "22.23.5";
-const DOWNLOAD_ATTEMPTS = 3;
+const NODE_VERSION = process.versions.node;
+if (Number(NODE_VERSION.split(".")[0]) < 22) throw new Error("Use Node 22 or newer for the local ACP runtime.");
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
 const sourceDir = join(frontendRoot, "acp-runtime");
@@ -41,9 +38,6 @@ if (!platform || !arch) {
 // Release builds run natively on their target OS. This keeps AO's packaged Node
 // runtime aligned with the adapter's >=22 requirement without making the user
 // install Node globally.
-const extension = process.platform === "win32" ? "zip" : "tar.gz";
-const archiveName = `node-v${NODE_VERSION}-${platform}-${arch}.${extension}`;
-const baseURL = `https://nodejs.org/dist/v${NODE_VERSION}`;
 const runtimeSources = runtimeSourceFiles();
 const signature = createHash("sha256");
 for (const source of runtimeSources) {
@@ -86,7 +80,7 @@ for (const source of runtimeSources) {
 	cpSync(join(sourceDir, source), join(outDir, source));
 }
 
-const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
+const npm = npmInvocation(["ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-fund", "--no-audit", "--registry=https://registry.npmjs.org"]);
 run(npm.command, npm.args, { cwd: outDir });
 patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
@@ -114,35 +108,10 @@ for (const name of nativeClaudePackages) {
 	rmSync(join(anthropicDir, name), { recursive: true, force: true });
 }
 
-const workDir = createWorkDirectory(outDir);
-try {
-	const [sums, archive] = await Promise.all([
-		download(`${baseURL}/SHASUMS256.txt`),
-		download(`${baseURL}/${archiveName}`),
-	]);
-	const expectedLine = sums.toString("utf8").split(/\r?\n/).find((line) => line.endsWith(`  ${archiveName}`));
-	if (!expectedLine) throw new Error(`${archiveName} is absent from Node's SHASUMS256.txt`);
-	const expected = expectedLine.split(/\s+/)[0];
-	const actual = createHash("sha256").update(archive).digest("hex");
-	if (actual !== expected) throw new Error(`Node archive checksum mismatch: expected ${expected}, got ${actual}`);
-
-	const archivePath = join(workDir, archiveName);
-	writeFileSync(archivePath, archive);
-	const extraction = archiveExtraction(archivePath, workDir);
-	run(extraction.command, extraction.args);
-	const extracted = join(workDir, basename(archiveName, `.${extension}`));
-	const nodeOut = join(outDir, "node");
-	if (!existsSync(extracted)) throw new Error(`Node archive did not contain ${extracted}`);
-	renameSync(extracted, nodeOut);
-	// Only the runtime executable is needed; npm, headers, docs, and corepack are
-	// build/development tools and would add roughly 80 MB to every desktop update.
-	pruneNodeDistribution(nodeOut);
-} finally {
-	rmSync(workDir, { recursive: true, force: true });
-}
-
 // A build-time invariant, not a comment: packaging fails if a Claude native
 // executable was accidentally left in the shipped runtime.
+mkdirSync(dirname(expectedNode), { recursive: true });
+cpSync(process.execPath, expectedNode);
 for (const name of nativeClaudePackages) {
 	if (existsSync(join(anthropicDir, name))) {
 		throw new Error(`ACP runtime contains packaged Claude Code dependency ${name}`);
@@ -151,24 +120,7 @@ for (const name of nativeClaudePackages) {
 writeFileSync(markerPath, `${JSON.stringify({ signature: buildSignature, node: NODE_VERSION }, null, 2)}\n`);
 
 function run(command, args, options = {}) {
-	const result = spawnSync(command, args, { stdio: "inherit", windowsHide: true, ...options });
+	const result = spawnSync(command, args, { stdio: "inherit", windowsHide: true, env: buildEnvironment(), ...options });
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(`${command} exited ${result.status}`);
-}
-
-// Release runners sometimes lose the nodejs.org connection mid-body; one
-// dropped socket used to fail the whole stable release.
-async function download(url) {
-	let lastError;
-	for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
-		try {
-			const response = await fetch(url);
-			if (response.ok) return Buffer.from(await response.arrayBuffer());
-			lastError = new Error(`HTTP ${response.status}`);
-		} catch (error) {
-			lastError = error;
-		}
-		if (attempt < DOWNLOAD_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
-	}
-	throw new Error(`download ${url}: ${lastError?.message ?? String(lastError)}`);
 }

@@ -62,7 +62,7 @@ func callAction(ctx context.Context, s *server, args map[string]any) (any, error
 	}
 	action := detail.Action
 	if action.Level != access.LevelRead {
-		if err := s.requireFullAccess(ctx); err != nil {
+		if err := s.requireInteractiveSession(ctx); err != nil {
 			return nil, err
 		}
 	}

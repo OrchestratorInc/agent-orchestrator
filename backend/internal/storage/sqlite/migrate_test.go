@@ -1088,3 +1088,24 @@ INSERT INTO projects (id, path, registered_at) VALUES ('alpha', '/repos/alpha', 
 		t.Fatalf("OpenReadOnly migrated projects schema:\n%s", schema)
 	}
 }
+
+func TestLocalPrivacyMigrationTwice(t *testing.T) {
+	db := openMigratedTestDB(t)
+	mustExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('local-fixture','/offline',?)", time.Now())
+	mustExec(t, db, "INSERT INTO telemetry_event(id,occurred_at,name,source,level,payload_json) VALUES ('fixture',?,'old','desktop','info','{}')", time.Now())
+	src, err := os.ReadFile("migrations/20261220093608667_local_privacy.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, ok := strings.Cut(string(src), "-- +goose Down")
+	if !ok {
+		t.Fatal("missing migration boundary")
+	}
+	for i := 0; i < 2; i++ {
+		mustExec(t, db, up)
+		var projects, events, triggers int
+		if err := db.QueryRow("SELECT (SELECT count(*) FROM projects WHERE id='local-fixture'), (SELECT count(*) FROM telemetry_event), (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'telemetry_lifetime_%')").Scan(&projects, &events, &triggers); err != nil || projects != 1 || events != 0 || triggers != 0 {
+			t.Fatalf("pass %d: projects=%d, events=%d, triggers=%d: %v", i, projects, events, triggers, err)
+		}
+	}
+}

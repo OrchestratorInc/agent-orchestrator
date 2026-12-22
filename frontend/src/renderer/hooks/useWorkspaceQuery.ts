@@ -19,8 +19,6 @@ import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
-import { captureRendererEvent } from "../lib/telemetry";
-import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { getEventsConnectionState } from "../lib/events-connection";
@@ -256,10 +254,6 @@ function reportUnknownSessionField(field: "status" | "activity", value?: string)
 	const key = `${field}:${reason}`;
 	if (reportedUnknownSessionFields.has(key)) return;
 	reportedUnknownSessionFields.add(key);
-	void captureRendererEvent("ao.renderer.session_state_unknown", {
-		field,
-		reason,
-	});
 }
 
 export function toLocalWorkspaceSession(
@@ -443,10 +437,7 @@ async function fetchRemoteSessions(hostId: string) {
 		throw error;
 	}
 	const listed = data?.sessions ?? [];
-	const raw = listed.flatMap((session) =>
-		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
-	);
-	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	const proxied: string[] = [];
 	let next = 0;
 	const sessions = listed.map((session) => ({
 		...session,

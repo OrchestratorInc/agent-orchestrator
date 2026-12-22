@@ -39,7 +39,6 @@ import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, 
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
-import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
 import type {
@@ -2274,7 +2273,6 @@ export function useConversationCommands(
 			if (!claimConversationDispatch(queryClient, stateSessionId as string, clientMessageId, "send")) {
 				return Promise.reject(new Error("Conversation work is already being sent for this session."));
 			}
-			recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 			const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
 			if (!terminated && !whenReady) return send.mutateAsync(variables);
 			// An archived chat is restored by sending to it. The message shows at once,
@@ -2469,7 +2467,6 @@ export function useConversationCommands(
 					: undefined,
 		steer: async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
 			try {
-				if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 				await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
 				return { status: "accepted" };
 			} catch (error) {

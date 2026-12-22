@@ -712,9 +712,10 @@ type WorkspaceTaskNamer interface {
 
 // WorkspaceConfig is the spec for creating or restoring a session's workspace.
 type WorkspaceConfig struct {
-	ProjectID domain.ProjectID
-	SessionID domain.SessionID
-	Kind      domain.SessionKind
+	ProjectID      domain.ProjectID
+	SessionID      domain.SessionID
+	Kind           domain.SessionKind
+	DirectCheckout bool
 	// SessionPrefix is the human-readable project prefix used to name the
 	// orchestrator worktree. Defaults to a truncation of ProjectID when empty.
 	SessionPrefix string
@@ -747,8 +748,9 @@ type WorkspaceConfig struct {
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.
 type WorkspaceInfo struct {
-	Path   string
-	Branch string
+	Path           string
+	Branch         string
+	DirectCheckout bool
 	// BaseSHA pins the branch tip when this worktree was created. Speculative
 	// cleanup uses it to avoid deleting any later user commit.
 	BaseSHA string

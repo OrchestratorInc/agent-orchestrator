@@ -36,7 +36,7 @@ type taskPreparation struct {
 // worktree work. Provider startup and project post-create commands still wait
 // for an explicit Start Task action.
 func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.ProjectRecord) (domain.TaskPreparationToken, error) {
-	if project.ID == "" {
+	if project.ID == "" || (m.directChatCheckout && project.Kind.WithDefault() == domain.ProjectKindSingleRepo) {
 		return "", nil
 	}
 	m.taskPreparationsMu.Lock()

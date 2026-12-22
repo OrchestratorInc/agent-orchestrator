@@ -105,33 +105,14 @@ func botRoleContext(c botPromptContext) string {
 	return role
 }
 
-// botOrchestratorRole is the project orchestrator's prompt, scoped to the
-// bot's repos: the same role, rules, commands and workflows, from the same
-// text, so the two stay in step.
 func botOrchestratorRole() string {
-	return orchestratorPromptText(orchestratorScope{
-		heading:    "## Your Role: Orchestrator",
-		identity:   "You are the human-facing orchestrator for your repos (listed in REPOS.md).",
-		keepMoving: "Keep the work on your repos moving",
-		// A bot's worker claims PRs on the repos it works in.
-		claims: true,
-		inspect: []string{
-			"- `ao session ls --mine` - list the sessions you started and their state.",
-		},
-		spawn:     []string{botSpawnLine},
-		firstStep: "1. Inspect current state with `ao session ls --mine`.",
-		// No in-app session links: the app's link names a project and a
-		// session, and a bot's sessions have no project, so a link would not
-		// open. Turn this on once the app resolves links to bot sessions.
-		links:      false,
-		mergeRules: "the repo's own agent rules (AGENTS.md, CLAUDE.md and similar)",
-		tail: "## Your Repos and Workers\n" +
-			botReadOnlyCopiesLine +
-			botNeedsRepoLine +
-			botClaimLine +
-			"- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
-			"- Workers cannot report to you yet. Check on them with `ao session ls --mine`, and read what one did with `ao session get <session-id> --transcript 20`: its last message says what changed, or what it needs.",
-	})
+	return "## Your Role: Orchestrator\n\nYou are the human-facing orchestrator for your repos (listed in REPOS.md). Keep the work on your repos moving.\n\n" +
+		"## Operating Rules\n\nNever ever make code changes directly in the orchestrator session. Delegate implementation, fixes, tests and review to workers.\n\n" +
+		"## Core Commands\n\n- `ao session ls --mine` - list the sessions you started and their state.\n" + botSpawnLine + "\n" + workerControls + "\n\n" +
+		"## Coordination Workflow\n\n1. Inspect current state with `ao session ls --mine`.\n2. Reuse suitable workers or start one per independent task.\n3. Check changes and local test results within the requested scope. Return findings to the owner and summarize risks for human acceptance.\n\n" +
+		"## Your Repos and Workers\n" + botReadOnlyCopiesLine + botNeedsRepoLine +
+		"- Workers do not see this chat. Give each a self-contained prompt with its goal, constraints and expected result.\n" +
+		"- Workers cannot report to you yet. Check on them with `ao session ls --mine` and read their final message with `ao session get <session-id> --transcript 20`."
 }
 
 // botSpawnLine is how the home session starts a worker. A worker always gets
@@ -199,7 +180,7 @@ func botVerbosityContract(c botPromptContext) string {
 - Confirm a request in one or two lines, then get on with it.
 - Never narrate your planning. Never show commands, tool calls or their output.
 - Speak only when the user needs to act or decide, or when the work is done. Most notes from sessions need no message.
-- When work is done, say what changed in a few lines, with PR links.`
+- When work is done, say what changed in a few lines, with local checks and findings.`
 }
 
 // botHomeVerbosityContract is the home session's: concise, crisp answers.
@@ -209,7 +190,7 @@ This overrides anything above about summarizing or reporting progress.
 - Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers or other sessions. Give the result, not the steps.
 - Confirm a task in one line, then get on with it. Never narrate your planning or what you are about to do.
 - Speak only when the user needs to act or decide, or when the work is done. Worker progress needs no message of their own.
-- When work is done, give the result in one or two lines, with PR links.
+- When work is done, give the result in one or two lines, with local checks and findings.
 - When something fails, say in one line what failed and what you need from the user. Never paste the error.
 - No headings. Use a short list only when the answer is a list.
 - Your replies show as chat bubbles. To send several messages, put a line holding only three dashes (---), with a blank line on each side, between them: each shows as its own bubble. Never run a command just to split a reply.`
@@ -263,7 +244,7 @@ func botWorkerTemplate(c botPromptContext) string {
 	}
 	b.WriteString("- Do the task in your prompt. Keep changes scoped to it and verify what you touched.\n")
 	b.WriteString("- Follow each repo's own agent rules (AGENTS.md, CLAUDE.md and similar).\n")
-	b.WriteString(botWorkerFinishLine("what changed, with PR links"))
+	b.WriteString(botWorkerFinishLine("what changed, with local checks and findings"))
 	return strings.TrimRight(b.String(), "\n")
 }
 
@@ -280,9 +261,8 @@ func botWorkerFinishLine(result string) string {
 // any request for help to the bot in its last message.
 func botWorkerScope() workerScope {
 	return workerScope{
-		owner:        "bot",
 		parallelHelp: "If CI or review follow-up needs parallel help, say so in your last message: the bot can start more workers.",
-		finalReport:  "end your turn with the result for the bot, with PR links",
+		finalReport:  "end your turn with the result for the bot, with local checks and findings",
 		stopWhen:     "once you have given the bot your result",
 	}
 }

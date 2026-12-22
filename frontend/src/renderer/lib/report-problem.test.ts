@@ -3,43 +3,11 @@ import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { aoBridge } from "./bridge";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "./chat-drafts";
-import { collectReportProblemDiagnostics, dropReportPrompt, sessionNameFromBrief, formatReportTimestamp, REPORT_PROBLEM_PROMPT, reportProblemDestinationUrl, sanitizeReportText, startProblemReport, type ReportProblemDiagnostics } from "./report-problem";
-
-const diagnostics: ReportProblemDiagnostics = {
-	appVersion: "1.2.3-test", buildMode: "dev", daemonState: "ready",
-	generatedAt: "2026-07-02T00:00:00.000Z", platform: "darwin-arm64", routeSurface: "session_detail",
-};
+import { collectReportProblemDiagnostics, dropReportPrompt, sessionNameFromBrief, REPORT_PROBLEM_PROMPT, sanitizeReportText, startProblemReport } from "./report-problem";
 
 afterEach(() => { vi.restoreAllMocks(); window.location.hash = ""; });
 
 describe("GitHub report fallback", () => {
-	it("prefills a new issue with compact redacted diagnostics", () => {
-		const url = new URL(reportProblemDestinationUrl({
-			...diagnostics,
-			daemonMessage: "Failed /Users/alice/private/repo at http://127.0.0.1:5173/?token=private with API_KEY=secret",
-		}));
-		expect(`${url.origin}${url.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
-		expect(url.searchParams.get("title")).toBe("Report a problem");
-		const body = url.searchParams.get("body")!;
-		for (const expected of ["What happened?", "App version: 1.2.3-test", "Daemon: ready", "Route surface: session_detail", "[redacted-local-path]", "[redacted-local-url]", "[redacted-secret]"]) expect(body).toContain(expected);
-		for (const privateText of ["alice", "127.0.0.1", "API_KEY=secret"]) expect(body).not.toContain(privateText);
-	});
-
-	it("shows the generated time as readable local time with a UTC reference", () => {
-		expect(formatReportTimestamp("2026-10-21T20:50:24.025Z", "America/Los_Angeles")).toBe(
-			"Oct 21, 2026, 1:50:24 PM PDT (2026-10-21 20:50:24 UTC)",
-		);
-		expect(formatReportTimestamp("2026-10-21T20:50:24.025Z", "Asia/Kolkata")).toBe(
-			"Oct 22, 2026, 2:20:24 AM GMT+5:30 (2026-10-21 20:50:24 UTC)",
-		);
-		expect(formatReportTimestamp("unknown")).toBe("unknown");
-		expect(new URL(reportProblemDestinationUrl(diagnostics)).searchParams.get("body")).toContain("(2026-07-02 00:00:00 UTC)");
-	});
-
-	it("bounds a verbose daemon message after redacting it", () => {
-		const url = new URL(reportProblemDestinationUrl({ ...diagnostics, daemonMessage: "message ".repeat(1_000) }));
-		expect(url.searchParams.get("body")!.length).toBeLessThan(1_500);
-	});
 
 	it.each([
 		["C:\\Users\\alice\\repo", "C:\\Users\\alice"],
@@ -57,19 +25,13 @@ describe("GitHub report fallback", () => {
 		expect(sanitizeReportText(input)).not.toContain(privateText);
 	});
 
-	it("derives route surface from the hash-history route", async () => {
+	it("omits the session route and project identifiers from diagnostics", async () => {
 		window.ao!.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
 		window.ao!.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
 		window.location.hash = "#/projects/demo/sessions/demo-1";
-		expect((await collectReportProblemDiagnostics()).routeSurface).toBe("session_detail");
-	});
-
-	it("keeps the fallback available when diagnostic calls fail", async () => {
-		window.ao!.app.getVersion = vi.fn().mockRejectedValue(new Error("offline"));
-		window.ao!.daemon.getStatus = vi.fn().mockRejectedValue(new Error("stopped"));
-		const url = new URL(reportProblemDestinationUrl(await collectReportProblemDiagnostics()));
-		expect(url.searchParams.get("body")).toContain("App version: unknown");
-		expect(url.searchParams.get("body")).toContain("Daemon: unknown");
+		const diagnostics = await collectReportProblemDiagnostics();
+		expect(diagnostics.routeSurface).toBe("local");
+		expect(JSON.stringify(diagnostics)).not.toContain("demo-1");
 	});
 });
 

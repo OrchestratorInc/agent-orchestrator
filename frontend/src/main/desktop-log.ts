@@ -1,18 +1,24 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { lstatSync, appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { formatWithOptions } from "node:util";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export function createDesktopLogWriter(dataDir: string) {
 	const file = path.join(dataDir, "desktop.log");
 	mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+	for (const candidate of [file, file + ".1"]) {
+		const info = lstatSync(candidate, { throwIfNoEntry: false });
+		if (!info) continue;
+		if (!info.isFile() || info.nlink !== 1 || (process.getuid && info.uid !== process.getuid())) throw new Error("Unsafe desktop log file");
+		if (Date.now() - info.mtimeMs > 7 * 86400000) rmSync(candidate);
+	}
 	appendFileSync(file, "", { mode: 0o600 });
 	chmodSync(file, 0o600);
 	if (existsSync(`${file}.1`)) chmodSync(`${file}.1`, 0o600);
 	let size = statSync(file).size;
-	return (level: string, args: unknown[]) => {
-		const line = Buffer.from(`${new Date().toISOString()} [${level}] ${formatWithOptions({ depth: 5, maxStringLength: MAX_BYTES, maxArrayLength: 100 }, ...args)}\n`);
+	return (level: string, _args: unknown[]) => {
+		if (!["log", "error", "warn", "uncaught"].includes(level)) return;
+		const line = Buffer.from(`${new Date().toISOString()} [${level}] local desktop event\n`);
 		const entry = line.subarray(0, MAX_BYTES);
 		if (size + entry.length > MAX_BYTES) {
 			rmSync(`${file}.1`, { force: true });

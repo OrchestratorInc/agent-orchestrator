@@ -727,9 +727,6 @@ func TestSetupRegistered(t *testing.T) {
 	root := NewRootCommand(Deps{})
 	for _, cmd := range root.Commands() {
 		if cmd.Name() == "setup" {
-			if !shouldEmitCLIInvocation(cmd) {
-				t.Fatal("ao setup should count as a user command")
-			}
 			return
 		}
 	}

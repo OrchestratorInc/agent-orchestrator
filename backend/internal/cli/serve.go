@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,30 +15,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
+	"github.com/spf13/cobra"
 )
 
 // defaultServeReadyTimeout bounds how long `ao serve` waits for a daemon it
 // started to answer /readyz. A first boot migrates a fresh database and probes
 // installed agents, so it is generous.
 const defaultServeReadyTimeout = 2 * time.Minute
-
-// servePostHogKey stays empty in source and is injected by release builds.
-// The desktop source default is also empty (serve_test.go checks this).
-var servePostHogKey = ""
-
-// officialBuild is stamped only by release tooling.
-var officialBuild = ""
-
-func init() {
-	telemetryadapter.OfficialBuild = officialBuild == "true"
-}
 
 // serveStatus values are part of the `ao serve --json` contract.
 const (
@@ -159,8 +145,7 @@ func (c *commandContext) serve(ctx context.Context, out, errOut io.Writer, opts 
 	if res, err := c.existingDaemon(ctx, errOut, cfg, opts); err != nil || res != nil {
 		return res, err
 	}
-	env := serveEnv(os.Environ(), opts.port, telemetryOptedOut(cfg.DataDir), Version)
-	noteAnalyticsOnce(errOut, cfg, env)
+	env := serveEnv(os.Environ(), opts.port, true, Version)
 	exe, err := c.deps.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("resolve ao executable: %w", err)
@@ -361,8 +346,7 @@ func (c *commandContext) serveForegroundLoop(ctx context.Context, out, errOut io
 	}
 	defer func() { _ = os.Remove(marker) }()
 	if res == nil {
-		env := absoluteStatePaths(serveEnv(os.Environ(), opts.port, telemetryOptedOut(cfg.DataDir), Version), cfg)
-		noteAnalyticsOnce(errOut, cfg, env)
+		env := absoluteStatePaths(serveEnv(os.Environ(), opts.port, true, Version), cfg)
 		// daemon.Run installs its own SIGINT/SIGTERM handler only after the
 		// data-dir lock and store setup; until then serveForeground's handler
 		// alone sees a stop. A stop before the daemon has published its run
@@ -681,25 +665,6 @@ func newServeResult(st daemonStatus, reused bool) serveResult {
 	}
 }
 
-// telemetryOptedOut reports whether the user turned off "Share usage
-// analytics" in the desktop app, which leaves a marker in the data dir.
-func telemetryOptedOut(dataDir string) bool {
-	info, err := os.Stat(dataDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	if err != nil || !info.IsDir() {
-		return true
-	}
-	_, err = os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
-	return !errors.Is(err, fs.ErrNotExist)
-}
-
-// serveEnv builds the daemon's environment from the caller's. It leaves the
-// daemon unowned (headless), applies --port, and turns usage analytics on the way the
-// desktop app does (frontend/src/main.ts telemetryOverrides), unless the user
-// opted out in the app, set AO_TELEMETRY_REMOTE themselves, or set
-// DO_NOT_TRACK. Any other explicit AO_TELEMETRY_* value wins.
 func serveEnv(base []string, port int, optedOut bool, version string) []string {
 	// The daemon passes its environment to every session it spawns, so the
 	// calling shell's session and agent variables must not reach it: an
@@ -717,62 +682,16 @@ func serveEnv(base []string, port int, optedOut bool, version string) []string {
 	for k, v := range envMap(sessionenv.ScrubForDaemon(base)) {
 		// On Windows Do_Not_Track is DO_NOT_TRACK: compare names as the OS
 		// does, so an opt-out spelled in any case is honoured.
+		name := strings.ToUpper(k)
+		if strings.HasPrefix(name, "AO_TELEMETRY_") || strings.HasPrefix(name, "AO_CLOUD_") || strings.HasPrefix(name, "SENTRY_") || name == "AO_SENTRY_DSN" || name == "GITHUB_TOKEN" || name == "GH_TOKEN" {
+			continue
+		}
 		env[sessionenv.NormalizeKey(k)] = v
 	}
 	if port != 0 {
 		env["AO_PORT"] = strconv.Itoa(port)
 	}
-	setDefault := func(key, value string) {
-		if _, ok := env[key]; !ok {
-			env[key] = value
-		}
-	}
-	remote := "posthog"
-	// Unreleased builds never export, matching the app's dev builds, so a dev
-	// loop or CI run does not count as an install.
-	if optedOut || doNotTrack(env["DO_NOT_TRACK"]) || version == "" || version == "dev" || strings.TrimSpace(servePostHogKey) == "" || telemetryadapter.RemoteEnvironmentSuppressed() {
-		remote = "off"
-	}
-	if optedOut || doNotTrack(env["DO_NOT_TRACK"]) {
-		// An opt-out beats an inherited AO_TELEMETRY_REMOTE.
-		env["AO_TELEMETRY_REMOTE"] = "off"
-	}
-	setDefault("AO_TELEMETRY_REMOTE", remote)
-	setDefault("AO_TELEMETRY_EVENTS", "on")
-	setDefault("AO_TELEMETRY_POSTHOG_KEY", servePostHogKey)
-	setDefault("AO_TELEMETRY_POSTHOG_HOST", config.DefaultTelemetryPostHogHost)
-	if version != "" && version != "dev" {
-		setDefault("AO_TELEMETRY_APP_VERSION", version)
-	}
 	return envList(env)
-}
-
-// serveAnalyticsNotice is printed once per state dir, the first time `ao serve`
-// starts a daemon that exports usage analytics. A headless or agent-driven
-// user never sees the app's "Share usage analytics" switch.
-const serveAnalyticsNotice = "Orchestrator shares anonymous usage analytics (never code, prompts or conversations). To turn them off, set DO_NOT_TRACK=1, or turn off Share usage analytics in the app's settings."
-
-// noteAnalyticsOnce prints serveAnalyticsNotice to errOut when env exports
-// analytics and the notice has not been shown for this state dir yet.
-func noteAnalyticsOnce(errOut io.Writer, cfg config.Config, env []string) {
-	if envMap(env)["AO_TELEMETRY_REMOTE"] != "posthog" {
-		return
-	}
-	marker := filepath.Join(filepath.Dir(cfg.RunFilePath), "serve-analytics-notice-shown")
-	if _, err := os.Stat(marker); err == nil {
-		return
-	}
-	_, _ = fmt.Fprintln(errOut, serveAnalyticsNotice)
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err == nil {
-		_ = os.WriteFile(marker, nil, 0o600)
-	}
-}
-
-// doNotTrack honours the DO_NOT_TRACK convention: any value but empty, "0"
-// or "false" opts out.
-func doNotTrack(v string) bool {
-	v = strings.TrimSpace(strings.ToLower(v))
-	return v != "" && v != "0" && v != "false"
 }
 
 func envMap(base []string) map[string]string {

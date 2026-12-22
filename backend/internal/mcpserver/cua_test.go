@@ -47,7 +47,7 @@ const cuaToolsBody = `{"tools":[
 
 func TestMCPOffersComputerUseToolsWhenTheSessionHasIt(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	tools := cuaToolsBody
 	cuaDaemon(t, &tools, nil)
 	listed := withoutCatalog(runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools)
@@ -78,7 +78,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
-			t.Setenv("AO_SESSION_ID", "aa-47")
+			setTestSession(t, "aa-47")
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
 			if len(withoutCatalog(replies[0].Result.Tools)) != 3 {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)
@@ -94,7 +94,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 // the screenshot itself.
 func TestMCPComputerUseCallReturnsTextAndTheScreenshot(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	shot := filepath.Join(t.TempDir(), "shot.png")
 	if err := os.WriteFile(shot, []byte(pngSignature), 0o600); err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestCuaInputSchemaAlwaysHasAnObjectRoot(t *testing.T) {
 // can stall while the daemon routes those tools use are healthy.
 func TestMCPHTMLAndCatalogCallsSkipComputerUseDiscovery(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	var discoveries atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

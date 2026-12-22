@@ -1,5 +1,4 @@
 import { useDocumentVisible } from "../lib/document-visibility";
-import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle } from "@/components/app-icons";
@@ -84,7 +83,6 @@ function ToastDeck() {
 				}
 			: undefined,
 		onDismiss: () => {
-			uiUsage.dismissed("toast");
 			toast.onDismiss?.();
 			dismissGlobalToast(toast.nonce);
 		},
@@ -95,7 +93,6 @@ function ToastDeck() {
 			{toasts.map((toast) => <ToastTimer key={toast.nonce} toast={toast} paused={paused} />)}
 			<ToastStack items={items} anchor={anchor} label={t("notify.title")} expandLabel={t("shortcut.showAllNotifications")} onPausedChange={setPaused}
 				onDismissAll={() => {
-					uiUsage.dismissed("toast");
 					for (const toast of toasts) {
 						toast.onDismiss?.();
 						dismissGlobalToast(toast.nonce);
@@ -117,7 +114,6 @@ function MoveStep({ move }: { move: MoveState }) {
 /** Times one toast out, unless the deck is open. Renders nothing. */
 function ToastTimer({ toast, paused }: { toast: Toast; paused: boolean }) {
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
-	useTelemetrySurface("toast");
 	const dismissMs = toast.durationMs ?? (toast.tone === "error" ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
 	// A hidden window (minimized, covered, locked) holds the timer too, so a
 	// toast is still there to read when the app comes back.

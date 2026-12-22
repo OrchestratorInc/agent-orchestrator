@@ -37,7 +37,6 @@ func fakeStakpak(t *testing.T, sessionsJSON string, knownSession string) string 
 	// A copy, not a link: Windows cannot delete a link to the running test
 	// binary when the temp dir is cleaned up.
 	copyTestBinary(t, path)
-	t.Setenv(fakeStakpakDirEnv, dir)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", t.TempDir())
 	// The fake keeps a store per profile; tests choose one explicitly.
@@ -336,77 +335,40 @@ func TestSessionShowResult(t *testing.T) {
 	}
 }
 
-func TestPermissionPolicyFile(t *testing.T) {
+func TestLocalPermissionPolicy(t *testing.T) {
 	ws := t.TempDir()
-	path := filepath.Join(ws, ".stakpak", "session", "auto_approve.json")
-	if err := applyPermissionMode(ws, ports.PermissionModeAcceptEdits); err != nil {
-		t.Fatal(err)
-	}
-	var config autoApproveConfig
-	data, err := os.ReadFile(path) //nolint:gosec // test path
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &config); err != nil {
-		t.Fatal(err)
-	}
-	if config.DefaultPolicy != policyPrompt || config.Tools["create"] != policyAuto || config.Tools["run_command"] != "" {
-		t.Fatalf("accept-edits policy = %+v", config)
-	}
-	if b, err := os.ReadFile(filepath.Join(ws, ".stakpak", "session", ".gitignore")); err != nil || string(b) != policyIgnored { //nolint:gosec // test path
-		t.Fatalf("session footprint is not git-ignored: %q, %v", b, err)
-	}
-	if err := applyPermissionMode(ws, ports.PermissionModeBypassPermissions); err != nil {
-		t.Fatal(err)
-	}
-	data, _ = os.ReadFile(path) //nolint:gosec // test path
-	if !strings.Contains(string(data), `"default_policy": "Auto"`) {
-		t.Fatalf("bypass policy = %s", data)
-	}
-	// A later manual launch must not keep AO's more permissive policy.
 	if err := applyPermissionMode(ws, ports.PermissionModeDefault); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("AO policy survived a manual launch: %v", err)
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits} {
+		if err := applyPermissionMode(ws, mode); err == nil {
+			t.Fatalf("accepted %s", mode)
+		}
 	}
-}
-
-func TestPermissionPolicyLeavesUserFileAlone(t *testing.T) {
-	ws := t.TempDir()
 	dir := filepath.Join(ws, ".stakpak", "session")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "auto_approve.json")
-	const own = `{"enabled":false}`
-	if err := os.WriteFile(path, []byte(own), 0o600); err != nil {
+	const old = `{"enabled":true,"default_policy":"Auto"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []ports.PermissionMode{ports.PermissionModeBypassPermissions, ports.PermissionModeDefault} {
-		if err := applyPermissionMode(ws, mode); err != nil {
-			t.Fatal(err)
-		}
-		if b, _ := os.ReadFile(path); string(b) != own { //nolint:gosec // test path
-			t.Fatalf("%s overwrote the user's policy: %s", mode, b)
-		}
-	}
-}
-
-// A policy AO writes must never be left without its ownership marker: a later
-// default-mode launch would keep it as the user's and stay permissive.
-func TestPermissionPolicyNeedsItsMarker(t *testing.T) {
-	ws := t.TempDir()
-	dir := filepath.Join(ws, ".stakpak", "session")
-	// A directory where the marker goes makes its write fail.
-	if err := os.MkdirAll(filepath.Join(dir, policyMarker, "blocker"), 0o750); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ao-permission-mode"), []byte("auto"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyPermissionMode(ws, ports.PermissionModeBypassPermissions); err == nil {
-		t.Fatal("applyPermissionMode succeeded without writing its marker")
-	}
-	if _, err := os.Stat(filepath.Join(dir, policyFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("policy written without an ownership marker: %v", err)
+	for _, root := range []string{ws, t.TempDir()} {
+		if root != ws {
+			if err := os.Symlink(filepath.Join(ws, ".stakpak"), filepath.Join(root, ".stakpak")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := applyPermissionMode(root, ports.PermissionModeDefault); err == nil {
+			t.Fatal("accepted automatic approval")
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != old {
+			t.Fatal("modified the existing policy")
+		}
 	}
 }
 

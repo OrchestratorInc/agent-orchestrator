@@ -70,7 +70,7 @@ func TestV1OrchestratorAndV2WorkerKeepTheirSections(t *testing.T) {
 	v1Prompt := scopePrompt(t, v2ScopeManager(t, domain.OrchestratorModeV1), domain.KindOrchestrator, "mer-orchestrator")
 	workerPrompt := scopePrompt(t, v2ScopeManager(t, domain.OrchestratorModeV2), domain.KindWorker, "mer-1")
 	shared := []string{
-		"Browser panel", "AO Device panel", "## Computer use", "## macOS privacy permissions", "## Orchestrator Attribution",
+		"Browser panel", "AO Device panel", "## Computer use", "## macOS privacy permissions",
 		"To report Orchestrator bugs", "`SKILL.md` there lists them",
 	}
 	for name, prompt := range map[string]string{"V1 orchestrator": v1Prompt, "V2 worker": workerPrompt} {
@@ -79,14 +79,11 @@ func TestV1OrchestratorAndV2WorkerKeepTheirSections(t *testing.T) {
 				t.Errorf("%s prompt is missing %q", name, want)
 			}
 		}
-		for _, unwanted := range []string{"orchestrator-v2.md", "## Recurring Work"} {
+		for _, unwanted := range []string{"orchestrator-v2.md", "## Recurring Work", "## Orchestrator Attribution"} {
 			if strings.Contains(prompt, unwanted) {
-				t.Errorf("%s prompt has V2 orchestrator text %q", name, unwanted)
+				t.Errorf("%s prompt has unexpected text %q", name, unwanted)
 			}
 		}
-	}
-	if !strings.Contains(v1Prompt, "`ao://automations`, `ao://projects/{project-id}` (its board)") {
-		t.Error("V1 orchestrator prompt lost the Automations and project links")
 	}
 }
 
@@ -121,11 +118,11 @@ func TestV2OrchestratorGetsNoUserSkillsIndex(t *testing.T) {
 	}
 }
 
-func TestOrchestratorPromptLinksAutomationsOnlyInV1(t *testing.T) {
+func TestOrchestratorPromptRoutesLinksAndScopesRoutines(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury", Repo: "acme/mercury", DefaultBranch: "main", Path: "/repo"}
 	v1 := orchestratorSystemPrompt(project)
-	if !strings.Contains(v1, "`ao://artifacts`, `ao://automations`, `ao://projects/{project-id}` (its board)") {
-		t.Error("V1 orchestrator prompt changed its place links")
+	if !strings.Contains(v1, "commands/links.md") {
+		t.Error("V1 must point at the navigation guide")
 	}
 	if strings.Contains(v1, "## Recurring Work") {
 		t.Error("V1 orchestrator prompt has the V2 routines rule")
@@ -134,7 +131,7 @@ func TestOrchestratorPromptLinksAutomationsOnlyInV1(t *testing.T) {
 	if strings.Contains(v2, "ao://automations") {
 		t.Error("V2 orchestrator prompt still links the Automations page")
 	}
-	if !strings.Contains(v2, "`ao://artifacts`.") || !strings.Contains(v2, "## Recurring Work") || !strings.Contains(v2, "Never use, suggest or link standalone automations") {
+	if !strings.Contains(v2, "commands/links.md") || !strings.Contains(v2, "## Recurring Work") || !strings.Contains(v2, "Standalone automations are unavailable") {
 		t.Errorf("V2 orchestrator prompt lacks its links or routines rule:\n%s", v2)
 	}
 }

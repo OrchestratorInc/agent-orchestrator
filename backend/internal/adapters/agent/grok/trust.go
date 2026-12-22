@@ -47,14 +47,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(cfg.WorkspacePath) == "" {
-		return nil
-	}
-	home, err := p.NativeSessionConfigDir(ctx, cfg.Env)
-	if err != nil || strings.TrimSpace(home) == "" {
-		return nil //nolint:nilerr // Grok can still ask for folder trust interactively.
-	}
-	return ensureGrokFolderTrusted(filepath.Join(home, grokTrustedFoldersFile), cfg.WorkspacePath, time.Now())
+	return cfg.Prepare("grok")
 }
 
 func ensureGrokFolderTrusted(trustPath, workspacePath string, now time.Time) error {

@@ -20,9 +20,9 @@ func TestUsageFlushIsLoopbackControlOnly(t *testing.T) {
 		origin string
 		want   int
 	}{
-		{"desktop main", "127.0.0.1:3000", "", http.StatusNoContent},
+		{"desktop main", "127.0.0.1:3000", "", http.StatusNotFound},
 		{"browser origin", "127.0.0.1:3000", "https://example.com", http.StatusForbidden},
-		{"remote host", "example.com", "", http.StatusForbidden},
+		{"remote host", "example.com", "", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+"/internal/telemetry/usage-flush", nil)
@@ -43,13 +43,13 @@ func TestUsageFlushIsLoopbackControlOnly(t *testing.T) {
 			}
 		})
 	}
-	if called != 1 {
-		t.Fatalf("flush calls = %d, want 1", called)
+	if called != 0 {
+		t.Fatalf("flush calls = %d, want 0", called)
 	}
 	lan := lanControlBlock(router)
 	w := httptest.NewRecorder()
 	lan.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3000/internal/telemetry/usage-flush", nil))
-	if w.Code != http.StatusNotFound || called != 1 {
+	if w.Code != http.StatusNotFound || called != 0 {
 		t.Fatalf("LAN status=%d calls=%d", w.Code, called)
 	}
 }

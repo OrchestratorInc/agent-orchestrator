@@ -5,9 +5,7 @@
 import { useCallback, useEffect } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { aoBridge } from "../bridge";
 import { isBotSession } from "../bots";
-import { noteSignInSource } from "../cloud-telemetry";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -87,7 +85,7 @@ export function openMoveFlow(queryClient: QueryClient, ids: readonly string[], s
  */
 export function startSignIn(key: string, startedAt: number): void {
 	void Promise.resolve()
-		.then(() => aoBridge.cloud.signIn())
+		.then(() => Promise.reject(new Error("Online services are unavailable.")))
 		.catch(() => {
 			const current = useCloudSuggestionsStore.getState().signingIn;
 			if (current?.key === key && current.startedAt === startedAt) useCloudSuggestionsStore.getState().setSigningIn(undefined);
@@ -128,7 +126,6 @@ export function useSuggestionActions(suggestion: CloudSuggestion | null, surface
 			const startedAt = Date.now();
 			const key = instanceKey(suggestion);
 			store.setSigningIn({ key, surface, startedAt, sessionIds: [...suggestion.targetSessionIds], suggestion });
-			noteSignInSource("cloud_suggestion");
 			startSignIn(key, startedAt);
 			return;
 		}

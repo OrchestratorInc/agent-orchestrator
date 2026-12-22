@@ -391,6 +391,19 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 	}
 }
 
+func TestConnectOrStartReportsEarlyHostExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := ConnectOrStart(ctx, Config{
+		SessionID: "missing-provider", DataDir: t.TempDir(), Workdir: t.TempDir(),
+		Argv: []string{filepath.Join(t.TempDir(), "missing-provider")},
+	})
+	var startErr hostStartError
+	if !errors.As(err, &startErr) || !strings.Contains(err.Error(), "exited before connection") {
+		t.Fatalf("expected early host exit, got %v", err)
+	}
+}
+
 func TestConnectOrStartLaunchesDetachedHost(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := Config{

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 )
 
 const supervisedExitReportTimeout = 5 * time.Second
@@ -69,6 +71,9 @@ func newAgentProcessSuperviseCommand(ctx *commandContext) *cobra.Command {
 			if activityReviewID == "" {
 				activityReviewID = reviewID
 			}
+			if err := agentlaunch.ValidateCommand(args); err != nil {
+				return usageError{err}
+			}
 			ctx.runSupervisedProcess(cmd.Context(), sessionID, activityReviewID, launchID, args)
 			return nil
 		},
@@ -82,6 +87,7 @@ func newAgentProcessSuperviseCommand(ctx *commandContext) *cobra.Command {
 
 func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, reviewID, launchID string, argv []string) {
 	child := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec,forbidigo // interactive CLI child must inherit the caller's console.
+	child.Env = agentlaunch.ManagedEnvironment(argv, os.Environ())
 	child.Stdin = c.deps.In
 	child.Stdout = c.deps.Out
 	child.Stderr = c.deps.Err

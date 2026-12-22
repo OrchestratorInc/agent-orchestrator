@@ -46,6 +46,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand starts an interactive Gemini conversation.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("gemini"); err != nil {
+		return nil, err
+	}
 	cmd, err := p.command(ctx, cfg.Permissions, cfg.Config, cfg.AllowedTools, cfg.DisallowedTools)
 	if err != nil {
 		return nil, err
@@ -61,6 +64,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand resumes the native identity recorded by Gemini hooks.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("gemini"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -87,17 +93,10 @@ func (p *Plugin) command(ctx context.Context, mode ports.PermissionMode, cfg por
 	if err != nil {
 		return nil, err
 	}
-	// AO's workspace is explicitly selected by the user. Trust is scoped to
-	// this process; it does not alter the user's trusted-folders configuration.
-	cmd := []string{bin, "--skip-trust"}
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		// Gemini has no auto mode. Keep shell/tool approvals instead of
-		// silently escalating this mode to yolo.
-		cmd = append(cmd, "--approval-mode", "auto_edit")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--approval-mode", "yolo")
+	if err := mode.ValidateFor("gemini"); err != nil {
+		return nil, err
 	}
+	cmd := []string{bin, "--approval-mode", "default"}
 	agentbase.AppendModelFlag(&cmd, cfg, "--model")
 	return cmd, nil
 }

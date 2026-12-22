@@ -14,7 +14,7 @@ import (
 )
 
 func TestMCPMediaPostStreamsUploadAndPublishes(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 
 	mp4 := make([]byte, 24)
@@ -68,7 +68,7 @@ func TestMCPMediaPostStreamsUploadAndPublishes(t *testing.T) {
 }
 
 func TestMCPMediaPostRejectsUnsupportedFileBeforeUploading(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	badPath := filepath.Join(t.TempDir(), "notes.mp4")
 	if err := os.WriteFile(badPath, []byte("plain text"), 0o600); err != nil {

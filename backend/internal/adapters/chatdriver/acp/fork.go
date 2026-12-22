@@ -15,6 +15,9 @@ var _ ports.ChatIsolatedForker = (*Driver)(nil)
 
 // ForkIntoHost copies retained provider context without changing the parent host.
 func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	if sourceID == "" || lastTurnID != "" {
 		return nil, errors.Errorf("%w: ACP forks require a source session and copy current context only", ports.ErrChatCapabilityUnavailable)
 	}

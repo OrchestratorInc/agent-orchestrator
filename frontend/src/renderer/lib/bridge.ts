@@ -3,13 +3,6 @@ import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
-export type { FeatureBuild } from "../../main/feature-builds";
-
-
-async function desktopIssueArtifactRequired(): Promise<never> {
-	throw new Error("Open the desktop app to add an issue artifact.");
-}
-
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
@@ -29,12 +22,9 @@ export const aoBridge: AoBridge =
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
+			approveScripts: async () => undefined,
 			chooseDirectory: async () => null,
-			chooseZipFile: async () => null,
-			checkGitRepository: async () => true,
-			openExternal: async (url: string) => {
-				window.open(url, "_blank", "noopener,noreferrer");
-			},
+			openExternal: async () => undefined,
 			showPrivacyGuide: async () => undefined,
 			updatePrivacyGuide: async () => false,
 			closePrivacyGuide: async () => undefined,
@@ -44,13 +34,6 @@ export const aoBridge: AoBridge =
 			scanImportFolder: async ({ path }) => ({ path, repos: [] }),
 			checkAncestorRepo: async () => undefined,
 		getRepositoryBranch: async () => undefined,
-		getGitHubLogin: async (_repoPath?: string) => "",
-		findArtifactIssues: desktopIssueArtifactRequired,
-		publishIssueArtifact: desktopIssueArtifactRequired,
-		listGitHubRepos: async () => [],
-		getCachedGitHubOwners: async () => [],
-		refreshGitHubOwners: async () => [],
-		checkGitHubRepositoryAvailability: async () => ({ available: true }),
 			getPathForFile: () => "",
 			onOpenFolderPath: () => () => undefined,
 			onOpenSessionDeepLink: () => () => undefined,
@@ -58,9 +41,6 @@ export const aoBridge: AoBridge =
 			onKeyboardShortcutsHelp: () => () => undefined,
 			onQuitConfirmRequest: () => () => undefined,
 			resolveQuitConfirm: () => undefined,
-			onExitFeedbackRequest: () => () => undefined,
-			onExitFeedbackSecondClose: () => () => undefined,
-			reportExitFeedback: () => undefined,
 			onNewShellTerminalShortcut: () => () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -72,7 +52,6 @@ export const aoBridge: AoBridge =
 			onNextTabShortcut: () => () => undefined,
 			onShortcut: () => () => undefined,
 			onShortcutPressed: () => () => undefined,
-			reportSessionsShown: () => undefined,
 			setMenuAvailability: () => undefined,
 			onMenuAction: () => () => undefined,
 			onScrollPhase: () => () => undefined,
@@ -152,68 +131,6 @@ export const aoBridge: AoBridge =
 				return true;
 			},
 		},
-		// Outside the desktop app a made link is remembered for this page only.
-		sessionShareUrls: (() => {
-			const urls = new Map<string, string>();
-			return {
-				remember: async (baseUrl: string, linkId: string, url: string) => {
-					urls.set(`${baseUrl} ${linkId}`, url);
-				},
-				recall: async (baseUrl: string, linkIds: readonly string[]) =>
-					Object.fromEntries(linkIds.flatMap((id) => {
-						const url = urls.get(`${baseUrl} ${id}`);
-						return url ? [[id, url]] : [];
-					})),
-				forget: async (baseUrl: string, linkIds: readonly string[]) => {
-					for (const id of linkIds) urls.delete(`${baseUrl} ${id}`);
-				},
-			};
-		})(),
-		// Publishing reads local files in the main process: desktop only.
-		cloudShare: {
-			available: async () => false,
-			inspect: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			list: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			hostLinks: async () => [],
-			publish: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			cancel: async () => undefined,
-			setAccess: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			grants: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			invite: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			removeGrant: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			unpublish: async () => {
-				throw new Error("Sharing needs the Orchestrator desktop app.");
-			},
-			onProgress: () => () => undefined,
-		},
-		cloudArtifact: {
-			fetch: async (url: string) => {
-				const response = await fetch(url);
-				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
-			},
-			fetchShared: async () => {
-				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
-			},
-			openFolder: async () => {
-				throw new Error("Opening a folder needs the desktop app");
-			},
-			onFrameNavigated: () => () => undefined,
-		},
 		artifactSnapshot: {
 			request: async () => false,
 		},
@@ -268,29 +185,6 @@ export const aoBridge: AoBridge =
 			openInDefaultApp: async () => {
 				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
 			},
-		},
-		telemetry: {
-			getBootstrap: async () => null,
-			getAnalyticsOptOut: async () => false,
-			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
-			onAnalyticsOptOut: () => () => undefined,
-			setCloudUser: async () => false,
-			setPlan: async () => false,
-			getGithubLogin: async () => null,
-			getLifetimeSessions: async () => null,
-			getDaemonVersion: async () => null,
-			getSessionStates: async () => null,
-			takeLaunchStart: async () => null,
-			takeResourceSummary: async () => null,
-			launchSteps: async () => null,
-			claimFirstOpen: async () => "ineligible" as const,
-			claimWebDownload: async () => null,
-			sendExitFeedbackEvent: () => undefined,
-			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
-			onPolicy: () => () => false,
-			onClearQueues: () => () => false,
-			capture: async () => false,
 		},
 		browser: {
 			nativeCompositionEnabled: false,
@@ -482,8 +376,6 @@ export const aoBridge: AoBridge =
 			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
-			getExperimentCohort: async () => null,
-			claimFirstRunExperimentExposure: async () => false,
 			getFirstRunProjectPrompt: async () => "seen" as const,
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
@@ -497,11 +389,6 @@ export const aoBridge: AoBridge =
 			inspect: async () => ({ kind: "unknown" as const }),
 			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),
 			reveal: async () => undefined,
-		},
-		updateSettings: {
-			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
-			set: async () => undefined,
-			setMacDifferentialUpdates: async () => undefined,
 		},
 		systemLoad: {
 			// The browser preview has no main process; cloud suggestions then read no load.
@@ -517,95 +404,5 @@ export const aoBridge: AoBridge =
 			get: async () => ({}),
 			set: async (overrides) => overrides,
 			setRecording: async () => undefined,
-		},
-		updates: {
-			getStatus: async () => ({ state: "idle" }),
-			check: async () => undefined,
-			returnHome: async () => undefined,
-			download: async () => undefined,
-			install: async () => undefined,
-			isPostUpdateRelaunch: async () => false,
-			relaunch: async () => undefined,
-			shellShown: () => undefined,
-			onStatus: () => () => undefined,
-			onTelemetry: () => () => undefined,
-		},
-		featureBuilds: {
-			list: async () => [],
-			getActive: async () => null,
-		},
-		// The daemon-served web build has no Electron bridge and so no access to
-		// ~/.ao/remotes.json. Reporting no hosts leaves the UI showing local only,
-		// which is the truth there.
-		remotes: {
-			list: async () => [],
-			syncAccountHosts: async () => undefined,
-			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
-			add: async () => "offline" as const,
-			update: async () => "offline" as const,
-			remove: async () => undefined,
-			connect: async () => { throw new Error("remote hosts need the desktop app"); },
-			disconnect: async () => undefined,
-			hostUpdate: async () => null,
-			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
-			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
-			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
-			setLend: async () => { throw new Error("remote hosts need the desktop app"); },
-			startMove: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
-			onLendChanged: () => () => undefined,
-			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
-			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
-			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
-			agentBrowserUrl: async () => "",
-			externalUrl: async (_hostId: string, url: string) => url,
-			loopbackReach: async () => false,
-		},
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			providerAuthAvailable: async () => false,
-			cancelProviderAuth: async () => undefined,
-			connectProviderAuth: async () => {
-				throw new Error("Cloud provider sign-in requires the desktop app.");
-			},
-			localAuthAvailable: async () => false,
-			localRegister: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			localLogin: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			onSessionChanged: () => () => undefined,
-			onSignInState: () => () => undefined,
-			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
-			setSignInLinkPromptOpen: () => undefined,
-			onOpenShareLink: () => () => undefined,
-			takePendingShareLink: async () => null,
-			onOpenSharedArtifact: () => () => undefined,
-			takePendingSharedArtifact: async () => null,
-			openSharedArtifactWindow: async () => undefined,
-			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
-			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
-			prepareBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
-			sendBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
-			discardBrowserSignins: async () => undefined,
-			clearBrowserSignins: async () => { throw new AoError("DESKTOP_ONLY", "Browser sign-ins require the desktop app."); },
-			takePendingSignIn: async () => null,
-		},
-		cloudCp: {
-			request: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			requestBinary: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			cancelBinary: () => undefined,
-			openStream: async () => {
-				throw new Error("Orchestrator Cloud event streams require the desktop app.");
-			},
-			closeStream: () => undefined,
-			onStreamEvent: () => () => undefined,
-			agentBrowserUrl: async () => "",
 		},
 	} satisfies AoBridge);

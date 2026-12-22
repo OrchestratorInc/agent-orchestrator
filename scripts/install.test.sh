@@ -20,9 +20,9 @@ lport=$((AO_PORT + 2))   # the daemon started through an outside link
 oport=$((AO_PORT + 3))   # the daemon on another data dir
 cleanup() {
 	"$HOME/.local/bin/ao" stop >/dev/null 2>&1 || true
-	[[ -z "$comma" ]] || HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
-	AO_PORT=$lport "$HOME/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
-	AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$oport "$HOME/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
+	[[ -z "$comma" ]] || HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.ao/local/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
+	AO_PORT=$lport "$HOME/.ao/local/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
+	AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$oport "$HOME/.ao/local/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
 	rm -rf "$root"
 }
 trap cleanup EXIT
@@ -42,14 +42,14 @@ printf '%s\n' "$out"
 # shellcheck disable=SC2012 # one known folder; only its mode is read
 binmode="$(ls -ld "$HOME/.local/bin" | cut -c1-10)"
 [[ "$binmode" == drwxr-xr-x ]] || fail "$HOME/.local/bin created as $binmode"
-grep -qF "exec '$HOME/.ao/host/current/resources/daemon/ao' \"\$@\"" "$HOME/.local/bin/ao" || fail "ao script target"
+grep -qF "exec '$HOME/.ao/local/host/current/resources/daemon/ao' \"\$@\"" "$HOME/.local/bin/ao" || fail "ao script target"
 [[ "$out" == *"is not on your PATH"* ]] || fail "missing PATH hint"
 [[ "$out" != *"Kept older releases"* ]] || fail "a fresh install has no older release to keep"
 [[ "$out" == *"$HOME/.local/bin/ao setup"* ]] || fail "next step should use the full path when ao is not on PATH"
 version="$("$HOME/.local/bin/ao" version | awk '{print $1}')"
 [[ -n "$version" ]] || fail "ao version"
 pass "fresh install ($version)"
-first="$(readlink "$HOME/.ao/host/current")"
+first="$(readlink "$HOME/.ao/local/host/current")"
 # Nothing outside ~/.ao and the one link.
 extra="$(cd "$HOME" && find . -mindepth 1 -maxdepth 2 ! -path './.ao' ! -path './.ao/*' ! -path './.local' ! -path './.local/bin' | sort)"
 [[ -z "$extra" ]] || fail "installer wrote outside ~/.ao: $extra"
@@ -94,7 +94,7 @@ pass "ao serve: daemon ready on port $AO_PORT, runtime found beside $exe"
 
 # 3. Re-run while the daemon runs: a new release, the running one is kept.
 out="$(sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" 2>&1)" || { printf '%s\n' "$out"; fail "re-install"; }
-second="$(readlink "$HOME/.ao/host/current")"
+second="$(readlink "$HOME/.ao/local/host/current")"
 [[ "$second" != "$first" ]] || fail "re-run did not install a new release"
 [[ -d "$first" ]] || fail "re-run removed the release the daemon runs from"
 [[ "$out" == *"Orchestrator $version is installed"* ]] || fail "re-run output"
@@ -142,7 +142,7 @@ ao stop >/dev/null
 # A service file that names a release keeps it, as `ao service install` on Linux records one.
 mkdir -p "$HOME/.config/systemd/user"
 # The release current names now: on Linux the steps above already pruned $second.
-named="$(readlink "$HOME/.ao/host/current")"
+named="$(readlink "$HOME/.ao/local/host/current")"
 [[ -d "$named" ]] || fail "the service fixture names a release that does not exist"
 printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$named" > "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "third install"
@@ -151,16 +151,16 @@ sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 
 [[ ! -d "$first" ]] || fail "the oldest release was not pruned"
 rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "fifth install"
-count="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+count="$(find "$HOME/.ao/local/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [[ "$count" == 2 ]] || fail "expected 2 releases after pruning, found $count"
 [[ ! -d "$named" ]] || fail "kept a release nothing uses"
 pass "old releases pruned; running and service-named ones kept"
 
 # 4. A wrong checksum is refused and changes nothing.
-before="$(readlink "$HOME/.ao/host/current")"
+before="$(readlink "$HOME/.ao/local/host/current")"
 if sh "$installer" --bundle "$stub_bundle" --sha256 "$(printf '0%.0s' {1..64})" >"$root/bad.out" 2>&1; then fail "accepted a wrong checksum"; fi
 grep -q "SHA-256 mismatch" "$root/bad.out" || { cat "$root/bad.out"; fail "wrong-checksum message"; }
-[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a failed install changed current"
+[[ "$(readlink "$HOME/.ao/local/host/current")" == "$before" ]] || fail "a failed install changed current"
 pass "wrong checksum refused"
 
 # 5. An archive with paths outside resources/ is refused.
@@ -173,7 +173,7 @@ pass "unsafe archive refused"
 
 # 6. A link setup-self-hosted.sh made is replaced; an unrelated ~/.local/bin/ao never is.
 rm "$HOME/.local/bin/ao"
-ln -s "$HOME/.ao/host/current/resources/daemon/ao" "$HOME/.local/bin/ao"
+ln -s "$HOME/.ao/local/host/current/resources/daemon/ao" "$HOME/.local/bin/ao"
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "install over a self-hosted link"
 [[ ! -L "$HOME/.local/bin/ao" ]] || fail "the self-hosted link was not replaced"
 pass "self-hosted ~/.local/bin/ao link replaced"
@@ -182,7 +182,7 @@ printf '#!/bin/sh\necho mine\n' > "$HOME/.local/bin/ao"
 chmod +x "$HOME/.local/bin/ao"
 out="$(sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" 2>&1)" || fail "install beside a foreign ao"
 [[ "$("$HOME/.local/bin/ao")" == mine ]] || fail "overwrote a foreign ~/.local/bin/ao"
-[[ "$out" == *"$HOME/.ao/host/current/resources/daemon/ao setup"* ]] || fail "next step should name the installed ao"
+[[ "$out" == *"$HOME/.ao/local/host/current/resources/daemon/ao setup"* ]] || fail "next step should name the installed ao"
 pass "foreign ~/.local/bin/ao left alone"
 
 # 7. A dangling ~/.local/bin/ao link to something else is not ours either.
@@ -194,21 +194,21 @@ pass "dangling foreign link left alone"
 
 # 8. The install lock: a live holder blocks, a dead one is reclaimed.
 sleep 300 & holder=$!
-ln -s "$holder" "$HOME/.ao/host/.cli-install.lock"
+ln -s "$holder" "$HOME/.ao/local/host/.cli-install.lock"
 if sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >"$root/lock.out" 2>&1; then fail "ran while another install held the lock"; fi
 grep -q "another install (pid $holder) is running" "$root/lock.out" || { cat "$root/lock.out"; fail "lock message"; }
 kill "$holder"; wait "$holder" 2>/dev/null || true
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "did not reclaim a stale lock"
-[[ ! -e "$HOME/.ao/host/.cli-install.lock" && ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "left its lock behind"
-[[ ! -L "$HOME/.ao/host/.cli-install.lock.reclaim" ]] || fail "left its reclaim lock behind"
+[[ ! -e "$HOME/.ao/local/host/.cli-install.lock" && ! -L "$HOME/.ao/local/host/.cli-install.lock" ]] || fail "left its lock behind"
+[[ ! -L "$HOME/.ao/local/host/.cli-install.lock.reclaim" ]] || fail "left its reclaim lock behind"
 # Another install already reclaiming a stale lock: fail closed, touch neither lock.
 stale_pid="$(dead_pid)"
-ln -s "$stale_pid" "$HOME/.ao/host/.cli-install.lock"
-ln -s "$(dead_pid)" "$HOME/.ao/host/.cli-install.lock.reclaim"
+ln -s "$stale_pid" "$HOME/.ao/local/host/.cli-install.lock"
+ln -s "$(dead_pid)" "$HOME/.ao/local/host/.cli-install.lock.reclaim"
 if sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >"$root/reclaim.out" 2>&1; then fail "reclaimed a lock another install is reclaiming"; fi
 grep -q "another install is reclaiming the lock" "$root/reclaim.out" || { cat "$root/reclaim.out"; fail "reclaim message"; }
-[[ "$(readlink "$HOME/.ao/host/.cli-install.lock")" == "$stale_pid" ]] || fail "changed the lock while another install reclaims it"
-rm -f "$HOME/.ao/host/.cli-install.lock" "$HOME/.ao/host/.cli-install.lock.reclaim"
+[[ "$(readlink "$HOME/.ao/local/host/.cli-install.lock")" == "$stale_pid" ]] || fail "changed the lock while another install reclaims it"
+rm -f "$HOME/.ao/local/host/.cli-install.lock" "$HOME/.ao/local/host/.cli-install.lock.reclaim"
 pass "install lock: live holder blocks, stale lock reclaimed once, released on exit"
 
 # 9. A HOME with quotes, spaces and \$ still gets a working ~/.local/bin/ao.
@@ -224,7 +224,7 @@ pass "ao script quotes its path"
 mkdir -p "$root/hang"
 printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 120\n' "$root/hang.pid" > "$root/hang/curl"
 chmod +x "$root/hang/curl"
-before="$(readlink "$HOME/.ao/host/current")"
+before="$(readlink "$HOME/.ao/local/host/current")"
 PATH="$root/hang:$PATH" sh "$installer" >"$root/hang.out" 2>&1 &
 victim=$!
 # Signal only once the download has started (the stub wrote its pid), within 30 s.
@@ -239,9 +239,9 @@ if kill -0 "$victim" 2>/dev/null; then
 fi
 wait "$victim" 2>/dev/null || true
 took=$((SECONDS - start))
-[[ ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "a killed install left its lock"
-[[ -z "$(find "$HOME/.ao/host" -maxdepth 1 -name '.install.*')" ]] || fail "a killed install left its staging folder"
-[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a killed install changed current"
+[[ ! -L "$HOME/.ao/local/host/.cli-install.lock" ]] || fail "a killed install left its lock"
+[[ -z "$(find "$HOME/.ao/local/host" -maxdepth 1 -name '.install.*')" ]] || fail "a killed install left its staging folder"
+[[ "$(readlink "$HOME/.ao/local/host/current")" == "$before" ]] || fail "a killed install changed current"
 if kill -0 "$(cat "$root/hang.pid")" 2>/dev/null; then kill "$(cat "$root/hang.pid")"; fail "a killed install left its download running"; fi
 pass "killed mid-download: stops in ${took}s, nothing left behind"
 
@@ -255,14 +255,14 @@ pass "link out of resources/ refused"
 
 # 12. A bundled program that cannot run here (old glibc, musl) stops the install with
 # its own error, before anything changes.
-before="$(readlink "$HOME/.ao/host/current")"
+before="$(readlink "$HOME/.ao/local/host/current")"
 mkdir -p "$root/broken"
 tar -xzf "$stub_bundle" -C "$root/broken"
 printf '#!/bin/sh\necho "node: /lib/libc.so.6: version GLIBC_2.99 not found" >&2\nexit 1\n' > "$root/broken/resources/acp-runtime/node/bin/node"
 tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
 if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose node cannot run"; fi
 if ! grep -q "acp-runtime/node/bin/node does not run on this machine" "$root/broken.out" || ! grep -q "GLIBC_2.99" "$root/broken.out"; then cat "$root/broken.out"; fail "unrunnable-node message"; fi
-[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a refused package changed current"
+[[ "$(readlink "$HOME/.ao/local/host/current")" == "$before" ]] || fail "a refused package changed current"
 printf 'not a program\n' > "$root/broken/resources/daemon/ao"
 tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
 if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose ao cannot run"; fi
@@ -308,23 +308,23 @@ pass "non-executable bundled program refused"
 
 # 16. A daemon in an unknown state keeps every release; a dead one's run file does not.
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "install before run-file checks"
-n0="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+n0="$(find "$HOME/.ao/local/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 sleep 300 & alive=$!
-printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$alive" > "$HOME/.ao/running.json"
+printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$alive" > "$HOME/.ao/local/running.json"
 out="$(sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" 2>&1)" || fail "install with a live unknown daemon"
 kill "$alive"; wait "$alive" 2>/dev/null || true
-n1="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+n1="$(find "$HOME/.ao/local/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [[ "$n1" -eq $((n0 + 1)) ]] || fail "pruned while a daemon of unknown state was alive ($n0 -> $n1)"
 [[ "$out" == *"Kept older releases"* ]] || fail "no note that pruning was skipped"
-printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$(dead_pid)" > "$HOME/.ao/running.json"
+printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$(dead_pid)" > "$HOME/.ao/local/running.json"
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "install with a stale run file"
-rm -f "$HOME/.ao/running.json"
-n2="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+rm -f "$HOME/.ao/local/running.json"
+n2="$(find "$HOME/.ao/local/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 if [[ "$(uname -s)" == Linux ]]; then
 	# A pid can be hidden on Linux (as `ao status` assumes): a stale run file keeps all.
 	[[ "$n2" -eq $((n1 + 1)) ]] || fail "pruned on Linux with a stale run file ($n1 -> $n2)"
 	sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "install after the stale run file"
-	[[ "$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" -eq 2 ]] || fail "pruning did not resume once the run file was gone"
+	[[ "$(find "$HOME/.ao/local/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" -eq 2 ]] || fail "pruning did not resume once the run file was gone"
 else
 	[[ "$n2" -eq 2 ]] || fail "a dead daemon's run file blocked pruning ($n2 releases)"
 fi
@@ -335,10 +335,10 @@ mkdir -p "$root/failmv"
 # shellcheck disable=SC2016 # the stub's own $vars, expanded when it runs
 printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */.local/bin/ao) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$root/failmv/mv"
 chmod +x "$root/failmv/mv"
-before="$(readlink "$HOME/.ao/host/current")"
+before="$(readlink "$HOME/.ao/local/host/current")"
 if PATH="$root/failmv:$PATH" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >"$root/failmv.out" 2>&1; then fail "succeeded although the launcher could not be written"; fi
 grep -q "could not write $HOME/.local/bin/ao; the previous install is unchanged" "$root/failmv.out" || { cat "$root/failmv.out"; fail "launcher-failure message"; }
-[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "current was not restored after the launcher failed"
+[[ "$(readlink "$HOME/.ao/local/host/current")" == "$before" ]] || fail "current was not restored after the launcher failed"
 pass "launcher write failure rolls current back"
 # If even the switch back fails, the install says so rather than "unchanged".
 mkdir -p "$root/failall"
@@ -348,18 +348,18 @@ printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */.local/bin/ao) : > "%
 printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */current|*/.current.*) [ -e "%s" ] && exit 1 ;; esac\nexec /bin/ln "$@"\n' "$root/failall/tripped" > "$root/failall/ln"
 chmod +x "$root/failall/mv" "$root/failall/ln"
 if PATH="$root/failall:$PATH" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >"$root/failall.out" 2>&1; then fail "succeeded although nothing could be written"; fi
-grep -q "could not switch $HOME/.ao/host/current back" "$root/failall.out" || { cat "$root/failall.out"; fail "a failed rollback was reported as unchanged"; }
+grep -q "could not switch $HOME/.ao/local/host/current back" "$root/failall.out" || { cat "$root/failall.out"; fail "a failed rollback was reported as unchanged"; }
 if grep -q "previous install is unchanged" "$root/failall.out"; then fail "claimed unchanged after a failed rollback"; fi
 # Put the install right again for the checks that follow.
 sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "reinstall after the rollback check"
 pass "a failed rollback is reported as such"
 
 # 17. A launcher folder that cannot be created stops the install before current moves.
-before="$(readlink "$HOME/.ao/host/current")"
+before="$(readlink "$HOME/.ao/local/host/current")"
 : > "$root/notadir"
 if AO_INSTALL_BIN_DIR="$root/notadir" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >"$root/bin.out" 2>&1; then fail "installed with an unusable bin dir"; fi
 grep -q "cannot create $root/notadir" "$root/bin.out" || { cat "$root/bin.out"; fail "bin-dir message"; }
-[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "an unusable bin dir still switched current"
+[[ "$(readlink "$HOME/.ao/local/host/current")" == "$before" ]] || fail "an unusable bin dir still switched current"
 pass "unusable bin dir refused before switching current"
 
 # 18. A running daemon under a HOME with a comma (which the status parser cannot
@@ -367,7 +367,7 @@ pass "unusable bin dir refused before switching current"
 comma="$root/a,b"
 mkdir -p "$comma"
 HOME="$comma" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install into a HOME with a comma"
-c_first="$(readlink "$comma/.ao/host/current")"
+c_first="$(readlink "$comma/.ao/local/host/current")"
 HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" serve --json >/dev/null 2>&1 || fail "ao serve in a HOME with a comma"
 HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade 1 (comma HOME)"
 HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade 2 (comma HOME)"
@@ -375,24 +375,24 @@ HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$stub_bundle" -
 HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" stop >/dev/null 2>&1
 pass "running release kept when its path cannot be parsed (comma in HOME)"
 
-# 19. A daemon started through a link outside ~/.ao/host (setup-self-hosted.sh's
+# 19. A daemon started through a link outside ~/.ao/local/host (setup-self-hosted.sh's
 # ~/.local/bin/ao link, a user's own link) keeps its release across two upgrades.
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before the link check"
-l_first="$(readlink "$HOME/.ao/host/current")"
+l_first="$(readlink "$HOME/.ao/local/host/current")"
 mkdir -p "$root/linkbin"
-ln -s "$HOME/.ao/host/current/resources/daemon/ao" "$root/linkbin/ao"
+ln -s "$HOME/.ao/local/host/current/resources/daemon/ao" "$root/linkbin/ao"
 AO_PORT=$lport "$root/linkbin/ao" serve --json >/dev/null 2>&1 || fail "ao serve through an outside link"
 AO_PORT=$lport sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade 1 (outside link)"
 AO_PORT=$lport sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade 2 (outside link)"
 kept=true; [[ -d "$l_first" ]] || kept=false
 AO_PORT=$lport "$root/linkbin/ao" stop >/dev/null 2>&1 || AO_PORT=$lport ao stop >/dev/null 2>&1 || true
-"$kept" || fail "pruned the release of a daemon started through a link outside ~/.ao/host"
+"$kept" || fail "pruned the release of a daemon started through a link outside ~/.ao/local/host"
 pass "daemon started through an outside link keeps its release"
 
 # 20. A daemon on another data dir (invisible to the default \`ao status\`) keeps its
 # release; once it stops, the next upgrade prunes it.
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before the data-dir check"
-d_first="$(readlink "$HOME/.ao/host/current")"
+d_first="$(readlink "$HOME/.ao/local/host/current")"
 other() { AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$oport "$d_first/resources/daemon/ao" "$@"; }
 mkdir -p "$root/otherdata"
 other serve --json >/dev/null 2>&1 || fail "ao serve on another data dir"
@@ -488,21 +488,15 @@ for cut in 400 $((size / 3)) $((size / 2)) $((size - 20)); do
 done
 pass "a truncated script does nothing"
 
-# 24. An https base stays on https, redirects included; a plain http base (a local
-# mirror) is fetched as given. A curl stand-in records its arguments and fails.
 mkdir -p "$root/argcurl"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/curl.args"\nexit 22\n' "$root" > "$root/argcurl/curl"
 chmod +x "$root/argcurl/curl"
 for base in https://example.invalid/rel http://127.0.0.1:9/rel; do
 	rm -f "$root/curl.args"
 	if HOME="$root/tlshome" AO_INSTALL_BASE_URL="$base" PATH="$root/argcurl:$PATH" sh "$installer" >/dev/null 2>&1; then fail "installed through a failing curl"; fi
-	[[ -s "$root/curl.args" ]] || fail "curl was not called for $base"
-	case "$base" in
-		https://*) grep -v -- '--proto =https --proto-redir =https --tlsv1.2' "$root/curl.args" | grep -q . && { cat "$root/curl.args"; fail "an https download without --proto =https"; } ;;
-		*) grep -q -- '--proto' "$root/curl.args" && { cat "$root/curl.args"; fail "an http mirror got --proto =https"; } ;;
-	esac
+    [[ ! -e "$root/curl.args" ]] || fail "network request for $base"
 done
-pass "https downloads refuse a redirect to http; an http mirror is fetched as given"
+pass "a missing local bundle never initiates a download"
 
 # 25. A refused install into a fresh HOME leaves no empty folders behind.
 mkdir -p "$root/emptyhome"
@@ -516,7 +510,7 @@ kh="$root/keephome"
 mkdir -p "$kh"
 HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the tmux check"
 # shellcheck disable=SC2012 # release folder names are timestamps
-oldest="$(cd "$kh/.ao/host/releases" && pwd -P)/$(ls "$kh/.ao/host/releases" | head -n 1)"
+oldest="$(cd "$kh/.ao/local/host/releases" && pwd -P)/$(ls "$kh/.ao/local/host/releases" | head -n 1)"
 # The release's own tmux server, as a daemon leaves it, on a socket of its own.
 held_tmux=("$oldest/resources/tmux/bin/tmux" -S "$root/held.sock")
 TERM=xterm "${held_tmux[@]}" new-session -d "sleep 300" || fail "start the release's tmux"

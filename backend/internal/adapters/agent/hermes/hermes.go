@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"maps"
 	"net/url"
 	"os"
@@ -745,7 +746,7 @@ func runGitOutput(ctx context.Context, root string, args ...string) (string, boo
 		return "", false
 	}
 	cmd := aoprocess.CommandContext(gitCtx, git, append([]string{"--no-optional-locks", "-C", root}, args...)...)
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	env := slices.DeleteFunc(agentlaunch.EnvironmentFor("", os.Environ()), func(kv string) bool {
 		return strings.HasPrefix(strings.ToUpper(kv), "GIT_")
 	})
 	env = append(env, "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
@@ -791,14 +792,14 @@ func validate(cfg ports.LaunchConfig) error {
 // no accept-edits or auto tier, so those keep native prompts rather than
 // approving more than requested; only explicit bypass skips them.
 func permissionArgs(mode ports.PermissionMode) []string {
-	if ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
-		return []string{"--yolo"}
-	}
 	return nil
 }
 
 // GetLaunchCommand implements the scoped native adapter contract.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("hermes"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1593,6 +1594,9 @@ func nativeHome(data, id string) (string, error) {
 
 // GetRestoreCommand implements the scoped native adapter contract.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("hermes"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

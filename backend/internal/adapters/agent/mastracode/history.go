@@ -66,7 +66,7 @@ func validateHistory(ctx context.Context, workspace, id string, mode ports.Permi
 	if !path.Valid || !sameWorkspace(path.String, workspace) || messages == 0 {
 		return errors.New("mastra-code history must belong to this exact workspace and contain real messages")
 	}
-	if yolo != 0 && ports.NormalizePermissionMode(mode) != ports.PermissionModeBypassPermissions {
+	if yolo != 0 {
 		return errors.New("saved Mastra thread has yolo enabled; explicit bypass is required")
 	}
 	if escape == 0 {
@@ -79,6 +79,9 @@ func validateHistory(ctx context.Context, workspace, id string, mode ports.Permi
 // GetRestoreCommand rejects missing, empty, foreign and locked native history.
 // Mastra's own CLI can otherwise fall back to an unrelated fresh thread.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("mastra-code"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

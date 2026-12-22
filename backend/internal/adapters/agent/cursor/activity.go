@@ -58,12 +58,8 @@ func EvaluatePermission(mode ports.PermissionMode, _ string, _ []byte) Permissio
 }
 
 func permissionRequired(mode ports.PermissionMode) bool {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeBypassPermissions, ports.PermissionModeAuto:
-		return false
-	default:
-		return true
-	}
+
+	return true
 }
 
 // HookToolName extracts a display/correlation name from a Cursor hook payload.

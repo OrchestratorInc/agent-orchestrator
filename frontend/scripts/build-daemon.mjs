@@ -1,3 +1,4 @@
+import { buildEnvironment } from "./build-environment.mjs";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +22,7 @@ if (!minimumGoVersion) {
 	process.exit(1);
 }
 
-const versionResult = spawnSync("go", ["version"], { encoding: "utf8", windowsHide: true });
+const versionResult = spawnSync("go", ["version"], { encoding: "utf8", env: buildEnvironment(), windowsHide: true });
 if (versionResult.error) {
 	console.error(
 		`Go ${minimumGoVersion.join(".")}+ is required, but Go could not be started: ${versionResult.error.message}`,
@@ -54,35 +55,22 @@ if (isWindowsDev) {
 // Stamp `ao version` so a packaged CLI names its build instead of "dev".
 const cliPackage = "github.com/aoagents/agent-orchestrator/backend/internal/cli";
 const appVersion = JSON.parse(readFileSync(join(frontendRoot, "package.json"), "utf8")).version;
-const ldflags = [
+const ldflags = ["-s", "-w",
 	`-X ${cliPackage}.Version=${process.argv.includes("--dev") ? `${appVersion}-dev` : appVersion}`,
 	`-X ${cliPackage}.Date=${new Date().toISOString().replace(/\.\d+Z$/, "Z")}`,
 ];
-// Source builds have no production telemetry credentials.
-const releasePostHogKey = process.env.AO_RELEASE_POSTHOG_KEY?.trim();
-if (releasePostHogKey && !process.argv.includes("--dev")) {
-	ldflags.push(`-X ${cliPackage}.servePostHogKey=${releasePostHogKey}`);
-	ldflags.push(`-X ${cliPackage}.officialBuild=true`);
-}
 const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], {
 	cwd: repoRoot,
 	encoding: "utf8",
-	windowsHide: true,
+	env: buildEnvironment(), windowsHide: true,
 });
 if (commit.status === 0 && commit.stdout.trim()) {
 	ldflags.push(`-X ${cliPackage}.Commit=${commit.stdout.trim()}`);
 }
-// `ao login` must sign in with the same WorkOS client as this
-// desktop build, or the machine lands in a different AO account.
-const workOSClientID = process.env.VITE_WORKOS_CLIENT_ID?.trim();
-if (workOSClientID) {
-	ldflags.push(`-X ${cliPackage}.defaultWorkOSClientID=${workOSClientID}`);
-}
-
-const result = spawnSync("go", ["build", "-trimpath", "-ldflags", ldflags.join(" "), "-o", buildOutPath, "./cmd/ao"], {
+const result = spawnSync("go", ["build", "-mod=readonly", "-trimpath", "-ldflags", ldflags.join(" "), "-o", buildOutPath, "./cmd/ao"], {
 	cwd: backendRoot,
 	stdio: "inherit",
-	windowsHide: true,
+	env: buildEnvironment(), windowsHide: true,
 });
 
 if (result.error) {
@@ -94,10 +82,10 @@ if (result.status !== 0) {
 	process.exit(result.status ?? 1);
 }
 
-const host = spawnSync("go", ["build", "-trimpath", "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-chat-host.exe" : "ao-chat-host"), "./cmd/ao-chat-host"], {
+const host = spawnSync("go", ["build", "-mod=readonly", "-trimpath", "-ldflags", "-s -w", "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-chat-host.exe" : "ao-chat-host"), "./cmd/ao-chat-host"], {
 	cwd: backendRoot,
 	stdio: "inherit",
-	windowsHide: true,
+	env: buildEnvironment(), windowsHide: true,
 });
 if (host.error) {
 	console.error(`failed to build chat host: ${host.error.message}`);
@@ -106,10 +94,10 @@ if (host.error) {
 if (host.status !== 0) process.exit(host.status ?? 1);
 
 const mcpVersion = `-X github.com/aoagents/agent-orchestrator/backend/internal/mcpserver.Version=${process.argv.includes("--dev") ? `${appVersion}-dev` : appVersion}`;
-const mcp = spawnSync("go", ["build", "-trimpath", "-ldflags", mcpVersion, "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-mcp.exe" : "ao-mcp"), "./cmd/ao-mcp"], {
+const mcp = spawnSync("go", ["build", "-mod=readonly", "-trimpath", "-ldflags", mcpVersion, "-o", join(dirname(buildOutPath), process.platform === "win32" ? "ao-mcp.exe" : "ao-mcp"), "./cmd/ao-mcp"], {
 	cwd: backendRoot,
 	stdio: "inherit",
-	windowsHide: true,
+	env: buildEnvironment(), windowsHide: true,
 });
 if (mcp.error) {
 	console.error(`failed to build ao-mcp: ${mcp.error.message}`);

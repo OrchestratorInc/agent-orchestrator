@@ -10,7 +10,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -246,7 +245,7 @@ func (m *Manager) ChatTurnsDispatched(_ domain.SessionID, clientMessageIDs []str
 			continue
 		}
 		go func() {
-			defer sentryobs.RecoverBackground()
+
 			m.delivery.FeedbackPickedUp(context.Background(), p.rec, p.kind, p.handedOffAt, now)
 		}()
 	}

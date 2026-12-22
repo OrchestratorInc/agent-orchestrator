@@ -1,5 +1,4 @@
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
-import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -218,7 +217,6 @@ export const CommandPalette = memo(function CommandPalette() {
 				return;
 			}
 			if (isDialogOrMenuOpen()) return;
-			uiUsage.noteIntent("shortcut");
 			pendingQuickOpenRef.current = false;
 			returnFocusRef.current = document.activeElement;
 			setMounted(true);
@@ -234,7 +232,6 @@ export const CommandPalette = memo(function CommandPalette() {
 				return;
 			}
 			if (isDialogOrMenuOpen()) return;
-			uiUsage.noteIntent("shortcut");
 			returnFocusRef.current = document.activeElement;
 			pendingQuickOpenRef.current = true;
 			setQuickOpenNonce((n) => n + 1);
@@ -279,7 +276,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, removeProject } = useShell();
 	const toggleThemePreference = useUiStore((s) => s.toggleThemePreference);
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
-	const markCommandPick = useTelemetrySurface("cmdk", isOpen, { choice: true });
 	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
@@ -1366,15 +1362,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			const chosen = secondary ? { ...item, action: item.secondaryAction } : item;
 			if (chosen.disabled || !chosen.action) return;
 			if (pendingRef.current) return;
-			markCommandPick();
-			// A row that does what a shortcut does counts as that shortcut run from Cmd+K,
-			// whichever action runs it. Its secondary action is something else.
-			if (!secondary && item.shortcut) uiUsage.shortcutUsed(item.shortcut, "cmdk");
-			// What this pick opens or switches to is attributed to Cmd+K.
-			uiUsage.noteIntent("cmdk");
 			void runAction(chosen);
 		},
-		[markCommandPick, runAction],
+		[runAction],
 	);
 
 	const hasChildModalOpen = createProjectFlowStatus !== "idle" || archiveTarget !== null || removeTarget !== null;

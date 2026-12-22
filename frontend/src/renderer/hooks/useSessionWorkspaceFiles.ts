@@ -453,11 +453,11 @@ async function probeLocalMedia(url: string): Promise<Response> {
  * A cloud file without a text extension, read as bytes when it is small and
  * kept as text when they are UTF-8; undefined leaves it binary.
  */
-async function cloudArtifactText(url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
+async function cloudArtifactText(_url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
 	if (size <= 0 || size > MAX_ARTIFACT_TEXT_BYTES) return undefined;
 	let bytes: Uint8Array;
 	try {
-		bytes = await aoBridge.cloudArtifact.fetch(url);
+		bytes = await Promise.reject<Uint8Array>(new Error("Offline"));
 	} catch {
 		return undefined;
 	}

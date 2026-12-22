@@ -7,7 +7,7 @@ import (
 )
 
 func TestCanvasSessionPathErrorCarriesOriginStack(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "")
+	setTestSession(t, "")
 	_, err := canvasSessionPath()
 	errorstest.RequireOriginStack(t, err, "mcpserver")
 }

@@ -2,6 +2,8 @@ package httpd
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 // loopback port, publish the running.json handshake, serve until the context
 // is cancelled, then shut down gracefully and clean up the handshake file.
 type Server struct {
+	token  string
 	cfg    config.Config
 	log    *slog.Logger
 	http   *http.Server
@@ -47,6 +50,9 @@ type Server struct {
 // ("daemon listening") and written to running.json, both of which the supervisor
 // reads, so the fallback propagates to the renderer with no UI changes.
 func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager, deps APIDeps) (*Server, error) {
+	if cfg.Host != config.LoopbackHost {
+		return nil, errors.New("loopback listener required")
+	}
 	log = loggerOrDefault(log)
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
@@ -63,7 +69,10 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		ln = fallback
 	}
 
+	var secret [32]byte
+	rand.Read(secret[:])
 	srv := &Server{
+		token:             hex.EncodeToString(secret[:]),
 		cfg:               cfg,
 		log:               log,
 		listen:            ln,
@@ -80,6 +89,7 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		// per-request body/handler timeouts are applied per-surface.
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	srv.http.Handler = localAccess(srv.http.Handler, srv.token, srv.boundPort(), cfg.AllowedOrigins)
 	return srv, nil
 }
 
@@ -143,6 +153,7 @@ func (s *Server) RunWithReady(ctx context.Context, onReady func()) error {
 
 func (s *Server) run(ctx context.Context, onReady func()) error {
 	info := runfile.Info{
+		LocalToken:            s.token,
 		PID:                   os.Getpid(),
 		Port:                  s.boundPort(),
 		StartedAt:             time.Now().UTC(),

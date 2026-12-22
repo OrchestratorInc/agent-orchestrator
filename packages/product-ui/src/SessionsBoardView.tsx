@@ -210,7 +210,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			data-testid="board-column"
 			data-column={column.column}
 		>
-			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4" data-telemetry-zone="board.column_header">
+			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
 				<span
 					data-testid="board-column-swatch"
 					className="size-[var(--size-swatch)] rounded-full"
@@ -221,7 +221,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
-			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
+			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
 						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
@@ -407,7 +407,6 @@ export function SessionCardView({
 			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
 			href={session.trackerIssue.url}
 			stopPropagation
-			telemetryId="board.issue_link"
 		>
 			<CircleDotIcon className="size-icon-sm shrink-0" />
 			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
@@ -441,7 +440,6 @@ export function SessionCardView({
 		<div
 			onClick={interactive ? onOpen : undefined}
 			data-pointer-control={interactive ? "" : undefined}
-			data-telemetry-id={interactive ? "board.card" : undefined}
 			role={interactive || still ? undefined : "listitem"}
 			className={cn(
 				still
@@ -613,7 +611,6 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
-							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -641,7 +638,6 @@ function BoardPullRequestGroup({
 								href={pr.url}
 								section="comments"
 								stopPropagation
-								telemetryId="board.pr_comments"
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-xs" />
 								{pr.commentCount}

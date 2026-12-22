@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,7 +173,7 @@ func gitConfigGlobalScope(home string) bool {
 // effectiveEnv overlays session variables onto the daemon environment.
 func effectiveEnv(base map[string]string) map[string]string {
 	effective := make(map[string]string)
-	for _, entry := range os.Environ() {
+	for _, entry := range agentlaunch.EnvironmentFor("", os.Environ()) {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || hasEnvKey(effective, key) {
 			continue

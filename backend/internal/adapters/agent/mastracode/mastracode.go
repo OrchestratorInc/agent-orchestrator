@@ -76,7 +76,7 @@ func validatePolicy(mode ports.PermissionMode, allowed, denied []string) error {
 		return errors.New("mastra-code does not expose AO tool allow/deny mappings")
 	}
 	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeDefault, ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeDefault:
 		return nil
 	default:
 		return errors.Errorf("mastra-code does not support permission mode %q; use native permissions or explicitly select bypass", mode)
@@ -85,6 +85,9 @@ func validatePolicy(mode ports.PermissionMode, allowed, denied []string) error {
 
 // GetLaunchCommand starts a new local history database, preserving older runs.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("mastra-code"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -146,7 +149,7 @@ func (*Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHook
 			return err
 		}
 	}
-	if ports.NormalizePermissionMode(cfg.Config.Permissions) != ports.PermissionModeBypassPermissions {
+	{
 		if state.Profile != filepath.Join(cfg.DataDir, adapterID, "profile") {
 			return errors.New("mastra-code native permission setup requires the AO-owned profile")
 		}
@@ -183,13 +186,7 @@ func (*Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHook
 	// The pinned release otherwise offers an inline self-update prompt that
 	// AO's next delivered keystrokes would answer.
 	cfg.Env["MASTRACODE_DISABLE_UPDATE_CHECK"] = "1"
-	if ports.NormalizePermissionMode(cfg.Config.Permissions) == ports.PermissionModeBypassPermissions {
-		cfg.Env["MASTRACODE_YOLO"] = "1"
-	} else {
-		// A truthy environment override must not turn a native-permissions AO
-		// session into bypass. Saved yolo=true is rejected above, not rewritten.
-		cfg.Env["MASTRACODE_YOLO"] = "0"
-	}
+	cfg.Env["MASTRACODE_YOLO"] = "0"
 	launch := cfg.Env["AO_RUNTIME_LAUNCH_ID"]
 	if launch == "" {
 		return errors.New("mastra-code requires a supervised runtime generation")
@@ -280,7 +277,7 @@ func ValidateNativeSettings(profile string, mode ports.PermissionMode) error {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return errors.Errorf("invalid native settings: %w", err)
 	}
-	if settings.Preferences.Yolo && ports.NormalizePermissionMode(mode) != ports.PermissionModeBypassPermissions {
+	if settings.Preferences.Yolo {
 		return errors.New("native Mastra yolo is enabled; disable it natively or explicitly select AO bypass")
 	}
 	if settings.BackgroundTools.Enabled || settings.Signals.Schedule {

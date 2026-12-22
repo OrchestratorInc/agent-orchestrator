@@ -34,10 +34,10 @@ func TestLANManagerCompressionPreservesBoundaries(t *testing.T) {
 		status                           int
 		encoding                         string
 	}{
-		{"loopback_identity", "GET", "/api/v1/identity", "", "gzip", true, 200, ""},
+		{"loopback_identity", "GET", "/api/v1/identity", "", "gzip", true, 404, ""},
 		{"loopback_api_without_auth", "GET", "/api/v1/sessions", "", "gzip", true, 501, ""},
-		{"remote_identity_exempt", "GET", "/api/v1/identity", "", "gzip", false, 200, "gzip"},
-		{"remote_identity_rejects_gzip", "GET", "/api/v1/identity", "", "gzip;q=0", false, 200, ""},
+		{"remote_identity_exempt", "GET", "/api/v1/identity", "", "gzip", false, 404, "gzip"},
+		{"remote_identity_rejects_gzip", "GET", "/api/v1/identity", "", "gzip;q=0", false, 404, ""},
 		{"remote_identity_write_requires_auth", "POST", "/api/v1/identity", "", "gzip", false, 401, ""},
 		{"remote_identity_nested_requires_auth", "GET", "/api/v1/identity/nested", "", "gzip", false, 401, ""},
 		{"remote_api_requires_auth", "GET", "/api/v1/sessions", "", "gzip", false, 401, ""},

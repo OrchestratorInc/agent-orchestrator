@@ -14,13 +14,10 @@ import type { CloudShareFile, HostShareLink } from "../../shared/cloud-share";
 import { findHostShareLink } from "./artifacts";
 import { useUiStore } from "../stores/ui-store";
 import { sessionArtifacts, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
-import { aoBridge } from "./bridge";
 
 /** A file to unpublish, as the share panel names it, without the control plane. */
 export type UnpublishTarget = Omit<CloudShareFile, "baseUrl" | "shareId">;
 
-/** The part of the share bridge unpublishing uses. */
-export type UnpublishBridge = Pick<typeof aoBridge.cloudShare, "inspect" | "unpublish" | "hostLinks">;
 
 /**
  * An artifact as a delete names it: its ID when it has one, its path, its
@@ -77,17 +74,6 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
  * unset, on the remote host hostId names, or on this computer when unset.
  */
 export type DeleteScope = { hostId?: string; sessionId: string; path?: string };
-
-/** Waits for the publishes made on what a delete removes, and returns their files. */
-async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
-	const running = [...publishes.values()].filter((entry) =>
-		entry.baseUrl === baseUrl
-		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
-			&& scope.sessionId === entry.target.sessionId
-			&& (scope.path === undefined || scope.path === entry.target.path)));
-	await Promise.allSettled(running.map(({ done }) => done));
-	return running.map(({ target }) => target);
-}
 
 /** Calls listener after links were unpublished here, so link lists are read again. */
 export function onArtifactLinksUnpublished(listener: () => void): () => void {
@@ -178,24 +164,16 @@ export function sessionUnpublishTargets(session: WorkspaceSession, hostLinks: re
  * looked up.
  */
 export async function deleteTargets(
-	baseUrl: string,
+	_baseUrl: string,
 	session: Pick<WorkspaceSession, "id" | "cloud" | "hostId"> & { workspaceId?: string },
 	artifacts: readonly DeletedArtifact[],
-	bridge: UnpublishBridge = aoBridge.cloudShare,
 ): Promise<UnpublishTarget[]> {
-	const { hostId } = session;
-	if (!hostId || !baseUrl) return deleteUnpublishTargets(session, artifacts);
-	const hostLinks = await bridge.hostLinks(baseUrl).catch(() => undefined);
-	if (!hostLinks) return artifacts.map((artifact) => unpublishTarget(session, artifact));
-	return deleteUnpublishTargets(session, artifacts.map((artifact) => {
-		const link = artifact.shareUrl ? undefined : findHostShareLink(hostLinks, hostId, session.id, artifact);
-		return link ? { ...artifact, shareUrl: link.url } : artifact;
-	}));
+	return deleteUnpublishTargets(session, artifacts);
 }
 
 /** deleteTargets for every artifact of a session. */
-export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
-	return deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
+export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession): Promise<UnpublishTarget[]> {
+	return deleteTargets(baseUrl, session, sessionArtifacts(session));
 }
 
 /**
@@ -229,43 +207,10 @@ export function combinePublishedChecks(checks: readonly PublishedCheck[]): Publi
  * How many of these files have a link recorded on this computer. A file that
  * cannot be looked up is not counted: this only words a confirm.
  */
-export async function countPublished(baseUrl: string, files: readonly UnpublishTarget[], bridge: UnpublishBridge = aoBridge.cloudShare): Promise<number> {
-	if (!baseUrl || files.length === 0) return 0;
-	const lookups = await Promise.allSettled(files.map((file) => bridge.inspect({ ...file, baseUrl }, { linkOnly: true })));
-	return new Set(lookups.flatMap((lookup) => lookup.status === "fulfilled" && lookup.value.shareId ? [lookup.value.shareId] : [])).size;
+export async function countPublished(_baseUrl: string, _files: readonly UnpublishTarget[]): Promise<number> {
+	return 0;
 }
 
-/**
- * Looks up the links of files about to be deleted. Call it before the
- * delete, then `unpublish` once the delete succeeded. It never throws.
- * `deleting` names what the delete removes, so a publish still running on it
- * is waited for and its link looked up too; it defaults to `files`.
- */
-export async function prepareUnpublish(
-	baseUrl: string,
-	known: readonly UnpublishTarget[],
-	{ deleting = known, bridge = aoBridge.cloudShare }: { deleting?: readonly DeleteScope[]; bridge?: UnpublishBridge } = {},
-): Promise<PendingUnpublish> {
-	if (!baseUrl) return known.length === 0 ? NOTHING_TO_UNPUBLISH : { unpublish: async () => known.length };
-	const publishedMeanwhile = (await settledPublishes(baseUrl, deleting))
-		.filter((target) => !known.some((file) => publishKey(baseUrl, file) === publishKey(baseUrl, target)));
-	const files = [...known, ...publishedMeanwhile];
-	if (files.length === 0) return NOTHING_TO_UNPUBLISH;
-	const lookups = await Promise.allSettled(files.map((file) => bridge.inspect({ ...file, baseUrl }, { linkOnly: true })));
-	const shareIds = new Set<string>();
-	let unresolved = 0;
-	for (const lookup of lookups) {
-		if (lookup.status === "rejected") unresolved += 1;
-		else if (lookup.value.shareId) shareIds.add(lookup.value.shareId);
-	}
-	return {
-		unpublish: async () => {
-			// The files are gone: their publishes no longer need finding.
-			for (const file of files) publishes.delete(publishKey(baseUrl, file));
-			if (shareIds.size === 0) return unresolved;
-			const results = await Promise.allSettled([...shareIds].map((shareId) => bridge.unpublish(baseUrl, shareId)));
-			for (const listener of listeners) listener();
-			return unresolved + results.filter((result) => result.status === "rejected").length;
-		},
-	};
+export async function prepareUnpublish(_baseUrl: string, known: readonly UnpublishTarget[], _options?: { deleting?: readonly DeleteScope[] }): Promise<PendingUnpublish> {
+	return known.length ? { unpublish: async () => known.length } : NOTHING_TO_UNPUBLISH;
 }

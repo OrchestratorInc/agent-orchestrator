@@ -61,6 +61,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // GetLaunchCommand starts a new interactive fx session. The task is omitted
 // because AO delivers it to the terminal after fx has started.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("fx"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,6 +126,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig)
 
 // GetRestoreCommand resumes the specific native fx session captured by AO.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("fx"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -189,14 +195,6 @@ func commandWithOverrides(binary string, cfg ports.AgentConfig, permissions port
 }
 
 func permissionMode(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return "ask"
-	case ports.PermissionModeAuto:
-		return "auto"
-	case ports.PermissionModeBypassPermissions:
-		return "full-access"
-	default:
-		return ""
-	}
+
+	return ""
 }

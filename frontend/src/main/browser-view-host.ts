@@ -47,7 +47,6 @@ import type {
   AgentBrowserTarget,
   AgentBrowserTargetProvider,
 } from "./agent-browser-cdp-bridge";
-import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
 import { BrowserScreencast } from "./browser-screencast";
 import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
@@ -638,8 +637,7 @@ export function createBrowserViewHost(
     );
     // Remote app previews are HTTPS on loopback with AO's own certificate,
     // so Chromium speaks HTTP/2 to them (preview-certificate.ts).
-    const viewSession = view.webContents.session;
-    if (viewSession?.setCertificateVerifyProc) trustPreviewCertificate(viewSession);
+
     options.browserDownloadManager?.attach(view.webContents.session);
     let scrollbarStyleKey: string | undefined;
     let scrollbarStyleUpdate = Promise.resolve();

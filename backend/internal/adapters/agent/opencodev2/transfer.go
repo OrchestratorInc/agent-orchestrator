@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,7 +239,7 @@ func runSessionCommand(ctx context.Context, binary, home, dir string, env map[st
 	cmd := aoprocess.CommandContext(ctx, binary, args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
+	cmd.Env = agentlaunch.EnvironmentFor("", os.Environ())
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}

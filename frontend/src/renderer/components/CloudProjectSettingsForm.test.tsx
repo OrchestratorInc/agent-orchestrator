@@ -34,7 +34,11 @@ function mount(section: "general" | "agents" | "sandbox" = "agents", onSaveState
 
 async function choose(label: string, choice: string) {
 	await userEvent.click(screen.getByRole("button", { name: label }));
-	await userEvent.click(await screen.findByRole("menuitem", { name: choice }));
+	const option = await screen.findByRole("menuitem", { name: choice });
+	if (choice === "Ask for approval") {
+		expect(screen.queryByRole("menuitem", { name: /bypass permissions|auto.approve/i })).toBeNull();
+	}
+	await userEvent.click(option);
 }
 
 beforeEach(() => {
@@ -71,7 +75,7 @@ beforeEach(() => {
 		config: {
 			worker: { agent: "codex", agentConfig: { model: "worker-model", effort: "max" } },
 			orchestrator: { agent: "claude-code", agentConfig: { model: "orchestrator-model" } },
-			reviewers: [{ harness: "claude-code", agentConfig: { model: "reviewer-model", effort: "high", permissions: "auto" } }],
+			reviewers: [{ harness: "claude-code", agentConfig: { model: "reviewer-model", effort: "high", permissions: "default" } }],
 			coder: { templateId: "preserve" },
 		},
 	};
@@ -100,7 +104,7 @@ describe("Cloud project settings", () => {
 		["orchestrator", "Orchestrator", "codex"], ["orchestrator", "Orchestrator", "claude-code"],
 		["reviewer", "Reviewer", "codex"], ["reviewer", "Reviewer", "claude-code"],
 	] as const)("edits the %s agent's model, effort and approval for %s with %s", async (role, label, agent) => {
-		const agentConfig = { effort: "high" as const, permissions: "auto" as const };
+		const agentConfig = { effort: "high" as const, permissions: "default" as const };
 		if (role === "reviewer") project.config.reviewers = [{ harness: agent, agentConfig }];
 		else project.config[role] = { agent, agentConfig };
 		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
@@ -123,23 +127,23 @@ describe("Cloud project settings", () => {
 			const agentConfig = { ...config, mode: "" };
 			return { config: role === "reviewer" ? { reviewers: [{ harness: agent, agentConfig }] } : { [role]: { agent, agentConfig } } };
 		};
-		await choose(approval, "Bypass permissions");
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", effort: "high", permissions: "bypass-permissions" })));
+		await choose(approval, "Ask for approval");
+		expect(mocks.patch).not.toHaveBeenCalled();
 		await choose(`${label} model`, "Other model");
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "high", permissions: "bypass-permissions" })));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "high", permissions: "default" })));
 		await userEvent.click(screen.getByRole("button", { name: effort }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "low", permissions: "bypass-permissions" })));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "low", permissions: "default" })));
 		view.unmount();
 		mount();
 		await waitFor(() => expect(screen.getByRole("button", { name: `${label} model` })).toHaveTextContent("Other model"));
 		expect(screen.getByRole("button", { name: effort })).toHaveTextContent("Low");
-		expect(screen.getByRole("button", { name: approval })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: approval })).toHaveTextContent("Ask for approval");
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
 	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
-		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
+		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "default" } }];
 		// agy's list names each effort as its own model id and reports no separate levels.
 		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
 			{ id: "gemini-3-pro-high", label: "Gemini 3 Pro (High)", isDefault: true },
@@ -151,14 +155,14 @@ describe("Cloud project settings", () => {
 		const model = await screen.findByRole("button", { name: "Reviewer model" });
 		await waitFor(() => expect(model).toHaveTextContent("Gemini 3 Pro"));
 		const expectedPatch = (agentConfig: { model: string; permissions: string }) => ({ config: { reviewers: [{ harness: "agy", agentConfig: { ...agentConfig, effort: "", mode: "" } }] } });
-		await choose("Reviewer approval", "Bypass permissions");
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", permissions: "bypass-permissions" })));
+		await choose("Reviewer approval", "Ask for approval");
+		expect(mocks.patch).not.toHaveBeenCalled();
 		await choose("Reviewer model", "Gemini 3 Flash");
-		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "gemini-3-flash", permissions: "bypass-permissions" })));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "gemini-3-flash", permissions: "default" })));
 		view.unmount();
 		mount();
 		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Gemini 3 Flash"));
-		expect(screen.getByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Ask for approval");
 		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
 	});
 
@@ -289,9 +293,9 @@ describe("Cloud project settings", () => {
 		expect(reviewer).toHaveTextContent("Codex");
 		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("worker-model"));
 		expect(screen.getByRole("button", { name: "Reviewer Effort" })).toHaveTextContent("Max");
-		await choose("Reviewer approval", "Bypass permissions");
+		await choose("Reviewer approval", "Ask for approval");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", {
-			config: { reviewers: [{ harness: "codex", agentConfig: { model: "worker-model", mode: "", effort: "max", permissions: "bypass-permissions" } }] },
+			config: { reviewers: [{ harness: "codex", agentConfig: { model: "worker-model", mode: "", effort: "max", permissions: "default" } }] },
 		}));
 	});
 

@@ -1,7 +1,4 @@
-import { issueArtifactType } from "../../shared/github-issue-artifact";
-import { GitHubIssueArtifactDialog } from "./GitHubIssueArtifactDialog";
-import { artifactContentUrl } from "../lib/artifact-content-url";
-import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
+
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -21,7 +18,6 @@ import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostSh
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { captureRendererEvent } from "../lib/telemetry";
 import { deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { cn } from "../lib/utils";
@@ -29,7 +25,7 @@ import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Button } from "./ui/button";
-import { ShareArtifactMenuPopover, useHostShareLinks, useShareAccess, useShareAvailable } from "./ShareArtifactPopover";
+import { useHostShareLinks, useShareAccess, useShareAvailable } from "./ShareArtifactPopover";
 import { isUnplayableShareVideo, type CloudShareFile } from "../../shared/cloud-share";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -53,24 +49,14 @@ export function terminalName(): string {
  * default browser.
  */
 export async function openCloudArtifactsFolder(
-	client: CloudCpClient,
-	baseUrl: string,
-	orgId: string,
-	sessionId: string,
-	reveal?: Pick<SessionArtifact, "path" | "updatedAt">,
-	browser = false,
+	_client: CloudCpClient,
+	_baseUrl: string,
+	_orgId: string,
+	_sessionId: string,
+	_reveal?: Pick<SessionArtifact, "path" | "updatedAt">,
+	_browser = false,
 ): Promise<void> {
-	const [files, access] = await Promise.all([
-		reveal && !browser ? [reveal] : client.listSessionArtifacts(orgId, sessionId).then(({ artifacts }) => artifacts),
-		client.createSessionArtifactAccess(orgId, sessionId),
-	]);
-	const root = `${baseUrl.replace(/\/+$/, "")}${access.filesPrefix}`;
-	await aoBridge.cloudArtifact.openFolder({
-		sessionId,
-		files: files.map((file) => ({ path: file.path, url: cloudArtifactFileUrl(root, file.path, file.updatedAt) })),
-		reveal: reveal?.path,
-		...(browser ? { open: "browser" as const } : {}),
-	});
+	throw new Error("Online services are unavailable.");
 }
 
 /**
@@ -84,7 +70,7 @@ export function ArtifactActionsMenu({
 	downloadUrl,
 	hostId,
 	session,
-	viewingHistoricalVersion = false,
+	viewingHistoricalVersion: _viewingHistoricalVersion = false,
 	iconOnly = false,
 	verticalDots = false,
 	share,
@@ -135,9 +121,7 @@ export function ArtifactActionsMenu({
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const filenameButton = useRef<HTMLButtonElement>(null);
-	const [issueOpener, setIssueOpener] = useState<HTMLButtonElement | null>(null);
 	const [shareOpen, setShareOpen] = useState(false);
-	const [shareIntent, setShareIntent] = useState<"publish" | "unpublish">("publish");
 	const published = Boolean(artifact.shareUrl);
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
@@ -247,20 +231,11 @@ export function ArtifactActionsMenu({
 		setCopyError("");
 		try {
 			if (!cloudFileUrl) throw new Error(t("artifacts.accessError"));
-			const bytes = await aoBridge.cloudArtifact.fetch(cloudFileUrl);
+			const bytes = await Promise.reject<Uint8Array>(new Error("Offline"));
 			await aoBridge.chatImage.save({ name: artifact.name, bytes });
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
-	};
-	const issueActionLabel = t(viewingHistoricalVersion ? "issueArtifact.addLatest" : "issueArtifact.add");
-	const canAddToIssue = !iconOnly && owner && !session.cloud?.shared && Boolean(issueArtifactType(artifact.path));
-	const readIssueContent = async () => {
-		const url = session.cloud ? cloudFileUrl : artifactContentUrl(session.id, artifact.path, artifact.rawUrl, undefined, hostId);
-		if (!url) throw new Error(t("files.error.loadArtifact"));
-		const response = session.cloud ? await cloudCpFetch(url) : await fetch(url);
-		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
-		return new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer());
 	};
 	const copyable = owner && !fileMediaKind(artifact.path);
 	/** Copies the artifact's public link, showing why below the menu if the clipboard refuses. */
@@ -268,7 +243,6 @@ export function ArtifactActionsMenu({
 		setCopyError("");
 		try {
 			await aoBridge.clipboard.writeText(url);
-			void captureRendererEvent("ao.artifacts.link_copied", { surface: "menu" });
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
@@ -358,11 +332,7 @@ export function ArtifactActionsMenu({
 			) : null}
 			{!sidebar || local || session.cloud ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{iconOnly ? (
-					canShare && share ? (
-						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen}>
-							<span className="inline-flex">{menuTrigger}</span>
-						</ShareArtifactMenuPopover>
-					) : <span className="inline-flex">{menuTrigger}</span>
+					canShare && share ?null : <span className="inline-flex">{menuTrigger}</span>
 				) : menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
@@ -377,10 +347,10 @@ export function ArtifactActionsMenu({
 				>
 					{/* The caller's rows come first and end with their own separator, if any render. */}
 					{children}
-					{onTogglePin || onOpenInSession || canShare || published || canAddToIssue ? (
+					{onTogglePin || onOpenInSession || canShare || published ? (
 						<>
 							{canShare && !published ? (
-								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareIntent("publish"); setShareOpen(true); }}>
+								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareOpen(true); }}>
 									<Share aria-hidden="true" />
 									{t("artifacts.share.publish")}
 								</DropdownMenuItem>
@@ -391,14 +361,8 @@ export function ArtifactActionsMenu({
 									{t("artifacts.share.copyPublicLink")}
 								</DropdownMenuItem>
 							) : null}
-							{canAddToIssue ? (
-								<DropdownMenuItem onSelect={() => { sharing.current = true; setIssueOpener(filenameButton.current); }}>
-									<ArrowUpRight aria-hidden="true" />
-									{issueActionLabel}
-								</DropdownMenuItem>
-							) : null}
 							{canShare && published ? (
-								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareIntent("unpublish"); setShareOpen(true); }}>
+								<DropdownMenuItem onSelect={() => { sharing.current = true; setShareOpen(true); }}>
 									<EyeOff aria-hidden="true" />
 									{t("artifacts.share.unpublish")}
 								</DropdownMenuItem>
@@ -485,7 +449,7 @@ export function ArtifactActionsMenu({
 					)}
 				</DropdownMenuContent>
 			</DropdownMenu> : null}
-			{issueOpener && <GitHubIssueArtifactDialog actionLabel={issueActionLabel} returnFocus={issueOpener} name={artifact.path.split("/").pop() || artifact.name} readContent={readIssueContent} onClose={() => setIssueOpener(null)} />}
+
 			<ConfirmDialog
 				busy={remove.isPending}
 				confirmLabel={t("artifacts.delete")}

@@ -24,7 +24,6 @@ import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { useShellMaybe } from "../lib/shell-context";
-import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_PROJECT_KIND } from "../types/workspace";
@@ -536,7 +535,6 @@ export function ArchiveOnMergeNotice() {
 	const handleConfirm = () => {
 		markSeen();
 		if (settings?.archiveOnMerge === true) {
-			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
 		}
 	};
 

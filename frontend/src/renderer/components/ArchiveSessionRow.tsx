@@ -73,7 +73,6 @@ export const ArchiveSessionRow = memo(function ArchiveSessionRow({
 				data-archive-session={session.id}
 				data-pointer-control=""
 				data-selected={active}
-				data-telemetry-id="board.card"
 				data-testid="session-archive-row"
 				id={id}
 				onClick={() => actions.open(session)}
@@ -148,7 +147,6 @@ function RowPullRequest({ pr }: { pr: SessionPRSummary }) {
 			className="inline-flex shrink-0 items-center gap-1 hover:underline"
 			href={prBrowserUrl(pr)}
 			stopPropagation
-			telemetryId="board.pr_link"
 		>
 			<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", className)} />
 			<span className="text-xs font-medium tabular-nums text-foreground">#{pr.number}</span>

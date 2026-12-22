@@ -11,6 +11,7 @@
 package muse
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"context"
@@ -77,6 +78,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // The prompt is the CLI's documented optional positional argument. `muse exec`
 // is deliberately not used because it is headless and exits after one turn.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("muse"); err != nil {
+		return nil, err
+	}
 	binary, err := p.museBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -102,7 +106,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		cmd = append(cmd, "env")
 		cmd = append(cmd, env...)
 	}
-	cmd = append(cmd, binary, "--trust-workspace")
+	cmd = append(cmd, binary)
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	if cfg.Prompt != "" {
@@ -120,6 +124,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // so a review task submitted alongside a resume starts atomically with the
 // process instead of racing a post-launch terminal injection.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("muse"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -156,7 +163,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		cmd = append(cmd, env...)
 	}
 
-	cmd = append(cmd, binary, "--trust-workspace")
+	cmd = append(cmd, binary)
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	cmd = append(cmd, "resume", agentSessionID)
@@ -176,12 +183,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 }
 
 func appendApprovalFlags(cmd *[]string, mode ports.PermissionMode) {
-	switch mode {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--approval-mode", "never")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--yolo")
-	}
+
 }
 
 var museBinarySpec = binaryutil.BinarySpec{
@@ -239,7 +241,7 @@ func resolveMuseBinary(ctx context.Context, spec binaryutil.BinarySpec) (string,
 
 func isOfficialMuseBinary(ctx context.Context, binary string) bool {
 	cmd := aoprocess.CommandContext(ctx, binary, "--version")
-	cmd.Env = append(os.Environ(), "MUSE_NO_AUTO_UPDATE=1")
+	cmd.Env = append(agentlaunch.EnvironmentFor("", os.Environ()), "MUSE_NO_AUTO_UPDATE=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false

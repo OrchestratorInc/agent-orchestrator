@@ -1,13 +1,19 @@
 import { defineConfig } from "vite";
-import { sentrySourceMaps } from "./vite.sentry";
 
-const sentry = sentrySourceMaps();
-
-// Forge's VitePlugin handles the rest of the preload build configuration.
-// Release builds add hidden source maps and Sentry debug IDs, as for main.
-export default defineConfig({
-	plugins: sentry.plugins,
-	build: {
-		sourcemap: sentry.sourcemap,
-	},
+export default defineConfig(({ mode }) => {
+	if (!["preload", "annotate-preload", "privacy-guide-preload"].includes(mode)) throw new Error("Unknown preload");
+	return {
+		envDir: false,
+		publicDir: false,
+		build: {
+			target: "node22",
+			outDir: ".vite/build",
+			emptyOutDir: false,
+			ssr: "src/" + mode + ".ts",
+			rollupOptions: {
+				external: ["electron"],
+				output: { format: "cjs", entryFileNames: mode + ".js", codeSplitting: false },
+			},
+		},
+	};
 });

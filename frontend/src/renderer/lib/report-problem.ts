@@ -4,7 +4,6 @@ import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { aoBridge } from "./bridge";
 import { type ChatDraftScope, newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "./chat-drafts";
-import { captureRendererEvent, routeSurface } from "./telemetry";
 
 export type ReportProblemDiagnostics = {
 	appVersion: string;
@@ -18,12 +17,11 @@ export type ReportProblemDiagnostics = {
 
 // Sent as an agent instruction, so it stays in English in every locale. A session's
 // PATH is pinned to its daemon's own ao, so this reaches the right install.
-export const REPORT_PROBLEM_PROMPT = "Use the bug-triage skill to help me report a problem with Orchestrator. Run `ao triage --no-launch`, then read the prompt file it prints and follow it.";
+export const REPORT_PROBLEM_PROMPT = "Help diagnose the local application. Keep diagnostics private and ask before accessing any project data.";
 
 const REDACTED_LOCAL_PATH = "[redacted-local-path]";
 const REDACTED_LOCAL_URL = "[redacted-local-url]";
 const REDACTED_SECRET = "[redacted-secret]";
-const GITHUB_NEW_ISSUE_URL = "https://github.com/OrchestratorInc/agent-orchestrator/issues/new";
 
 const LOCAL_URL_PATTERN =
 	/(?:\bfile:\/\/\/\S+|\bapp:\/\/renderer\/\S+|\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\S*)/gi;
@@ -104,7 +102,6 @@ export async function startProblemReport(daemonState: DaemonStatus["state"]): Pr
 	} catch {
 		failure = t("report.failed");
 	}
-	void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: failure ? "failed" : "succeeded" });
 	return failure;
 }
 
@@ -122,16 +119,11 @@ export async function collectReportProblemDiagnostics(now = new Date()): Promise
 		daemonState: daemonStatus?.state ?? "unknown",
 		generatedAt: now.toISOString(),
 		platform: typeof navigator === "undefined" ? "unknown" : navigator.platform || "unknown",
-		routeSurface: typeof window === "undefined" ? "unknown" : routeSurface(currentRoutePath()),
+		routeSurface: "local",
 	};
 }
 
-export function reportProblemDestinationUrl(diagnostics: ReportProblemDiagnostics): string {
-	const url = new URL(GITHUB_NEW_ISSUE_URL);
-	url.searchParams.set("title", "Report a problem");
-	url.searchParams.set("body", `## What happened?\n\n\n## Safe diagnostics\n${formatDiagnostics(diagnostics)}`);
-	return url.toString();
-}
+export function localDiagnostics(diagnostics: ReportProblemDiagnostics): string { return formatDiagnostics(diagnostics); }
 
 // Reports go to support in another timezone, so pair the reporter's local
 // wall-clock time with an unambiguous UTC reference.
@@ -165,10 +157,4 @@ function formatDiagnostics(diagnostics: ReportProblemDiagnostics): string {
 		lines.push(`Daemon message: ${sanitizeReportText(diagnostics.daemonMessage.trim()).slice(0, 1_000)}`);
 	}
 	return lines.map((line) => `- ${line}`).join("\n");
-}
-
-function currentRoutePath(): string {
-	const hashPath = window.location.hash.replace(/^#/, "").split("?")[0];
-	if (hashPath?.startsWith("/")) return hashPath;
-	return window.location.pathname;
 }

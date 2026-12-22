@@ -1868,7 +1868,7 @@ func (m *Manager) emitTelemetry(ctx context.Context, ev ports.TelemetryEvent) {
 		ev.RequestID = reqid.FromContext(ctx)
 	}
 	if ev.Name == "ao.sessions.input_wait_started" && ev.SessionID != nil {
-		m.countWaitingInput(ctx, *ev.SessionID)
+
 	}
 	m.telemetry.Emit(ctx, ev)
 }

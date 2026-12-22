@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -194,7 +195,15 @@ func (m *Manager) importLaunch(ctx context.Context, operation string, rec domain
 		return rec, workspace, nil
 	}
 	launchPath := workspace
-	if source.ResumeCwd != "" {
+	if rec.Metadata.IsDirectCheckout() {
+		launchPath = source.ResumeCwd
+		if launchPath == "" {
+			launchPath = filepath.Join(workspace, source.WorkingSubdir)
+		}
+		if err := validateDirectImportPath(ctx, workspace, launchPath); err != nil {
+			return rec, "", relaunchFailed("import launch directory", err)
+		}
+	} else if source.ResumeCwd != "" {
 		pinned, err := pinnedImportLaunchPath(workspace, source.ResumeCwd)
 		if err != nil {
 			return rec, "", relaunchFailed("import launch directory", errors.Errorf("%s %s: %w", operation, rec.ID, err))
@@ -473,13 +482,41 @@ func writableTranscriptOwnerMatching(ctx context.Context, path string, match fun
 	return false
 }
 
-// importCommit fetches unpublished commits into the registered repository so
-// every later restore/kill still uses the ordinary workspace lifecycle.
 func importCommit(ctx context.Context, repo, source, sha string) error {
+	if (len(sha) != 40 && len(sha) != 64) || strings.Trim(sha, "0123456789abcdef") != "" {
+		return errors.New("invalid local commit")
+	}
 	if _, err := importGit(ctx, repo, "cat-file", "-e", sha+"^{commit}"); err == nil {
 		return nil
 	}
-	_, err := importGit(ctx, repo, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", source, sha)
+	if !filepath.IsAbs(source) || !filepath.IsAbs(repo) || strings.HasPrefix(filepath.ToSlash(source), "//") {
+		return errors.New("invalid local import directory")
+	}
+	for _, dir := range []string{source, repo} {
+		if err := process.CheckGitRepository(ctx, dir); err != nil {
+			return err
+		}
+	}
+	pack := process.CommandContext(ctx, "git", "-C", source, "pack-objects", "--stdout", "--revs", "--quiet")
+	pack.Stdin = strings.NewReader(sha + "\n")
+	reader, err := pack.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := pack.Start(); err != nil {
+		return err
+	}
+	unpack := process.CommandContext(ctx, "git", "-C", repo, "unpack-objects", "-q", "--strict")
+	unpack.Stdin = reader
+	unpackErr := unpack.Run()
+	_ = reader.Close()
+	if err := pack.Wait(); err != nil {
+		return errors.Errorf("read local commit objects: %w", err)
+	}
+	if unpackErr != nil {
+		return errors.Errorf("import local commit objects: %w", unpackErr)
+	}
+	_, err = importGit(ctx, repo, "cat-file", "-e", sha+"^{commit}")
 	return err
 }
 
@@ -520,7 +557,15 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 	}
 	release := m.acquireWorkspaceGate(rec.ProjectID)
 	defer release()
+	if rec.Metadata.IsDirectCheckout() || (rec.Metadata.WorkspacePath == "" && m.usesDirectCheckout(project, ports.SpawnConfig{
+		ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness, RequestedMode: domain.NormalizeSessionMode(rec.Mode),
+	})) {
+		return m.prepareDirectImport(ctx, rec)
+	}
 	ws := ports.WorkspaceInfo{Path: rec.Metadata.WorkspacePath, RepoPath: rec.Metadata.WorkspaceRepoPath, Branch: rec.Metadata.Branch}
+	if ws.Path != "" && project.Path != "" && sameDirectory(ws.Path, project.Path) {
+		return rec, importNotice("the saved workspace overlaps the project checkout")
+	}
 	next := *source
 	// A marker travels with the directory swap, so a failed DB write cannot
 	// make a successful copy run again over edits in the AO workspace.
@@ -1035,7 +1080,11 @@ func copyImportedWorkspace(ctx context.Context, source, destination string, over
 	if err != nil {
 		return err
 	}
-	if pathWithin(source, destination) {
+	destination, err = filepath.EvalSymlinks(destination)
+	if err != nil {
+		return err
+	}
+	if pathWithin(source, destination) || pathWithin(destination, source) {
 		return importNotice("destination must be outside the original folder")
 	}
 	gitPaths, err := importGitPaths(destination)
@@ -1140,6 +1189,9 @@ func copyImportedWorkspace(ctx context.Context, source, destination string, over
 		in, err := src.Open(path)
 		if err != nil {
 			return err
+		}
+		if fact.Size >= 256<<10 && dirseed.CloneFile(in, dst, path) {
+			return in.Close()
 		}
 		out, err := dst.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fact.Mode.Perm())
 		if err != nil {

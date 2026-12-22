@@ -113,7 +113,7 @@ export function cloudReasoningEffort(local: string | undefined): string | undefi
 	return CLOUD_EFFORTS.has(effort) ? effort : undefined;
 }
 
-const CLOUD_APPROVAL_MODES = new Set(["default", "accept-edits", "auto", "bypass-permissions"]);
+const CLOUD_APPROVAL_MODES = new Set(["default", "ask"]);
 
 /** The session's approval mode as Cloud's createSession takes it, or undefined to leave Cloud's. */
 export function cloudApprovalMode(local: string | undefined): CloudSessionRequest["approvalMode"] {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -23,8 +25,95 @@ func claudeRequest(t *testing.T) ports.AgentModelDiscoveryRequest {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("ANTHROPIC_MODEL", "")
+	for _, key := range []string{"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_MODEL_CONFIG"} {
+		t.Setenv(key, "")
+	}
 	return ports.AgentModelDiscoveryRequest{
 		AgentID: "claude-code", WorkingDir: t.TempDir(), Env: map[string]string{},
+	}
+}
+
+func TestClaudeLocalCatalogSkipsProviderAndKeepsEfforts(t *testing.T) {
+	request := claudeRequest(t)
+	request.Binary = "/test/claude"
+	request.Env["ANTHROPIC_MODEL"] = "opus"
+	ctx := context.Background()
+	d := Discoverer{
+		ClaudeVersion: func(context.Context, string) (string, bool) { return "2.1.353", true },
+		ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+			t.Fatal("local model discovery tried to contact the provider")
+			return nil, nil
+		},
+		ClaudeFingerprint: func(context.Context, ports.AgentModelDiscoveryRequest) string {
+			t.Fatal("local model discovery requested a provider credential")
+			return ""
+		},
+	}
+	before := d.CatalogFingerprint(ctx, request)
+	catalog, err := d.Discover(ctx, request)
+	if err != nil || catalog.Source != "local" || catalog.SelectionMode != ports.ModelSelectionCatalog {
+		t.Fatalf("local catalog = %+v, err = %v", catalog, err)
+	}
+	all := []string{"low", "medium", "high", "xhigh", "max"}
+	for _, id := range []string{"opus", "sonnet", "haiku"} {
+		i := slices.IndexFunc(catalog.Models, func(m ports.AgentModelInfo) bool { return m.ID == id })
+		if i < 0 || !slices.Equal(catalog.Models[i].Efforts, all) || catalog.Models[i].IsDefault != (id == "opus") {
+			t.Fatalf("unexpected local entry for %s in %+v", id, catalog.Models)
+		}
+	}
+	request.Env["CLAUDE_MODEL_CONFIG"] = `{"availableModels":["claude-opus-5-5","claude-opus-4-6","claude-haiku-4-5","custom"]}`
+	if d.CatalogFingerprint(ctx, request) == before {
+		t.Fatal("changing the Claude model list did not invalidate the cache")
+	}
+	catalog, err = d.Discover(ctx, request)
+	if err != nil || len(catalog.Models) != 4 {
+		t.Fatalf("restricted catalog = %+v, err = %v", catalog, err)
+	}
+	want := map[string][]string{"claude-opus-5-5": all, "claude-opus-4-6": {"low", "medium", "high", "max"}, "claude-haiku-4-5": nil, "custom": nil}
+	for _, item := range catalog.Models {
+		if levels, ok := want[item.ID]; !ok || !slices.Equal(item.Efforts, levels) || item.IsDefault {
+			t.Errorf("unexpected model or effort in restricted catalog: %+v", item)
+		}
+	}
+}
+
+func TestClaudeLocalCatalogHonorsUserModelsAndAliasOverrides(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env["CLAUDE_CONFIG_DIR"] = t.TempDir()
+	request.Binary = "/test/claude"
+	d := Discoverer{ClaudeVersion: func(context.Context, string) (string, bool) { return "2.1.280", true }}
+	ctx := context.Background()
+	before := d.CatalogFingerprint(ctx, request)
+	raw := `{"availableModels":["opus","haiku"],"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-4-6"}}`
+	path := filepath.Join(request.Env["CLAUDE_CONFIG_DIR"], "settings.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := d.Discover(ctx, request)
+	if err != nil || len(catalog.Models) != 2 {
+		t.Fatalf("catalog = %+v, err = %v", catalog, err)
+	}
+	want := map[string][]string{"haiku": nil, "opus": {"low", "medium", "high", "max"}}
+	for _, m := range catalog.Models {
+		if levels, ok := want[m.ID]; !ok || !slices.Equal(m.Efforts, levels) {
+			t.Errorf("wrong effort levels: %+v", m)
+		}
+	}
+	if d.CatalogFingerprint(ctx, request) == before {
+		t.Fatal("settings change did not invalidate model cache")
+	}
+	if err := os.WriteFile(path, []byte(`{"availableModels":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if restricted, err := d.Discover(ctx, request); err != nil || len(restricted.Models) != 0 {
+		t.Fatalf("empty allowlist was ignored: %+v, %v", restricted, err)
+	}
+	request.Env["ANTHROPIC_BASE_URL"] = "https://gateway.example"
+	d.ClaudeModels = func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return []ports.AgentModelInfo{{ID: "gateway-model"}}, nil
+	}
+	if gateway, err := d.Discover(ctx, request); err != nil || len(gateway.Models) != 1 || gateway.Models[0].ID != "gateway-model" {
+		t.Fatalf("local aliases replaced a custom provider: %+v, %v", gateway, err)
 	}
 }
 

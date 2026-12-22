@@ -364,33 +364,18 @@ describe("SessionsBoard", () => {
 			});
 		}
 
-		it("opens the session's share dialog from its card, without opening the session", async () => {
-			cloudBoard([boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } })]);
+		it.each([
+			{ label: "worker", automationRunId: undefined, present: false },
+			{ label: "automation", automationRunId: "run-1", present: false },
+			{ label: "shared session", automationRunId: undefined, present: true },
+		])("leaves sharing inaccessible on a legacy $label card", async ({ automationRunId, present }) => {
+			cloudBoard([boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine", automationRunId } })]);
+			if (present) participantsMock.mockReturnValue(new Map([["s1", [{ userId: "v", name: "Vaanya", present: true, state: "idle" }]]]));
 			renderBoard("p1");
+			await screen.findByText("Fix login");
+			const button = screen.queryByRole("button", { name: present ? /Vaanya/ : shareName("Fix login") });
+			if (button) await userEvent.click(button);
 			expect(screen.queryByRole("dialog", { name: "Share dialog" })).toBeNull();
-			await userEvent.click(await screen.findByRole("button", { name: shareName("Fix login") }));
-			const dialog = await screen.findByRole("dialog", { name: "Share dialog" });
-			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1", viewOnly: "false" });
-			expect(navigateMock).not.toHaveBeenCalled();
-		});
-
-		it("shares an AO Cloud automation run's session from its card only to watch", async () => {
-			cloudBoard([
-				boardSession({ id: "s1", title: "Nightly debt", status: "working", cloud: { orgId: "org-mine", automationRunId: "run-1" } }),
-				boardSession({ id: "s2", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } }),
-			]);
-			renderBoard("p1");
-			await userEvent.click(await screen.findByRole("button", { name: shareName("Nightly debt") }));
-			expect((await screen.findByRole("dialog", { name: "Share dialog" })).dataset.viewOnly).toBe("true");
-		});
-
-		it("opens the same dialog from the people circles on an already shared session", async () => {
-			cloudBoard([boardSession({ id: "s1", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } })]);
-			participantsMock.mockReturnValue(new Map([["s1", [{ userId: "v", name: "Vaanya", present: true, state: "idle" }]]]));
-			renderBoard("p1");
-			const circles = await screen.findByRole("button", { name: /Vaanya/ });
-			await userEvent.click(circles);
-			expect((await screen.findByRole("dialog", { name: "Share dialog" })).dataset.session).toBe("s1");
 			expect(navigateMock).not.toHaveBeenCalled();
 		});
 

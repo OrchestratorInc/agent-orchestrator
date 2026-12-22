@@ -165,7 +165,7 @@ describe("render-check proxy", () => {
 		expect(await code(proxy, "8.8.8.8", 0)).toBe(7);
 		expect(await code(proxy, "8.8.8.8", 443, { methods: [2] })).toBe(0xff);
 		vi.mocked(lookup).mockResolvedValueOnce([] as never);
-		expect(await code(proxy, "nowhere.invalid", 443)).toBe(4);
+		expect(await code(proxy, "nowhere.invalid", 443)).toBe(2);
 	});
 
 	it("reaches an allowed page, refuses its neighbours, and reports them", async () => {
@@ -218,17 +218,13 @@ describe("render-check proxy", () => {
 		expect(await nextData(socket)).toBe("early");
 	});
 
-	it("connects to the addresses it checked, not to a fresh lookup", async () => {
+	it("refuses a non-loopback page without DNS even when allowlisted", async () => {
 		const proxy = await startRenderCheckProxy();
 		const page = await pageServer();
 		allow("page.invalid", page);
-		// Nothing else can resolve this name, so the tunnel works only through the checked address.
-		vi.mocked(lookup).mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }] as never);
-		const { code: ok, socket } = await attempt(proxy, "page.invalid", page);
-		expect(ok).toBe(0);
-		const echoed = nextData(socket);
-		socket.write("pinned");
-		expect(await echoed).toBe("pinned");
+		vi.mocked(lookup).mockClear();
+		expect(await code(proxy, "page.invalid", page)).toBe(2);
+		expect(lookup).not.toHaveBeenCalled();
 	});
 
 	it("refuses a name whose answers include a local address", async () => {

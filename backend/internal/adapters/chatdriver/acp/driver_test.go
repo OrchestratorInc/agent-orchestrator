@@ -3059,7 +3059,7 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto, ReadOnly: true,
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAutoReview, ReadOnly: true,
 	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -3071,7 +3071,7 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 	}
 	conv := opened.(*conversation)
 	// A later turn naming Auto must not move the provider off the pinned mode.
-	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAutoReview}); err != nil {
 		t.Fatalf("apply turn settings: %v", err)
 	}
 	agent.mu.Lock()
@@ -3210,7 +3210,7 @@ func TestACPDriverAppliesModelBeforeModelDependentMode(t *testing.T) {
 		Probe:   func(context.Context) error { return nil },
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionMode: func(permission ports.PermissionMode) string {
-			if ports.NormalizePermissionMode(permission) == ports.PermissionModeAuto {
+			if ports.NormalizePermissionMode(permission) == ports.PermissionModeAutoReview {
 				return "auto"
 			}
 			return ""
@@ -3228,7 +3228,7 @@ func TestACPDriverAppliesModelBeforeModelDependentMode(t *testing.T) {
 		WorkspacePath: t.TempDir(),
 		Model:         "claude-opus-4-6",
 		Effort:        "low",
-		Permissions:   ports.PermissionModeAuto,
+		Permissions:   ports.PermissionModeAutoReview,
 	})
 	if err != nil {
 		t.Fatalf("Start with a model-dependent Auto mode: %v", err)
@@ -3261,7 +3261,7 @@ func TestACPDriverFallsBackFromModelUnsupportedAutoMode(t *testing.T) {
 		Probe:   func(context.Context) error { return nil },
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionMode: func(permission ports.PermissionMode) string {
-			if ports.NormalizePermissionMode(permission) == ports.PermissionModeAuto {
+			if ports.NormalizePermissionMode(permission) == ports.PermissionModeAutoReview {
 				return "auto"
 			}
 			return ""
@@ -3275,7 +3275,7 @@ func TestACPDriverFallsBackFromModelUnsupportedAutoMode(t *testing.T) {
 	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
 		WorkspacePath: t.TempDir(),
 		Model:         "haiku",
-		Permissions:   ports.PermissionModeAuto,
+		Permissions:   ports.PermissionModeAutoReview,
 	})
 	if err != nil {
 		t.Fatalf("Start with model-unsupported Auto mode: %v", err)
@@ -3305,15 +3305,20 @@ func TestACPDriverStartsWhenClaudeRefusesAutoMode(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:     domain.HarnessClaudeCode,
-		Probe:       func(context.Context) error { return nil },
-		Launch:      func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SessionMode: func(permission ports.PermissionMode) string { return string(permission) },
+		Harness: domain.HarnessClaudeCode,
+		Probe:   func(context.Context) error { return nil },
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(permission ports.PermissionMode) string {
+			if permission == ports.PermissionModeAutoReview {
+				return "auto"
+			}
+			return "default"
+		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	driver.useTestProcess(fakeSpawn(agent))
 
 	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAutoReview,
 	})
 	if err != nil {
 		t.Fatalf("Start with Auto turned off in Claude's settings: %v", err)
@@ -3343,10 +3348,10 @@ func TestACPDriverStartsWhenClaudeRefusesAutoMode(t *testing.T) {
 	agent.mu.Lock()
 	agent.autoRefusal = ""
 	agent.mu.Unlock()
-	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAutoReview}); err != nil {
 		t.Fatal(err)
 	}
-	check("auto", ports.PermissionModeAuto, "")
+	check("auto", ports.PermissionModeAutoReview, "")
 }
 
 func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {

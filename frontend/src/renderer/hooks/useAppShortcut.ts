@@ -9,7 +9,6 @@ import {
 import { aoBridge } from "../lib/bridge";
 import { queryShown } from "../lib/dom-selectors";
 import { isMacPlatform } from "../lib/platform";
-import { uiUsage } from "../lib/ui-usage-telemetry";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { useUiStore } from "../stores/ui-store";
 
@@ -144,9 +143,6 @@ export function useAppShortcut(
 			) {
 				return;
 			}
-			// The chords main leaves to the page (find, add selection) and, with no
-			// main process, all of them. Counted once however many handlers claim it.
-			if (!claimedEvents.has(event)) uiUsage.shortcutUsed(id, "key");
 			claimedEvents.add(event);
 			event.preventDefault();
 			if (beforeTerminal) event.stopPropagation();

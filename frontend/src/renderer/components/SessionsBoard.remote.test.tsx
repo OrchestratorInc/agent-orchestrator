@@ -103,7 +103,6 @@ vi.mock("../stores/ui-store", async () => {
 	return { sidebarOccupiesLayout: () => true, useUiStore };
 });
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 function worker(hostId: string, title = "Fix login", status = "working") {
 	return {

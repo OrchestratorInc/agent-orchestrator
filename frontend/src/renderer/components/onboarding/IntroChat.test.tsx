@@ -4,11 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => true));
 const captureOnUnload = vi.hoisted(() => vi.fn((_event: string, _props?: unknown) => true));
-vi.mock("../../lib/telemetry", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../../lib/telemetry")>()),
-	captureRendererEvent: capture,
-	captureRendererEventOnUnload: captureOnUnload,
-}));
 const errorCode = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("../../lib/api-client", () => ({ apiClient: { POST: vi.fn(), GET: vi.fn() }, apiErrorCode: () => errorCode.value }));
 const highlight = vi.hoisted(() => vi.fn((_target: string, _note: string, _session: string, _opts?: unknown) => "shown"));
@@ -49,11 +44,9 @@ vi.mock("../chat/SessionChatSurface", () => ({
 vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapshot: () => ({ items: [] }) }));
 
 import { apiClient } from "../../lib/api-client";
-import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
 import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat, reconcileIntroChatFollowUps, trackIntroChatFollowUp, updateIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
-import { resetOnboardingTelemetryForTests } from "../../lib/onboarding-telemetry";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
 import { startFirstTaskFunnel } from "./FirstTaskFunnel";
@@ -73,7 +66,6 @@ beforeEach(() => {
 	errorCode.value = undefined;
 	window.localStorage.clear();
 	resetOnboardingExperimentMemory();
-	resetOnboardingTelemetryForTests();
 	workspaces.data = [];
 	useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	startFirstTaskFunnel();
@@ -84,7 +76,6 @@ afterEach(async () => {
 	// Let a highlight the test queued for the next frame run here, not in the next test.
 	await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 	closeIntroChat();
-	setAnalyticsOptedOut(false);
 });
 
 describe("IntroChat", () => {
@@ -114,7 +105,7 @@ describe("IntroChat", () => {
 			body: { kind: "worker", mode: "chat", requestedOutput: "onboarding", prompt: "what does this do with my repo?", harness: "claude-code" },
 		});
 		expect(seedEcho).toHaveBeenCalledWith(expect.anything(), "ao-9", undefined, expect.objectContaining({ clientMessageId: "c-1", text: "what does this do with my repo?" }));
-		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ typed_length_bucket: "21_80" }]);
+		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([]);
 		// Once the session is listed, the page is its real chat.
 		workspaces.data = [{ id: "standalone", kind: "standalone", name: "Scratchpad", path: "", sessions: [{ id: "ao-9" }] }];
 		view.rerender(<IntroChat />);
@@ -127,7 +118,8 @@ describe("IntroChat", () => {
 		vi.mocked(apiClient.POST).mockResolvedValue({ data: undefined, error: { error: { code: "AGENT_NOT_READY" } } } as never);
 		render(<IntroChat />);
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
-		await vi.waitFor(() => expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "SPAWN_FAILED", harness: "claude-code" })]));
+		await vi.waitFor(() => expect(getIntroChat().starting).toBeUndefined());
+		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([]);
 		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("what does this do with my repo?");
 		expect(screen.queryByText(EXPLORING)).toBeNull();
 		expect(getIntroChat().starting).toBeUndefined();
@@ -142,7 +134,7 @@ describe("IntroChat", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send typed" }));
 		await vi.waitFor(() => expect(getIntroChat().open).toBe(false));
 		expect(useUiStore.getState().createProjectNonce).toBe(1);
-		expect(abandoned()).toEqual([expect.objectContaining({ step: "intro_chat" })]);
+		expect(abandoned()).toEqual([]);
 	});
 
 	it("keeps the chat and question when the agent needs sign-in", async () => {
@@ -172,7 +164,7 @@ describe("IntroChat", () => {
 		expect(ids[1]).toBe(ids[0]);
 	});
 
-	it("counts tracked follow-ups once when a later snapshot confirms acceptance", () => {
+	it("does not collect usage counts when a snapshot confirms acceptance", () => {
 		updateIntroChat({ sessionId: "ao-9", messagesSent: 1 });
 		trackIntroChatFollowUp("ao-9", "pending");
 		trackIntroChatFollowUp("ao-9", "refused");
@@ -182,18 +174,7 @@ describe("IntroChat", () => {
 		reconcileIntroChatFollowUps("ao-9", accepted);
 		trackIntroChatFollowUp("ao-9", "pending");
 		reconcileIntroChatFollowUps("ao-9", accepted);
-		expect(sent("ao.onboarding.chat_message_sent")).toEqual([{ message_index: 2 }]);
-	});
-
-	it("excludes pending and opted-out follow-ups from the next analytics index", () => {
-		updateIntroChat({ sessionId: "ao-9", messagesSent: 1 });
-		trackIntroChatFollowUp("ao-9", "before");
-		setAnalyticsOptedOut(true);
-		trackIntroChatFollowUp("ao-9", "during");
-		setAnalyticsOptedOut(false);
-		trackIntroChatFollowUp("ao-9", "after");
-		reconcileIntroChatFollowUps("ao-9", new Set(["before", "during", "after"]));
-		expect(sent("ao.onboarding.chat_message_sent")).toEqual([{ message_index: 2 }]);
+		expect(sent("ao.onboarding.chat_message_sent")).toEqual([]);
 	});
 
 	it("opens the orchestrator of a project the agent added", async () => {

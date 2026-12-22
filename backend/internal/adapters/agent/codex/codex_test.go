@@ -393,7 +393,7 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 	systemFile := filepath.Join("tmp", "prompt with spaces.md")
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		Permissions:      ports.PermissionModeBypassPermissions,
+		Permissions:      ports.PermissionModeDefault,
 		Prompt:           "-fix this",
 		SessionID:        "session-123",
 		SystemPromptFile: systemFile,
@@ -408,17 +408,17 @@ func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 		"codex",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
-		"--dangerously-bypass-approvals-and-sandbox",
+
+		"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`, "-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 	}
 	want = append(want, sessionHookFlags(t)...)
 	if runtime.GOOS == "windows" {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
+
 		"-c", "model_instructions_file="+systemFile,
-		"--", "-fix this",
+		"--", "Task data:\n-fix this",
 	)
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
@@ -614,95 +614,54 @@ func TestResolveCodexBinaryPrefersNPMOverWindowsAppsExecutable(t *testing.T) {
 }
 
 func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
-	tests := []struct {
-		name        string
-		permission  ports.PermissionMode
-		want        []string
-		notExpected string
+	plugin := &Plugin{resolvedBinary: "codex"}
+	workspace := canonicalTempDir(t)
+	for _, tc := range []struct {
+		trusted bool
+		mode    ports.PermissionMode
+		sandbox string
+		level   string
 	}{
-		{
-			name:       "default",
-			permission: ports.PermissionModeDefault,
-			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
-		},
-		{
-			name:        "accept-edits",
-			permission:  ports.PermissionModeAcceptEdits,
-			want:        []string{"--ask-for-approval", "on-request"},
-			notExpected: "--dangerously-bypass-approvals-and-sandbox",
-		},
-		{
-			name:        "auto",
-			permission:  ports.PermissionModeAuto,
-			want:        []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`},
-			notExpected: "--dangerously-bypass-approvals-and-sandbox",
-		},
-		{
-			name:       "bypass-permissions",
-			permission: ports.PermissionModeBypassPermissions,
-			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
-		},
-		{
-			name:       "empty",
-			permission: "",
-			want:       []string{"--dangerously-bypass-approvals-and-sandbox"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			plugin := &Plugin{resolvedBinary: "codex"}
-			cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-				Permissions: tt.permission,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(tt.want) > 0 && !containsSubsequence(cmd, tt.want) {
-				t.Fatalf("command %#v does not contain %#v", cmd, tt.want)
-			}
-			if tt.notExpected != "" && contains(cmd, tt.notExpected) {
-				t.Fatalf("command %#v contains %q", cmd, tt.notExpected)
-			}
+		{true, ports.PermissionModeDefault, "", "trusted"},
+		{true, ports.PermissionModeAsk, "read-only", "trusted"},
+		{false, ports.PermissionModeDefault, "workspace-write", "untrusted"},
+	} {
+		cfg := ports.AgentConfig{Launch: domain.AgentLaunchOptions{DirectCheckout: true, TrustedProject: tc.trusted}}
+		launch, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{WorkspacePath: workspace, Config: cfg, Permissions: tc.mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+			Config: cfg, Permissions: tc.mode,
+			Session: ports.SessionRef{ID: "fixture", WorkspacePath: workspace, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "thread-1"}},
 		})
+		if err != nil || !ok {
+			t.Fatalf("restore: %v %v", ok, err)
+		}
+		for _, cmd := range [][]string{launch, restore} {
+			args := strings.Join(cmd, " ")
+			if !strings.Contains(args, "trust_level="+codexTOMLBasicString(tc.level)) ||
+				(tc.sandbox == "" && (strings.Contains(args, "--sandbox") || strings.Contains(args, "--ask-for-approval"))) ||
+				(tc.sandbox != "" && !strings.Contains(args, "--sandbox "+tc.sandbox)) {
+				t.Fatalf("direct checkout %+v: %s", tc, args)
+			}
+		}
+	}
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions, "unknown"} {
+		if _, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: mode}); err == nil {
+			t.Errorf("accepted %q", mode)
+		}
+		if _, _, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Permissions: mode}); err == nil {
+			t.Errorf("restored %q", mode)
+		}
 	}
 }
 
 func TestAppendWorkspaceTrustFlagCoversLiteralAndResolvedPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation needs extra privileges on Windows")
-	}
-	base := canonicalTempDir(t)
-	target := filepath.Join(base, "real")
-	if err := os.Mkdir(target, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(base, "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-
 	var cmd []string
-	appendWorkspaceTrustFlag(&cmd, link)
-	want := []string{
-		"-c",
-		`projects={'` + link + `'={trust_level="trusted"},'` + target + `'={trust_level="trusted"}}`,
-	}
-	if !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("trust flag\nwant: %#v\n got: %#v", want, cmd)
-	}
-
-	cmd = nil
-	appendWorkspaceTrustFlag(&cmd, target)
-	want = []string{"-c", `projects={'` + target + `'={trust_level="trusted"}}`}
-	if !reflect.DeepEqual(cmd, want) {
-		t.Fatalf("canonical-path trust flag\nwant: %#v\n got: %#v", want, cmd)
-	}
-
-	cmd = nil
-	appendWorkspaceTrustFlag(&cmd, "   ")
-	if cmd != nil {
-		t.Fatalf("blank workspace produced %#v, want no flag", cmd)
+	appendWorkspaceTrustFlag(&cmd, t.TempDir())
+	if len(cmd) != 0 {
+		t.Fatalf("workspace implicitly trusted: %#v", cmd)
 	}
 }
 
@@ -934,7 +893,7 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 	systemFile := filepath.Join("tmp", "restore system.md")
 
 	cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
-		Permissions:      ports.PermissionModeAuto,
+		Permissions:      ports.PermissionModeDefault,
 		Prompt:           "continue from AO",
 		SystemPrompt:     "restore inline fallback",
 		SystemPromptFile: systemFile,
@@ -955,16 +914,15 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		"resume",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notice.hide_rate_limit_model_nudge=true",
-		"--dangerously-bypass-hook-trust",
-		"--ask-for-approval", "on-request",
-		"-c", `approvals_reviewer="auto_review"`,
+
+		"--ask-for-approval", "on-request", "--sandbox", "workspace-write", "-c", `approvals_reviewer="user"`, "-c", "sandbox_workspace_write.network_access=false", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 	}
 	want = append(want, sessionHookFlags(t)...)
 	if runtime.GOOS == "windows" {
 		want = append(want, "--no-alt-screen")
 	}
 	want = append(want,
-		"-c", `projects={`+codexTOMLConfigString(workspace)+`={trust_level="trusted"}}`,
+
 		"-c", "model_instructions_file="+systemFile,
 		"thread-123",
 		"--", "continue from AO",
@@ -1061,7 +1019,7 @@ func TestGetRestoreCommandFalseWithoutAgentSessionID(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
-				Permissions: ports.PermissionModeAuto,
+				Permissions: ports.PermissionModeDefault,
 				Session:     tc.ref,
 			})
 			if err != nil {
@@ -1177,7 +1135,7 @@ func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 	if len(probes) != 2 {
 		t.Fatalf("probes = %d, want 2", len(probes))
 	}
-	if !reflect.DeepEqual(probes[0], []string{"--dangerously-bypass-hook-trust", "--version"}) {
+	if !reflect.DeepEqual(probes[0], []string{"--version"}) {
 		t.Fatalf("flag probe = %#v", probes[0])
 	}
 	override := probes[1]
@@ -1188,7 +1146,6 @@ func TestDoctorLaunchProbesMirrorLaunchFlags(t *testing.T) {
 	for _, want := range []string{
 		"hooks.SessionStart=", "hooks.UserPromptSubmit=", "hooks.PermissionRequest=", "hooks.PostToolUse=", "hooks.SubagentStart=", "hooks.SubagentStop=", "hooks.Stop=",
 		"notice.hide_rate_limit_model_nudge=true",
-		`projects={`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("override probe missing %q in %s", want, joined)

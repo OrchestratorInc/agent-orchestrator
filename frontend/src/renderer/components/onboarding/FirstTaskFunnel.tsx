@@ -2,22 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useSyncExternalStore } from "react";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import type { OnboardingStep } from "../../lib/onboarding-steps";
-import {
-	ONBOARDING_ACTIVATION_WINDOW_MS,
-	endOnboardingReplay,
-	ensureOnboardingStepViewed,
-	leaveOnboardingActions,
-	onboardingProjectSource,
-	reportOnboardingStep,
-	setOnboardingTourStep,
-	skipOnboardingStep,
-	useOnboardingActivation,
-} from "../../lib/onboarding-telemetry";
-import { closeIntroChat, introChatMounted, introChatOpen, openIntroChat } from "../../lib/intro-chat";
-import { CHAT_FIRST_EXPERIMENT, assignOnboardingVariant, recordOnboardingExposure } from "../../lib/onboarding-experiment";
-import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
-import { captureRendererEvent, experimentCohort, onboardingChatKillSwitchOff } from "../../lib/telemetry";
+import { closeIntroChat, introChatMounted, introChatOpen } from "../../lib/intro-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
@@ -38,14 +23,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } 
 // passed (`expired`). It renders nothing.
 
 type FunnelStep = "project" | "orchestrator" | "task";
-const FUNNEL_STEP: Record<FunnelStep, OnboardingStep> = {
-	project: "tour_project",
-	orchestrator: "tour_orchestrator",
-	task: "first_task",
-};
 const STEPS: readonly FunnelStep[] = ["project", "orchestrator", "task"];
-/** On every event this funnel sends, so it reads apart from the guided tour's. */
-const VARIANT = { funnel_variant: "unguided" } as const;
 
 /** A project's board or one of its chats, on this machine or a remote host. */
 const PROJECT_ROUTE = /^\/(?:projects|host\/[^/]+\/project)\/([^/]+)/;
@@ -70,7 +48,7 @@ type FunnelState = {
 	projectId?: string;
 	replay?: boolean;
 	addProjectOpen?: boolean;
-	entry?: Exclude<OnboardingProjectEntry, "other">;
+	entry?: Exclude<string, "other">;
 };
 const STORAGE_KEY = "ao.guidedTour";
 
@@ -124,38 +102,22 @@ function subscribe(listener: () => void) {
 
 /** Onboarding is over: anything still running from its pages ends here. */
 function finishRun() {
-	leaveOnboardingActions();
 	setState(null);
-	endOnboardingReplay();
 }
 
 /** Completes `from` if the funnel is still on it (a late signal changes nothing)
  * and moves on, or ends the run after the first task. */
 function moveOn(from: FunnelStep, patch: Partial<FunnelState> = {}) {
 	if (state?.step !== from) return;
-	// The project step records where its project came from (a clone, a local
-	// folder, one that was already there).
-	const projectId = patch.projectId;
 	// and how the person got there: the chat's buttons, the chat's agent (a
 	// project added while the chat was open, not through Add Project), the Add
 	// Project dialog, or anything else.
 	const fromFlow = useUiStore.getState().projectCreationPending;
-	const extra = from === "project"
-		? {
-			project_source: onboardingProjectSource(projectId, !projectId || !(state.known ?? []).includes(projectId)),
-			entry: state.entry ?? (introChatOpen() && !fromFlow ? "chat_agent" : "other"),
-		}
-		: {};
 	// A project ends the chat. The chat closes itself for a project its agent
 	// added (it opens the new orchestrator); anything else closes it here.
 	if (from === "project" && introChatOpen() && (fromFlow || !introChatMounted())) {
-		reportOnboardingStep("intro_chat", "completed");
 		closeIntroChat();
 	}
-	// A step can end before its view effect runs (restored on a page already
-	// past it), so its view is reported first.
-	ensureOnboardingStepViewed(FUNNEL_STEP[from], VARIANT);
-	reportOnboardingStep(FUNNEL_STEP[from], "completed", { ...extra, ...VARIANT });
 	const next = STEPS[STEPS.indexOf(from) + 1];
 	if (next) {
 		setState({ ...state, ...patch, step: next, addProjectOpen: false });
@@ -165,15 +127,14 @@ function moveOn(from: FunnelStep, patch: Partial<FunnelState> = {}) {
 }
 
 /** Ends the run early: the step it is on and those after it are skipped. */
-function endEarly(reason: "activated" | "expired") {
+function endEarly(_reason: "activated" | "expired") {
 	if (!state) return;
-	for (const step of STEPS.slice(STEPS.indexOf(state.step))) skipOnboardingStep(FUNNEL_STEP[step], reason, VARIANT);
 	finishRun();
 }
 
 /** Whether the activation window since setup finished has passed. */
 function expired(run: FunnelState) {
-	return Date.now() - run.startedAt > ONBOARDING_ACTIVATION_WINDOW_MS;
+	return Date.now() - run.startedAt > 86_400_000;
 }
 
 /** Starts measuring from the first step. */
@@ -211,22 +172,11 @@ export function openAddProjectForFunnel() {
  */
 export async function landAfterSetup(
 	navigateHome: () => Promise<unknown>,
-	{ skipped, replay, hasProject = false, imported = false }: { skipped: boolean; replay: boolean; hasProject?: boolean; imported?: boolean },
+	{ skipped, replay, hasProject: _hasProject = false, imported = false }: { skipped: boolean; replay: boolean; hasProject?: boolean; imported?: boolean },
 ) {
 	await navigateHome();
 	if (skipped) return;
-	if (!replay && !hasProject && !imported) {
-		const { assignment, first } = recordOnboardingExposure(assignOnboardingVariant(experimentCohort(), onboardingChatKillSwitchOff()));
-		// Once per install: a second landing (there should be none) is not re-exposed.
-		if (first) {
-			void captureRendererEvent("ao.onboarding.experiment_exposed", { experiment: CHAT_FIRST_EXPERIMENT, ...assignment });
-			if (assignment.variant === "chat") {
-				startFirstTaskFunnel();
-				openIntroChat();
-				return;
-			}
-		}
-	}
+
 	if (imported) {
 		startFirstTaskFunnel({ replay });
 		return;
@@ -239,7 +189,6 @@ export async function landAfterSetup(
  * project came of it, the project step records that it was dismissed. */
 export function noteAddProjectClosed() {
 	if (state?.step !== "project" || !state.addProjectOpen) return;
-	skipOnboardingStep("tour_project", "dismissed", VARIANT);
 	setState({ ...state, addProjectOpen: false });
 }
 
@@ -251,8 +200,6 @@ export function FirstTaskFunnel() {
 	const pathname = useRouterState({ select: (routerState) => routerState.location.pathname });
 
 	useEffect(() => {
-		setOnboardingTourStep(step ? FUNNEL_STEP[step] : undefined);
-		if (step) reportOnboardingStep(FUNNEL_STEP[step], "viewed", VARIANT);
 	}, [step]);
 	// Past the activation window the run is over, even if the person never
 	// came back to it: checked as the funnel shows (a relaunch, a new step) and
@@ -265,13 +212,9 @@ export function FirstTaskFunnel() {
 		}
 		const timer = window.setTimeout(() => {
 			if (state && expired(state)) endEarly("expired");
-		}, state.startedAt + ONBOARDING_ACTIVATION_WINDOW_MS - Date.now() + 1);
+		}, state.startedAt + 86_400_000 - Date.now() + 1);
 		return () => window.clearTimeout(timer);
 	}, [step]);
-	// The first message after onboarding (activation). It runs before the
-	// listener below, so a message sent on the first-task step counts as sent
-	// while onboarding was still going.
-	useOnboardingActivation(() => state?.step === "task");
 
 	// A project added since the start ends the first step (Add Project can land
 	// on its board a beat later).

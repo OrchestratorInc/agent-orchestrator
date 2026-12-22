@@ -739,9 +739,10 @@ func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (Branc
 	if !ok {
 		return BranchPRs{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	rec = withCurrentCheckoutBranch(rec, nil)
 	branch := strings.TrimSpace(rec.Metadata.Branch)
 	lister, canList := s.scm.(branchPRLister)
-	if branch == "" || !canList {
+	if branch == "" || (rec.Metadata.IsDirectCheckout() && branch == "HEAD") || !canList {
 		return BranchPRs{}, nil
 	}
 	var repos []ports.SCMRepo

@@ -11,8 +11,8 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { installTileCopyBucket } from "./cloud-tile-bucket";
 import type { CloudCpOffering } from "./cloud-cp/types";
 import type { CloudOfferBadge } from "./cloud-free";
-import type { ProjectPlacementVariant } from "./cloud-telemetry";
 
+type ProjectPlacementVariant = "control" | "benefit";
 export const DEFAULT_TILE_COPY_SPLIT_PCT = 50;
 
 /** The share of installs on the new copy, 0 to 100, from the offering; the default when absent or invalid. */

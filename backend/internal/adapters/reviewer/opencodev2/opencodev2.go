@@ -300,7 +300,7 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// literal * or ?, so an unquoted glob could expand to such an option from
 	// a file name in the checkout. git show <commit>:<path> reads files.
 	for _, resource := range []string{
-		"gh api repos/*",
+
 		"git diff *",
 		"git log *",
 		"git ls-tree *",
@@ -309,29 +309,14 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git show *",
 		"git status *",
 		"ao review submit --session * --run * --verdict * --body-json -",
-		"ao review post-github",
+
 		// Both review bodies are JSON on one line, with every character the
 		// printf denies below spelled as a JSON escape, so no encoder is needed.
 		"printf '%s' '*'",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
 	}
-	// Later rules win, so the mutating shapes below override the broad allows
-	// above. The fixed post-github command validates the endpoint and passes
-	// it directly to gh, so the shell only needs read access through gh api.
-	// Options are denied, then the read-only output options are allowed again
-	// after the endpoint; every rule after them still applies.
-	for _, resource := range []string{"gh api -*", "gh api * -*"} {
-		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
-	}
-	for _, resource := range []string{"gh api repos/* --jq *", "gh api repos/* -q *", "gh api repos/* --paginate"} {
-		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
-	}
-	for _, resource := range []string{
-		// Every other gh api short option, which also covers clusters such
-		// as -iXPOST, and the long options that write, add headers, or
-		// change the host. Matching can be case-sensitive, so the uppercase
-		// short options have their own rules.
+	for _, resource := range []string{"gh *",
 		"gh api * -F*", "gh api * -H*", "gh api * -X*",
 		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
 		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",

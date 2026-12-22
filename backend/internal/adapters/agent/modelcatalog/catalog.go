@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"maps"
 	"os"
 	"os/exec"
@@ -303,6 +304,7 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 type Discoverer struct {
 	CodexModels       CodexModelListFunc
 	ACPOptions        map[string]ACPOptionListFunc
+	ClaudeVersion     func(context.Context, string) (string, bool)
 	ClaudeModels      ClaudeModelListFunc
 	ClaudeFingerprint ClaudeFingerprintFunc
 }
@@ -343,6 +345,10 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		})
 	}
 	if request.AgentID == "claude-code" {
+		if settings, local := d.localClaudeSettings(ctx, request); local {
+			version, _ := d.ClaudeVersion(ctx, request.Binary)
+			return localClaudeCatalog(request, settings, version)
+		}
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
 	if request.AgentID == "memcode" {
@@ -567,6 +573,9 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 		return fingerprint + ":shared-providers-v1"
 	}
 	if request.AgentID != "claude-code" || d.ClaudeFingerprint == nil {
+		return fingerprint
+	}
+	if _, local := d.localClaudeSettings(ctx, request); local {
 		return fingerprint
 	}
 	extra := d.ClaudeFingerprint(ctx, request)
@@ -937,7 +946,7 @@ func modelCommand(ctx context.Context, binary string, args []string, workingDir 
 	if strings.TrimSpace(workingDir) != "" {
 		cmd.Dir = workingDir
 	}
-	cmd.Env = mergedEnvironment(os.Environ(), env)
+	cmd.Env = mergedEnvironment(agentlaunch.EnvironmentFor("", os.Environ()), env)
 	return cmd
 }
 
@@ -1081,6 +1090,7 @@ var catalogSchemaVersions = map[string]string{
 	"opencode":    "acp-model-options-v2",
 	"opencode-v2": "acp-model-options-v2",
 	"agy":         "gemini-dir-v1",
+	"claude-code": "local-efforts-v1",
 	// Catalogs cached before Muse discovery used `muse acp` hold the old
 	// hardcoded list.
 	"muse": "acp-model-options-v1",
@@ -1235,6 +1245,8 @@ func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env 
 	settings := agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{})
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("model\x00" + settings.Model + "\x00"))
+	_ = json.NewEncoder(hash).Encode(settings.AvailableModels)
+	_, _ = hash.Write([]byte("model-config\x00" + claudeModelConfig(env) + "\x00"))
 	if added := strings.TrimSpace(env[harnessendpoint.ClaudeModelListEnv]); added != "" {
 		_, _ = hash.Write([]byte("endpoint-models\x00" + added + "\x00"))
 	}

@@ -63,7 +63,7 @@ func TestSignalReplacementWinsOverLateSupervisorDrop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	runErr := make(chan error, 1)
 	go func() { runErr <- srv.Run(ctx) }()
-	waitForHealth(t, "http://"+srv.Addr().String())
+	waitForHealth(t, "http://"+srv.Addr().String(), srv.token)
 
 	cancel()
 	select {

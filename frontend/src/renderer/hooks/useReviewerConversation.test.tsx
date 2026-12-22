@@ -17,12 +17,12 @@ it("keeps a settings response scoped to the review host that submitted it", asyn
 	const { result, rerender } = renderHook(({ hostId }) => useReviewerConversationCommands("same-review", hostId), {
 		initialProps: { hostId: "host-a" }, wrapper,
 	});
-	act(() => result.current.chooseSettings({ model: "review-model", reasoningEffort: "high", approvalMode: "auto" }));
+	act(() => result.current.chooseSettings({ model: "review-model", reasoningEffort: "high", approvalMode: "default" }));
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
 	expect(mocks.client).toHaveBeenCalledWith("host-a");
 	expect(mocks.patch).toHaveBeenCalledWith("/api/v1/reviews/{reviewId}/conversation/settings", {
 		params: { path: { reviewId: "same-review" } },
-		body: { model: "review-model", reasoningEffort: "high", approvalMode: "auto" },
+		body: { model: "review-model", reasoningEffort: "high", approvalMode: "default" },
 	});
 	rerender({ hostId: "host-b" });
 	await act(async () => finish({ data: {} }));

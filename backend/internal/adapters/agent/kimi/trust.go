@@ -48,13 +48,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(cfg.WorkspacePath) == "" || strings.TrimSpace(cfg.DataDir) == "" {
-		return nil
-	}
-	if IsImportedHome(cfg.Env[kimiCodeHomeEnv], cfg.DataDir) {
-		return ensureKimiWorkspaceTrusted(cfg.Env[kimiCodeHomeEnv], cfg.WorkspacePath)
-	}
-	return ensureKimiWorkspaceTrusted(kimiCodeHomeDir(cfg.DataDir), cfg.WorkspacePath)
+	return cfg.Prepare("kimi")
 }
 
 // EnsureWorkspaceTrusted seeds Kimi's workspace trust record for
@@ -66,17 +60,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 // interactive "Trust this folder?" dialog from swallowing the login flow in
 // AO's private auth workspace.
 func EnsureWorkspaceTrusted(ctx context.Context, workspacePath string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(workspacePath) == "" {
-		return nil
-	}
-	home, ok := kimiCodeHome()
-	if !ok {
-		return nil
-	}
-	return ensureKimiWorkspaceTrusted(home, workspacePath)
+	return ctx.Err()
 }
 
 // kimiWorkspaceTrust is the on-disk shape Kimi writes when a user trusts a

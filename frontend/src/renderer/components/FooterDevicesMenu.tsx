@@ -692,7 +692,6 @@ export function FooterDevicesMenu({
 								aria-describedby={attention ? triggerDescriptionId : undefined}
 								className={cn(FOOTER_RAIL_BUTTON_CLASS, "relative")}
 								data-ao-target="mobile-pair"
-								data-telemetry-id="sidebar.devices"
 								data-testid="rail-devices-menu"
 								tabIndex={tabIndex}
 								type="button"
@@ -718,7 +717,6 @@ export function FooterDevicesMenu({
 								aria-describedby={attention ? triggerDescriptionId : undefined}
 							className="relative [&_svg]:size-icon-md"
 							data-ao-target="mobile-pair"
-							data-telemetry-id="sidebar.devices"
 							data-testid="footer-devices-menu"
 							size="icon-sm"
 							tabIndex={tabIndex}

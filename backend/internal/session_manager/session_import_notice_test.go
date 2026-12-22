@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -15,6 +16,14 @@ func TestImportFailureNoticeShowsOnlyNotices(t *testing.T) {
 	raw := fmt.Errorf("read source Git state: %w: %s", errors.New("exit status 128"), "fatal: not a git repository: /Users/me/secret-project/.git")
 	if got, ok := ImportFailureNotice(raw); ok || strings.Contains(got, "/Users/me") {
 		t.Fatalf("a raw Git failure reached the client: %q", got)
+	}
+	for _, err := range []error{
+		fmt.Errorf("copy /private/project: %w", syscall.ENOSPC),
+		errors.New("git: cannot write /private/project: No space left on device"),
+	} {
+		if got, ok := ImportFailureNotice(err); !ok || !strings.Contains(got, "disk space") || strings.Contains(got, "/private") {
+			t.Fatalf("unsafe or missing disk space notice: %q", got)
+		}
 	}
 
 	wrapped := fmt.Errorf("resume agent mer-1: %w", fmt.Errorf("copy original files: %w", importNotice("source files changed while copying; retry")))

@@ -2,11 +2,35 @@ package session
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
+
+func TestVerifyOrchestratorReplacementInSharedCheckout(t *testing.T) {
+	s := &Service{dataDir: t.TempDir()}
+	project := domain.ProjectRecord{ID: "repro", Path: t.TempDir()}
+	checkout, err := filepath.EvalSymlinks(project.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := domain.Session{SessionRecord: domain.SessionRecord{
+		ID: "repro-4", ProjectID: "repro", Kind: domain.KindOrchestrator,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Metadata: domain.SessionMetadata{WorkspacePath: checkout, WorkspaceRepoPath: checkout, Branch: "work/manual"},
+	}}
+	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
+		t.Fatal(err)
+	}
+	sess.Metadata.Branch = "orchestrator/repro-orchestrator"
+	sess.Metadata.WorkspacePath = t.TempDir()
+	sess.Metadata.WorkspaceRepoPath = sess.Metadata.WorkspacePath
+	if err := s.verifyOrchestratorReplacement(project, sess); err == nil {
+		t.Fatal("accepted another checkout under the expected branch name")
+	}
+}
 
 // When another worktree holds the orchestrator branch, the spawn moves to
 // <branch>-N. Replacement must accept that branch instead of failing a

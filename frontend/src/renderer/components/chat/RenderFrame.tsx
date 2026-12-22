@@ -30,7 +30,7 @@ import { Button, type ButtonProps } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
-import { useChatRemoteHost, useChatRemoteSession } from "./chat-image-source";
+import { useChatRemoteHost } from "./chat-image-source";
 import { useChatBrowserOpen } from "./ChatMarkdown";
 
 type RenderImage = { src: string; alt: string };
@@ -216,35 +216,7 @@ async function fetchRender(url: string, signal?: AbortSignal, fetcher: RenderFet
  * not framed: its path carries the proxy's token, which the page could read.
  * undefined while it is looked up, null when the host cannot serve it.
  */
-function useRemoteRenderUrl(path: string | undefined): string | null | undefined {
-	const remote = useChatRemoteSession();
-	const hostId = remote?.hostId;
-	const sessionId = remote?.sessionId;
-	// The proxy's base changes when it reconnects, and with it the render's origin.
-	const baseUrl = remote?.baseUrl;
-	// A result counts only for the inputs that produced it.
-	const key = JSON.stringify([hostId, sessionId, baseUrl, path]);
-	const [lookup, setLookup] = useState<{ key: string; url: string | null }>();
-	useEffect(() => {
-		if (!sessionId || !path || !hostId || !baseUrl) return;
-		let live = true;
-		aoBridge.remotes.previewUrl(hostId, sessionId, path).then(
-			(next) => {
-				if (live) setLookup({ key, url: /^http:\/\//.test(next) ? next : null });
-			},
-			(error: unknown) => {
-				console.error("remote render url", error);
-				if (live) setLookup({ key, url: null });
-			},
-		);
-		return () => {
-			live = false;
-		};
-	}, [hostId, sessionId, baseUrl, path, key]);
-	if (!sessionId || !path) return undefined;
-	if (!hostId || !baseUrl) return null;
-	return lookup?.key === key ? lookup.url : undefined;
-}
+function useRemoteRenderUrl(_path: string | undefined): string | null | undefined { return undefined; }
 
 /** How long before a cloud render's access path expires it is asked for again. */
 const CLOUD_RENDER_ACCESS_MARGIN_MS = 2 * 60_000;

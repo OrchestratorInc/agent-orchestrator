@@ -42,7 +42,7 @@ const OPTIONS: ChatConfigOption[] = [
 		name: "Permission mode",
 		category: "mode",
 		type: "select",
-		currentValue: "bypass",
+		currentValue: "manual",
 		choices: [
 			{ value: "plan", name: "Plan Mode" },
 			{ value: "manual", name: "Manual" },
@@ -93,7 +93,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 			<div onClick={onComposerClick}>
 				<TurnSettingsBar
 					models={path === "native" ? models : []}
-					settings={{ model: models[0].id, reasoningEffort: "high", approvalMode: "accept-edits" }}
+					settings={{ model: models[0].id, reasoningEffort: "high", approvalMode: "default" }}
 					onChange={path === "native" ? onChange : undefined}
 					configOptions={path === "native" ? undefined : path === "ACP submenu" ? [modelOption, OPTIONS[1]] : [modelOption]}
 					onChangeConfigOption={path === "native" ? undefined : onChange}
@@ -136,7 +136,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
 		await user.click(screen.getByRole("menuitemradio", { name: "Model 99" }));
 		if (path === "native") {
-			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "accept-edits" });
+			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "default" });
 		} else {
 			expect(onChange).toHaveBeenCalledWith("model", { value: "provider-1/model-99" });
 		}
@@ -388,18 +388,18 @@ describe("ACP session config options", () => {
 			]} />);
 		// Plan pairs with the agent's Default, so it is the Plan Mode toggle, not a picker named "Mode".
 		expect(screen.queryByRole("button", { name: "Model mode for the next turn" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Mode" })).toHaveTextContent("YOLO");
+		expect(screen.getByRole("button", { name: "Mode" } )).not.toHaveTextContent("YOLO");
 	});
 
 	it("keeps a mapped permission default selectable under its meaningful label", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "auto" }} onChangeConfigOption={onChange}
+		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "default" }} onChangeConfigOption={onChange}
 			configOptions={[{
 				id: "mode", name: "Permission mode", category: "mode", type: "select", currentValue: "auto",
 				choices: [
 					{ value: "default", name: "Default", permissionMode: "default" },
-					{ value: "auto", name: "Auto", permissionMode: "auto" },
+					{ value: "auto", name: "Auto", permissionMode: "default" },
 				],
 			}]} />);
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
@@ -646,7 +646,7 @@ describe("ACP session config options", () => {
 			within(tools).getByRole("button", { name: "Model and reasoning effort for the next turn" }),
 		).toHaveTextContent("Opus 5 High");
 		expect(within(tools).getByRole("button", { name: "Permission mode" })).toHaveTextContent(
-			"Bypass Permissions",
+			"Manual",
 		);
 		expect(
 			within(tools).getByRole("button", { name: "Model and reasoning effort for the next turn" })
@@ -852,7 +852,7 @@ describe("ACP session config options", () => {
 
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
 		expect(screen.getByRole("menuitemradio", { name: "Manual" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Bypass Permissions" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Bypass Permissions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Plan Mode" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Agent Mode" })).not.toBeInTheDocument();
 	});
@@ -874,7 +874,7 @@ describe("ACP session config options", () => {
 		expect(onChange).toHaveBeenCalledWith("model", { value: "sonnet" });
 	});
 
-	it("shows Codex's three native permission choices", async () => {
+	it("offers native review and read-only mode for Codex without full access", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
 		render(
@@ -887,19 +887,22 @@ describe("ACP session config options", () => {
 		);
 
 		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent(
-			"Full access",
+			"Ask for approval",
 		);
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		expect(screen.getByRole("menuitemradio", { name: "Ask for approval" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "Approve for me" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Bypass permissions" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Bypass permissions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Default approvals" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Accept edits" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Auto-approve" })).not.toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Full access" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Full access" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("menuitemradio", { name: "Approve for me" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto-review" }, "approvalMode");
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "ask" }, "approvalMode");
 	});
 
 	// Hermes' default session mode governs only its file-edit tool; ordinary
@@ -918,8 +921,8 @@ describe("ACP session config options", () => {
 		);
 
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		expect(screen.getByText("Asks before file edits; shell commands run without asking")).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: /Use agent permissions/ })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByText("The agent requests approval for privileged actions.")).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: /Ask for approval/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	// A Cloud chat keeps its approval mode unless the change is marked as a pick
@@ -931,15 +934,15 @@ describe("ACP session config options", () => {
 			<TurnSettingsBar
 				harness="claude-code"
 				models={[]}
-				settings={{ model: "sonnet", approvalMode: "bypass-permissions" }}
+				settings={{ model: "sonnet", approvalMode: "default" }}
 				onChange={onChange}
 				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
 			/>,
 		);
 
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitemradio", { name: /Accept edits/ }));
-		expect(onChange).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "accept-edits" }, "approvalMode");
+		await user.click(screen.getByRole("menuitemradio", { name: /Ask for approval/ }));
+		expect(onChange).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "default" }, "approvalMode");
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		await user.keyboard("{Home}{Enter}");
 		expect(onChange).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "default" }, "approvalMode");
@@ -992,27 +995,6 @@ describe("ACP session config options", () => {
 		expect(screen.queryByRole("button", { name: "Approval policy for the next turn" })).not.toBeInTheDocument();
 	});
 
-	it("shows the Cloud mode picker for a provider with no model catalog", async () => {
-		const onChange = vi.fn();
-		render(
-			<TurnSettingsBar
-				harness="cursor"
-				models={[]}
-				settings={{}}
-				showApprovalMode={false}
-				configOptions={[{
-					id: "mode", category: "mode", name: "Permission mode", type: "select",
-					currentValue: "trusted",
-					choices: [{ value: "standard", name: "Standard" }, { value: "trusted", name: "Full access" }],
-				}]}
-				onChangeConfigOption={onChange}
-			/>,
-		);
-		await userEvent.click(screen.getByRole("button", { name: "Permission mode" }));
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "Standard" }));
-		expect(onChange).toHaveBeenCalledWith("mode", { value: "standard" });
-	});
-
 	it("keeps Codex native model+effort in one trigger when the provider has no catalog", () => {
 		render(
 			<TurnSettingsBar
@@ -1029,35 +1011,7 @@ describe("ACP session config options", () => {
 			screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }),
 		).toHaveTextContent("gpt-5.6-terra High");
 		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent(
-			"Full access",
-		);
-	});
-
-	it("labels bypass permission policy plainly", () => {
-		render(
-			<TurnSettingsBar
-				models={[]}
-				settings={{ approvalMode: "bypass-permissions" }}
-				onChange={vi.fn()}
-			/>,
-		);
-
-		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent(
-			"Bypass permissions",
-		);
-	});
-	it("distinguishes Codex bypass permissions from its default full-access posture", () => {
-		render(
-			<TurnSettingsBar
-				harness="codex"
-				models={[]}
-				settings={{ approvalMode: "bypass-permissions" }}
-				onChange={vi.fn()}
-			/>,
-		);
-
-		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent(
-			"Bypass permissions",
+			"Ask for approval",
 		);
 	});
 	it("keeps a lone extra option as its own picker rather than inventing a model menu", () => {
@@ -1080,85 +1034,93 @@ describe("ACP session config options", () => {
 describe("remember project permissions", () => {
 	it("limits Codex approval choices to the Cloud session's permission ceiling", async () => {
 		const user = userEvent.setup();
-		render(<TurnSettingsBar models={[]} harness="codex" settings={{ approvalMode: "accept-edits" }}
-			approvalModes={["accept-edits", "auto"]} onChange={vi.fn()} />);
+		render(<TurnSettingsBar models={[]} harness="codex" settings={{ approvalMode: "default" }}
+			approvalModes={["default"]} onChange={vi.fn()} />);
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		expect(screen.getByRole("menuitemradio", { name: "Ask for approval" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Approve for me" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Approve for me" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Full access" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Bypass permissions" })).not.toBeInTheDocument();
 	});
-	it("shows a mode the selected model cannot run as unavailable, and says which mode runs instead", async () => {
+	it("selects Claude's advertised native approval reviewer without enabling bypass", async () => {
 		const user = userEvent.setup();
-		const onChange = vi.fn();
-		render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "accept-edits" }}
-			approvalModes={["default", "accept-edits", "bypass-permissions"]}
-			approvalModeLimits={{ model: "Haiku", unavailable: ["auto"], requested: "auto" }} onChange={onChange} />);
-		const trigger = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(trigger).toHaveTextContent("Accept edits");
-		await user.click(trigger);
-		expect(screen.getByRole("note")).toHaveTextContent("Auto-approve isn't available for Haiku; using Accept edits.");
-		const auto = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
-		expect(auto).toHaveTextContent("Not available for Haiku");
-		expect(auto).toHaveAttribute("aria-disabled", "true");
-		await user.click(auto);
-		expect(onChange).not.toHaveBeenCalled();
-		expect(screen.getByRole("menuitemradio", { name: "Accept edits" })).toHaveAttribute("aria-checked", "true");
+		const pick = vi.fn();
+		const option: ChatConfigOption = {
+			id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [
+				{ value: "default", name: "Ask for approval", permissionMode: "default" },
+				{ value: "auto", name: "Approve for me", permissionMode: "auto-review" },
+				{ value: "bypassPermissions", name: "Bypass permissions" },
+			],
+		};
+		render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "default" }}
+			configOptions={[option]} onChangeConfigOption={pick} />);
+		await user.click(screen.getByRole("button", { name: "Mode" }));
+		expect(screen.queryByText("Bypass permissions")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("menuitemradio", { name: "Approve for me" }));
+		expect(pick).toHaveBeenCalledWith("mode", { value: "auto" });
+	});
+	it("filters stale automatic approval options in provider responses", async () => {
+		const user = userEvent.setup();
+		const option: ChatConfigOption = {
+			id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "manual", choices: [
+				{ value: "manual", name: "Manual", permissionMode: "default" },
+				{ value: "bypassPermissions", name: "Bypass permissions" },
+				{ value: "auto", name: "Auto-approve" },
+				{ value: "accept-edits", name: "Accept edits" },
+			],
+		};
+		render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "default" }}
+			configOptions={[option]} onChangeConfigOption={vi.fn()} />);
+		const mode = screen.queryByRole("button", { name: "Mode" });
+		if (mode) await user.click(mode);
+		expect(screen.queryByText(/Bypass permissions|Auto-approve|Accept edits/i)).not.toBeInTheDocument();
 	});
 	it("keeps choosing a session policy separate from remembering the confirmed policy", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
 		const remember = vi.fn();
 		const { rerender } = render(<TurnSettingsBar models={[]} harness="codex"
-			settings={{ approvalMode: "auto" }} onChange={onChange} onRememberPermissions={remember} />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "Full access" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "default" }, "approvalMode");
-		expect(remember).not.toHaveBeenCalled();
-		rerender(<TurnSettingsBar models={[]} harness="codex"
 			settings={{ approvalMode: "default" }} onChange={onChange} onRememberPermissions={remember} />);
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "ask" }, "approvalMode");
+		expect(remember).not.toHaveBeenCalled();
+		rerender(<TurnSettingsBar models={[]} harness="codex"
+			settings={{ approvalMode: "ask" }} onChange={onChange} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("default");
+		expect(remember).toHaveBeenCalledWith("ask");
 	});
 
 	it("shows remembering as a switch that forgets when turned off", async () => {
 		const user = userEvent.setup();
 		const remember = vi.fn();
-		const props = { models: [], settings: { approvalMode: "auto" as const }, onChange: vi.fn(), onRememberPermissions: remember };
-		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="default" />);
+		const props = { models: [], settings: { approvalMode: "default" as const }, onChange: vi.fn(), onRememberPermissions: remember };
+		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="ask" />);
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).not.toBeChecked();
-		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="auto" />);
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="default" />);
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
 		expect(remember).toHaveBeenCalledWith(null);
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
-	it("reads Codex Full access as remembered when the project stores it as bypass", async () => {
-		const user = userEvent.setup();
-		render(<TurnSettingsBar models={[]} harness="codex" settings={{ approvalMode: "default" }}
-			onChange={vi.fn()} onRememberPermissions={vi.fn()} rememberedPermissionMode="bypass-permissions" />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
-	});
-
 	it("remembers a provider choice only through its daemon-supplied permission mapping", async () => {
 		const user = userEvent.setup();
 		const remember = vi.fn();
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "auto" }}
+		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "default" }}
 			configOptions={[{ ...OPTIONS[2], choices: [
-				{ value: "bypass", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+				{ value: "manual", name: "Manual", permissionMode: "default" },
 			] }]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("bypass-permissions");
+		expect(remember).toHaveBeenCalledWith("default");
 	});
 
 	it("does not substitute a stale AO mode for an unmapped provider choice", async () => {
 		const user = userEvent.setup();
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "auto" }}
+		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "default" }}
 			configOptions={[OPTIONS[2]]} onChangeConfigOption={vi.fn()} onRememberPermissions={vi.fn()} />);
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
 		expect(screen.queryByRole("switch", { name: "Remember for this project" })).not.toBeInTheDocument();
@@ -1198,21 +1160,21 @@ describe("remember project permissions", () => {
 		expect(await screen.findByRole("tooltip")).toHaveTextContent(`${message} · Could not save project default`);
 	});
 
-	it("says why the agent refused Auto and which mode runs instead", async () => {
+	it("omits automatic approval even when the provider describes it as unavailable", async () => {
 		const user = userEvent.setup();
 		const onChangeConfigOption = vi.fn();
 		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [
-			{ value: "auto", name: "Auto", permissionMode: "auto", unavailableReason: "Turned off in Claude's settings" },
+			{ value: "auto", name: "Auto", permissionMode: "default", unavailableReason: "Turned off in Claude's settings" },
 			{ value: "default", name: "Manual", permissionMode: "default" },
 		] };
-		const { rerender } = render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "auto" }} configOptions={[option]} onChangeConfigOption={onChangeConfigOption} />);
+		const { rerender } = render(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "default" }} configOptions={[option]} onChangeConfigOption={onChangeConfigOption} />);
 		const trigger = screen.getByRole("button", { name: "Mode" });
 		expect(trigger).toHaveTextContent("Manual");
 		await user.click(trigger);
-		expect(screen.getByRole("note")).toHaveTextContent("Auto isn't available; using Manual.");
-		const auto = screen.getByRole("menuitemradio", { name: /Auto/ });
-		expect(auto).toHaveTextContent("Turned off in Claude's settings");
-		expect(auto).toHaveAttribute("aria-disabled", "true");
+		expect(screen.queryByRole("note")).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /Auto/ })).not.toBeInTheDocument();
+
+
 		rerender(<TurnSettingsBar models={[]} harness="claude-code" settings={{ approvalMode: "default" }} configOptions={[option]} onChangeConfigOption={onChangeConfigOption} />);
 		expect(screen.queryByRole("note")).not.toBeInTheDocument();
 	});
@@ -1221,11 +1183,11 @@ describe("remember project permissions", () => {
 		const user = userEvent.setup();
 		const remember = vi.fn(async () => undefined);
 		const rememberForAll = vi.fn(async () => undefined);
-		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "bypassPermissions", choices: [
-			{ value: "auto", name: "Auto", permissionMode: "auto" },
-			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "manual", choices: [
+			{ value: "ask", name: "Read only", permissionMode: "ask" },
+			{ value: "manual", name: "Manual", permissionMode: "default" },
 		] };
-		const props = { models: [], harness: "claude-code", settings: { approvalMode: "bypass-permissions" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
+		const props = { models: [], harness: "codex", settings: { approvalMode: "default" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
 		const { rerender } = render(<TurnSettingsBar {...props} />);
 		await user.click(screen.getByRole("button", { name: "Mode" }));
 		expect(screen.queryByRole("switch", { name: "Remember for this project" })).not.toBeInTheDocument();
@@ -1233,14 +1195,14 @@ describe("remember project permissions", () => {
 		expect(segment("Off")).toHaveAttribute("aria-checked", "true");
 
 		await user.click(segment("This project"));
-		expect(remember).toHaveBeenLastCalledWith("bypass-permissions");
-		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="bypass-permissions" />);
+		expect(remember).toHaveBeenLastCalledWith("default");
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="default" />);
 		expect(segment("This project")).toHaveAttribute("aria-checked", "true");
 
 		await user.click(segment("All projects"));
-		expect(rememberForAll).toHaveBeenLastCalledWith("bypass-permissions");
+		expect(rememberForAll).toHaveBeenLastCalledWith("default");
 		expect(remember).toHaveBeenLastCalledWith(null);
-		rerender(<TurnSettingsBar {...props} appPermissionMode="bypass-permissions" />);
+		rerender(<TurnSettingsBar {...props} appPermissionMode="default" />);
 		expect(segment("All projects")).toHaveAttribute("aria-checked", "true");
 
 		await user.click(segment("Off"));
@@ -1252,22 +1214,22 @@ describe("remember project permissions", () => {
 		const user = userEvent.setup();
 		const remember = vi.fn(async () => undefined);
 		const rememberForAll = vi.fn(async () => undefined);
-		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "bypassPermissions", choices: [
-			{ value: "auto", name: "Auto", permissionMode: "auto" },
-			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		const option: ChatConfigOption = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "manual", choices: [
+			{ value: "ask", name: "Read only", permissionMode: "ask" },
+			{ value: "manual", name: "Manual", permissionMode: "default" },
 		] };
-		const props = { models: [], harness: "claude-code", settings: { approvalMode: "bypass-permissions" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
-		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="auto" appPermissionMode="bypass-permissions" />);
+		const props = { models: [], harness: "codex", settings: { approvalMode: "default" as const }, configOptions: [option], onChangeConfigOption: vi.fn(), onRememberPermissions: remember, onRememberForAllProjects: rememberForAll };
+		const { rerender } = render(<TurnSettingsBar {...props} rememberedPermissionMode="ask" appPermissionMode="default" />);
 		await user.click(screen.getByRole("button", { name: "Mode" }));
 		const segment = (name: string) => screen.getByRole("menuitemradio", { name });
 		expect(segment("Off")).toHaveAttribute("aria-checked", "true");
 		await user.click(segment("All projects"));
-		expect(rememberForAll).toHaveBeenLastCalledWith("bypass-permissions");
+		expect(rememberForAll).toHaveBeenLastCalledWith("default");
 		expect(remember).toHaveBeenLastCalledWith(null);
 
 		remember.mockClear();
 		rememberForAll.mockClear();
-		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="bypass-permissions" appPermissionMode="bypass-permissions" />);
+		rerender(<TurnSettingsBar {...props} rememberedPermissionMode="default" appPermissionMode="default" />);
 		expect(segment("This project")).toHaveAttribute("aria-checked", "true");
 		await user.click(segment("Off"));
 		expect(remember).toHaveBeenCalledWith(null);
@@ -1276,98 +1238,16 @@ describe("remember project permissions", () => {
 
 	it("matches the remembered mode against the provider mode instead of stale native settings", async () => {
 		const user = userEvent.setup();
-		const props = { models: [], settings: { approvalMode: "auto" as const }, onChangeConfigOption: vi.fn(), onRememberPermissions: vi.fn() };
+		const props = { harness: "codex", models: [], settings: { approvalMode: "default" as const }, onChangeConfigOption: vi.fn(), onRememberPermissions: vi.fn() };
 		const option: ChatConfigOption = { ...OPTIONS[2], currentValue: "manual", choices: [
-			{ value: "auto", name: "Auto", permissionMode: "auto" },
+			{ value: "ask", name: "Read only", permissionMode: "ask" },
 			{ value: "manual", name: "Manual", permissionMode: "default" },
 		] };
-		const { rerender } = render(<TurnSettingsBar {...props} configOptions={[option]} rememberedPermissionMode="auto" />);
+		const { rerender } = render(<TurnSettingsBar {...props} configOptions={[option]} rememberedPermissionMode="ask" />);
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).not.toBeChecked();
-		rerender(<TurnSettingsBar {...props} configOptions={[{ ...option, currentValue: "auto" }]} rememberedPermissionMode="auto" />);
+		rerender(<TurnSettingsBar {...props} configOptions={[{ ...option, currentValue: "ask" }]} rememberedPermissionMode="ask" />);
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
-	});
-
-	// Regression: for an ACP session where the AO tier is auto/bypass-permissions but the
-	// provider's current ACP choice maps to accept-edits (many-to-one echo), "Remember for
-	// this project" must save the effective AO tier, not the catalog label.
-	it.each([
-		{ approvalMode: "auto" as const, label: "auto" },
-		{ approvalMode: "bypass-permissions" as const, label: "bypass-permissions" },
-	])("remembers the effective AO tier ($label) rather than the echoed accept-edits choice", async ({ approvalMode }) => {
-		const user = userEvent.setup();
-		const remember = vi.fn();
-		const modeOption: ChatConfigOption = {
-			id: "mode", name: "Permission mode", category: "mode", type: "select",
-			currentValue: "accept",
-			choices: [
-				{ value: "ask", name: "Ask", permissionMode: "default" },
-				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
-				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
-			],
-		};
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
-			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith(approvalMode);
-	});
-
-	it("shows Remember checked when the saved mode matches the effective AO tier for an echoed accept-edits choice", async () => {
-		const user = userEvent.setup();
-		const modeOption: ChatConfigOption = {
-			id: "mode", name: "Permission mode", category: "mode", type: "select",
-			currentValue: "accept",
-			choices: [
-				{ value: "ask", name: "Ask", permissionMode: "default" },
-				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
-				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
-			],
-		};
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
-			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={vi.fn()}
-			rememberedPermissionMode="auto" />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
-	});
-
-	it("saves accept-edits when the user explicitly selects it in an ACP session", async () => {
-		const user = userEvent.setup();
-		const remember = vi.fn();
-		// settings.approvalMode is accept-edits: an explicit selection, not a passive echo.
-		const modeOption: ChatConfigOption = {
-			id: "mode", name: "Permission mode", category: "mode", type: "select",
-			currentValue: "accept",
-			choices: [
-				{ value: "ask", name: "Ask", permissionMode: "default" },
-				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
-				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
-			],
-		};
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
-			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("accept-edits");
-	});
-
-	it("saves the provider's accept-edits choice for non-agy harnesses", async () => {
-		const user = userEvent.setup();
-		const remember = vi.fn();
-		const modeOption: ChatConfigOption = {
-			id: "mode", name: "Permission mode", category: "mode", type: "select",
-			currentValue: "accept",
-			choices: [
-				{ value: "ask", name: "Ask", permissionMode: "default" },
-				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
-				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
-			],
-		};
-		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{ approvalMode: "auto" }}
-			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		await user.click(screen.getByRole("button", { name: "Permission mode" }));
-		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("accept-edits");
 	});
 
 });
@@ -1547,10 +1427,10 @@ describe("Cursor Ask and Agent chat modes", () => {
 		await user.click(approvals);
 		expect(screen.queryByRole("menuitemradio", { name: "Ask" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "Agent" })).not.toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Use agent permissions" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Accept edits" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Auto-approve" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Bypass permissions" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "Ask for approval" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Accept edits" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Auto-approve" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Bypass permissions" })).not.toBeInTheDocument();
 	});
 
 	it("does not read a lone approval-flavoured Ask as an execution mode", async () => {
@@ -1583,7 +1463,7 @@ describe("Cursor Ask and Agent chat modes", () => {
 		expect(trigger).toHaveTextContent("Ask for approval");
 		await user.click(trigger);
 		expect(screen.getByRole("menuitemradio", { name: "Ask for approval" })).toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: "Approve for me" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Approve for me" })).not.toBeInTheDocument();
 	});
 
 	it("keeps the Plan/Agent mode control and its Manual wire value unchanged", async () => {
@@ -1763,9 +1643,7 @@ describe("Cursor's live Agent/Plan/Ask mode catalog", () => {
 		const trigger = screen.getByRole("button", { name: "Model mode for the next turn" });
 		expect(trigger).toHaveTextContent("Chat mode");
 		expect(trigger).not.toHaveTextContent("Agent Mode");
-		expect(screen.getByRole("button", { name: "Chat mode" })).toHaveTextContent(
-			"Bypass Permissions",
-		);
+		expect(screen.queryByText("Bypass Permissions")).not.toBeInTheDocument();
 	});
 
 	it("keeps an unclassified option reachable when a mode picker is the only other control", async () => {
@@ -1854,9 +1732,9 @@ describe("OpenCode's live permission tiers", () => {
 		currentValue: "ao-default",
 		choices: [
 			{ value: "ao-default", name: "Use agent permissions", permissionMode: "default" },
-			{ value: "ao-accept-edits", name: "Accept edits", permissionMode: "accept-edits" },
-			{ value: "ao-auto", name: "Auto-approve", permissionMode: "auto" },
-			{ value: "ao-bypass", name: "Bypass permissions", permissionMode: "bypass-permissions" },
+			{ value: "ao-accept-edits", name: "Accept edits", permissionMode: "default" },
+			{ value: "ao-auto", name: "Auto-approve", permissionMode: "default" },
+			{ value: "ao-bypass", name: "Bypass permissions", permissionMode: "default" },
 			{ value: "build", name: "build" },
 			{ value: "plan", name: "plan" },
 		],
@@ -1869,7 +1747,7 @@ describe("OpenCode's live permission tiers", () => {
 			<TurnSettingsBar
 				harness="opencode"
 				models={[]}
-				settings={{ approvalMode: "auto" }}
+				settings={{ approvalMode: "default" }}
 				configOptions={[{ ...OPENCODE_MODES, currentValue: "plan" }]}
 				onChangeConfigOption={onChangeConfigOption}
 			/>,
@@ -1877,7 +1755,7 @@ describe("OpenCode's live permission tiers", () => {
 
 		await user.click(screen.getByRole("button", { name: "Model mode for the next turn" }));
 		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
-		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-auto" });
+		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-default" });
 	});
 
 	it("splits the catalog into a plan toggle and an approvals picker", async () => {
@@ -1898,8 +1776,8 @@ describe("OpenCode's live permission tiers", () => {
 		expect(approvals).toHaveTextContent("Use agent permissions");
 		await user.click(approvals);
 		expect(screen.getByRole("menuitemradio", { name: "Use agent permissions", checked: true })).toBeInTheDocument();
-		await user.click(screen.getByRole("menuitemradio", { name: "Bypass permissions" }));
-		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-bypass" });
+		expect(screen.queryByRole("menuitemradio", { name: "Bypass permissions" })).not.toBeInTheDocument();
+		await user.keyboard("{Escape}");
 
 		// build is OpenCode's agent mode, so the toggle must not invent a second one.
 		await user.click(screen.getByRole("button", { name: "Model mode for the next turn" }));
@@ -1910,7 +1788,7 @@ describe("OpenCode's live permission tiers", () => {
 	it("can switch back to the agent's permission policy", async () => {
 		const user = userEvent.setup();
 		const onChangeConfigOption = vi.fn();
-		render(<TurnSettingsBar harness="opencode" models={[]} settings={{ approvalMode: "accept-edits" }}
+		render(<TurnSettingsBar harness="opencode" models={[]} settings={{ approvalMode: "default" }}
 			configOptions={[{ ...OPENCODE_MODES, currentValue: "ao-accept-edits" }]}
 			onChangeConfigOption={onChangeConfigOption} />);
 		await user.click(screen.getByRole("button", { name: "Session Mode" }));
@@ -1934,7 +1812,7 @@ it("keeps Claude's concrete Manual mode even though its wire value is default", 
 			currentValue: "default",
 			choices: [
 				{ value: "default", name: "Manual", permissionMode: "default", description: "Standard behavior, prompts for dangerous operations" },
-				{ value: "auto", name: "Auto", permissionMode: "auto" },
+				{ value: "auto", name: "Auto", permissionMode: "default" },
 			],
 		}]}
 		onChangeConfigOption={onChangeConfigOption}
@@ -1972,7 +1850,7 @@ describe("OpenCode-style execution modes", () => {
 			<TurnSettingsBar
 				harness="opencode"
 				models={[]}
-			settings={{ approvalMode: "accept-edits" }}
+			settings={{ approvalMode: "default" }}
 				configOptions={[OPENCODE_MODES]}
 				onChange={onChange}
 				onChangeConfigOption={vi.fn()}
@@ -1980,9 +1858,9 @@ describe("OpenCode-style execution modes", () => {
 		);
 
 		const approvals = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(approvals).toHaveTextContent("Accept edits");
+		expect(approvals).toHaveTextContent("Ask for approval");
 		await user.click(approvals);
-		await user.click(screen.getByRole("menuitemradio", { name: "Use agent permissions" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
 		expect(onChange).toHaveBeenCalledWith({ approvalMode: "default" }, "approvalMode");
 	});
 });
@@ -2071,8 +1949,8 @@ describe("fixed provider agents", () => {
 		);
 		expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
+		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "default" }, "approvalMode");
 		expect(onChangeConfigOption).not.toHaveBeenCalled();
 	});
 });
@@ -2187,12 +2065,12 @@ it("presents Antigravity model variants as Codex-style model and effort choices 
 		{ id: "session_mode", name: "Session Mode", type: "select", currentValue: "default", choices: [{ value: "default", name: "Session Mode" }] },
 		{ id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: "auto_edit", choices: [
 			{ value: "default", name: "Use agent permissions", permissionMode: "default" },
-			{ value: "auto_edit", name: "Accept edits", permissionMode: "accept-edits" },
-			{ value: "yolo", name: "Auto-approve", permissionMode: "auto" },
+			{ value: "auto_edit", name: "Accept edits", permissionMode: "default" },
+			{ value: "yolo", name: "Auto-approve", permissionMode: "default" },
 			{ value: "agent", name: "Agent Mode" },
 		] },
 	];
-	render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }} configOptions={options} onChangeConfigOption={onChangeConfigOption} />);
+	render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "default" }} configOptions={options} onChangeConfigOption={onChangeConfigOption} />);
 	expect(screen.queryByRole("button", { name: "Session Mode" })).not.toBeInTheDocument();
 	const model = screen.getByRole("button", { name: "Model and reasoning effort for the next turn" });
 	expect(screen.queryByRole("button", { name: "Model mode for the next turn" })).not.toBeInTheDocument();
@@ -2211,28 +2089,28 @@ it("presents Antigravity model variants as Codex-style model and effort choices 
 	await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
 	expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "default" });
 	await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-	await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-	expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "yolo" });
+	expect(screen.queryByRole("menuitemradio", { name: "Auto-approve" })).not.toBeInTheDocument();
+	expect(onChangeConfigOption).not.toHaveBeenCalledWith("mode", { value: "yolo" });
 	expect(options[0].choices).toHaveLength(4);
 });
 
 describe("permissions for the agent picked for the next message", () => {
-	it("marks a mode the pending agent cannot run in and names the one it starts in", async () => {
+	it("does not offer automatic approvals for a pending agent", async () => {
 		const user = userEvent.setup();
 		render(
 			<TurnSettingsBar
 				harness="claude-code"
 				models={[]}
-				settings={{ approvalMode: "auto" }}
+				settings={{ approvalMode: "default" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "pi" }, pendingPermissionModes: ["bypass-permissions"], onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "pi" }, pendingPermissionModes: ["default"], onPendingChange: vi.fn() }}
 			/>,
 		);
-		const note = "Pi can't run in Auto-approve. It will start in Bypass permissions.";
+		const note = "Approval policy for Pi";
 		await user.click(screen.getByRole("button", { name: note }));
-		expect(screen.getByRole("note")).toHaveTextContent(note);
-		expect(screen.getByRole("menuitemradio", { name: /Auto-approve/ })).toHaveAttribute("aria-disabled", "true");
-		expect(screen.getByRole("menuitemradio", { name: /Bypass permissions/ })).not.toHaveAttribute("aria-disabled");
+		expect(screen.queryByRole("note")).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /Auto-approve/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /Bypass permissions/ })).not.toBeInTheDocument();
 	});
 
 	it("leaves the control as it is when the pending agent runs in the chat's mode", () => {
@@ -2245,7 +2123,7 @@ describe("permissions for the agent picked for the next message", () => {
 				agentSwitch={{ projectId: "p", pending: { harness: "kimi" }, pendingPermissionModes: ["default"], onPendingChange: vi.fn() }}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Approval policy for Kimi" })).toHaveTextContent("Use agent permissions");
+		expect(screen.getByRole("button", { name: "Approval policy for Kimi" })).toHaveTextContent("Ask for approval");
 	});
 
 	it("goes back to the chat's own mode when leaving an agent that needed another", () => {
@@ -2253,12 +2131,12 @@ describe("permissions for the agent picked for the next message", () => {
 			<TurnSettingsBar
 				harness="pi"
 				models={[]}
-				settings={{ approvalMode: "bypass-permissions" }}
+				settings={{ approvalMode: "default" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "claude-code" }, chatPermissionMode: "accept-edits", onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "claude-code" }, chatPermissionMode: "default", onPendingChange: vi.fn() }}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Accept edits");
+		expect(screen.getByRole("button", { name: "Approval policy for Claude Code" })).toHaveTextContent("Ask for approval");
 	});
 
 	it("shows the pending agent's modes in place of the running agent's own mode option", async () => {
@@ -2273,7 +2151,7 @@ describe("permissions for the agent picked for the next message", () => {
 				onChange={vi.fn()}
 				configOptions={[{
 					id: "mode", name: "Permission mode", category: "mode", type: "select", currentValue: "bypass",
-					choices: [{ value: "manual", name: "Manual", permissionMode: "default" }, { value: "bypass", name: "Bypass Permissions", permissionMode: "bypass-permissions" }],
+					choices: [{ value: "manual", name: "Manual", permissionMode: "default" }, { value: "bypass", name: "Bypass Permissions", permissionMode: "default" }],
 				}]}
 				onChangeConfigOption={vi.fn()}
 				agentSwitch={{ projectId: "p", pending, pendingPermissionModes: ["default"], onPendingChange }}
@@ -2281,9 +2159,9 @@ describe("permissions for the agent picked for the next message", () => {
 		);
 		// Claude Code's own option is gone; the control is Kimi's, and Kimi cannot bypass.
 		expect(screen.queryByRole("button", { name: /Permission mode/ })).not.toBeInTheDocument();
-		const note = "Kimi can't run in Bypass permissions. It will start in Use agent permissions.";
+		const note = "Approval policy for Kimi";
 		await user.click(screen.getByRole("button", { name: note }));
-		await user.click(screen.getByRole("menuitemradio", { name: /Use agent permissions/ }));
+		await user.click(screen.getByRole("menuitemradio", { name: /Ask for approval/ }));
 		expect(onPendingChange).toHaveBeenCalledWith({ harness: "kimi", approvalMode: "default" });
 	});
 });
@@ -2311,7 +2189,7 @@ describe("composer add menu", () => {
 });
 
 describe("Don't Ask's mark", () => {
-	it("draws Don't Ask with its own shield, and Manual with the hand", async () => {
+	it("removes Don't Ask while retaining Manual", async () => {
 		const user = userEvent.setup();
 		const modes: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "dontAsk", choices: [
 			{ value: "default", name: "Manual", permissionMode: "default" },
@@ -2320,138 +2198,9 @@ describe("Don't Ask's mark", () => {
 		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={modes}
 			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
 		const trigger = screen.getByRole("button", { name: "Mode" });
-		expect(trigger.querySelector(".icon-shield-x")).not.toBeNull();
+		expect(trigger.querySelector(".icon-shield-x")).toBeNull();
 		await user.click(trigger);
-		expect(screen.getByRole("menuitemradio", { name: /Don't Ask/ }).querySelector(".icon-shield-x")).not.toBeNull();
+		expect(screen.queryByRole("menuitemradio", { name: /Don't Ask/ })).not.toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: /Manual/ }).querySelector(".icon-hand")).not.toBeNull();
-	});
-});
-
-// agy acp has no mode that never asks, so AO runs its auto tiers in accept-edits,
-// and the daemon adds an Auto-approve choice that sets AO's approval.
-describe("agy acp approval under AO's auto tiers", () => {
-	const agyACPMode = (currentValue: string, ...extra: ChatConfigOption["choices"]): ChatConfigOption => ({
-		id: "mode", name: "Mode", category: "mode", type: "select", currentValue,
-		choices: [
-			{ value: "default", name: "Default", permissionMode: "default" },
-			{ value: "accept-edits", name: "Accept edits", permissionMode: "accept-edits" },
-			...extra,
-		],
-	});
-	const aoAutoApprove = { value: "ao-auto-approve", name: "Auto-approve", permissionMode: "auto" as const };
-	const agyAuto = { value: "auto", name: "Auto-approve", permissionMode: "auto" as const };
-
-	// Local chats and the New chat page pass no onChange once the agent reports its modes.
-	it.each(["auto", "bypass-permissions"] as const)("shows %s as Auto-approve rather than the echoed accept-edits", (approvalMode) => {
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
-			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChangeConfigOption={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent("Auto-approve");
-	});
-
-	it("shows Auto-approve and remembers auto while agy still reports the mode it had before the pick", async () => {
-		const user = userEvent.setup();
-		const remember = vi.fn();
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
-			configOptions={[agyACPMode("default", aoAutoApprove)]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(picker).toHaveTextContent("Auto-approve");
-		await user.click(picker);
-		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("auto");
-	});
-
-	it.each(["auto", "bypass-permissions"] as const)("lists agy acp's own auto once, as the %s session's tier", async (approvalMode) => {
-		const user = userEvent.setup();
-		const remember = vi.fn();
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
-			configOptions={[agyACPMode("accept-edits", agyAuto, { value: "plan", name: "Plan" })]}
-			onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(picker).toHaveTextContent("Auto-approve");
-		await user.click(picker);
-		expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Ask for approval", "Accept edits", "Auto-approve"]);
-		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith(approvalMode);
-	});
-
-	it("sends the Auto-approve pick to the daemon in a local chat", async () => {
-		const user = userEvent.setup();
-		const onChangeConfigOption = vi.fn();
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
-			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChangeConfigOption={onChangeConfigOption} />);
-		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(picker).toHaveTextContent("Accept edits");
-		await user.click(picker);
-		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "ao-auto-approve" });
-	});
-
-	// The picker may still show another mode, such as an unlabelled one agy reports.
-	it.each(["auto", "bypass-permissions"] as const)("reports an Auto-approve pick in a Cloud chat already on %s, without asking agy for accept-edits", async (approvalMode) => {
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		const onChangeConfigOption = vi.fn();
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
-			configOptions={[agyACPMode("custom", aoAutoApprove, { value: "custom", name: "Custom" })]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode }, "approvalMode");
-		expect(onChangeConfigOption).not.toHaveBeenCalled();
-	});
-
-	it("picks AO's auto approval in a Cloud chat, and the provider mode for the others", async () => {
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		const onChangeConfigOption = vi.fn();
-		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
-			configOptions={[agyACPMode("accept-edits", aoAutoApprove)]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />);
-		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		await user.click(picker);
-		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
-		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
-		expect(onChangeConfigOption).not.toHaveBeenCalled();
-		await user.click(picker);
-		await user.click(screen.getByRole("menuitemradio", { name: "Ask for approval" }));
-		expect(onChangeConfigOption).toHaveBeenCalledWith("mode", { value: "default" });
-	});
-
-	it("checks Auto-approve and describes full auto-approval when an agy session uses AO's approval picker in bypass-permissions", async () => {
-		const user = userEvent.setup();
-		render(
-			<TurnSettingsBar
-				harness="agy"
-				models={[]}
-				settings={{ approvalMode: "bypass-permissions" }}
-				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
-			/>,
-		);
-		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
-		expect(picker).toHaveTextContent("Auto-approve");
-		await user.click(picker);
-		const autoRow = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
-		expect(autoRow).toHaveAttribute("aria-checked", "true");
-		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
-	});
-
-	it("shows agy's own tiers when switching a bypass chat to agy, with Auto-approve on", async () => {
-		const user = userEvent.setup();
-		render(
-			<TurnSettingsBar
-				harness="claude-code"
-				models={[]}
-				settings={{ approvalMode: "bypass-permissions" }}
-				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "agy" }, onPendingChange: vi.fn() }}
-			/>,
-		);
-		const picker = screen.getByRole("button", { name: /^Approval policy for / });
-		expect(picker).toHaveTextContent("Auto-approve");
-		await user.click(picker);
-		expect(screen.queryByRole("menuitemradio", { name: /Bypass permissions/ })).not.toBeInTheDocument();
-		expect(screen.getByRole("menuitemradio", { name: /Ask for approval/ })).toBeInTheDocument();
-		const autoRow = screen.getByRole("menuitemradio", { name: /Auto-approve/ });
-		expect(autoRow).toHaveAttribute("aria-checked", "true");
-		expect(autoRow).toHaveTextContent("Edits files and runs commands without asking");
 	});
 });

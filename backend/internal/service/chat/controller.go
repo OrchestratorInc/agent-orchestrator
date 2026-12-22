@@ -2179,6 +2179,9 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
+	if err := ports.ValidateLaunch(c.harness, settings.ApprovalMode, settings.Model, settings.ReasoningEffort); err != nil {
+		return err
+	}
 	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
 		return errors.Errorf("record conversation settings: %w", err)
 	}

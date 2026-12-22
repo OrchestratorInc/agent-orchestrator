@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { aoBridge } from "../lib/bridge";
 import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -32,8 +31,6 @@ const routeMocks = vi.hoisted(() => ({
 	cloudEnabled: false,
 	captureRendererEvent: vi.fn().mockResolvedValue(true),
 }));
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: routeMocks.captureRendererEvent }));
 // The quiet-cloud reminder reads the org's billing; its own tests cover it (components/nudges).
 vi.mock("../components/nudges/Nudges", () => ({ ReengageNudge: () => null }));
 
@@ -114,8 +111,6 @@ beforeEach(() => {
 	routeMocks.createProject.mockReset().mockResolvedValue(undefined);
 	routeMocks.cloudEnabled = false;
 	routeMocks.captureRendererEvent.mockClear();
-	vi.spyOn(aoBridge.appState, "getExperimentCohort").mockResolvedValue(0);
-	vi.spyOn(aoBridge.appState, "claimFirstRunExperimentExposure").mockResolvedValue(true);
 });
 
 describe("shell index route", () => {

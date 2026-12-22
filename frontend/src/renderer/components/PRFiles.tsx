@@ -34,7 +34,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 
 	if (review.unsupported) return <PanelMessage>{t("pr.tab.filesUnavailable")}</PanelMessage>;
 	return (
-		<div className="contents" data-telemetry-zone="files.review">
+		<div className="contents">
 			<WorkspaceReviewPane
 				allowVerticalScrollChaining
 				annotation={annotation}

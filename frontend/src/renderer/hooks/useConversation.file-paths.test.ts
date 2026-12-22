@@ -1,70 +1,29 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { connectHost, disconnectHost } from "../lib/host-clients";
+import { expect, it, vi } from "vitest";
+import { apiClient } from "../lib/api-client";
+import { connectHost } from "../lib/host-clients";
 import { fetchWorkspaceFilePaths } from "./useConversation";
 
-const { remoteConnect } = vi.hoisted(() => ({ remoteConnect: vi.fn() }));
-vi.mock("../lib/bridge", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../lib/bridge")>();
-	return { ...actual, aoBridge: { ...actual.aoBridge, remotes: { connect: remoteConnect, disconnect: vi.fn() } } };
-});
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
+vi.mock("../lib/api-client", async (original) => ({
+	...await original<typeof import("../lib/api-client")>(),
+	apiClient: { GET: vi.fn() },
+}));
 
-afterEach(async () => {
-	await disconnectHost("box-a");
-	vi.unstubAllGlobals();
-});
-
-async function hostAnswering(hasPathsRoute: boolean) {
-	remoteConnect.mockImplementation(async (url: string) => ({ hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000" }));
-	const requested: string[] = [];
-	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const url = new URL(input instanceof Request ? input.url : String(input));
-		requested.push(url.pathname);
-		if (hasPathsRoute && url.pathname.endsWith("/workspace/paths")) {
-			return Response.json({ sessionId: "s-1", paths: ["README.md", "src/app.ts"], truncated: false });
-		}
-		if (url.pathname.endsWith("/workspace/files")) {
-			return Response.json({
-				sessionId: "s-1",
-				files: [{ path: "README.md", status: "modified" }, { path: "gone.ts", status: "deleted" }],
-				truncated: true,
-			});
-		}
-		return Response.json({ code: "ROUTE_NOT_FOUND", error: "not_found", message: "GET has no handler" }, { status: 404 });
-	}));
-	await connectHost("http://box-a:3001");
-	return requested;
-}
-
-it("reads paths from the paths route", async () => {
-	const requested = await hostAnswering(true);
-
-	const { data, error } = await fetchWorkspaceFilePaths("s-1", "box-a");
-
-	expect(error).toBeUndefined();
-	expect(data).toMatchObject({ paths: ["README.md", "src/app.ts"], truncated: false });
-	expect(requested.some((path) => path.endsWith("/workspace/files"))).toBe(false);
+it("reads local paths and falls back once for an older local daemon", async () => {
+	const get = vi.mocked(apiClient.GET);
+	get.mockResolvedValueOnce({ data: { paths: ["README.md", "src/app.ts"], truncated: false } } as never);
+	expect((await fetchWorkspaceFilePaths("s-1")).data).toMatchObject({ paths: ["README.md", "src/app.ts"], truncated: false });
+	get.mockResolvedValueOnce({ error: { code: "ROUTE_NOT_FOUND", error: "not_found" } } as never);
+	get.mockResolvedValue({ data: { sessionId: "s-1", files: [{ path: "README.md", status: "modified" }, { path: "gone.ts", status: "deleted" }], truncated: true } } as never);
+	expect((await fetchWorkspaceFilePaths("s-1")).data).toMatchObject({ paths: ["README.md"], truncated: true });
+	await fetchWorkspaceFilePaths("s-1");
+	expect(get).toHaveBeenCalledTimes(4);
+	for (const index of [1, 2]) expect(get).toHaveBeenNthCalledWith(index, "/api/v1/sessions/{sessionId}/workspace/paths", expect.anything());
+	for (const index of [3, 4]) expect(get).toHaveBeenNthCalledWith(index, "/api/v1/sessions/{sessionId}/workspace/files", expect.anything());
 });
 
-it("lists paths through the file list on a host whose daemon has no paths route", async () => {
-	const requested = await hostAnswering(false);
-
-	const { data, error } = await fetchWorkspaceFilePaths("s-1", "box-a");
-	await fetchWorkspaceFilePaths("s-1", "box-a");
-
-	expect(error).toBeUndefined();
-	expect(data).toMatchObject({ paths: ["README.md"], truncated: true });
-	expect(requested.filter((path) => path.endsWith("/workspace/paths"))).toHaveLength(1);
-});
-
-it("asks for the paths route again after the host reconnects", async () => {
-	await hostAnswering(false);
-	await fetchWorkspaceFilePaths("s-1", "box-a");
-	await disconnectHost("box-a");
-	const requested = await hostAnswering(true);
-
-	const { data } = await fetchWorkspaceFilePaths("s-1", "box-a");
-
-	expect(data).toMatchObject({ paths: ["README.md", "src/app.ts"], truncated: false });
-	expect(requested.some((path) => path.endsWith("/workspace/files"))).toBe(false);
+it("never substitutes a local session for an unreachable host", async () => {
+	vi.mocked(apiClient.GET).mockClear();
+	await expect(connectHost("http://box.invalid")).rejects.toThrow("Remote hosts are unavailable");
+	await expect(fetchWorkspaceFilePaths("s-1", "box-a")).rejects.toThrow("not connected");
+	expect(apiClient.GET).not.toHaveBeenCalled();
 });

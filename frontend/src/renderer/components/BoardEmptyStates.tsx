@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useOnboardingStep } from "../lib/onboarding-telemetry";
 import { useShell } from "../lib/shell-context";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { EmptyState } from "./EmptyState";
@@ -13,19 +12,16 @@ import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 export function BoardWelcome() {
 	const { cloneProject, createProject, initializeProjectRepository } = useShell();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
-	const completeWelcome = useOnboardingStep("welcome", true);
 	// Adding the first project ends the welcome screen, which unmounts this
 	// component, so completion is reported from the handlers rather than an effect.
 	const done = <A extends unknown[]>(fn: (...args: A) => Promise<void>) => async (...args: A) => {
 		await fn(...args);
-		completeWelcome();
 	};
 	return (
 		<WelcomePanel>
 			<div
 				className="flex h-full min-h-0 items-center justify-center overflow-y-auto px-6 py-8"
 				data-testid="board-welcome"
-				data-telemetry-zone="board.empty"
 			>
 				<div className="flex w-full max-w-preview-content flex-col items-center gap-4">
 					<CreateProjectFlow
@@ -35,7 +31,6 @@ export function BoardWelcome() {
 						onCreateProject={done(createProject)}
 						onInitializeProject={done(initializeProjectRepository)}
 						onCreateStandaloneAgent={() => {
-							completeWelcome();
 							requestNewTask(STANDALONE_WORKSPACE_ID);
 						}}
 					/>
@@ -49,7 +44,7 @@ export function BoardWelcome() {
 export function ProjectBoardEmpty({ actions, offer, illustration = true }: { actions: ReactNode; offer?: ReactNode; illustration?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="project-board-empty" data-telemetry-zone="board.empty">
+		<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="project-board-empty">
 			<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 				<EmptyState
 					actions={actions}

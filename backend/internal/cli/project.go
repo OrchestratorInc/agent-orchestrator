@@ -125,6 +125,9 @@ type attributionConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type projectConfig struct {
+	ScriptTrust           string               `json:"scriptTrust,omitempty"`
+	ClaudeTrust           string               `json:"claudeTrust,omitempty"`
+	ProjectTrust          string               `json:"projectTrust,omitempty"`
 	ContainerReap         *containerReapConfig `json:"containerReap,omitempty"`
 	CanonicalRepoURL      string               `json:"canonicalRepoURL,omitempty"`
 	DefaultBranch         string               `json:"defaultBranch,omitempty"`
@@ -271,7 +274,8 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectSetConfigCommand(ctx))
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
 	cmd.AddCommand(newProjectRepoCommand(ctx))
-	cmd.AddCommand(newProjectMoveCommand(ctx))
+	cmd.AddCommand(newTrustScriptsCommand(ctx))
+	cmd.AddCommand(newTrustClaudeCommand(ctx))
 	return cmd
 }
 
@@ -456,7 +460,7 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 	f.StringVar(&opts.canonicalRepoURL, "canonical-repo-url", "", "Explicit upstream HTTPS repository URL for PR claims (same provider, host, and port as origin)")
 	f.StringVar(&opts.sessionPrefix, "session-prefix", "", "Displayed session-id prefix")
 	f.StringVar(&opts.model, "model", "", "Agent model override (e.g. claude-opus-4-5)")
-	f.StringVar(&opts.permission, "permission", "", "Permission mode: default, accept-edits, auto, bypass-permissions")
+	f.StringVar(&opts.permission, "permission", "", "Permission mode: default or Codex ask")
 	f.StringVar(&opts.workerAgent, "worker-agent", "", "Harness override for worker sessions")
 	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Harness override for orchestrator sessions")
 	f.StringVar(&opts.agentRules, "agent-rules", "", "Project-specific standing instructions for worker sessions")

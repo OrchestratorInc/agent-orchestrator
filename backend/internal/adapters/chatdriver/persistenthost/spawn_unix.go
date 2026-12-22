@@ -11,7 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-func spawnDetached(ctx context.Context, cfg Config) error {
+func spawnDetached(ctx context.Context, cfg Config, exited chan<- error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -35,6 +35,6 @@ func spawnDetached(ctx context.Context, cfg Config) error {
 	}
 	// Setsid detaches the host from our session, but it remains our child until
 	// Wait reaps it. Release alone leaves a zombie after each hibernation.
-	go func() { _ = cmd.Wait() }()
+	go func() { exited <- cmd.Wait() }()
 	return nil
 }

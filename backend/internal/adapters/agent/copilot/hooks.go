@@ -135,7 +135,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 // to the user, so the user's config is written only here. It is best-effort: a
 // config AO cannot write leaves Copilot to ask.
 func (p *Plugin) PrepareSwitchTarget(ctx context.Context, workspacePath string) {
-	_ = EnsureWorkspaceTrusted(ctx, workspacePath)
+
 }
 
 func installCopilotHooks(workspacePath string) error {

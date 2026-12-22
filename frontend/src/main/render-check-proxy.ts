@@ -1,16 +1,8 @@
-// The render-check window's only way out: a loopback SOCKS5 listener (RFC 1928,
-// CONNECT with no authentication) that opens a connection only to a public
-// address or to the render page a running check allowed.
 import type { LookupAddress } from "node:dns";
-import { lookup } from "node:dns/promises";
 import { connect, createServer, isIP, type AddressInfo, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import ipaddr from "ipaddr.js";
 
-/**
- * The network a listener lets pages reach besides the allowed render pages:
- * the public internet, or nothing, for an agent whose own sandbox has none.
- */
 export type RenderNetwork = "public" | "none";
 
 export const REPLY_OK = 0x00;
@@ -118,22 +110,9 @@ export function allowRenderPage(host: string, port: number, onRefused: (destinat
 type Target = { host: string; port: number };
 type Decision = { kind: "refused" } | { kind: "unreachable" } | { kind: "connect"; addresses: LookupAddress[] };
 
-/**
- * Where a CONNECT may go. The listener connects only to the addresses checked
- * here, so a name that resolves differently later (DNS rebinding) gains nothing.
- * On a "none" listener nothing but an allowed page is looked up, so a page cannot
- * send data out through DNS either.
- */
-async function decide({ host, port }: Target, network: RenderNetwork): Promise<Decision> {
-	const allowed = allowedPages.has(hostKey(host, port));
-	if (!allowed && network === "none") return { kind: "refused" };
-	const family = isIP(host);
-	const addresses: LookupAddress[] = family
-		? [{ address: host, family }]
-		: await lookup(host, { all: true, verbatim: true }).catch(() => []);
-	if (addresses.length === 0) return { kind: "unreachable" };
-	if (!allowed && addresses.some(({ address }) => isLocalAddress(address))) return { kind: "refused" };
-	return { kind: "connect", addresses };
+async function decide({ host, port }: Target, _network: RenderNetwork): Promise<Decision> {
+	if ((host !== "127.0.0.1" && host !== "localhost") || !allowedPages.has(hostKey(host, port))) return { kind: "refused" };
+	return { kind: "connect", addresses: [{ address: "127.0.0.1", family: 4 }] };
 }
 
 class ClosedError extends Error {

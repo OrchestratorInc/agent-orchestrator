@@ -1,35 +1,37 @@
-# Orchestrator commands
+# Local orchestrator guide
 
-The `ao` commands an Orchestrator V2 orchestrator uses to coordinate its
-workers. Every command is `ao <command> --help` for the authoritative flags.
-Other `ao` commands are for workers, setup or the user; don't use them. Never
-create, list or mention standalone automations (`ao automation`): use
-routines for anything recurring.
+Use the section relevant to the current request. Check `ao <command> --help` for flags. Some individual command references describe features outside this local installation. Only use installed capabilities within the user's scope. Keep changes local.
 
-| Command | What it does | When to use | Details |
-|---|---|---|---|
-| `status` | Show session, PR and review state | Before starting work, to avoid duplicating a worker | [commands/status.md](commands/status.md) |
-| `spawn` | Start a worker with `--orchestrator <your-id>` | Every implementation, fix, test or PR task | [commands/spawn.md](commands/spawn.md) |
-| `send` | Message a running worker | Redirecting a worker, or passing it CI or review feedback | [commands/send.md](commands/send.md) |
-| `session` | List, inspect, read, interrupt or kill your workers | Checking a worker, reading its conversation, recovering a stuck one | [commands/session.md](commands/session.md) |
-| `review` | Run Orchestrator's native reviewer on a worker's PR | Reviewing a worker's implementation | [commands/review.md](commands/review.md) |
-| `follow-up` | Be woken at a time, when a worker reports, or when the user hasn't answered | Whenever you need to come back to something | [commands/follow-up.md](commands/follow-up.md) |
-| `orchestrator` | Your settings and rules, pause/unpause, and routines (`ao orchestrator routine add\|list\|remove\|pause\|resume`) | Changing rules on the user's request; adding a recurring check the user asks for | [commands/orchestrator.md](commands/orchestrator.md), [commands/routine.md](commands/routine.md) |
-| `artifact` | Register a finished deliverable of your own (`add`), list a worker's files (`ls --json`; the guide says which are deliverables, including bundles), and make a share link (`share`) | Registering a file you made; checking a worker's file before linking it; a link only when the user asks or your rules require one | [commands/artifact.md](commands/artifact.md) |
-| `cloud` | Check this computer's strain (`advise`) and ask the app to suggest Orchestrator Cloud (`suggest`) | Before starting several workers or one long task, as your instructions describe | [commands/cloud.md](commands/cloud.md) |
-| `browser`, `preview` | Look at or interact with a page in the Browser panel the user sees, or open a URL or file there | Checking a worker's result yourself, or showing the user a page | [commands/browser.md](commands/browser.md) ([commands/browser-remote.md](commands/browser-remote.md) on a remote host), [commands/preview.md](commands/preview.md) |
-| `computer` | List and call this session's desktop tools, when computer use is on | Looking at or operating a native app the user asks about | [commands/cua.md](commands/cua.md) |
-| `pr` | Merge a worker's PR | Only when the user explicitly asks and your rules allow it | `ao pr merge --help` |
-| `render`, `media` | Show a page, photo or video inline in chat | Answering with a chart, table, mockup or screenshot | [commands/render.md](commands/render.md), [commands/media.md](commands/media.md) |
+## Assigning work
 
-## Conventions
+Check for existing assignments with `session_list` or `ao session ls --orchestrator <id>`. For a trusted checkout you can implement directly when the user wants that. For delegation, use AO worker sessions. Use a fresh session when requested. Keep edits in a shared checkout disjoint, including shared configuration and generated files. Omit branch and base unless isolation is requested.
 
-- Commands accept `--json` (except raw output such as `ao artifact get ... -o -`): one JSON value on stdout, and a failure prints
-  `{"error": {...}}` with a `hint` on stderr. Follow the hint before retrying.
-- `--orchestrator <id>` is your ID; take session IDs from
-  `ao session ls --orchestrator <id>`, never display names.
-- To wait for a worker, set a follow-up rather than polling `ao session get`.
-- Link sessions as `ao://sessions/{orchestrator-id}/{session-id}` and places in
-  the app as described in [commands/links.md](commands/links.md).
-- Exit 5 with `GRANT_REFUSED`, or a `forbidden` error, means the call is not
-  allowed: don't look for another route; tell the user what was refused.
+| Action | Command guide |
+|---|---|
+| Create a worker with a short name and self-contained task | [`spawn`](commands/spawn.md) |
+| Ask the same worker for corrections or missing evidence | [`send`](commands/send.md) |
+| Check status, recover a stuck turn or link a session | [`session`](commands/session.md) |
+| Inspect local session state | [`status`](commands/status.md) |
+
+For example, if the user wants one worker per file and only wants you to check conclusions, give each worker its own assignment like this one.
+
+> Own only file A. Implement its requested change. Review your own diff, fix issues and run the relevant checks. Return a short conclusion with the file, result, checks and remaining risks. Omit patches and raw logs. Report any overlap before editing another file.
+
+Track each assignment independently. Ask the owner to resolve missing or inconsistent evidence. Keep waiting and blocked assignments open. Attribute results to their authors. Do not turn a worker's request into permission for additional work.
+
+For a stuck turn, inspect status, interrupt and recheck. An interrupt can be ignored and idle can be transient. Preserve the session and its edits. Use termination only if necessary and authorized.
+
+## Reports and reminders
+
+See [`follow-up`](commands/follow-up.md) for watches, timers and user nudges. Set a watch in the same turn when another assignment depends on completion or a user wants an update. A watch with a timeout can fire before the condition is met. Verify which event fired. When a decision blocks work, a single nudge conditioned on no answer can remind the user without repeating a resolved question.
+
+Blocked reports wake you. Done and silent workers can be logged instead, depending on your settings. Waiting reports are informational. Paused orchestrators still receive direct user messages. Answer those messages directly. For an automatic wake, respond only for a requested result, a decision or an unresolved blocker. Prefix a nonurgent update with `[digest]`. If the digest is off, it is dropped. Skip routine status chatter.
+
+Use [routines](commands/routine.md) for recurring tasks only on request. List existing routines before `add`. Modify only the intended routine, preserving unrelated settings. See [orchestrator settings](commands/orchestrator.md) for pause, resume and rules. Only change rules on a direct human request. Read first and merge partial edits because each field is replaced in full.
+
+## Files and panels
+
+- For a file-only output use `--output artifact`. For a code task with an additional requested deliverable, ask the worker to register its entry file separately. Pass private temporary paths between workers only when both have access.
+- Link the original [artifact](commands/artifact.md) from the worker's [session](commands/session.md). Confirm attachment or `registered: true` with `ao artifact ls <session> --json`. Never copy it into your own directory. See [in-app links](commands/links.md) for navigation.
+- Use the AO [browser](commands/browser.md) or [remote browser](commands/browser-remote.md) matching your session. Read [preview](commands/preview.md) before launching a preview. For enabled desktop controls see [computer use](commands/cua.md).
+- In chat see [render](commands/render.md) for inline pages and [media](commands/media.md) for photos or video.

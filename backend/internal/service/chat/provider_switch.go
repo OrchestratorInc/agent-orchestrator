@@ -865,12 +865,7 @@ func (s *Service) switchPermissionsFrom(
 	if request.PermissionMode != "" {
 		mode = ports.NormalizePermissionMode(request.PermissionMode)
 	}
-	modes, err := s.PermissionModes(ctx, request.TargetHarness)
-	if err != nil || len(modes) == 0 || slices.Contains(modes, mode) {
-		// An agent that cannot run at all is refused by the preflight after this.
-		return mode, mode
-	}
-	return modes[0], mode
+	return mode, mode
 }
 
 // latestSwitchMarker is the conversation's newest switch marker: the one that
@@ -896,7 +891,7 @@ func (s *Service) sourcePermissions(ctx context.Context, source *Controller) por
 	s.mu.RLock()
 	launched := s.startConfigs[source.owner()].Permissions
 	s.mu.RUnlock()
-	return ports.NormalizePermissionMode(cmp.Or(s.releasedSettings(ctx, source).ApprovalMode, launched, ports.PermissionModeAuto))
+	return ports.NormalizePermissionMode(cmp.Or(s.releasedSettings(ctx, source).ApprovalMode, launched, ports.PermissionModeDefault))
 }
 
 // adoptTargetsLiveModel saves the model the target runs when its chat does not

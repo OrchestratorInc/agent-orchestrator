@@ -15,16 +15,12 @@ type PermissionMode string
 
 // The permission modes adapters map onto their agent's native approval flags.
 const (
-	// PermissionModeDefault is special: adapters choose their own baseline
-	// behavior for it. Most defer to the agent's own config; some managed
-	// adapters may map it to a safer non-interactive default.
 	PermissionModeDefault           PermissionMode = "default"
 	PermissionModeAcceptEdits       PermissionMode = "accept-edits"
 	PermissionModeAuto              PermissionMode = "auto"
+	PermissionModeAutoReview        PermissionMode = "auto-review"
 	PermissionModeBypassPermissions PermissionMode = "bypass-permissions"
-	// PermissionModeAsk is Codex's read-only sandbox, which asks before anything
-	// else. Only a subagent runs in it: Codex's default grants full access.
-	PermissionModeAsk PermissionMode = "ask"
+	PermissionModeAsk               PermissionMode = "ask"
 )
 
 // AgentConfig is the typed per-project agent configuration. It replaces the
@@ -44,7 +40,7 @@ type AgentConfig struct {
 	// instead of raw model ids (currently Amp: low|medium|high|ultra).
 	Mode string `json:"mode,omitempty"`
 	// Permissions sets the agent's starting permission mode. Empty inherits the
-	// project/role preference; new sessions fall back to Auto when none is saved.
+	// project/role preference. New sessions ask when none is saved.
 	// Other adapter callers retain their existing baseline for an empty value.
 	Permissions PermissionMode `json:"permissions,omitempty"`
 	// TerminateOnPRMerge controls whether sessions auto-terminate when their PR
@@ -91,6 +87,8 @@ func (c *AgentConfig) UnmarshalJSON(data []byte) error {
 // AgentLaunchOptions are choices a terminal agent only reads when it starts.
 // AO stores them with the session so a later restart launches it the same way.
 type AgentLaunchOptions struct {
+	TrustedProject bool `json:"-"`
+	DirectCheckout bool `json:"-"`
 	// FastMode starts the agent on its faster tier (Codex).
 	FastMode bool `json:"fastMode,omitempty"`
 	// FastModeOff starts Codex on its standard tier even where its config or the
@@ -157,25 +155,26 @@ func (c AgentConfig) IsZero() bool {
 // one.
 func (m PermissionMode) Valid() bool {
 	switch m {
-	case "", PermissionModeDefault, PermissionModeAcceptEdits,
-		PermissionModeAuto, PermissionModeBypassPermissions:
+	case "", PermissionModeDefault, PermissionModeAsk, PermissionModeAutoReview:
 		return true
 	default:
 		return false
 	}
 }
 
-// PortablePermissionMode is the mode an agent's own mode means in AO's shared
-// vocabulary. Codex's default already grants full access (AO runs it with no
-// approvals and no sandbox, and shows it as Full access), so it is
-// bypass-permissions; every other mode means the same for every agent.
-func PortablePermissionMode(harness AgentHarness, mode PermissionMode) PermissionMode {
-	if harness == HarnessCodex && mode == PermissionModeDefault {
-		return PermissionModeBypassPermissions
+// ValidateFor checks the adapter-specific permission ceiling.
+func (m PermissionMode) ValidateFor(harness AgentHarness) error {
+	if m == PermissionModeAutoReview && harness != HarnessCodex && harness != HarnessClaudeCode {
+		return errors.Errorf("automatic approval review is unavailable for %s", harness)
 	}
-	if mode == PermissionModeAsk {
-		return PermissionModeDefault
+	if !m.Valid() || m == PermissionModeAsk && harness != HarnessCodex {
+		return errors.Errorf("interactive permission mode required for %s, review the saved permission setting", harness)
 	}
+	return nil
+}
+
+// PortablePermissionMode preserves a read-only ceiling across harnesses.
+func PortablePermissionMode(_ AgentHarness, mode PermissionMode) PermissionMode {
 	return mode
 }
 

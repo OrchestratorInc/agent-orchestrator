@@ -6,8 +6,6 @@
 // that repository instead of being uploaded again.
 
 import type { TFunction } from "i18next";
-import type { PushFolderPreview, PushFolderResult } from "../../preload";
-import { aoBridge } from "./bridge";
 import type { CloudCpClient, CloudCpGitHubAppRepository } from "./cloud-cp";
 import { canonicalGitHubUrl } from "./cloud-project-repos";
 
@@ -58,31 +56,8 @@ export type LocalFolderInfo = {
 	refusal?: FolderPushError;
 };
 
-export async function describeLocalFolder(path: string): Promise<LocalFolderInfo> {
-	// Independent reads, run together: the origin (to match a granted
-	// repository) and what the main process would upload.
-	// A read that fails tells nothing: no origin to match, or no preview (the
-	// upload makes the same checks and refuses then).
-	const settle = async <T,>(read: () => Promise<T>): Promise<T | undefined> => {
-		try {
-			return await read();
-		} catch {
-			return undefined;
-		}
-	};
-	const [scanned, preview] = await Promise.all([
-		settle(async () => (await aoBridge.app.scanImportFolder({ path, mode: "project" })).repos[0]),
-		settle<PushFolderPreview>(() => aoBridge.cloud.previewFolderUpload({ folder: path })),
-	]);
-	const remote = scanned?.remote ?? "";
-	if (preview?.status === "error") {
-		return preview.code === "invalid_request" ? { remote } : { remote, refusal: new FolderPushError(preview.code, preview.message, preview.files) };
-	}
-	return {
-		remote,
-		...(preview?.source === "head" ? { committed: { branch: preview.branch } } : {}),
-		...(preview?.leftOut.length ? { leftOut: preview.leftOut } : {}),
-	};
+export async function describeLocalFolder(_path: string): Promise<LocalFolderInfo> {
+	return { remote: "", refusal: new FolderPushError("local_only", "Online services are unavailable.") };
 }
 
 /**
@@ -135,7 +110,7 @@ export async function createFolderRepository(
 export class FolderPushError extends Error {
 	readonly telemetryCode: string = "FOLDER_PUSH_ERROR";
 	constructor(
-		readonly code: Extract<PushFolderResult, { status: "error" }>["code"],
+		readonly code: string,
 		message: string,
 		/** For secret_files: the secret-looking files the folder's history holds. */
 		readonly files?: readonly string[],
@@ -146,14 +121,7 @@ export class FolderPushError extends Error {
 }
 
 /** Pushes the folder into its new repository's default branch; throws a FolderPushError. */
-export async function pushFolderToCreatedRepository(folder: string, created: CreatedFolderRepository): Promise<void> {
-	const result = await aoBridge.cloud.pushFolderToRepository({
-		folder,
-		pushPath: created.pushPath,
-		branch: created.repository.defaultBranch || "main",
-	});
-	if (result.status !== "pushed") throw new FolderPushError(result.code, result.message, result.files);
-}
+export async function pushFolderToCreatedRepository(_folder: string, _created: CreatedFolderRepository): Promise<void> { throw new Error("Online services are unavailable."); }
 
 export function createdRepositoryUrl(created: CreatedFolderRepository): string {
 	return canonicalGitHubUrl(created.repository.fullName);

@@ -12,48 +12,6 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
-import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
-import { parseTeamsFlag } from "./src/shared/teams-flag";
-import { devApiProxy } from "./vite.dev-api";
-import { sentrySourceMaps } from "./vite.sentry";
-
-// Read once, when the renderer is built or served: a value that is neither
-// "on" nor "off" stops here instead of shipping a build that guessed.
-const TEAMS_FLAG = parseTeamsFlag(process.env.VITE_AO_TEAMS);
-
-const POSTHOG_ORIGINS = (() => {
-	const configured = process.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
-	if (!configured) return [];
-	let url: URL;
-	try {
-		url = new URL(configured);
-	} catch {
-		return [];
-	}
-	// posthog-js serves capture from api_host but fetches remote config from a
-	// sibling "-assets" host it derives from the same name, so a CSP built only
-	// from api_host blocks that request and logs a console error on every launch
-	// of a packaged build. Capture is unaffected (it uses api_host), and AO
-	// ignores what remote config offers, since replay, flags, and surveys are all
-	// disabled in the client. Allowing the origin only silences the error; the
-	// client settings still win over anything the server would say.
-	//
-	// The asset_host option deliberately does not cover this: per its own docs it
-	// "only applies to /static/* asset paths; dynamic assets like remote config
-	// continue to use the regular asset host derived from api_host".
-	// Scoped to PostHog Cloud, matching what posthog-js itself does: it only
-	// rewrites to an "-assets" sibling for *.posthog.com. A self-hosted instance
-	// or a loopback capture endpoint serves everything from one origin, and
-	// deriving there would emit a nonsense entry (127.0.0.1 would become
-	// "127-assets.0.0.1").
-	const origins = [url.origin];
-	if (/\.posthog\.com$/i.test(url.hostname)) {
-		const assetsHost = url.hostname.replace(/^([^.]+)\./, "$1-assets.");
-		if (assetsHost !== url.hostname) origins.push(`${url.protocol}//${assetsHost}`);
-	}
-	return origins;
-})();
-
 function gitValue(args: string[], fallback: string): string {
 	try {
 		const value = execFileSync("git", args, {
@@ -86,45 +44,6 @@ const DEV_BUILD_INFO = {
 	isDirty: gitIsDirty(),
 };
 
-// Cloud terminals attach over a ticketed wss:// dialed directly from the
-// renderer (the WorkOS token stays in the main process; the single-use ticket
-// is the socket's whole authorization — see lib/cloud-terminal-mux.ts), so the
-// packaged CSP must allow the control-plane origin or every cloud terminal
-// stays on "Connecting…" forever in built apps. The runtime URL is a daemon
-// setting the build cannot read; list the baked defaults and fold in a
-// developer's AO_CLOUD_CONTROL_PLANE_URL override so a custom control plane
-// keeps a working terminal in packaged builds too.
-// The hosted cloud control planes, plus AO_CLOUD_CONTROL_PLANE_URL when set.
-const CLOUD_CP_ORIGINS = (() => {
-	const origins = ["https://staging-api.aoagents.dev", "https://api.aoagents.dev"];
-	const override = process.env.AO_CLOUD_CONTROL_PLANE_URL?.trim();
-	if (!override) return origins;
-	let url: URL;
-	try {
-		url = new URL(override);
-	} catch {
-		return origins;
-	}
-	const origin = `${url.protocol === "http:" ? "http:" : "https:"}//${url.host}`;
-	if (!origins.includes(origin)) origins.push(origin);
-	return origins;
-})();
-
-// Where published artifact links serve their files (one subdomain per link),
-// framed by the Artifacts page's preview of a link shared with this person.
-const SHARE_CONTENT_ORIGINS = ["https://*.orchestratorusercontent-staging.com", "https://*.orchestratorusercontent.com"];
-
-const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^http/, "ws"));
-
-// CSP for the renderer. The daemon is loopback-only, so network access is
-// pinned to 127.0.0.1 (REST + SSE over http, terminal mux over ws), plus the
-// cloud control-plane websocket origins above. The policy is injected here
-// rather than written into index.html so the serve variant can differ,
-// relaxed only where the dev server itself needs it. Only the build injects
-// it (injectCspMeta below is build-only), so the dev app runs with no CSP at
-// all: a missing source works in dev and fails only in a packaged build, as
-// the cloud-terminal block in #4666 and the blob: attachment tiles did. Check
-// any new resource scheme against this list by hand.
 export function inlineScriptHashes(html: string): string[] {
 	const hashes: string[] = [];
 	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
@@ -151,58 +70,14 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		// the pre-paint theme bootstrap in index.html).
 		scriptSrc,
 		"style-src 'self' 'unsafe-inline'",
-		// Repository avatars can come from self-hosted SCM instances whose origins
-		// are only known at runtime. Keep the broad exception limited to images;
-		// scripts, connections, frames, and other resource classes remain scoped.
-		//
-		// blob: in img-src, media-src and connect-src is for object URLs the
-		// renderer makes from bytes it already holds: a file the user just sent
-		// draws its tile from the composer's copy (sent-attachment-previews.ts),
-		// and copying an image re-encodes it through one. Only the renderer's own
-		// scripts can mint a blob: URL, so it opens no network access.
-		//
-		// The snapshot scheme is where main serves the cached artifact previews that gallery cards
-		// show as plain images (main/artifact-snapshots.ts). 'self' is only the app:// origin, so
-		// without it every cached card is refused in a packaged build and falls back to live.
-		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}: ${LOCAL_FILE_SCHEME}:`,
-		// A cloud session's audio and video artifacts stream from its control plane;
-		// a shared video plays from its link's file host, which redirects to the
-		// video host (both under the share content origins).
-		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
-		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* ${ARTIFACT_SNAPSHOT_SCHEME}: ${LOCAL_FILE_SCHEME}:`,
+		`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`,
 		"font-src 'self' data:",
-		[
-			"connect-src",
-			"'self'",
-			"data:",
-			// A just-sent PDF or text file is read from its object URL (see img-src).
-			"blob:",
-			// Outside-workspace PDFs are fetched by PDF.js from the token-gated local-file protocol.
-			`${LOCAL_FILE_SCHEME}:`,
-			"http://127.0.0.1:*",
-			"ws://127.0.0.1:*",
-			// Session artifact files are read from the daemon's artifact preview
-			// origin (ao-preview-artifact.<id>.localhost:<port>), a subdomain of
-			// localhost that 'self' and 127.0.0.1 do not cover.
-			"http://*.localhost:*",
-			// Vite serves on localhost, which 'self' does not cover for the ws://
-			// HMR socket.
-			mode === "serve" ? "ws://localhost:*" : "",
-			...POSTHOG_ORIGINS,
-			...CLOUD_CP_WS_ORIGINS,
-		]
-			.filter(Boolean)
-			.join(" "),
+		`connect-src 'self' data: blob: ${LOCAL_FILE_SCHEME}: http://127.0.0.1:* ws://127.0.0.1:* http://*.localhost:*`,
 		"object-src 'none'",
-		"base-uri 'self'",
-		// Agent HTML renders (RenderFrame) are the only frames: sandboxed pages
-		// served by the loopback daemon.
-		// 'self' lets dev:web, whose API base is relative, frame a page; the page
-		// keeps its own sandbox from the daemon's CSP header either way.
-		// *.localhost is the inline-artifact origin an HTML artifact is framed from.
-		// A cloud session's HTML artifact is framed from its control plane, whose
-		// response CSP sandboxes it.
-		["frame-src 'self' http://127.0.0.1:* http://*.localhost:*", ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		"base-uri 'none'",
+		"form-action 'none'",
+		"frame-src 'self' http://127.0.0.1:* http://*.localhost:*",
 	].join("; ");
 }
 
@@ -334,16 +209,16 @@ const katexWoff2Only: Plugin = {
 // AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
 const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
 
-const sentry = sentrySourceMaps();
-const devApi = devApiProxy();
+
 
 export default defineConfig({
+	envDir: false,
 	define: {
 		"import.meta.env.VITE_AO_GIT_BRANCH": JSON.stringify(DEV_BUILD_INFO.branch),
 		"import.meta.env.VITE_AO_GIT_COMMIT": JSON.stringify(DEV_BUILD_INFO.commit),
 		"import.meta.env.VITE_AO_GIT_WORKTREE": JSON.stringify(DEV_BUILD_INFO.worktree),
 		"import.meta.env.VITE_AO_GIT_DIRTY": JSON.stringify(String(DEV_BUILD_INFO.isDirty)),
-		"import.meta.env.VITE_AO_TEAMS": JSON.stringify(TEAMS_FLAG),
+		"import.meta.env.VITE_AO_TEAMS": JSON.stringify("off"),
 	},
 	// "@/" → the renderer root (src/renderer), the shadcn/ui import convention.
 	resolve: {
@@ -368,7 +243,8 @@ export default defineConfig({
 	},
 	// The app, plus the hidden page main renders cached artifact previews in.
 	build: {
-		sourcemap: sentry.sourcemap,
+		outDir: ".vite/renderer/main_window",
+		sourcemap: false,
 		rollupOptions: {
 			input: {
 				index: fileURLToPath(new URL("./index.html", import.meta.url)),
@@ -376,18 +252,8 @@ export default defineConfig({
 			},
 		},
 	},
-	// Workers (the diff parser) build with their own plugin list, so they need
-	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
-	worker: {
-		plugins: () => [pruneUnusedSyntaxThemes, ...sentrySourceMaps().plugins],
-	},
-	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
-	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
-	// browser's own same-origin requests (cors.go), so only header-less tooling
-	// gets through. Unset, nothing is forwarded (vite.dev-api.ts).
-	server: {
-		proxy: devApi.proxy,
-	},
+	worker: { plugins: () => [pruneUnusedSyntaxThemes] },
+	server: { host: "127.0.0.1" },
 	plugins: [
 		TanStackRouterVite({
 			routesDirectory: "./src/renderer/routes",
@@ -421,8 +287,6 @@ export default defineConfig({
 			: []),
 		tailwindcss(),
 		injectCspMeta,
-		...devApi.plugins,
-		...sentry.plugins,
 	],
 	test: {
 		environment: "jsdom",

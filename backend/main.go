@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/localonly"
+
 	"fmt"
 	"os"
 
@@ -11,6 +13,7 @@ import (
 )
 
 func main() {
+	localonly.Install()
 	if err := daemon.Run("", nil); err != nil {
 		fmt.Fprintln(os.Stderr, "ao backend daemon: "+err.Error())
 		os.Exit(1)

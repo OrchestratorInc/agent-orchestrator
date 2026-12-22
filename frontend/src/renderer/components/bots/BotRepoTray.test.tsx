@@ -59,10 +59,10 @@ describe("BotRepoTray", () => {
 	});
 
 	it("shows the setup card under the tray for a folder that isn't a Git repo, adding nothing", async () => {
-		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: false, gaps: [{ id: "not_git", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] });
+		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: false, gaps: [{ id: "not_git", options: [{ id: "init_local", recommended: true }, { id: "pick_other" }] }] });
 		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
-		const card = await screen.findByRole("group", { name: "test isn't a Git repo yet, and it isn't on GitHub." });
+		const card = await screen.findByRole("group", { name: "test isn't a Git repo yet." });
 		expect(replace).not.toHaveBeenCalled();
 		expect(screen.getByRole("button", { name: "Repo" })).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: /Pick another repo/ }));

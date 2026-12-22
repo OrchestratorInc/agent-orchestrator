@@ -2,7 +2,6 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import type { TFunction } from "i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { invalidateTeamsAndShares } from "../../hooks/useTeams";
-import { aoBridge } from "../../lib/bridge";
 import { CloudCpError, type CloudCpShareLink, type CloudCpShareRole } from "../../lib/cloud-cp";
 import { createdShareLinkUrl } from "../../lib/share-links";
 import type { ShareModeCap, ShareScope } from "./accessLabels";
@@ -192,7 +191,7 @@ export function useLinkAccess({ orgId, projectId, sessionId, scope, enabled }: {
 		queryKey: ["share-link-urls", baseUrl, userId, ...ids],
 		enabled: enabled && ids.length > 0,
 		// A store that can't answer leaves Copy new link for the person to choose; it isn't asked again and again.
-		queryFn: async (): Promise<Record<string, string>> => (await aoBridge.sessionShareUrls?.recall(baseUrl, ids)) ?? {},
+		queryFn: async (): Promise<Record<string, string>> => (await Promise.resolve({})) ?? {},
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
@@ -214,11 +213,11 @@ export function useLinkAccess({ orgId, projectId, sessionId, scope, enabled }: {
 
 	const remember = async (linkId: string, value: string) => {
 		madeHere.set(madeKey(baseUrl, userId, linkId), value);
-		await aoBridge.sessionShareUrls?.remember(baseUrl, linkId, value).catch(() => undefined);
+		await Promise.reject(new Error("Online services are unavailable."));
 	};
 	const forget = async (linkIds: readonly string[]) => {
 		for (const linkId of linkIds) madeHere.delete(madeKey(baseUrl, userId, linkId));
-		await aoBridge.sessionShareUrls?.forget(baseUrl, linkIds).catch(() => undefined);
+		await Promise.reject(new Error("Online services are unavailable."));
 	};
 	const make = async (role: CloudCpShareRole, modeCap: ShareModeCap, expiresInHours: number | undefined): Promise<string> => {
 		const { link } = await client.createShareLink(orgId, projectId, shareLinkRequest({ scope, role, modeCap, expiresInHours, sessionId }));

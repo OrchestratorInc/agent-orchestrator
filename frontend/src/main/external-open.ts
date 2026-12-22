@@ -1,6 +1,5 @@
 import { PRIVACY_PANE_URLS } from "./privacy-guide";
 
-const APP_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 // macOS System Settings panes the renderer may open, matched exactly: the
 // Privacy & Security panes where Cua Driver's permissions are managed.
 const APP_EXTERNAL_EXACT_URLS = new Set(Object.values(PRIVACY_PANE_URLS));
@@ -10,13 +9,8 @@ export type ExternalOpener = {
 };
 
 export function isAllowedAppExternalURL(rawUrl: string): boolean {
-	if (APP_EXTERNAL_EXACT_URLS.has(rawUrl)) return true;
-	try {
-		const url = new URL(rawUrl);
-		return APP_EXTERNAL_PROTOCOLS.has(url.protocol);
-	} catch {
-		return false;
-	}
+	return APP_EXTERNAL_EXACT_URLS.has(rawUrl);
+
 }
 
 export async function openAllowedAppExternalURL(rawUrl: string, opener: ExternalOpener): Promise<void> {

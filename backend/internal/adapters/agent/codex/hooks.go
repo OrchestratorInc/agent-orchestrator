@@ -143,6 +143,21 @@ func appendWorkspaceTrustFlag(cmd *[]string, workspacePath string) {
 	*cmd = append(*cmd, agentruntime.CodexWorkspaceTrustArgs(workspacePath)...)
 }
 
+func ProjectTrustArgs(workdir string, trusted bool) []string {
+	level := "untrusted"
+	if trusted {
+		level = "trusted"
+	}
+	entry := func(path string) string {
+		return codexTOMLBasicString(path) + "={trust_level=" + codexTOMLBasicString(level) + "}"
+	}
+	paths := entry(workdir)
+	if real, err := filepath.EvalSymlinks(workdir); err == nil && real != workdir {
+		paths += "," + entry(real)
+	}
+	return []string{"-c", "projects={" + paths + "}"}
+}
+
 func codexTOMLConfigString(s string) string {
 	if !containsTOMLControl(s) && !strings.Contains(s, "'") {
 		return codexTOMLLiteralString(s)

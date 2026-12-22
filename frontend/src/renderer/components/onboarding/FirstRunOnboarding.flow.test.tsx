@@ -127,7 +127,7 @@ describe("FirstRunOnboarding flow", () => {
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		expect(useUiStore.getState().firstRunLaunch).toBe(true);
 		// Checks answered before the daemon was up are asked again.
-		expect(resetQueries).toHaveBeenCalledWith({ queryKey: githubAuthRequirementQueryOptions.queryKey });
+		expect(resetQueries).not.toHaveBeenCalledWith({ queryKey: githubAuthRequirementQueryOptions.queryKey });
 		resetQueries.mockRestore();
 	});
 
@@ -271,8 +271,8 @@ describe("FirstRunOnboarding flow", () => {
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		expect(screen.getByRole("combobox", { name: "Default agent" })).toHaveTextContent("Claude Code");
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(await pageTitle()).toHaveTextContent("Do more with an account");
-		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+		await waitFor(() => expect(markSeen).toHaveBeenCalled());
+		expect(screen.queryByText("Do more with an account")).toBeNull();
 	});
 
 	it("saves review and auto-fix on for new projects when setup finishes", async () => {
@@ -280,8 +280,7 @@ describe("FirstRunOnboarding flow", () => {
 		renderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(await pageTitle()).toHaveTextContent("Do more with an account");
-		fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+		expect(screen.queryByText("Do more with an account")).toBeNull();
 		await waitFor(() => expect(markSeen).toHaveBeenCalled());
 		expect(JSON.parse(window.localStorage.getItem("ao.projectDefaults") ?? "null")).toMatchObject({
 			review: true,
@@ -334,11 +333,10 @@ describe("FirstRunOnboarding flow", () => {
 		const second = renderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		await screen.findByRole("heading", { level: 1, name: "Do more with an account" });
+		await waitFor(() => expect(markSeen).toHaveBeenCalled());
 		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
 		act(() => second.rerenderOnboarding());
-		await Promise.resolve();
-		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
-		expect(markSeen).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(screen.queryByText("Do more with an account")).toBeNull();
 	});
 });

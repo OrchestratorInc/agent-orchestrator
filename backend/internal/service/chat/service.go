@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -763,6 +764,9 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 // startLocked is the launch implementation shared by ordinary starts and the
 // provider-switch saga. Callers must hold the typed controller gate.
 func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller, error) {
+	if err := ports.ValidateLaunch(cfg.Harness, cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	startedAt := s.now()
 	owner := conversationOwner(cfg)
 	if owner.Kind == domain.ConversationOwnerReview {
@@ -782,9 +786,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
 	if err != nil {
 		return nil, err
-	}
-	if writesOnlyArtifacts {
-		cfg.NoFileEdits = true
 	}
 	// The mode V2 gave this session; the user's own returns once V2 no longer does.
 	v2Mode := permissionsFixed || (writesOnlyArtifacts && cfg.Kind == domain.KindSubagent)
@@ -1303,6 +1304,16 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	hostID := providerHostID(cfg)
 	freshIfMissing := cfg.FreshIfProviderConversationMissing
 	nativeSuggestions := s.providerWritesSuggestions(ctx, cfg)
+	eligible := (cfg.Harness == domain.HarnessCodex || cfg.Harness == domain.HarnessClaudeCode) &&
+		(cfg.Kind == domain.KindWorker || cfg.Kind == domain.KindOrchestrator) &&
+		owner.Kind == domain.ConversationOwnerSession && !cfg.ReadOnly && !cfg.NoFileEdits &&
+		cfg.CheckProjectTrust != nil
+	trustedProject := eligible && cfg.CheckProjectTrust(ctx, cfg.ProjectID, cfg.WorkspacePath, false)
+	claudeSettingsOnly := eligible && !trustedProject && cfg.Harness == domain.HarnessClaudeCode &&
+		cfg.Kind == domain.KindWorker && cfg.CheckProjectTrust(ctx, cfg.ProjectID, cfg.WorkspacePath, true)
+	if writesOnlyArtifacts && !trustedProject {
+		cfg.NoFileEdits = true
+	}
 	if cfg.ProviderConversationID != "" {
 		// A target that has not answered yet still needs its standing context, though
 		// the source's turns come before it.
@@ -1328,6 +1339,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
 			PromptSuggestions:      nativeSuggestions,
+			TrustedProject:         trustedProject,
+			ClaudeSettingsOnly:     claudeSettingsOnly,
 			RequireHistory:         cfg.HistoryMode == ports.ChatHistoryRequired,
 		})
 	} else {
@@ -1348,6 +1361,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			AdditionalDirectories: cfg.AdditionalDirectories,
 			MCPServers:            cfg.MCPServers,
 			PromptSuggestions:     nativeSuggestions,
+			TrustedProject:        trustedProject,
+			ClaudeSettingsOnly:    claudeSettingsOnly,
 		})
 	}
 	if err != nil {
@@ -3066,7 +3081,7 @@ func (s *Service) PreflightChat(
 // cannot run a single command and fail with a generic "turn ended without
 // submitting a result" instead of the provider's real error.
 func (s *Service) PreflightReviewChat(ctx context.Context, harness domain.AgentHarness, workspacePath string) error {
-	if err := s.PreflightChat(ctx, harness, ports.PermissionModeAuto); err != nil {
+	if err := s.PreflightChat(ctx, harness, ports.PermissionModeDefault); err != nil {
 		return err
 	}
 	driver, err := s.drivers.Driver(harness)
@@ -3098,6 +3113,9 @@ func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarne
 	checker, _ := driver.(ports.ChatPermissionModeChecker)
 	var modes []ports.PermissionMode
 	for _, mode := range ports.PermissionModesStrictestFirst {
+		if mode.ValidateFor(harness) != nil {
+			continue
+		}
 		if len(ports.MissingCapabilitiesForPermissions(caps, mode)) == 0 && (checker == nil || checker.SupportsPermissionMode(mode)) {
 			modes = append(modes, mode)
 		}
@@ -3145,19 +3163,16 @@ func capabilityAdmissionError(
 	caps ports.ChatCapabilities,
 	permissions ports.PermissionMode,
 ) error {
+	if err := ports.ValidateLaunch(harness, permissions, "", ""); err != nil {
+		return err
+	}
 	missing := ports.MissingCapabilitiesForPermissions(caps, permissions)
 	if len(missing) == 0 {
 		return nil
 	}
-	var allowed []ports.PermissionMode
-	if ports.NormalizePermissionMode(permissions) != ports.PermissionModeBypassPermissions &&
-		len(ports.MissingCapabilitiesForPermissions(caps, ports.PermissionModeBypassPermissions)) == 0 {
-		allowed = []ports.PermissionMode{ports.PermissionModeBypassPermissions}
-	}
 	return &ports.ChatCapabilityError{
-		Harness:                harness,
-		Missing:                append([]ports.ChatCapability(nil), missing...),
-		AllowedPermissionModes: allowed,
+		Harness: harness,
+		Missing: append([]ports.ChatCapability(nil), missing...),
 	}
 }
 
@@ -3456,13 +3471,32 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	previous := controller.Settings()
-	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
-	var options []ports.ChatConfigOption
-	if aoAutoApprove {
-		options, err = configurer.ListConfigOptions(ctx)
-	} else {
-		options, err = configurer.SetConfigOption(ctx, configID, value)
+	if !ports.SafeChatChoice(record.Harness, configID, value.Select) {
+		return nil, ports.ErrChatPermissionModeUnsupported
 	}
+	if configID == "mode" && value.Select == "auto" && (caller.From(ctx) != "" || record.Kind == domain.KindSubagent) {
+		return nil, ports.ErrChatPermissionModeUnsupported
+	}
+	if strings.EqualFold(configID, "mode") {
+		offered, listErr := configurer.ListConfigOptions(ctx)
+		if listErr != nil {
+			return nil, listErr
+		}
+		valid := false
+		for _, o := range permissionConfigOptions(record.Harness, offered) {
+			if o.ID == configID {
+				for _, c := range o.Choices {
+					if c.Value == value.Select {
+						valid = true
+					}
+				}
+			}
+		}
+		if !valid {
+			return nil, ports.ErrChatPermissionModeUnsupported
+		}
+	}
+	options, err := configurer.SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return nil, err
 	}
@@ -3477,9 +3511,6 @@ func (s *Service) SetConfigOption(
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
 		}
-	}
-	if aoAutoApprove && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
-		settings.ApprovalMode = domain.PermissionModeAuto
 	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// A picked "default" is saved so a relaunch passes --model default and gets
@@ -3540,6 +3571,9 @@ func isOpenCodeHarness(harness domain.AgentHarness) bool {
 // Restore the provider-owned choice before publishing a controller. A rejected
 // Plan restore must not silently leave a usable controller in Build mode.
 func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode string) error {
+	if !ports.SafeProviderChoice("mode", mode) {
+		return ports.ErrChatPermissionModeUnsupported
+	}
 	configurer, ok := conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return errors.Errorf("restore OpenCode mode %q: %w", mode, ErrConfigOptionsUnsupported)
@@ -3556,16 +3590,14 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 	return errors.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode)
 }
 
-// explicitModeApproval applies a mode the user picked through the config-option
-// route, overriding the passive catalog reconciliation that keeps agy's shared
-// accept-edits mode from downgrading auto and bypass.
 func explicitModeApproval(options []ports.ChatConfigOption, selected string) (domain.PermissionMode, bool) {
 	for _, option := range options {
 		if option.ID != "mode" || option.Current.Select != selected {
 			continue
 		}
 		for _, choice := range option.Choices {
-			if choice.Value == selected && choice.PermissionMode != "" {
+			if choice.Value == selected && (choice.PermissionMode == domain.PermissionModeDefault && ports.SafeProviderChoice("mode", selected) ||
+				choice.PermissionMode == domain.PermissionModeAutoReview && selected == "auto") {
 				return choice.PermissionMode, true
 			}
 		}
@@ -3582,15 +3614,7 @@ func settingsFromConfigOptions(
 	hasEffort := false
 	for _, option := range options {
 		for _, choice := range option.Choices {
-			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
-				// agy acp runs AO's auto and bypass tiers in accept-edits, and until
-				// the next turn applies one it still reports the mode before it, so a
-				// passive echo must not downgrade them. An explicit mode selection is
-				// applied by explicitModeApproval.
-				if harness == domain.HarnessAgy && choice.PermissionMode != domain.PermissionModeAuto &&
-					(settings.ApprovalMode == domain.PermissionModeAuto || settings.ApprovalMode == domain.PermissionModeBypassPermissions) {
-					continue
-				}
+			if choice.Value == option.Current.Select && choice.PermissionMode != "" && choice.PermissionMode.ValidateFor(harness) == nil && ports.SafeProviderChoice(option.ID, choice.Value) {
 				next.ApprovalMode = choice.PermissionMode
 			}
 		}
@@ -3747,7 +3771,7 @@ func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (p
 		if conversation.ReplacedApprovalMode == nil {
 			return cfg.Permissions, nil
 		}
-		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto))
+		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeDefault))
 		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
 	}
 	return cfg.Permissions, nil
@@ -3759,7 +3783,7 @@ func (s *Service) loosestWithin(ctx context.Context, harness domain.AgentHarness
 		return slices.Index(ports.PermissionModesStrictestFirst, domain.PortablePermissionMode(harness, mode))
 	}
 	limit := slices.Index(ports.PermissionModesStrictestFirst, ceiling)
-	if rank(cmp.Or(mode, ports.PermissionModeAuto)) <= limit {
+	if rank(cmp.Or(mode, ports.PermissionModeDefault)) <= limit {
 		return mode, nil
 	}
 	supported, err := s.PermissionModes(ctx, harness)
@@ -3791,7 +3815,7 @@ func (s *Service) releasedSettings(ctx context.Context, source *Controller) doma
 	if held, err := s.heldByV2(ctx, record, source.harness); err != nil || held {
 		return settings
 	}
-	settings.ApprovalMode = cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto)
+	settings.ApprovalMode = cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeDefault)
 	return settings
 }
 
@@ -3878,8 +3902,8 @@ func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg Start
 // sessionPermissionsFixed reports whether the controller's session is a V2
 // orchestrator whose approval mode cannot be changed. A session that cannot be
 // read is an error, not a session whose mode may change.
-func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Controller) (bool, error) {
-	if s.orchestratorsBypass == nil || s.sessions == nil {
+func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Controller, next domain.PermissionMode) (bool, error) {
+	if s.sessions == nil || s.orchestratorsBypass == nil && next != domain.PermissionModeAutoReview {
 		return false, nil
 	}
 	record, ok, err := s.sessions.GetSession(ctx, controller.sessionID)
@@ -3889,30 +3913,16 @@ func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Contr
 	if !ok {
 		return false, nil
 	}
+	if next == domain.PermissionModeAutoReview && (record.Kind == domain.KindSubagent || record.Metadata.Permissions == domain.PermissionModeAsk) {
+		return false, ports.ErrChatPermissionModeUnsupported
+	}
 	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
 	// An unknown answer keeps the mode: the picker is hidden for this chat.
 	return fixed || err != nil, nil
 }
 
-func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
-	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil {
-		return "", false, nil
-	}
-	v2, err := s.orchestratorsBypass(ctx)
-	if err != nil {
-		return "", false, errors.Errorf("read orchestrator mode: %w", err)
-	}
-	if !v2 {
-		return "", false, nil
-	}
-	modes, err := s.PermissionModes(ctx, harness)
-	if err != nil {
-		return "", false, errors.Errorf("permission modes for V2 orchestrator: %w", err)
-	}
-	if !slices.Contains(modes, ports.PermissionModeBypassPermissions) {
-		return "", false, nil
-	}
-	return ports.PermissionModeBypassPermissions, true, nil
+func (s *Service) fixedPermissionsFor(context.Context, domain.SessionKind, domain.AgentHarness) (ports.PermissionMode, bool, error) {
+	return "", false, nil
 }
 
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
@@ -3933,13 +3943,19 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 }
 
 func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	if err := ports.ValidateLaunch(controller.harness, settings.ApprovalMode, settings.Model, settings.ReasoningEffort); err != nil {
+		return domain.ConversationSettings{}, err
+	}
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}
 	if owner.Kind == domain.ConversationOwnerSession && settings.ApprovalMode != previous.ApprovalMode {
-		fixed, err := s.sessionPermissionsFixed(ctx, controller)
+		if settings.ApprovalMode == domain.PermissionModeAutoReview && caller.From(ctx) != "" {
+			return domain.ConversationSettings{}, ports.ErrChatPermissionModeUnsupported
+		}
+		fixed, err := s.sessionPermissionsFixed(ctx, controller, settings.ApprovalMode)
 		if err != nil {
 			return domain.ConversationSettings{}, err
 		}
@@ -4153,12 +4169,10 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				switch choice.Value {
 				case "manual", "default":
 					choice.PermissionMode = domain.PermissionModeDefault
-				case "acceptEdits":
-					choice.PermissionMode = domain.PermissionModeAcceptEdits
 				case "auto":
-					choice.PermissionMode = domain.PermissionModeAuto
-				case "bypassPermissions":
-					choice.PermissionMode = domain.PermissionModeBypassPermissions
+					choice.PermissionMode = domain.PermissionModeAutoReview
+					choice.Name = "Approve for me"
+					choice.Description = "Claude Code reviews actions and can ask for your approval."
 				}
 			case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
 				// AO's own permission tiers, injected as OpenCode agents. OpenCode
@@ -4178,32 +4192,13 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				}
 			}
 		}
-		if harness == domain.HarnessAgy && out[i].ID == "mode" {
-			out[i].Choices = withAgyAutoApprove(out[i].Choices)
-		}
+	}
+	for i := range out {
+		out[i].Choices = slices.DeleteFunc(out[i].Choices, func(c ports.ChatConfigOptionChoice) bool {
+			return c.PermissionMode.ValidateFor(harness) != nil || !ports.SafeChatChoice(harness, out[i].ID, c.Value)
+		})
 	}
 	return out
-}
-
-// agyAOApprovalChoice stands for AO's auto tiers on agy acp, which has no mode
-// that never asks: AO runs them in accept-edits and approves the rest itself.
-// Picking it sets AO's approval and is never sent to Antigravity.
-const agyAOApprovalChoice = "ao-auto-approve"
-
-func withAgyAutoApprove(choices []ports.ChatConfigOptionChoice) []ports.ChatConfigOptionChoice {
-	acceptEdits := false
-	for _, choice := range choices {
-		if choice.PermissionMode == domain.PermissionModeAuto {
-			return choices
-		}
-		acceptEdits = acceptEdits || choice.Value == "accept-edits"
-	}
-	if !acceptEdits {
-		return choices
-	}
-	return append(choices, ports.ChatConfigOptionChoice{
-		Value: agyAOApprovalChoice, Name: "Auto-approve", PermissionMode: domain.PermissionModeAuto,
-	})
 }
 
 // copilotComposerOptions removes the Copilot controls that would bypass AO's
@@ -4319,26 +4314,17 @@ func commandCodeApprovalMode(value string) (domain.PermissionMode, bool) {
 	switch value {
 	case "default":
 		return domain.PermissionModeDefault, true
-	case "auto-accept":
-		return domain.PermissionModeAuto, true
-	case "bypass":
-		return domain.PermissionModeBypassPermissions, true
+
 	default:
 		return "", false
 	}
 }
 
-// agyApprovalTier maps Antigravity's ACP modes onto AO's approval tiers. AO's
-// auto and bypass both select yolo, Antigravity's only run-without-asking mode,
-// which the menu presents as AO's auto.
 func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 	switch value {
 	case "default":
 		return domain.PermissionModeDefault, "Use agent permissions", true
-	case "accept-edits", "auto_edit":
-		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo", "auto":
-		return domain.PermissionModeAuto, "Auto-approve", true
+
 	default:
 		return "", "", false
 	}
@@ -4348,12 +4334,7 @@ func openCodeApprovalTier(value string) (domain.PermissionMode, string, bool) {
 	switch value {
 	case "ao-default":
 		return domain.PermissionModeDefault, "Use agent permissions", true
-	case "ao-accept-edits":
-		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "ao-auto":
-		return domain.PermissionModeAuto, "Auto-approve", true
-	case "ao-bypass":
-		return domain.PermissionModeBypassPermissions, "Bypass permissions", true
+
 	default:
 		return "", "", false
 	}

@@ -39,9 +39,7 @@ var ReviewerAllowedTools = []string{
 	"Grep",
 	"Glob",
 	"Bash(printf:*)",
-	"Bash(gh pr view:*)",
-	"Bash(gh pr diff:*)",
-	"Bash(gh pr checks:*)",
+
 	"Bash(git status:*)",
 }
 

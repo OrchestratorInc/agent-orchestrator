@@ -924,7 +924,17 @@ export interface ConversationActivity {
 export type ConversationItem = ConversationMessage | ConversationActivity;
 
 /** AO's permission vocabulary, applied per turn in chat mode. */
-export type ApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
+export type ApprovalMode = "default" | "ask" | "auto-review";
+
+export function chatApprovalModes(harness?: string): ApprovalMode[] {
+	if (harness === "codex") return ["default", "auto-review", "ask"];
+	if (harness === "claude-code") return ["default", "auto-review"];
+	return ["default"];
+}
+
+export function isChatApprovalMode(harness: string | undefined, mode: string | undefined): mode is ApprovalMode {
+	return chatApprovalModes(harness).some((value) => value === mode);
+}
 
 /**
  * The provider choices for the next turn.

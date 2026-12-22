@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -59,8 +60,10 @@ type LaunchConfig struct {
 	NoFileEdits     bool
 	ProviderScopeID string
 	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
-	PromptSuggestions bool
-	RequireHistory    bool
+	PromptSuggestions    bool
+	RequireHistory       bool
+	TrustedClaudeProject bool
+	ClaudeSettingsOnly   bool
 	// ProviderConversationID carries the stored native conversation on resume so
 	// a binding can migrate provider-side history into a fresh process home.
 	// Empty on first start.
@@ -497,7 +500,7 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 		return nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
 	}
 	cfg := LaunchConfig{WorkspacePath: workingDir}
-	launch, err := d.cfg.Launch(ctx, cfg)
+	launch, err := d.launch(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -607,10 +610,20 @@ func (d *Driver) sessionPolicy(
 // artifacts gets no bypass or auto-edit flag, so the provider asks before every
 // edit and AO decides by path.
 func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, ""); err != nil {
+		return Launch{}, err
+	}
 	if d.asksForEdits(cfg) {
 		cfg.Permissions = askingPermission(cfg.Permissions)
 	}
-	return d.cfg.Launch(ctx, cfg)
+	launch, err := d.cfg.Launch(ctx, cfg)
+	if err != nil {
+		return Launch{}, err
+	}
+	if err := agentlaunch.ValidateCommand(append([]string{launch.Command}, launch.Args...)); err != nil {
+		return Launch{}, err
+	}
+	return launch, nil
 }
 
 // checkNoFileEdits refuses a launch that may write only its artifacts on a binding
@@ -634,7 +647,7 @@ func (d *Driver) asksForEdits(cfg LaunchConfig) bool {
 // to the rest. Default and ask are kept.
 func askingPermission(mode ports.PermissionMode) ports.PermissionMode {
 	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+	case ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, ports.PermissionModeAutoReview:
 		return ports.PermissionModeDefault
 	}
 	return mode
@@ -682,6 +695,9 @@ func (d *Driver) CheckChatInstall(ctx context.Context) error {
 
 // SupportsPermissionMode reports whether the agent can start under mode.
 func (d *Driver) SupportsPermissionMode(mode ports.PermissionMode) bool {
+	if mode.ValidateFor(d.Harness()) != nil {
+		return false
+	}
 	if d.cfg.ValidateTurnSettings == nil {
 		return true
 	}
@@ -691,6 +707,9 @@ func (d *Driver) SupportsPermissionMode(mode ports.PermissionMode) bool {
 
 // Start creates a new ACP session in the AO worktree.
 func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	totalStarted := time.Now()
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
@@ -709,12 +728,14 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
-		DisableTools:      cfg.DisableTools,
-		ReadOnly:          cfg.ReadOnly,
-		NoFileEdits:       cfg.NoFileEdits,
-		ProviderScopeID:   cfg.ProviderScopeID,
-		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
-		PromptSuggestions: cfg.PromptSuggestions,
+		DisableTools:         cfg.DisableTools,
+		ReadOnly:             cfg.ReadOnly,
+		NoFileEdits:          cfg.NoFileEdits,
+		ProviderScopeID:      cfg.ProviderScopeID,
+		SkillSessionID:       ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
+		PromptSuggestions:    cfg.PromptSuggestions,
+		TrustedClaudeProject: cfg.TrustedProject,
+		ClaudeSettingsOnly:   cfg.ClaudeSettingsOnly,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, err
@@ -859,6 +880,9 @@ func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (por
 // transcript; resume-only agents recover context but explicitly report that no
 // typed history replay is available.
 func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+	if err := ports.ValidateLaunch(d.Harness(), cfg.Permissions, cfg.Model, cfg.Effort); err != nil {
+		return nil, err
+	}
 	if cfg.ProviderConversationID == "" {
 		return nil, errors.Errorf("%w: no stored ACP session id", ports.ErrChatResumeFailed)
 	}
@@ -897,6 +921,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		SkillSessionID:         ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 		PromptSuggestions:      cfg.PromptSuggestions,
 		RequireHistory:         cfg.RequireHistory,
+		TrustedClaudeProject:   cfg.TrustedProject,
+		ClaudeSettingsOnly:     cfg.ClaudeSettingsOnly,
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
@@ -1231,6 +1257,7 @@ func (d *Driver) initialize(
 	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(cfg.DataDir)
 	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
+	conv.nativeClaudePermissions = d.cfg.Harness == domain.HarnessClaudeCode && cfg.TrustedClaudeProject && !cfg.DisableTools && !cfg.ReadOnly && !cfg.NoFileEdits
 	conv.noFileEdits = cfg.NoFileEdits
 	if cfg.NoFileEdits {
 		conv.writableDir = sessionartifacts.Dir(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))

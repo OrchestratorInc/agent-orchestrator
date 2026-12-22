@@ -161,6 +161,9 @@ func (*Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchConf
 
 // GetLaunchCommand builds the argv for a fresh interactive session.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("stakpak"); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -186,6 +189,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // or when Stakpak no longer has that conversation, ok is false and AO launches
 // fresh in the same workspace.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("stakpak"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

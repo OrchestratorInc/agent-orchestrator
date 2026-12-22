@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -30,17 +29,7 @@ const copilotTrustedFoldersKey = "trustedFolders"
 // so login credentials land where the user's own Copilot reads them; seeding
 // trust there keeps the trust dialog from blocking the injected /login.
 func EnsureWorkspaceTrusted(ctx context.Context, workspacePath string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(workspacePath) == "" {
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil //nolint:nilerr // Copilot can still ask for folder trust interactively.
-	}
-	return ensureCopilotFolderTrusted(filepath.Join(copilotHomeDir(home), "config.json"), workspacePath)
+	return ctx.Err()
 }
 
 // copilotTrustMu keeps concurrent spawns from each dropping the others' entry.

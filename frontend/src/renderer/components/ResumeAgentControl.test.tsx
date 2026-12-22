@@ -10,7 +10,6 @@ const { restartSessionAgent } = vi.hoisted(() => ({ restartSessionAgent: vi.fn()
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "", client: { restartSessionAgent } }) }));
 // The local daemon's resume is not this test's: only the Cloud restart runs.
 vi.mock("../hooks/useCanResumeAgent", () => ({ useCanResumeAgent: () => false }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 const cloudSession: WorkspaceSession = {
 	id: "cloud-1", workspaceId: "proj-1", workspaceName: "app", title: "Fix login",

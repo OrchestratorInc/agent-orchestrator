@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { isCancelledError } from "@tanstack/react-query";
-import { isNotFound, isRedirect, type ErrorComponentProps } from "@tanstack/react-router";
-import { captureRendererException } from "../lib/telemetry";
+import { type ErrorComponentProps } from "@tanstack/react-router";
 
 // A query cancelled by navigation/teardown is benign: neither the fallback UI
 // nor telemetry may treat it as a crash. Shared by RouteErrorFallback and the
@@ -14,8 +13,7 @@ export function isRouteCancellation(error: unknown): boolean {
 }
 
 // Session hosts keep ownership of the visible error panel.
-export function reportRouteError(error: unknown): void {
-	if (!isNotFound(error) && !isRedirect(error) && !isRouteCancellation(error)) void captureRendererException(error, { operation: "route", source: "route-error" });
+export function reportRouteError(_error: unknown): void {
 }
 
 export function RouteErrorCapture({ error }: ErrorComponentProps) {

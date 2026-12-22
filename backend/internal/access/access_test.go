@@ -116,7 +116,7 @@ func TestGrantCheck(t *testing.T) {
 		"read may not check an agent":              {grant: read, action: "agent.probe", want: ReasonLevel},
 		"read may see agent readiness":             {grant: read, action: "agent.readiness"},
 		"read may see sign-in steps":               {grant: read, action: "agent.auth-plans"},
-		"read may see GitHub access":               {grant: read, action: "system.github-auth"},
+		"read may see installed agents":            {grant: read, action: "agent.list"},
 		"limited grant on machine settings":        {grant: manageAPI, action: "settings.session-retention", want: ReasonProject},
 		"limited grant on default account":         {grant: manageAPI, action: "account.set-default", want: ReasonProject},
 		"unlimited manage on settings":             {grant: manage, action: "settings.session-retention"},

@@ -6,11 +6,8 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 // the AO Cloud token like every other control-plane call.
 
 import { formatCapturedFileReferences, type ChatFileReference } from "../../shared/chat-file-reference";
-import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS } from "../../shared/cloud-binary";
-import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "../../main/cloud-cp-proxy";
-import { aoBridge } from "./bridge";
+import { MAX_CLOUD_CP_BINARY_TIMEOUT_MS } from "../../shared/cloud-binary";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
-import { raceAbort } from "./cloud-cp/transport";
 
 /** An attachment as the control plane describes it. */
 export interface CloudAttachment {
@@ -43,10 +40,6 @@ export interface CloudAttachmentRequestOptions {
 	/** How long the request may take; main ends it after that. */
 	timeoutMs?: number;
 }
-
-// Main ends a request at its timeout; this side stops waiting a little after,
-// so a main process that never answers cannot hold the caller either.
-const RENDERER_TIMEOUT_GRACE_MS = 15_000;
 // An upload's time grows with its size, from a minute at 128 KiB/s.
 const UPLOAD_BYTES_PER_SECOND = 128 * 1024;
 
@@ -55,40 +48,13 @@ export function uploadTimeoutMs(bytes: number): number {
 	return Math.min(MAX_CLOUD_CP_BINARY_TIMEOUT_MS, 60_000 + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
 }
 
-function isAbort(error: unknown): boolean {
-	return error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError");
-}
-
 /**
  * One binary request through main, which the caller can cancel and which
  * cannot outlive its time. Errors read as a person would: the IPC wrapper's
  * prefix is dropped, and an unreachable control plane says so.
  */
-export async function binaryRequest(
-	init: Omit<CloudCpProxyBinaryRequestInit, "requestId" | "timeoutMs">,
-	options: CloudAttachmentRequestOptions = {},
-): Promise<CloudCpProxyBinaryResponse> {
-	const timeoutMs = options.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS;
-	const requestId = crypto.randomUUID();
-	const guard = AbortSignal.timeout(timeoutMs + RENDERER_TIMEOUT_GRACE_MS);
-	const signal = options.signal ? AbortSignal.any([options.signal, guard]) : guard;
-	signal.throwIfAborted();
-	const cancel = () => aoBridge.cloudCp.cancelBinary(requestId);
-	signal.addEventListener("abort", cancel, { once: true });
-	try {
-		return await raceAbort(aoBridge.cloudCp.requestBinary({ ...init, requestId, timeoutMs }), signal);
-	} catch (error) {
-		if (options.signal?.aborted) throw options.signal.reason ?? error;
-		if (guard.aborted || isAbort(error)) throw new Error("Orchestrator Cloud did not answer in time. Try again.");
-		const message = (error instanceof Error ? error.message : String(error))
-			.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "").trim();
-		if (/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|network/i.test(message)) {
-			throw new Error("Couldn’t reach Orchestrator Cloud. Check the connection and try again.");
-		}
-		throw new Error(message || "The attachment request failed.");
-	} finally {
-		signal.removeEventListener("abort", cancel);
-	}
+export async function binaryRequest(_request: unknown, _options?: CloudAttachmentRequestOptions): Promise<{ status: number; headers: Record<string, string>; body: Uint8Array }> {
+	throw new Error("Online services are unavailable.");
 }
 
 function base64Bytes(data: string): Uint8Array {

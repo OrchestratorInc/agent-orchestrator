@@ -107,6 +107,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 //	agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode <mode> | --dangerously-skip-permissions] [--model <Model>] [--prompt-interactive <Prompt>]
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("agy"); err != nil {
+		return nil, err
+	}
 	binary, err := p.agyBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -122,16 +125,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		cmd = append(cmd, "--add-dir", dir)
 	}
 
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAcceptEdits:
-		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--dangerously-skip-permissions")
-	default:
-		// default emits no approval flag and lets Agy use its own config.
-	}
+	// default emits no approval flag and lets Agy use its own config.
 
 	appendModelFlag(&cmd, cfg.Config)
 
@@ -145,6 +139,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // GetRestoreCommand rebuilds the argv that continues an existing Agy session:
 // `agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode <mode> | --dangerously-skip-permissions] [--model <Model>] --conversation <agentSessionId>`.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("agy"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -196,16 +193,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		cmd = append(cmd, "--add-dir", dir)
 	}
 
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAcceptEdits:
-		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--dangerously-skip-permissions")
-	default:
-		// default emits no approval flag and lets Agy use its own config.
-	}
+	// default emits no approval flag and lets Agy use its own config.
 
 	appendModelFlag(&cmd, cfg.Config)
 

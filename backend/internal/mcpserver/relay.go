@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -70,27 +68,8 @@ type relay struct {
 }
 
 // Run serves Orchestrator's tools, or relays to the HTTP tool server the environment names.
-//
-// A runtime failure or panic also leaves a helper record for the daemon to
-// report, since ao-mcp has no Sentry client of its own.
 func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
-	_, dataDir, _, pathErr := config.ResolvePaths()
-	if pathErr != nil {
-		dataDir = ""
-	}
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			helpererrors.WritePanic(dataDir, helpererrors.ProcessMCP, recovered)
-			panic(recovered)
-		}
-	}()
-	err := run(ctx, in, out, version)
-	// A daemon that is down or restarting is expected, not an ao-mcp fault.
-	var netErr *net.OpError
-	if !errors.As(err, &netErr) {
-		helpererrors.WriteError(dataDir, helpererrors.ProcessMCP, err)
-	}
-	return err
+	return run(ctx, in, out, version)
 }
 
 func run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
@@ -106,9 +85,6 @@ func run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 	}
 	daemon := NewDaemonClient()
 	s := newServer(daemon, version)
-	var reports sync.WaitGroup
-	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
-	defer reports.Wait()
 	return s.serve(ctx, in, out)
 }
 

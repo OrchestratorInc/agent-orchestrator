@@ -43,7 +43,7 @@ func canvasDaemon(t *testing.T, replies map[string]string) (*httptest.Server, fu
 }
 
 func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"POST /api/v1/sessions/aa-47/canvas/frames": `{"canvas":{"revision":1,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":1}]},"ids":["home"]}`,
@@ -81,7 +81,7 @@ func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
 }
 
 func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"POST /api/v1/sessions/aa-47/canvas/frames": `{"canvas":{"revision":2,"frames":[{"id":"home","title":"Home","x":40,"y":0,"width":390,"height":844,"revision":2}]},"ids":["home","settings"]}`,
@@ -114,7 +114,7 @@ func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
 }
 
 func TestCanvasEditFramePatchesThePageAndScreenshotsIt(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"GET /api/v1/sessions/aa-47/canvas/frames/home/source": `{"html":"<h1>Hi</h1><p class=a>one</p><p class=a>two</p>","revision":5}`,
@@ -163,7 +163,7 @@ func TestApplyCanvasEditsRefusesMissingAndAmbiguousMatches(t *testing.T) {
 }
 
 func TestCanvasPutFramesNeedsFrames(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	reply := runMCP(t, mcpCall("canvas_put_frames", map[string]any{"frames": []any{}}))[0]
 	if !reply.Result.IsError || !strings.Contains(reply.Result.Content[0].Text, "frames must list") {
 		t.Fatalf("result = %+v", reply.Result)
@@ -171,7 +171,7 @@ func TestCanvasPutFramesNeedsFrames(t *testing.T) {
 }
 
 func TestCanvasScreenshotChecksTheFrameAtItsWidth(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"GET /api/v1/sessions/aa-47/canvas":                    `{"revision":2,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":600,"revision":1}]}`,
@@ -199,7 +199,7 @@ func TestCanvasScreenshotChecksTheFrameAtItsWidth(t *testing.T) {
 }
 
 func TestCanvasScreenshotOfAMissingFrame(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, _ := canvasDaemon(t, map[string]string{"GET /api/v1/sessions/aa-47/canvas": `{"revision":0,"frames":[]}`})
 	writeRunFileFor(t, cfg, srv)
@@ -210,7 +210,7 @@ func TestCanvasScreenshotOfAMissingFrame(t *testing.T) {
 }
 
 func TestCanvasExportListsTheKeptFiles(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"POST /api/v1/sessions/aa-47/canvas/export": `{"files":[{"frameId":"home","path":"Home.html","absPath":"/a/Home.html"}]}`,
@@ -226,7 +226,7 @@ func TestCanvasExportListsTheKeptFiles(t *testing.T) {
 }
 
 func TestCanvasToolsNeedASession(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "")
+	setTestSession(t, "")
 	reply := runMCP(t, mcpCall("canvas_read", map[string]any{}))[0]
 	if !reply.Result.IsError || !strings.Contains(reply.Result.Content[0].Text, "AO_SESSION_ID") {
 		t.Fatalf("result = %+v", reply.Result)

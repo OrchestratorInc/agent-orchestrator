@@ -229,11 +229,12 @@ type conversation struct {
 	// unofferedModel is the optional model the session was opened on but the
 	// agent does not offer, so applyTurnSettings left the agent's own model in
 	// place. It is the session's model, not a switch, on later sends.
-	unofferedModel  string
-	appliedMode     string
-	permissionMode  ports.PermissionMode
-	autoModeRefusal string
-	permissionFor   PermissionPolicy
+	unofferedModel          string
+	appliedMode             string
+	permissionMode          ports.PermissionMode
+	nativeClaudePermissions bool
+	autoModeRefusal         string
+	permissionFor           PermissionPolicy
 	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
 	// the permission mode: an Orchestrator V2 orchestrator writes only its
 	// artifacts.
@@ -751,6 +752,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 // SendTurn prepares the long-lived ACP prompt request. AO's controller starts it
 // through StartDeferredTurn only after the provider turn id is durable.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if err := ports.ValidateLaunch(c.harness, msg.Settings.Approval, msg.Settings.Model, msg.Settings.Effort); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
@@ -873,6 +877,9 @@ func (c *conversation) markSettingsApplied(settings ports.ChatTurnSettings) {
 	c.mu.Unlock()
 	if modeFor != nil && settings.Approval != "" {
 		if mode := modeFor(settings.Approval); mode != "" {
+			if !ports.SafeChatChoice(c.harness, "mode", mode) {
+				return
+			}
 			if offered, known := c.configOptionOffers("mode", mode); known && offered {
 				c.markRestored("mode", mode)
 			}
@@ -1001,6 +1008,9 @@ func (c *conversation) revertRestored(id string) {
 }
 
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
+	if err := ports.ValidateLaunch(c.harness, settings.Approval, settings.Model, settings.Effort); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	sessionID := c.sessionID
 	modeFor := c.modeFor
@@ -1137,11 +1147,14 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	refusal := ""
 	if modeFor != nil {
 		if mode := modeFor(settings.Approval); mode != "" {
+			if !ports.SafeChatChoice(c.harness, "mode", mode) {
+				return ports.ErrChatPermissionModeUnsupported
+			}
 			// Some ACP agents rebuild their permission modes after a model switch.
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
 			// Default. Respect that authoritative catalog instead of immediately
 			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
+			if settings.Approval == ports.PermissionModeAutoReview {
 				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
@@ -1154,7 +1167,8 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			prevRefusal := c.autoModeRefusal
 			c.mu.Unlock()
 			currentMode := c.configOptionCurrent("mode")
-			if catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode) {
+			keepNative := c.nativeClaudePermissions && mode == "default" && currentMode == "acceptEdits"
+			if !keepNative && (catalogStale || modelChanged || prevRefusal != "" || appliedMode != mode || (currentMode != "" && currentMode != mode)) {
 				setMode := func(mode string) error {
 					_, err := c.conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
 						SessionId: acpsdk.SessionId(sessionID), ModeId: acpsdk.SessionModeId(mode),
@@ -1223,6 +1237,9 @@ func (c *conversation) applySessionOptions(ctx context.Context, options []Sessio
 // setSessionOption sends one session/set_config_option and adopts any catalog
 // the agent returns, preserving the current catalog when it omits one.
 func (c *conversation) setSessionOption(ctx context.Context, sessionID string, option SessionOption) error {
+	if !(option.ID == "allow_all" && option.Value == "off") && !ports.SafeProviderChoice(option.ID, option.Value) {
+		return ports.ErrChatPermissionModeUnsupported
+	}
 	if option.ID == "" || option.Value == "" {
 		return nil
 	}

@@ -139,7 +139,7 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
 	if len(all) != 3+len(catalog)+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
@@ -188,7 +188,7 @@ func TestMCPListsBothTools(t *testing.T) {
 }
 
 func TestMCPHTMLRenderPublishesThePageWithItsImages(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, capture := renderServer(t, http.StatusCreated,
 		`{"renderId":"r1","activityId":"a1","path":"/api/v1/sessions/aa-47/renders/r1"}`)
@@ -214,7 +214,7 @@ func TestMCPHTMLRenderPublishesThePageWithItsImages(t *testing.T) {
 // A harness may start the server with exactly the env AO hands it (session,
 // run file, data dir) and no $HOME; a tool call must still reach the daemon.
 func TestMCPToolCallNeedsNoHome(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_PORT", "")
 	t.Setenv("HOME", "")
@@ -237,7 +237,7 @@ func TestMCPHTMLRenderWithArtifactNamesTheFileOrTheError(t *testing.T) {
 			ShownText("r1") + "\nwarning: not saved as artifact: save render artifact: disk full"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "aa-47")
+			setTestSession(t, "aa-47")
 			cfg := setConfigEnv(t)
 			srv, capture := renderServer(t, http.StatusCreated, tc.resp)
 			writeRunFileFor(t, cfg, srv)
@@ -255,7 +255,7 @@ func TestMCPHTMLRenderWithArtifactNamesTheFileOrTheError(t *testing.T) {
 }
 
 func TestMCPHTMLPreviewReturnsTheScreenshotAndReport(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, capture := renderServer(t, http.StatusOK,
 		`{"screenshot":{"mimeType":"image/png","data":"iVBORw0KGgo=","width":390,"height":412},"contentHeight":412,`+
@@ -282,7 +282,7 @@ func TestMCPHTMLPreviewReturnsTheScreenshotAndReport(t *testing.T) {
 // A check that ran without network says so, so the agent knows why remote
 // resources did not load.
 func TestMCPHTMLPreviewSaysWhenTheCheckRanWithoutNetwork(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, _ := renderServer(t, http.StatusOK,
 		`{"screenshot":{"mimeType":"image/png","data":"iVBORw0KGgo=","width":720,"height":120},"contentHeight":120,"consoleMessages":[],"network":"none"}`)
@@ -295,7 +295,7 @@ func TestMCPHTMLPreviewSaysWhenTheCheckRanWithoutNetwork(t *testing.T) {
 }
 
 func TestMCPToolFailuresAreToolResults(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
+	setTestSession(t, "aa-47")
 	cfg := setConfigEnv(t)
 	srv, capture := renderServer(t, http.StatusBadRequest,
 		`{"message":"invalid render: a title is required","code":"RENDER_INVALID","requestId":"q1"}`)
@@ -354,7 +354,7 @@ func TestMCPMalformedFrameEndsTheSession(t *testing.T) {
 }
 
 func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-1")
+	setTestSession(t, "ao-1")
 	t.Setenv("AO_COMPUTER_USE", "")
 	for _, capability := range []string{"", "test-capability"} {
 		t.Setenv("AO_BROWSER_CAPABILITY", capability)

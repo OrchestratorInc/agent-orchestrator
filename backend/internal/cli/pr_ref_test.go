@@ -131,3 +131,9 @@ func TestNumericPRRefOnAnotherMachineNeedsTheURL(t *testing.T) {
 		t.Fatalf("err = %v, want a request for the full PR URL", err)
 	}
 }
+
+func TestLocalPRRefNeverInvokesGH(t *testing.T) {
+	if _, err := (&commandContext{}).resolvePRRef(t.Context(), "12", projectDetails{Path: t.TempDir()}); err == nil {
+		t.Fatal("expected a missing local repository error")
+	}
+}

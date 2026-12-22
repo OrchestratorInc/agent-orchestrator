@@ -1,6 +1,5 @@
 import { AppLink } from "./AppLink";
 import type { ExternalLinkProps } from "@aoagents/product-ui";
-import type { UiControl } from "../lib/ui-usage-registry";
 
 export function ProductExternalLink({
 	ariaLabel,
@@ -14,7 +13,6 @@ export function ProductExternalLink({
 		<AppLink
 			{...props}
 			aria-label={ariaLabel}
-			data-telemetry-id={telemetryId satisfies UiControl | undefined}
 			onClick={stopPropagation ? (event) => event.stopPropagation() : undefined}
 			onPointerDown={stopPropagation ? (event) => event.stopPropagation() : undefined}
 			rel="noopener noreferrer"

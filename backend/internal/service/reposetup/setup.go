@@ -12,12 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// A folder is added to a bot only when it is ready: a Git repo with a commit
-// and an origin remote. CheckRepo says what a picked folder still needs (its
-// gaps) and the ways to fix each one (options); PlanRepoSetup previews an
-// option and ApplyRepoSetup runs it. The user drives all of it from setup
-// cards; the bot never sees setup, and nothing about it is stored.
-
 // RepoGapID is one thing a folder lacks before a bot can use it.
 type RepoGapID string
 
@@ -33,8 +27,7 @@ const (
 type RepoOptionID string
 
 const (
-	// OptionCreateGitHub sets up Git if needed, creates a GitHub repository
-	// and pushes to it.
+	OptionInitLocal    RepoOptionID = "init_local"
 	OptionCreateGitHub RepoOptionID = "create_github"
 	// OptionPickOther drops the folder for another one. The app handles it;
 	// there is nothing to apply.
@@ -54,7 +47,7 @@ type RepoInputField struct {
 
 // RepoOption is a fix the user can pick.
 type RepoOption struct {
-	ID          RepoOptionID     `json:"id" enum:"create_github,pick_other"`
+	ID          RepoOptionID     `json:"id" enum:"init_local,pick_other"`
 	Recommended bool             `json:"recommended,omitempty"`
 	Inputs      []RepoInputField `json:"inputs,omitempty"`
 }
@@ -172,11 +165,7 @@ var ErrRepoOptionInvalid = errors.New("that option doesn't apply to this folder"
 // broad) is refused with an error instead of offered a fix.
 func (s *Service) CheckRepo(ctx context.Context, path string) (RepoCheck, error) {
 	check, _, err := s.git.checkRepo(ctx, path)
-	if err != nil || check.Ready {
-		return check, err
-	}
-	check.Owners = s.git.githubOwners(ctx)
-	return check, nil
+	return check, err
 }
 
 // PlanRepoSetup previews an option for a folder. It changes nothing.
@@ -185,24 +174,17 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	if err != nil {
 		return RepoPlan{}, err
 	}
-	repository, private, err := githubTarget(check, in)
-	if err != nil {
-		return RepoPlan{}, err
+	if in.Option != OptionInitLocal || in.Owner != "" || in.Name != "" || in.Private != nil {
+		return RepoPlan{}, ErrRepoOptionInvalid
 	}
-	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}, Secrets: []string{}}
-	withRemote := func() RepoPlan {
-		if facts.OriginURL == "" {
-			plan.Steps = append(plan.Steps, "github_created", "pushed")
-		}
-		return plan
-	}
+	plan := RepoPlan{Repository: check.Name, Private: true, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}, Secrets: []string{}}
 	if facts.Kind == FolderRepo {
 		secrets, err := committedSecrets(ctx, facts.Path)
 		if err != nil {
 			return RepoPlan{}, err
 		}
 		plan.Secrets = secrets
-		return withRemote(), nil
+		return plan, nil
 	}
 	plan.NewCommit = true
 	if wantGitignore(in) && !facts.HasGitignore {
@@ -216,17 +198,14 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	}
 	plan.Steps = append(plan.Steps, "first_commit")
 	if facts.Kind == FolderEmpty {
-		return withRemote(), nil
+		return plan, nil
 	}
 	if err := previewCommit(ctx, facts, plan.Gitignore, &plan); err != nil {
 		return RepoPlan{}, err
 	}
-	return withRemote(), nil
+	return plan, nil
 }
 
-// ApplyRepoSetup runs an option: Git with a first commit on main if the
-// folder has none, then a new GitHub repository as its origin, pushed. A
-// folder that is ready already is left as it is.
 func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSetupResult, error) {
 	return s.ApplyRepoSetupWithProgress(ctx, in, nil)
 }
@@ -251,12 +230,11 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	if err != nil {
 		return RepoSetupResult{}, err
 	}
+	if in.Option != OptionInitLocal || in.Owner != "" || in.Name != "" || in.Private != nil {
+		return RepoSetupResult{}, ErrRepoOptionInvalid
+	}
 	if check.Ready {
 		return RepoSetupResult{Steps: []RepoSetupStep{}, Check: check}, nil
-	}
-	repository, private, err := githubTarget(check, in)
-	if err != nil {
-		return RepoSetupResult{}, err
 	}
 	gitignore := ""
 	if facts.Kind != FolderRepo && wantGitignore(in) && !facts.HasGitignore {
@@ -274,21 +252,7 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 		}
 	}
 	steps := []RepoSetupStep{}
-	// undoInit puts the folder back as it was when GitHub fails after this
-	// call made it a repo, so a retry starts from the same plan.
-	undoInit := func() {}
 	if facts.Kind != FolderRepo {
-		kind, dir := facts.Kind, facts.Path
-		undoInit = func() {
-			if gitignore != "" {
-				_ = os.Remove(filepath.Join(dir, ".gitignore"))
-			}
-			if kind == FolderUnborn {
-				_, _ = gitOutput(context.WithoutCancel(ctx), dir, "update-ref", "-d", "HEAD")
-				return
-			}
-			_ = os.RemoveAll(filepath.Join(dir, ".git"))
-		}
 		init := InitFolderInput{Path: facts.Path, Confirm: true, onStep: onStep}
 		if gitignore != "" {
 			init.Gitignore = &gitignore
@@ -304,25 +268,6 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 		}
 		files, _ := gitOutput(ctx, facts.Path, "ls-files")
 		steps = append(steps, RepoSetupStep{ID: "first_commit", Detail: fmt.Sprint(countLines(files))})
-		facts, err = s.git.inspectFolder(ctx, facts.Path)
-		if err != nil {
-			return RepoSetupResult{}, err
-		}
-	}
-	if facts.OriginURL == "" {
-		owner, name, _ := strings.Cut(repository, "/")
-		if _, err := s.SetRemote(ctx, RemoteInput{Path: facts.Path, GitHub: &GitHubRemote{Owner: owner, Name: name, Private: &private}, onStep: onStep}); err != nil {
-			undoInit()
-			return RepoSetupResult{}, err
-		}
-		visibility := "private"
-		if !private {
-			visibility = "public"
-		}
-		branch, _ := gitOutput(ctx, facts.Path, "symbolic-ref", "--short", "HEAD")
-		steps = append(steps,
-			RepoSetupStep{ID: "github_created", Detail: visibility},
-			RepoSetupStep{ID: "pushed", Detail: branch})
 	}
 	onStep("")
 	after, _, err := s.git.checkRepo(ctx, facts.Path)
@@ -331,8 +276,7 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	}
 	return RepoSetupResult{
 		Steps:      steps,
-		Repository: repository,
-		URL:        "https://github.com/" + repository,
+		Repository: check.Name,
 		Check:      after,
 	}, nil
 }
@@ -359,11 +303,7 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 	check := RepoCheck{Path: facts.Path, Name: repoNameFromPath(facts.Path)}
 	switch facts.Kind {
 	case FolderRepo:
-		if facts.OriginURL != "" {
-			check.Ready = true
-			return check, facts, nil
-		}
-		check.Gaps = []RepoGap{{ID: GapNoRemote, Options: repoOptions(check.Name)}}
+		check.Ready = true
 	case FolderEmpty, FolderFiles, FolderUnborn:
 		if err := checkFolderSafe(facts.Path); err != nil {
 			return RepoCheck{}, facts, err
@@ -378,50 +318,8 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 	return check, facts, nil
 }
 
-func repoOptions(name string) []RepoOption {
-	return []RepoOption{
-		{ID: OptionCreateGitHub, Recommended: true, Inputs: []RepoInputField{
-			{ID: "owner", Kind: "owner"},
-			{ID: "name", Kind: "text", Default: name},
-			{ID: "visibility", Kind: "choice", Default: "private", Choices: []string{"private", "public"}},
-		}},
-		{ID: OptionPickOther},
-	}
-}
-
-// githubOwners lists the accounts a repository can be created under. A gh
-// that is missing or signed out gives none.
-func (g folderGit) githubOwners(ctx context.Context) []string {
-	login, err := g.gh(ctx, "", "api", "user", "--jq", ".login")
-	if err != nil || strings.TrimSpace(login) == "" {
-		return nil
-	}
-	owners := []string{strings.TrimSpace(login)}
-	if orgs, err := g.gh(ctx, "", "api", "user/orgs", "--jq", ".[].login"); err == nil {
-		for _, org := range strings.Split(orgs, "\n") {
-			if org = strings.TrimSpace(org); org != "" {
-				owners = append(owners, org)
-			}
-		}
-	}
-	return owners
-}
-
-// githubTarget validates the create_github option for a folder with a gap.
-func githubTarget(check RepoCheck, in RepoSetupInput) (string, bool, error) {
-	if in.Option != OptionCreateGitHub || len(check.Gaps) == 0 {
-		return "", false, ErrRepoOptionInvalid
-	}
-	owner := strings.TrimSpace(in.Owner)
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		name = check.Name
-	}
-	if !githubNamePart(owner) || !githubNamePart(name) {
-		return "", false, ErrRemoteInvalid
-	}
-	private := in.Private == nil || *in.Private
-	return owner + "/" + name, private, nil
+func repoOptions(string) []RepoOption {
+	return []RepoOption{{ID: OptionInitLocal, Recommended: true}, {ID: OptionPickOther}}
 }
 
 func wantGitignore(in RepoSetupInput) bool { return in.Gitignore == nil || *in.Gitignore }

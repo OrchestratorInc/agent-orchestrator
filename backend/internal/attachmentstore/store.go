@@ -667,6 +667,13 @@ func (s *Store) openCanonicalRoot(ctx context.Context, create bool) (*os.Root, e
 	return root, err
 }
 
+func (s *Store) SessionDir(id domain.SessionID) string {
+	if s.dataDir == "" || validateSessionID(id) != nil {
+		return ""
+	}
+	return filepath.Join(s.dataDir, durableDir, string(id))
+}
+
 func (s *Store) openCanonicalSession(ctx context.Context, id domain.SessionID, create bool) (*os.Root, error) {
 	root, err := s.openCanonicalRoot(ctx, create)
 	if err != nil {

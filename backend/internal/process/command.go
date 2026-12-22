@@ -11,6 +11,7 @@ import (
 // transient console windows for CLI tools launched by the desktop daemon.
 func Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
+	secureManagedCommand(cmd, name, args)
 	configureHidden(cmd)
 	return cmd
 }
@@ -18,6 +19,7 @@ func Command(name string, args ...string) *exec.Cmd {
 // CommandContext is Command with cancellation support.
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // Callers intentionally select argv; project hooks execute user-authored shell commands.
+	secureManagedCommand(cmd, name, args)
 	configureHidden(cmd)
 	return cmd
 }

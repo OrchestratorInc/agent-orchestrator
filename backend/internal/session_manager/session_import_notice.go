@@ -27,5 +27,15 @@ func ImportFailureNotice(err error) (message string, ok bool) {
 	if errors.As(err, &setup) {
 		return setup.Error(), true
 	}
+	if err != nil {
+		switch osErrorCause(err) {
+		case "disk_full":
+			return "There is not enough disk space to prepare this chat's workspace. Free up space and retry.", true
+		case "permission":
+			return "Orchestrator cannot access the original project or its workspace. Check folder permissions and retry.", true
+		case "path_too_long":
+			return "A path in this project is too long to create the chat's workspace. Use a shorter project path and retry.", true
+		}
+	}
 	return "", false
 }

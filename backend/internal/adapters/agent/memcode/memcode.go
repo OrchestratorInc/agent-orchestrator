@@ -5,6 +5,7 @@ package memcode
 import (
 	"context"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,7 @@ var binarySpec = binaryutil.BinarySpec{Label: "memcode", Names: []string{"memcod
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cmd := process.CommandContext(ctx, path, "--version")
-	cmd.Env = append(os.Environ(), "MEMCODE_AUTO_UPDATE=off")
+	cmd.Env = append(agentlaunch.EnvironmentFor("", os.Environ()), "MEMCODE_AUTO_UPDATE=off")
 	b, err := cmd.CombinedOutput()
 	return err == nil && strings.Contains(string(b), "memcode")
 }}
@@ -54,6 +55,9 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 
 // GetLaunchCommand implements the native TUI adapter contract.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("memcode"); err != nil {
+		return nil, err
+	}
 	if cfg.Config.Mode != "" || cfg.Config.Effort != "" {
 		return nil, errors.New("memcode mode/effort overrides are unsupported")
 	}
@@ -68,16 +72,8 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 	args := []string{binary, "run"}
-	switch cfg.Permissions {
-	case ports.PermissionModeAcceptEdits:
-		return nil, errors.New("memcode does not support accept-edits")
-	case ports.PermissionModeAuto:
-		args = append(args, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		args = append(args, "--allow-all")
-	default:
-		args = append(args, "--ask")
-	}
+
+	args = append(args, "--ask")
 	return providerenv.Command(args, cfg.Env), nil
 }
 

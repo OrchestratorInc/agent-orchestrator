@@ -2,11 +2,11 @@ package chat
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -18,9 +18,5 @@ func captureChatFault(ctx context.Context, err error, harness domain.AgentHarnes
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
 		return
 	}
-	extra := map[string]string{"agent": string(harness)}
-	if reason != "" {
-		extra["reason"] = reason
-	}
-	sentryobs.CaptureBackground(context.WithoutCancel(ctx), err, "chat", operation, extra)
+	slog.WarnContext(ctx, "local agent operation failed", "operation", operation)
 }

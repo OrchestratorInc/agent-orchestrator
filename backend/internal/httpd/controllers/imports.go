@@ -39,8 +39,7 @@ func (c *ImportController) Register(r chi.Router) {
 	r.Post("/import", c.run)
 	r.Post("/imports/validate", c.validate)
 	r.Post("/imports/prepare-git", c.prepareGit)
-	r.Get("/imports/github-owners", c.githubOwners)
-	r.Get("/imports/github-availability", c.githubAvailability)
+
 }
 
 func (c *ImportController) github(w http.ResponseWriter, r *http.Request, method, path string) (ImportGitHubService, bool) {

@@ -7,7 +7,6 @@ import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 export function ProjectBoardActions({ actions, placement, quiet = false, cloud = false, style }: {
@@ -35,13 +34,11 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 			<TooltipTrigger asChild>
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
-						data-telemetry-id="topbar.open_orchestrator"
 						aria-label={orchestratorReplyLabel(activity ? t("shell.orchestratorWithActivity", { activity }) : actionLabel, activity && orchestratorReply === "working" ? null : orchestratorReply, t)}
 						aria-busy={busy}
 						data-priority={header ? "secondary" : undefined}
 						disabled={busy}
 						onClick={() => {
-							if (header) captureTopbarAction("open_orchestrator", "board");
 							openOrchestrator();
 						}}
 						variant={orchestratorVariant}
@@ -63,13 +60,11 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 			<TooltipTrigger asChild>
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
-						data-telemetry-id="topbar.new_task"
 						data-ao-target="new-chat"
 						aria-label={t("shell.newTask")}
 						data-priority={header ? "primary" : undefined}
 						disabled={isProjectRestarting || isProvisioning}
 						onClick={() => {
-							if (header) captureTopbarAction("new_task", "board");
 							openNewTask();
 						}}
 						// The header's one filled action is New task.

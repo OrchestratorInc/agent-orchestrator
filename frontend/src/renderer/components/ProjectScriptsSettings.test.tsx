@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { terminateSessionMutationKey } from "../hooks/useTerminateSession";
+import { aoBridge } from "../lib/bridge";
 import { ProjectScriptsSettings } from "./ProjectScriptsSettings";
 
 const { getMock, putMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), postMock: vi.fn() }));
@@ -12,10 +13,12 @@ const config = {
 	postCreate: ["echo first", "echo second"],
 	preRemove: ["docker compose down", "rm -rf .cache/tmp"],
 	autoReview: true,
+	scriptTrust: "a".repeat(64),
 };
 
 beforeEach(() => {
-	getMock.mockReset().mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Example", kind: "single_repo", config } } });
+	vi.spyOn(aoBridge.app, "approveScripts").mockResolvedValue("a".repeat(64));
+	getMock.mockReset().mockResolvedValue({ data: { status: "ok", project: { id: "p", path: "/repo", name: "Example", kind: "single_repo", config } } });
 	putMock.mockReset().mockResolvedValue({ data: { status: "ok" } });
 	postMock.mockReset().mockResolvedValue({ data: { ok: true, cleaned: ["session-1"], alreadyGone: [], skipped: [{ sessionId: "session-2", reason: "workspace has uncommitted changes" }] } });
 });
@@ -34,7 +37,7 @@ it("retains drafts across tabs and saves both ordered lists with the latest unre
 	fireEvent.change(screen.getByLabelText("Step 2"), { target: { value: "rm -rf .tmp" } });
 	await userEvent.click(screen.getByRole("tab", { name: "Setup" }));
 	expect(screen.getByLabelText("Step 2")).toHaveValue("echo updated");
-	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Renamed", kind: "single_repo", config: { ...config, env: { TOKEN: "latest-value" } } } } });
+	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", path: "/repo", name: "Renamed", kind: "single_repo", config: { ...config, env: { TOKEN: "latest-value" } } } } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
 	expect(putMock.mock.calls[0][1].body).toEqual({ displayName: "Renamed", config: {
@@ -85,7 +88,7 @@ it("keeps unsaved edits and disables retry when saving fails", async () => {
 });
 
 it("allows scratch setup without enabling cleanup or changing its stored cleanup config", async () => {
-	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Scratch", kind: "scratch", config } } });
+	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", path: "/repo", name: "Scratch", kind: "scratch", config } } });
 	renderScripts();
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "echo scratch" } });
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
@@ -98,7 +101,7 @@ it("allows scratch setup without enabling cleanup or changing its stored cleanup
 });
 
 it("gives local steps the same time limit field, with no limit by default for Cleanup", async () => {
-	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Example", kind: "single_repo", config: {
+	getMock.mockResolvedValue({ data: { status: "ok", project: { id: "p", path: "/repo", name: "Example", kind: "single_repo", config: {
 		...config, postCreate: ["# ao-timeout: 30m\nnpm ci"], preRemove: ["docker compose down"],
 	} } } });
 	renderScripts();
@@ -129,4 +132,14 @@ it("shows the next step's time limit tooltip at once when moving from one field 
 	await user.hover(second);
 	// The fields share one tooltip provider, which skips the open delay.
 	expect(second).toHaveAttribute("data-state", "instant-open");
+});
+
+it("does not save setup commands after a canceled approval", async () => {
+	vi.mocked(aoBridge.app.approveScripts).mockResolvedValueOnce(undefined);
+	renderScripts();
+	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "echo changed" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(await screen.findByText(/Scripts were not approved/)).toBeInTheDocument();
+	expect(aoBridge.app.approveScripts).toHaveBeenCalledWith(expect.objectContaining({ id: "p", path: "/repo", postCreate: ["echo changed", "echo second"] }));
+	expect(putMock).not.toHaveBeenCalled();
 });

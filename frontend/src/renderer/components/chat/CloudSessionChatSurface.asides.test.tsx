@@ -1104,7 +1104,11 @@ describe("comment threads", () => {
 		renderSurface();
 		const pane = await screen.findByTestId("aside-pane");
 		const edit = async (text: string) => {
-			const row = await waitFor(() => pane.querySelector<HTMLElement>("[data-aside-entry='cr-1']")!);
+			const row = await waitFor(() => {
+				const entry = pane.querySelector<HTMLElement>("[data-aside-entry='cr-1']");
+				expect(entry).toBeInTheDocument();
+				return entry!;
+			});
 			await user.click(within(row).getByRole("button", { name: "Comment actions" }));
 			await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
 			const box = within(row).getByRole("textbox", { name: "Edit" });

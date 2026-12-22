@@ -11,35 +11,40 @@ import (
 	"testing"
 )
 
-func TestResolveUsesLiveRemoteHeadInsteadOfCheckedOutBranch(t *testing.T) {
-	origin, repo := remoteRepo(t, "dev")
-	runGit(t, repo, "switch", "-c", "feature/temporary")
-	updater := filepath.Join(filepath.Dir(repo), "updater")
-	run(t, "git", "clone", origin, updater)
-	configureGit(t, updater)
-	if err := os.WriteFile(filepath.Join(updater, "remote.txt"), []byte("new remote tip\n"), 0o644); err != nil {
-		t.Fatalf("write remote update: %v", err)
-	}
-	runGit(t, updater, "add", "remote.txt")
-	runGit(t, updater, "commit", "-m", "advance remote default")
-	runGit(t, updater, "push", "origin", "dev")
-	wantSHA := gitOutput(t, origin, "rev-parse", "refs/heads/dev")
-
-	// Make the local cache stale. The live bare repository still advertises dev.
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if resolution.Branch != "dev" || resolution.Remote != "origin" || resolution.Source != SourceLiveRemoteHead {
-		t.Fatalf("resolution = %#v, want live origin/dev (origin %s)", resolution, origin)
-	}
-	if got := gitOutput(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/dev" {
-		t.Fatalf("cached remote HEAD = %q, want refs/remotes/origin/dev", got)
-	}
-	if got := gitOutput(t, repo, "rev-parse", resolution.Ref); got != wantSHA {
-		t.Fatalf("fetched default SHA = %s, want live remote tip %s", got, wantSHA)
+func TestResolveNeverContactsRemoteOrCredentialHelpers(t *testing.T) {
+	for _, remote := range []string{"", "https://github.com/example/fixture.git", "ssh://example.invalid/local.git"} {
+		repo := localRepo(t, "feature/local")
+		if remote != "" {
+			runGit(t, repo, "remote", "add", "origin", remote)
+		}
+		runGit(t, repo, "update-ref", "refs/remotes/origin/base", "HEAD")
+		runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/base")
+		config := gitOutput(t, repo, "config", "--local", "--list")
+		r := New("", func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if name != "git" || len(args) < 3 {
+				t.Fatalf("unexpected helper: %s", name)
+			}
+			switch args[2] {
+			case "symbolic-ref", "rev-parse", "check-ref-format":
+			default:
+				t.Fatalf("unexpected command: %q", args)
+			}
+			return runCommand(ctx, name, args...)
+		})
+		ctx := context.Background()
+		got, err := r.Resolve(ctx, ctx, repo)
+		if err != nil || got.Ref != "refs/heads/feature/local" || got.Source != SourceLocalHead || got.Remote != "" {
+			t.Fatalf("local default: %#v %v", got, err)
+		}
+		if err := r.RefreshRemoteHead(ctx, ctx, repo); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitOutput(t, repo, "config", "--local", "--list"); got != config {
+			t.Fatal("changed local git config")
+		}
+		if got := gitOutput(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/base" {
+			t.Fatal("rewrote cached HEAD")
+		}
 	}
 }
 
@@ -48,6 +53,8 @@ func TestResolveFallsBackToCachedHeadWhenRemoteIsOffline(t *testing.T) {
 	if err := os.Rename(origin, origin+".offline"); err != nil {
 		t.Fatalf("take origin offline: %v", err)
 	}
+
+	runGit(t, repo, "switch", "--detach")
 
 	resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if err != nil {
@@ -58,9 +65,11 @@ func TestResolveFallsBackToCachedHeadWhenRemoteIsOffline(t *testing.T) {
 	}
 }
 
-func TestResolveNeverFallsBackToCurrentOrConventionalBranch(t *testing.T) {
+func TestResolveDetachedNeverGuessesConventionalBranch(t *testing.T) {
 	repo := localRepo(t, "main")
 	runGit(t, repo, "switch", "-c", "feature/temporary")
+
+	runGit(t, repo, "switch", "--detach")
 
 	_, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if !errors.Is(err, ErrUnresolved) {
@@ -76,6 +85,8 @@ func TestResolveUsesBranchAORecordedAtInitialization(t *testing.T) {
 	runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "main")
 	runGit(t, repo, "switch", "-c", "feature/temporary")
 
+	runGit(t, repo, "switch", "--detach")
+
 	resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -85,7 +96,7 @@ func TestResolveUsesBranchAORecordedAtInitialization(t *testing.T) {
 	}
 }
 
-func TestResolveBackfillsLegacyAOInitializedRepository(t *testing.T) {
+func TestResolveReadsLegacyAOInitializedRepositoryWithoutBackfill(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		author  string
@@ -103,6 +114,8 @@ func TestResolveBackfillsLegacyAOInitializedRepository(t *testing.T) {
 			runGit(t, repo, "commit", "--allow-empty", "-m", tc.subject)
 			runGit(t, repo, "switch", "-c", "feature/temporary")
 
+			runGit(t, repo, "switch", "--detach")
+
 			resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 			if err != nil {
 				t.Fatalf("Resolve legacy repository: %v", err)
@@ -110,8 +123,8 @@ func TestResolveBackfillsLegacyAOInitializedRepository(t *testing.T) {
 			if resolution.Branch != legacyDefaultBranch || resolution.Ref != "refs/heads/main" || resolution.Source != SourceAOInitialized {
 				t.Fatalf("resolution = %#v, want backfilled AO main", resolution)
 			}
-			if got := gitOutput(t, repo, "config", "--local", "--get", ManagedDefaultConfigKey); got != legacyDefaultBranch {
-				t.Fatalf("backfilled marker = %q, want %q", got, legacyDefaultBranch)
+			if out, err := exec.Command("git", "-C", repo, "config", "--local", "--get", ManagedDefaultConfigKey).Output(); err == nil || len(out) > 0 {
+				t.Fatal("backfilled legacy repository configuration")
 			}
 		})
 	}
@@ -139,6 +152,7 @@ func TestResolveRequiresPrimaryRemoteWhenSeveralExist(t *testing.T) {
 	runGit(t, repo, "symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/dev")
 
 	resolver := New("", nil)
+	runGit(t, repo, "switch", "--detach")
 	if _, err := resolver.Resolve(context.Background(), context.Background(), repo); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("ambiguous Resolve error = %v, want ErrUnresolved", err)
 	}
@@ -247,14 +261,14 @@ func TestResolveAOInitializedEmptyCloneBeforeAndAfterFirstPush(t *testing.T) {
 				} else {
 					got, err = resolver.Resolve(ctx, ctx, repo)
 				}
-				if err != nil || got.Ref != "refs/heads/main" || got.Source != SourceAOInitialized {
+				if err != nil || got.Ref != "refs/heads/feature/work" || got.Source != SourceLocalHead {
 					t.Fatalf("before first push (inspect=%v): %#v, %v", inspect, got, err)
 				}
 			}
 			runGit(t, repo, "push", "origin", "main:trunk")
 			runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
 			got, err := resolver.Resolve(ctx, ctx, repo)
-			if err != nil || got.Branch != "trunk" || got.Source != SourceLiveRemoteHead {
+			if err != nil || got.Branch != "feature/work" || got.Source != SourceLocalHead {
 				t.Fatalf("after first push: %#v, %v", got, err)
 			}
 		})
@@ -267,6 +281,7 @@ func TestAOInitializedFallbackRejectsExistingRemoteBranches(t *testing.T) {
 	runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "dev")
 	runGit(t, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/missing")
+	runGit(t, repo, "switch", "--detach")
 	_, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("Resolve = %v, want unresolved remote", err)
@@ -284,6 +299,7 @@ func TestAOInitializedFallbackDoesNotOverrideKnownRemoteDefault(t *testing.T) {
 		}
 		return runCommand(ctx, binary, args...)
 	})
+	runGit(t, repo, "switch", "--detach")
 	_, err := resolver.Resolve(context.Background(), context.Background(), repo)
 	if !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("Resolve = %v, want unresolved fetch rather than local main", err)
@@ -297,6 +313,8 @@ func TestResolveFallsBackToSingleRemoteTrackingBranchWithoutCachedHead(t *testin
 	if err := os.Rename(origin, origin+".offline"); err != nil {
 		t.Fatalf("take origin offline: %v", err)
 	}
+
+	runGit(t, repo, "switch", "--detach")
 
 	resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if err != nil {
@@ -322,6 +340,8 @@ func TestResolveFallsBackToUnambiguousMainOrMasterTrackingBranch(t *testing.T) {
 			if err := os.Rename(origin, origin+".offline"); err != nil {
 				t.Fatalf("take origin offline: %v", err)
 			}
+
+			runGit(t, repo, "switch", "--detach")
 
 			resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 			if err != nil {
@@ -356,6 +376,7 @@ func TestFallbackRemoteBranchBatchesRefInspection(t *testing.T) {
 		}
 		return runCommand(ctx, binary, args...)
 	})
+	runGit(t, repo, "switch", "--detach")
 	got, err := resolver.Resolve(context.Background(), context.Background(), repo)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -385,90 +406,12 @@ func TestResolveStaysUnresolvedWhenRemoteTrackingBranchesAreAmbiguous(t *testing
 				t.Fatalf("take origin offline: %v", err)
 			}
 
+			runGit(t, repo, "switch", "--detach")
+
 			_, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 			if !errors.Is(err, ErrUnresolved) {
 				t.Fatalf("Resolve error = %v, want ErrUnresolved", err)
 			}
 		})
-	}
-}
-
-func TestResolveRetriesGitHubHTTPSWithGHCredentialHelperOnAuthFailure(t *testing.T) {
-	_, repo := remoteRepo(t, "dev")
-	runGit(t, repo, "remote", "set-head", "origin", "-d")
-	runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/dev")
-	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/acme/paceui.com.git")
-
-	var sawRetryLSRemote, sawRetryFetch bool
-	resolver := New("", func(ctx context.Context, binary string, args ...string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		hasGHHelper := strings.Contains(joined, "credential.helper=!gh auth git-credential")
-		if strings.Contains(joined, "ls-remote") {
-			if !hasGHHelper {
-				return nil, commandError{
-					command: binary + " " + joined,
-					output:  "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-					err:     errors.New("exit status 128"),
-				}
-			}
-			sawRetryLSRemote = true
-			return []byte("ref: refs/heads/dev\tHEAD\nabc123\tHEAD\n"), nil
-		}
-		if strings.Contains(joined, "fetch") {
-			if !hasGHHelper {
-				t.Fatalf("fetch did not reuse gh credential helper args: %v", args)
-			}
-			sawRetryFetch = true
-			runGit(t, repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
-			return nil, nil
-		}
-		return runCommand(ctx, binary, args...)
-	})
-	resolver.lookPath = func(name string) (string, error) {
-		if name == "gh" {
-			return "/usr/bin/gh", nil
-		}
-		return "", exec.ErrNotFound
-	}
-
-	got, err := resolver.Resolve(context.Background(), context.Background(), repo)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if !sawRetryLSRemote || !sawRetryFetch {
-		t.Fatalf("expected gh credential retry for both ls-remote (%v) and fetch (%v)", sawRetryLSRemote, sawRetryFetch)
-	}
-	if got.Branch != "dev" || got.Source != SourceLiveRemoteHead {
-		t.Fatalf("resolution = %#v, want live dev", got)
-	}
-}
-
-func TestResolveSkipsGHCredentialRetryForNonGitHubRemote(t *testing.T) {
-	_, repo := remoteRepo(t, "dev")
-	runGit(t, repo, "remote", "set-head", "origin", "-d")
-	runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/dev")
-	runGit(t, repo, "remote", "set-url", "origin", "https://gitlab.com/acme/repo.git")
-
-	lsRemoteCalls := 0
-	resolver := New("", func(ctx context.Context, binary string, args ...string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "ls-remote") {
-			lsRemoteCalls++
-			return nil, commandError{
-				command: binary + " " + joined,
-				output:  "fatal: could not read Username for 'https://gitlab.com': terminal prompts disabled",
-				err:     errors.New("exit status 128"),
-			}
-		}
-		return runCommand(ctx, binary, args...)
-	})
-	resolver.lookPath = func(string) (string, error) { return "/usr/bin/gh", nil }
-
-	_, err := resolver.Resolve(context.Background(), context.Background(), repo)
-	if !errors.Is(err, ErrUnresolved) {
-		t.Fatalf("Resolve = %v, want ErrUnresolved", err)
-	}
-	if lsRemoteCalls != 1 {
-		t.Fatalf("ls-remote calls = %d, want 1 (no gh retry for non-GitHub remote)", lsRemoteCalls)
 	}
 }

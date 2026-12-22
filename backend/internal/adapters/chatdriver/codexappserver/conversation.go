@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -72,9 +71,10 @@ type conversation struct {
 	// account its refusals belong to. Empty is the computer's own.
 	codexHome string
 	// asyncCompaction turns on async_compaction for the thread.
-	asyncCompaction bool
-	readOnly        bool
-	disableNetwork  bool
+	asyncCompaction   bool
+	readOnly          bool
+	disableNetwork    bool
+	nativePermissions bool
 	// noFileEdits pins the read-only sandbox for an orchestrator that writes only
 	// its artifacts: patches inside writableDir follow the user's mode, others
 	// are declined.
@@ -548,6 +548,12 @@ const codexFastServiceTier = "priority"
 
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.launchMode == ports.PermissionModeAsk && msg.Settings.Approval != ports.PermissionModeAsk && msg.Settings.Approval != "" {
+		return ports.ChatTurnRef{}, ports.ErrChatPermissionModeUnsupported
+	}
+	if err := ports.ValidateLaunch("codex", msg.Settings.Approval, msg.Settings.Model, msg.Settings.Effort); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
 	input := make([]any, 0, 1+len(msg.Content))
 	if strings.TrimSpace(msg.Text) != "" {
 		input = append(input, map[string]any{"type": "text", "text": msg.Text})
@@ -582,7 +588,11 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
-	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
+	settings := msg.Settings
+	if c.nativePermissions && settings.Approval == ports.PermissionModeDefault && ports.NormalizePermissionMode(c.turnMode) == ports.PermissionModeDefault {
+		settings.Approval = ""
+	}
+	applyTurnSettings(params, settings, c.readOnly, c.noFileEdits, c.disableNetwork)
 	if msg.Settings.Approval != "" {
 		c.mu.Lock()
 		c.turnMode = msg.Settings.Approval
@@ -670,14 +680,14 @@ func applyTurnSettings(
 		policy, _, reviewer := noFileEditsApproval()
 		params["approvalPolicy"] = policy
 		params["approvalsReviewer"] = reviewer
-		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": !disableNetwork}
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	}
 	if readOnly {
 		// Reviewers need gh and ao review submit; text-only background calls
 		// explicitly disable that tool network access.
 		params["approvalPolicy"] = "never"
 		params["approvalsReviewer"] = "user"
-		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": !disableNetwork}
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	}
 }
 
@@ -686,11 +696,11 @@ func applyTurnSettings(
 func turnSandboxPolicy(sandbox string) map[string]any {
 	switch sandbox {
 	case "workspace-write":
-		return map[string]any{"type": "workspaceWrite"}
+		return map[string]any{"type": "workspaceWrite", "networkAccess": false}
 	case "read-only":
 		return map[string]any{"type": "readOnly"}
 	default:
-		return map[string]any{"type": "dangerFullAccess"}
+		return map[string]any{"type": "readOnly", "networkAccess": false}
 	}
 }
 
@@ -1138,7 +1148,6 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
 			return map[string]any{"decision": "decline"}, nil
 		}
-		return map[string]any{"decision": "accept"}, nil
 	}
 	if req.Method == "item/fileChange/requestApproval" && c.noFileEdits {
 		// An orchestrator writes only its artifacts: any other patch is declined,
@@ -1146,9 +1155,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		if !c.patchOnlyInside(req.Params) {
 			return map[string]any{"decision": "decline"}, nil
 		}
-		if c.acceptsEdits() {
-			return map[string]any{"decision": "accept"}, nil
-		}
+
 	}
 
 	decisions, summary, detail, turnID := parseApproval(req.Method, req.Params)
@@ -1156,6 +1163,9 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		decisions, summary, detail, turnID = tool.decisions(), tool.summary(), tool.detail(req.Method), tool.TurnID
 	}
 
+	if len(decisions) == 0 {
+		return nil, errors.New("provider did not offer a decision for this individual request")
+	}
 	offered := make(map[string]json.RawMessage, len(decisions))
 	for _, option := range decisions {
 		offered[option.ID] = option.Raw
@@ -1260,14 +1270,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 	return true
 }
 
-// acceptsEdits reports whether the user's mode for this turn accepts edits
-// without asking. For Codex only ask mode asks (see approvalSettings).
-func (c *conversation) acceptsEdits() bool {
-	c.mu.Lock()
-	mode := cmp.Or(c.turnMode, c.launchMode)
-	c.mu.Unlock()
-	return ports.NormalizePermissionMode(mode) != ports.PermissionModeAsk
-}
+func (c *conversation) acceptsEdits() bool { return false }
 
 // refuseDynamicToolCall declines a request to run a tool AO never offered.
 //
@@ -1521,7 +1524,7 @@ func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionO
 
 	options := make([]ports.ChatDecisionOption, 0, len(p.AvailableDecisions))
 	for _, raw := range p.AvailableDecisions {
-		if opt, ok := decisionOption(raw); ok {
+		if opt, ok := decisionOption(raw); ok && (opt.Kind == ports.ChatDecisionAllowOnce || opt.Kind == ports.ChatDecisionRejectOnce) {
 			options = append(options, opt)
 		}
 	}
@@ -1649,13 +1652,6 @@ func parseToolApproval(params json.RawMessage) *toolApproval {
 
 func (t *toolApproval) decisions() []ports.ChatDecisionOption {
 	ids := []string{"accept", "cancel"}
-	var one string
-	var many []string
-	_ = json.Unmarshal(t.Meta.Persist, &one)
-	_ = json.Unmarshal(t.Meta.Persist, &many)
-	if one == "session" || slices.Contains(many, "session") {
-		ids = []string{"accept", "acceptForSession", "cancel"}
-	}
 	out := make([]ports.ChatDecisionOption, 0, len(ids))
 	for _, id := range ids {
 		raw, _ := json.Marshal(id)
@@ -1685,13 +1681,11 @@ func (t *toolApproval) detail(method string) []byte {
 }
 
 func (t *toolApproval) reply(decision ports.ChatDecision) any {
-	if decision.ID != "accept" && decision.ID != "acceptForSession" {
+	if decision.ID != "accept" {
 		return map[string]any{"action": "cancel"}
 	}
 	reply := map[string]any{"action": "accept"}
-	if decision.ID == "acceptForSession" {
-		reply["_meta"] = map[string]any{"persist": "session"}
-	}
+
 	if len(t.RequestedSchema) > 0 && string(t.RequestedSchema) != "null" {
 		reply["content"] = map[string]any{}
 	}

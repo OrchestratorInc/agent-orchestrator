@@ -3,6 +3,7 @@
 package opencodev2
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"context"
@@ -61,6 +62,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the OpenCode 2 launch argv.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("opencode-v2"); err != nil {
+		return nil, err
+	}
 	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
 	if err != nil {
 		return nil, err
@@ -70,6 +74,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand builds the OpenCode 2 restore argv.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("opencode-v2"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -258,12 +265,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 		cmd = append([]string{"env"}, envArgs...)
 	}
 	cmd = append(cmd, binary, "--standalone")
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--dangerously-skip-permissions")
-	}
+
 	if nativeID != "" {
 		cmd = append(cmd, "--session", nativeID)
 	}
@@ -285,6 +287,9 @@ type permissionRule struct {
 // appends agent rules after global rules (last matching permission wins).
 func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.PermissionMode) (string, error) {
 	model = strings.TrimSpace(model)
+	if err := mode.ValidateFor("opencode-v2"); err != nil {
+		return "", err
+	}
 	mode = ports.NormalizePermissionMode(mode)
 	if prompt == "" && model == "" && mode != ports.PermissionModeAcceptEdits && mode != ports.PermissionModeBypassPermissions {
 		return "", nil
@@ -319,12 +324,7 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 		agent["model"] = model
 	}
 	delete(agent, "permissions")
-	switch mode {
-	case ports.PermissionModeAcceptEdits:
-		agent["permissions"] = []permissionRule{{Action: "edit", Resource: "*", Effect: "allow"}}
-	case ports.PermissionModeBypassPermissions:
-		agent["permissions"] = []permissionRule{{Action: "*", Resource: "*", Effect: "allow"}}
-	}
+	agent["permissions"] = []permissionRule{{Action: "*", Resource: "*", Effect: "ask"}}
 	raw, err := json.Marshal(agent)
 	if err != nil {
 		return "", err
@@ -444,7 +444,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 
 // AuthConfigFingerprint keeps environment changes visible when a config file cannot be read.
 func AuthConfigFingerprint(ctx context.Context) (environment, files string) {
-	environment = authFingerprint(ctx, os.Environ(), nil, 0)
+	environment = authFingerprint(ctx, agentlaunch.EnvironmentFor("", os.Environ()), nil, 0)
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if config == "" {
 		user, err := os.UserHomeDir()
@@ -562,7 +562,7 @@ func (p *Plugin) AuthStatusWithStore(ctx context.Context, record func()) (ports.
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
-	cmd.Env = append(providerkeys.EnvList(os.Environ(), ports.AuthEnvironmentOverrides(ctx)), opencode.V2StoreEnv(dataHome)...)
+	cmd.Env = append(providerkeys.EnvList(agentlaunch.EnvironmentFor("", os.Environ()), ports.AuthEnvironmentOverrides(ctx)), opencode.V2StoreEnv(dataHome)...)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if probeCtx.Err() != nil {

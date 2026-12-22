@@ -77,7 +77,8 @@ it("fails closed when Electron preload is missing outside explicit browser previ
 	expect(remove).not.toHaveBeenCalled();
 });
 
-it("explains the desktop requirement when looking up an issue in the browser", async () => {
+it("does not expose online integrations", async () => {
 	const { aoBridge } = await import("./bridge");
-	await expect(aoBridge.app.findArtifactIssues("acme/web", "12")).rejects.toThrow("Open the desktop app");
+	expect("updates" in aoBridge).toBe(false);
+	expect("cloud" in aoBridge).toBe(false);
 });

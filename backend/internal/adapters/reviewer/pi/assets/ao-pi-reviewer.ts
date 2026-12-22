@@ -71,21 +71,9 @@ async function activeManifest(): Promise<ReviewManifest> {
 		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(task.runId) || !/^[0-9a-fA-F]{7,64}$/.test(task.targetSha)) {
 			throw new Error("invalid task in active review manifest");
 		}
-		const url = new URL(task.prUrl);
-		if (url.hostname !== "github.com" || !url.pathname.match(/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+\/?$/)) {
-			throw new Error("invalid pull request in active review manifest");
-		}
+
 	}
 	return parsed;
-}
-
-async function authorizedTask(runId: string, prUrl: string, targetSha: string): Promise<ReviewTask> {
-	const manifest = await activeManifest();
-	const task = manifest.tasks.find((candidate) => candidate.runId === runId);
-	if (!task || task.prUrl !== prUrl || task.targetSha !== targetSha) {
-		throw new Error("run, pull request, and target commit are not an exact active Orchestrator review task");
-	}
-	return task;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -143,7 +131,7 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({ operation: Type.Union([Type.Literal("status"), Type.Literal("diff"), Type.Literal("log"), Type.Literal("show")]), base: Type.Optional(Type.String()), head: Type.Optional(Type.String()), path: Type.Optional(Type.String()), maxCount: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) }),
 		async execute(_id, params, signal) {
 			try {
-				const prefix = ["--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "diff.external="];
+				const prefix = ["--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c","protocol.allow=never","-c","log.showSignature=false", "-c", "diff.external="];
 				let args: string[];
 				if (params.operation === "status") args = ["status", "--short", "--branch"];
 				else if (params.operation === "log") args = ["log", "--no-ext-diff", "--no-textconv", "--oneline", "--decorate", `--max-count=${params.maxCount ?? 50}`, `${safeRef(params.base, "HEAD~20")}..${safeRef(params.head, "HEAD")}`];
@@ -156,35 +144,10 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
-		name: "github_post_review",
-		label: "Post GitHub review",
-		description: "Post one COMMENT review, including optional inline findings, to the exact run, pull request, and target commit authorized by Orchestrator's active manifest. Returns the GitHub review id.",
-		parameters: Type.Object({ runId: Type.String(), prUrl: Type.String(), targetSha: Type.String(), body: Type.String(), comments: Type.Optional(Type.Array(Type.Object({ path: Type.String(), line: Type.Integer({ minimum: 1 }), body: Type.String() }))) }),
-		async execute(_id, params, signal) {
-			let dir = "";
-			try {
-				const task = await authorizedTask(params.runId, params.prUrl, params.targetSha);
-				const url = new URL(params.prUrl);
-				const match = url.hostname === "github.com" && url.pathname.match(/^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/);
-				if (!match) throw new Error("unsupported GitHub pull request URL");
-				for (const comment of params.comments ?? []) {
-					const normalized = comment.path.replaceAll("\\", "/");
-					if (normalized.startsWith("/") || normalized.split("/").includes("..")) throw new Error("invalid inline comment path");
-				}
-				dir = await mkdtemp(join(promptRoot, "github-review-"));
-				const input = join(dir, "review.json");
-				await writeFile(input, JSON.stringify({ event: "COMMENT", body: params.body, commit_id: task.targetSha, ...(params.comments?.length ? { comments: params.comments } : {}) }), { mode: 0o600 });
-				return await run(pi, "gh", ["api", "--method", "POST", `repos/${match[1]}/${match[2]}/pulls/${match[3]}/reviews`, "--input", input, "--jq", ".id"], signal);
-			} catch (error) { return result(String(error), true); }
-			finally { if (dir) await rm(dir, { recursive: true, force: true }); }
-		},
-	});
-
-	pi.registerTool({
 		name: "ao_review_submit",
 		label: "Submit Orchestrator review",
 		description: "Submit structured results for run ids in Orchestrator's exact active review manifest. The worker session is fixed by Orchestrator.",
-		parameters: Type.Object({ reviews: Type.Array(Type.Object({ runId: Type.String(), verdict: Type.Union([Type.Literal("approved"), Type.Literal("changes_requested")]), githubReviewId: Type.Optional(Type.String()), body: Type.String() }), { minItems: 1 }) }),
+		parameters: Type.Object({ reviews: Type.Array(Type.Object({ runId: Type.String(), verdict: Type.Union([Type.Literal("approved"), Type.Literal("changes_requested")]), body: Type.String() }), { minItems: 1 }) }),
 		async execute(_id, params, signal) {
 			let dir = "";
 			try {

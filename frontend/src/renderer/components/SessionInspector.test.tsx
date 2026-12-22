@@ -936,7 +936,7 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("merges a ready cloud pull request through the control plane", async () => {
+  it("refuses to merge a cached cloud pull request even when a legacy bridge is present", async () => {
     const requests: Array<{ path: string; method: string; body?: string }> = [];
     const originalBridge = (window as unknown as { aoBridge?: unknown }).aoBridge;
     (window as unknown as { aoBridge?: unknown }).aoBridge = {
@@ -947,7 +947,7 @@ describe("SessionInspector PR section", () => {
     };
     try {
       const readyPR = prSummary(7, "open", { headSha: "abc123" });
-      renderWithQuery(
+      const { queryClient } = renderWithQuery(
         <SessionInspector session={session([pr(7, "open")], { cloud: {
           orgId: "cloud-org-1", sandboxProvider: "docker", desiredState: "running", observedState: "running",
         } })} />,
@@ -955,15 +955,17 @@ describe("SessionInspector PR section", () => {
         (client) => {
           client.setQueryData(settingsQueryKey, {
             defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
-            cloudEnabled: true, cloudControlPlaneUrl: "https://staging-api.aoagents.dev",
+            cloudEnabled: true, cloudControlPlaneUrl: "https://legacy.invalid",
           });
-          client.setQueryData(["cloud-session-scm-summary", "https://staging-api.aoagents.dev", "cloud-org-1", "sess-1"], { prs: [readyPR], linkedPrs: [] });
+          client.setQueryDefaults(["cloud-session-scm-summary"], { retryDelay: 1 });
+          client.setQueryData(["cloud-session-scm-summary", "https://legacy.invalid", "cloud-org-1", "sess-1"], { prs: [readyPR], linkedPrs: [] });
         },
       );
       fireEvent.click(screen.getByRole("button", { name: "Merge PR #7" }));
-      await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.path.endsWith("/pull-requests/7/merge"))).toBe(true));
-      const merge = requests.find((request) => request.method === "POST" && request.path.endsWith("/pull-requests/7/merge"));
-      expect(JSON.parse(merge?.body ?? "{}")) .toEqual({ prUrl: readyPR.url, expectedHeadSha: "abc123" });
+      await waitFor(() => expect(queryClient.getMutationCache().getAll().map(({ state }) => state)).toContainEqual(
+        expect.objectContaining({ status: "error", error: expect.objectContaining({ message: "Online services are unavailable." }) }),
+      ));
+      expect(requests).toHaveLength(0);
       expect(postCallsFor("/api/v1/prs/{id}/merge")).toHaveLength(0);
     } finally {
       (window as unknown as { aoBridge?: unknown }).aoBridge = originalBridge;
@@ -5487,7 +5489,7 @@ describe("SessionInspector summary reviews", () => {
       <SessionInspector
         session={session([pr(3, "open")], {
           reviewerHarness: "codex",
-          reviewerConfig: { model: "gpt-5", permissions: "bypass-permissions" },
+          reviewerConfig: { model: "gpt-5", permissions: "default" },
         })}
       />,
     );
@@ -5505,7 +5507,7 @@ describe("SessionInspector summary reviews", () => {
         "/api/v1/sessions/{sessionId}/reviews/switch",
         {
           params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" } },
+          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "default" } },
         },
       ),
     );
@@ -5542,7 +5544,7 @@ describe("SessionInspector summary reviews", () => {
       <SessionInspector
         session={session([pr(3, "open")], {
           reviewerHarness: "codex",
-          reviewerConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" },
+          reviewerConfig: { model: "gpt-5-mini", permissions: "default" },
         })}
       />,
     );
@@ -5564,7 +5566,7 @@ describe("SessionInspector summary reviews", () => {
         "/api/v1/sessions/{sessionId}/reviews/switch",
         {
           params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", effort: "high", permissions: "bypass-permissions" } },
+          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", effort: "high", permissions: "default" } },
         },
       ),
     );
@@ -6014,7 +6016,7 @@ describe("SessionInspector summary reviews", () => {
         session={session([pr(3, "open")], {
           provider: "codex",
           reviewerHarness: "codex",
-          reviewerConfig: { permissions: "bypass-permissions" },
+          reviewerConfig: { permissions: "default" },
         })}
       />,
     );
@@ -6032,7 +6034,7 @@ describe("SessionInspector summary reviews", () => {
         "/api/v1/sessions/{sessionId}/reviews/switch",
         {
           params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" } },
+          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "default" } },
         },
       ),
     );
@@ -6249,7 +6251,7 @@ describe("SessionInspector summary reviews", () => {
         session={session([pr(3, "open")], {
           provider: "codex",
           reviewerHarness: "codex",
-          reviewerConfig: { permissions: "bypass-permissions" },
+          reviewerConfig: { permissions: "default" },
         })}
       />,
     );
@@ -6277,7 +6279,7 @@ describe("SessionInspector summary reviews", () => {
     // Following the project default (Codex) with a model, effort, and hidden permissions.
     renderWithQuery(
       <SessionInspector
-        session={session([pr(3, "open")], { reviewerConfig: { model: "gpt-5-mini", effort: "high", permissions: "bypass-permissions" } })}
+        session={session([pr(3, "open")], { reviewerConfig: { model: "gpt-5-mini", effort: "high", permissions: "default" } })}
       />,
     );
     await openReviewsSection();

@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async () => true));
-vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 const outcome = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: outcome }));
 const signIn = vi.hoisted(() => vi.fn(async () => undefined));
@@ -81,21 +80,11 @@ describe("orchestrator chat card", () => {
 		expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
 	});
 
-	it("counts itself shown once, with coarse telemetry", () => {
-		show(planCard);
-		const { rerender } = renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
-		rerender(<CloudSuggestionChatCard sessionId="o1" />);
-		expect(capture).toHaveBeenCalledTimes(1);
-		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_shown", expect.objectContaining({ rule: "plan_workers_strain", surface: "orchestrator_chat", workers: "6_10", memory: "85_94", power: "battery" }));
-		expect(useCloudSuggestionsStore.getState().history.shown).toEqual({ "session:o1": 1 });
-	});
-
 	it("Run on this Mac dismisses it for this session", async () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
 		await userEvent.click(screen.getByRole("button", { name: "Run on this Mac" }));
 		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
-		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.objectContaining({ rule: "plan_workers_strain" }));
 		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
 	});
 
@@ -103,7 +92,6 @@ describe("orchestrator chat card", () => {
 		show({ ...planCard, ruleId: "agent_requested", requestId: "r1", reason: { agentText: "Six heavy builds." } });
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
 		await userEvent.click(screen.getByRole("button", { name: "Run on this Mac" }));
-		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.objectContaining({ rule: "agent_requested" }));
 		// The agent hears the answer too.
 		expect(outcome).toHaveBeenCalledWith("r1", "shown");
 		expect(outcome).toHaveBeenLastCalledWith("r1", "dismissed");
@@ -116,18 +104,16 @@ describe("orchestrator chat card", () => {
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...workers.map((id) => workerSession(id)), workerSession("x", { cloud: { orgId: "o" } })]);
 		await userEvent.click(screen.getByRole("button", { name: "Run in cloud" }));
 		expect(useCloudSuggestionsStore.getState().batchMove).toEqual({ sessionIds: workers, suggestion: planCard, surface: "orchestrator_chat" });
-		// Accepted only once a move succeeds.
-		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
 	});
 
-	it("signs in first when signed out, and says so", async () => {
+	it("cannot initiate sign-in through an old suggestion", async () => {
 		show(planCard, { ...signedIn, cloudAccount: { cloudEnabled: true, signedIn: false } });
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
 		await userEvent.click(screen.getByRole("button", { name: "Run in cloud" }));
-		expect(signIn).toHaveBeenCalledTimes(1);
+		expect(signIn).not.toHaveBeenCalled();
 		expect(useCloudSuggestionsStore.getState().batchMove).toBeUndefined();
-		expect(screen.getByRole("status")).toHaveTextContent("Finish signing in in your browser");
-		expect(screen.getByRole("button", { name: "Run in cloud" })).toBeDisabled();
+		expect(screen.queryByText("Finish signing in in your browser")).toBeNull();
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 	});
 });
 
@@ -158,7 +144,6 @@ describe("session list banner", () => {
 		renderWithApp(<CloudSuggestionSidebarBanner />);
 		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
 		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
-		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.anything());
 	});
 
 	it("keeps its buttons out of tab order while the sidebar is collapsed", () => {
@@ -202,16 +187,12 @@ describe("orchestrator in the terminal", () => {
 		expect(within(banner).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		// The same two buttons as the chat card.
 		expect(within(banner).getAllByRole("button").map((button) => button.textContent)).toEqual(["Run on this Mac", "Run in cloud"]);
-		// Counted as shown once, on the session banner surface.
-		expect(capture).toHaveBeenCalledTimes(1);
-		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_shown", expect.objectContaining({ rule: "plan_workers_strain", surface: "session_banner" }));
 	});
 
 	it("leaves the plan to the chat card when the orchestrator is in Chat", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" />, fleet());
 		expect(screen.queryByTestId("cloud-suggestion-session")).not.toBeInTheDocument();
-		expect(capture).not.toHaveBeenCalled();
 	});
 
 	it("shows an agent's own request, in its words", () => {
@@ -235,17 +216,16 @@ describe("orchestrator in the terminal", () => {
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
 		await userEvent.click(screen.getByRole("button", { name: "Run on this Mac" }));
 		expect(screen.queryByTestId("cloud-suggestion-session")).not.toBeInTheDocument();
-		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.objectContaining({ rule: "plan_workers_strain", surface: "session_banner" }));
 		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
 	});
 
-	it("signs in first when signed out, and says so", async () => {
+	it("cannot initiate sign-in through an old suggestion", async () => {
 		show(planCard, { ...signedIn, cloudAccount: { cloudEnabled: true, signedIn: false } });
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
 		await userEvent.click(screen.getByRole("button", { name: "Run in cloud" }));
-		expect(signIn).toHaveBeenCalledTimes(1);
-		expect(screen.getByRole("status")).toHaveTextContent("Finish signing in in your browser");
-		expect(screen.getByRole("button", { name: "Run in cloud" })).toBeDisabled();
+		expect(signIn).not.toHaveBeenCalled();
+		expect(screen.queryByText("Finish signing in in your browser")).toBeNull();
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 	});
 });
 

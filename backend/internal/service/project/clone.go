@@ -185,6 +185,9 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 	if err != nil {
 		return ClonePreparationResult{}, err
 	}
+	if !aoprocess.LocalRepositoryURL(remoteURL) {
+		return ClonePreparationResult{}, apierr.Invalid("LOCAL_REPOSITORY_REQUIRED", "Choose a local file repository URL or add an existing checkout.", nil)
+	}
 	parent, err := normalizePath(in.DestinationParent)
 	if err != nil {
 		return ClonePreparationResult{}, err
@@ -227,7 +230,7 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 	}()
 
 	for attempt := 0; ; attempt++ {
-		args := []string{"clone", "--origin", "origin"}
+		args := []string{"clone", "--no-hardlinks"}
 		stderr := cloneStderr{}
 		if onProgress != nil {
 			// Git only prints progress to a terminal unless asked.
@@ -238,7 +241,6 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 		}
 		cmd := aoprocess.CommandContext(ctx, "git", append(args, "--", remoteURL, temporaryPath)...)
 		aoprocess.ConfigureTreeCancellation(cmd)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
 		cmd.Stderr = &stderr
 		err := cmd.Run()
 		if err == nil {

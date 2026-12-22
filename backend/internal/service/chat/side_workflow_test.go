@@ -67,7 +67,15 @@ func newSideWorkflow(t *testing.T, mode string, harnesses ...domain.AgentHarness
 	var ids atomic.Int64
 	dataDir := t.TempDir()
 	svc := chatsvc.New(chatsvc.Options{Store: changed, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: driver}, AppRunID: "workflow", DataDir: dataDir, SkillSharingEnabled: func(context.Context) bool { return true }, NewID: func() string { return fmt.Sprintf("workflow-%d", ids.Add(1)) }})
-	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: harnessType, WorkspacePath: t.TempDir(), Model: "initial", Effort: "low", Permissions: "default", SystemPrompt: "Frozen instructions", MCPServers: []ports.ChatMCPServerConfig{{Name: "exploration", Type: "stdio", Command: "test-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)}}}})
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: harnessType, WorkspacePath: t.TempDir(),
+		Model: "initial", Effort: "low", Permissions: "default", SystemPrompt: "Frozen instructions",
+		Env: map[string]string{"AO_SESSION_KEY": "main-session-fixture"},
+		MCPServers: []ports.ChatMCPServerConfig{{
+			Name: "exploration", Type: "stdio", Command: "test-mcp",
+			Env: map[string]string{"AO_SESSION_ID": string(testSession), "AO_SESSION_KEY": "main-session-fixture"},
+		}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,11 +766,14 @@ func TestSideCreationFromOlderExcerptUsesLatestCompletedAnchor(t *testing.T) {
 	if env := cfg.MCPServers[0].Env; env["AO_SESSION_ID"] != cfg.Env["AO_SESSION_ID"] || env["AO_SIDE_CONVERSATION_ID"] != side.ID {
 		t.Fatalf("side tool server env = %v, side env session = %q", env, cfg.Env["AO_SESSION_ID"])
 	}
+	if cfg.Env["AO_SESSION_KEY"] != "" || cfg.MCPServers[0].Env["AO_SESSION_KEY"] != "" || strings.Contains(string(side.LaunchConfig), "main-session-fixture") {
+		t.Fatal("side conversation inherited the main session credential")
+	}
 	// Rewriting the side's copy must not touch the main session's servers.
 	h.driver.mu.Lock()
 	mainServers := h.driver.mainConfig.MCPServers
 	h.driver.mu.Unlock()
-	if mainServers[0].Env["AO_SESSION_ID"] != string(testSession) {
+	if mainServers[0].Env["AO_SESSION_ID"] != string(testSession) || mainServers[0].Env["AO_SESSION_KEY"] != "main-session-fixture" {
 		t.Fatalf("main tool server env changed: %v", mainServers[0].Env)
 	}
 }

@@ -67,6 +67,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 //	omp [--append-system-prompt <system prompt>] [--model <model>] [--approval-mode <write|yolo>] [<prompt>]
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("omp"); err != nil {
+		return nil, err
+	}
 	binary, err := p.ompBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -93,6 +96,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // session id. ok=false means the session manager should fall back to a fresh
 // launch.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("omp"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -220,14 +226,8 @@ func appendSystemPrompt(cmd *[]string, inline, file string) error {
 // Empty or unknown modes normalize to default, which defers to the user's own
 // OMP settings.
 func ApprovalMode(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
-		return "write"
-	case ports.PermissionModeBypassPermissions:
-		return "yolo"
-	default:
-		return "default"
-	}
+
+	return "default"
 }
 
 // AppendApprovalModeFlag appends `--approval-mode <mode>` unless the mode is

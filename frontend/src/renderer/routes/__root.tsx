@@ -2,7 +2,6 @@ import { createRootRouteWithContext, Outlet, useRouterState } from "@tanstack/re
 import { useEffect } from "react";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { QueryClient } from "@tanstack/react-query";
-import { captureRendererEvent, routeSurface } from "../lib/telemetry";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 
 export const Route = createRootRouteWithContext<{
@@ -30,7 +29,6 @@ function RootComponent() {
 function RouteViewed() {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 	useEffect(() => {
-		void captureRendererEvent("ao.routes.viewed", { surface: routeSurface(pathname) });
 	}, [pathname]);
 	return null;
 }

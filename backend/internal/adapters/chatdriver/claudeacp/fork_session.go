@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,7 +54,7 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 			return "", errors.Errorf("claude fork: %w", err)
 		}
 	}
-	env := append(os.Environ(), envList(cfg.Env)...)
+	env := append(agentlaunch.EnvironmentFor("", os.Environ()), envList(cfg.Env)...)
 	env = append(env, "CLAUDE_CONFIG_DIR="+configDir)
 	childID, err := runForkScript(ctx, env, sourceID, src, cut)
 	if err != nil {

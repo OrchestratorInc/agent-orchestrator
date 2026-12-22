@@ -1,4 +1,12 @@
-# agent-orchestrator rewrite docs
+# Local fork documentation
+
+Start with the [local build and offline tests](../README.md), [security boundary](local-security.md),
+[privacy notice](../PRIVACY.md) and [acceptance report](security-verification.uk.md).
+The architecture notes below describe the original project. Historical
+references to hosted services, mobile access, tokenless HTTP, releases and
+permissive agent defaults do not describe enabled features or setup steps.
+
+## Original rewrite documentation
 
 Agent Orchestrator runs as a long-running Go backend daemon
 (`backend/`) plus an Electron + TypeScript frontend (`frontend/`). The backend

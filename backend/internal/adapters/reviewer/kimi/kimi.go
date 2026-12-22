@@ -63,7 +63,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	// Preflight builds the permanent interactive command before request-scoped
 	// prompt paths exist.
 	if strings.TrimSpace(inv.TaskPromptRoot) == "" {
-		return ports.ReviewCommandSpec{Argv: []string{binary, "--plan", "--auto"}}, nil
+		return ports.ReviewCommandSpec{Argv: []string{binary, "--plan"}}, nil
 	}
 	if strings.TrimSpace(inv.SystemPromptFile) == "" {
 		return ports.ReviewCommandSpec{}, errors.New("kimi reviewer: system prompt file is required")
@@ -78,7 +78,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		strings.TrimSpace(inv.Prompt),
 	)
 	return ports.ReviewCommandSpec{
-		Argv:           []string{binary, "--plan", "--auto", "--skills-dir", skillsDir},
+		Argv:           []string{binary, "--plan", "--skills-dir", skillsDir},
 		InitialMessage: message,
 	}, nil
 }

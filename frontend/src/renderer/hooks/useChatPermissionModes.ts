@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
-import type { ApprovalMode } from "../types/conversation";
+import { isChatApprovalMode, type ApprovalMode } from "../types/conversation";
 
 /**
  * The permission modes each asked chat agent runs in, strictest first, and why
@@ -22,7 +22,7 @@ export function useChatPermissionModesQuery(hostId: string | undefined, pendingH
 			});
 			if (error) throw error;
 			return {
-				modes: new Map(data.agents.map((entry) => [entry.agent, entry.modes as ApprovalMode[]])),
+				modes: new Map(data.agents.map((entry) => [entry.agent, entry.modes.filter((mode): mode is ApprovalMode => isChatApprovalMode(entry.agent, mode))])),
 				unavailable: new Map((data.unavailable ?? []).map((entry) => [entry.agent, entry.reason])),
 			} satisfies ChatPermissionModes;
 		},

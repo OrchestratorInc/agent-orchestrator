@@ -3,10 +3,10 @@ package systemcheck
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"io"
 	"runtime"
-	"slices"
+
 	"testing"
 
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
@@ -89,11 +89,11 @@ func TestCheck_AllSatisfied(t *testing.T) {
 	if !report.Ready {
 		t.Fatalf("Ready = false, want true; requirements=%+v", report.Requirements)
 	}
-	if len(report.Requirements) != 5 {
-		t.Fatalf("len(Requirements) = %d, want 5", len(report.Requirements))
+	if len(report.Requirements) != 3 {
+		t.Fatalf("len(Requirements) = %d, want 3", len(report.Requirements))
 	}
-	wantOrder := []string{"git", "tmux", "harness", "gh", "github-auth"}
-	wantRequired := map[string]bool{"git": true, "tmux": true, "harness": true, "gh": false, "github-auth": false}
+	wantOrder := []string{"git", "tmux", "harness"}
+	wantRequired := map[string]bool{"git": true, "tmux": false, "harness": false}
 	for i, id := range wantOrder {
 		if report.Requirements[i].ID != id {
 			t.Fatalf("Requirements[%d].ID = %q, want %q", i, report.Requirements[i].ID, id)
@@ -136,17 +136,17 @@ func TestCheckStartup_SkipsAgentInventory(t *testing.T) {
 	if runner.argv != nil {
 		t.Fatalf("startup auth probe argv = %#v, want no command", runner.argv)
 	}
-	if len(report.Requirements) != 4 {
-		t.Fatalf("len(Requirements) = %d, want 4", len(report.Requirements))
+	if len(report.Requirements) != 3 {
+		t.Fatalf("len(Requirements) = %d, want 3", len(report.Requirements))
 	}
-	for i, want := range []string{"git", "tmux", "harness", "gh"} {
+	for i, want := range []string{"git", "tmux", "harness"} {
 		if report.Requirements[i].ID != want {
 			t.Fatalf("Requirements[%d].ID = %q, want %q", i, report.Requirements[i].ID, want)
 		}
 	}
 }
 
-func TestCheckStartup_NoAgentBinaryBlocksReady(t *testing.T) {
+func TestCheckStartup_NoAgentBinaryIsAdvisory(t *testing.T) {
 	svc := NewWithLookPath(&fakeHarnessCatalog{search: agentsvc.PresenceMissing}, lookPathFound(map[string]string{
 		"git":  "/usr/bin/git",
 		"tmux": "/usr/bin/tmux",
@@ -156,11 +156,11 @@ func TestCheckStartup_NoAgentBinaryBlocksReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckStartup() error = %v", err)
 	}
-	if report.Ready {
-		t.Fatalf("Ready = true, want false")
+	if !report.Ready {
+		t.Fatalf("Ready = false, want true")
 	}
-	if harness := requirementByID(t, report, "harness"); harness.Satisfied || !harness.Required {
-		t.Fatalf("harness = %+v, want required unsatisfied requirement", harness)
+	if harness := requirementByID(t, report, "harness"); harness.Satisfied || harness.Required {
+		t.Fatalf("harness = %+v, want advisory unsatisfied requirement", harness)
 	}
 }
 
@@ -223,8 +223,8 @@ func TestCheck_TmuxMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check() error = %v", err)
 	}
-	if report.Ready {
-		t.Fatalf("Ready = true, want false")
+	if !report.Ready {
+		t.Fatalf("Ready = false, want true")
 	}
 	tmux := requirementByID(t, report, "tmux")
 	if tmux.Satisfied {
@@ -279,8 +279,8 @@ func TestCheck_NoHarnessInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check() error = %v", err)
 	}
-	if report.Ready {
-		t.Fatalf("Ready = true, want false")
+	if !report.Ready {
+		t.Fatalf("Ready = false, want true")
 	}
 	harness := requirementByID(t, report, "harness")
 	if harness.Satisfied {
@@ -302,8 +302,8 @@ func TestCheck_HarnessCatalogError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check() error = %v, want nil (harness errors fold into the requirement)", err)
 	}
-	if report.Ready {
-		t.Fatalf("Ready = true, want false")
+	if !report.Ready {
+		t.Fatalf("Ready = false, want true")
 	}
 	harness := requirementByID(t, report, "harness")
 	if harness.Satisfied {
@@ -314,192 +314,34 @@ func TestCheck_HarnessCatalogError(t *testing.T) {
 	}
 }
 
-func TestCheck_GHPresent(t *testing.T) {
-	catalog := &fakeHarnessCatalog{inventory: agentsvc.Inventory{
-		Installed: []agentsvc.Info{{ID: "claude-code", Label: "Claude Code"}},
-	}}
-	svc := NewWithLookPath(catalog, lookPathFound(map[string]string{
-		"git":  "/usr/bin/git",
-		"tmux": "/usr/bin/tmux",
-		"gh":   "/usr/bin/gh",
-	}))
-
-	report, err := svc.Check(context.Background())
-	if err != nil {
-		t.Fatalf("Check() error = %v", err)
-	}
-	if !report.Ready {
-		t.Fatalf("Ready = false, want true")
-	}
-	gh := requirementByID(t, report, "gh")
-	if !gh.Satisfied {
-		t.Fatalf("gh.Satisfied = false, want true")
-	}
-	if gh.Required {
-		t.Fatalf("gh.Required = true, want false (gh is advisory)")
-	}
-	if gh.Detail == "" {
-		t.Fatalf("gh.Detail is empty, want the resolved path")
-	}
-}
-
-// TestCheck_GHMissing confirms gh being absent neither fails the requirement's
-// sibling checks nor flips Ready — this is the whole point of gh being
-// Required: false. Since git/tmux/harness are all satisfied here, this is
-// also the "Ready stays true when ONLY gh is unsatisfied" case.
-func TestCheck_GHMissing(t *testing.T) {
-	catalog := &fakeHarnessCatalog{inventory: agentsvc.Inventory{
-		Installed: []agentsvc.Info{{ID: "claude-code", Label: "Claude Code"}},
-	}}
-	svc := NewWithLookPath(catalog, lookPathFound(map[string]string{
-		"git":  "/usr/bin/git",
-		"tmux": "/usr/bin/tmux",
-	}))
-
-	report, err := svc.Check(context.Background())
-	if err != nil {
-		t.Fatalf("Check() error = %v", err)
-	}
-	if !report.Ready {
-		t.Fatalf("Ready = false, want true (gh is advisory and must not block readiness); requirements=%+v", report.Requirements)
-	}
-	gh := requirementByID(t, report, "gh")
-	if gh.Satisfied {
-		t.Fatalf("gh.Satisfied = true, want false")
-	}
-	if gh.Required {
-		t.Fatalf("gh.Required = true, want false")
-	}
-	if gh.Detail == "" {
-		t.Fatalf("gh.Detail is empty, want a not-found message")
-	}
-}
-
-func TestCheckGitHubAuth_IsAdvisory(t *testing.T) {
-	catalog := &fakeHarnessCatalog{binary: agentsvc.Info{ID: "claude-code", Label: "Claude Code"}, search: agentsvc.PresenceFound}
-	runner := &fakeCommandRunner{err: errors.New("not logged in")}
-	svc := NewWithCommandRunner(catalog, executableFinderFunc(lookPathFound(map[string]string{
-		"git": "/usr/bin/git", "tmux": "/usr/bin/tmux", "gh": "/usr/bin/gh",
-	})), runner)
-
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if auth.Satisfied || auth.Required {
-		t.Fatalf("github-auth = %+v, want unsatisfied advisory", auth)
-	}
-	wantCalls := [][]string{
-		{"/usr/bin/gh", "auth", "status", "--active", "--json", "hosts"},
-		{"/usr/bin/gh", "auth", "token"},
-	}
-	if len(runner.argvLog) != len(wantCalls) {
-		t.Fatalf("auth probe argv = %#v, want %#v", runner.argvLog, wantCalls)
-	}
-	for i := range wantCalls {
-		if !slices.Equal(runner.argvLog[i], wantCalls[i]) {
-			t.Fatalf("auth probe argv = %#v, want %#v", runner.argvLog, wantCalls)
+func TestLocalRequirementsNeverAuthenticate(t *testing.T) {
+	service := NewWithLookPath(&fakeHarnessCatalog{}, func(name string) (string, error) {
+		if name == "gh" || name == "glab" {
+			t.Fatalf("unexpected SCM lookup: %s", name)
 		}
-	}
-}
-
-func TestCheckGitHubAuth_FallsBackForOlderGitHubCLI(t *testing.T) {
-	runner := &fakeCommandRunner{errors: []error{errors.New("unknown flag: --json"), nil}}
-	svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{
-		"gh": "/usr/bin/gh",
-	})), runner)
-
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if !auth.Satisfied {
-		t.Fatalf("github-auth = %+v, want local token fallback to satisfy auth", auth)
-	}
-	wantCalls := [][]string{
-		{"/usr/bin/gh", "auth", "status", "--active", "--json", "hosts"},
-		{"/usr/bin/gh", "auth", "token"},
-	}
-	if len(runner.argvLog) != len(wantCalls) {
-		t.Fatalf("auth probe argv = %#v, want %#v", runner.argvLog, wantCalls)
-	}
-	for i := range wantCalls {
-		if !slices.Equal(runner.argvLog[i], wantCalls[i]) {
-			t.Fatalf("auth probe argv = %#v, want %#v", runner.argvLog, wantCalls)
+		if name == "git" {
+			return "/usr/bin/git", nil
 		}
-	}
-}
-
-func TestCheckGitHubAuth_LocalTokenIsFloor(t *testing.T) {
-	for _, output := range []string{
-		`{"hosts":{"github.com":[{"active":true,"state":"error","error":"proxyconnect tcp: connection refused"}]}}`,
-		`{"hosts":{"github.com":[{"active":true,"state":"failure"}]}}`,
-		`invalid json`,
-	} {
-		for _, hasToken := range []bool{true, false} {
-			t.Run(output+fmt.Sprint(hasToken), func(t *testing.T) {
-				var tokenErr error
-				if !hasToken {
-					tokenErr = errors.New("no local token")
-				}
-				runner := &fakeCommandRunner{stdout: output, errors: []error{nil, tokenErr}}
-				svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
-				auth, err := svc.CheckGitHubAuth(context.Background())
-				if err != nil || auth.Satisfied != hasToken {
-					t.Fatalf("auth = %+v, err = %v, want satisfied=%v", auth, err, hasToken)
-				}
-				if len(runner.argvLog) != 2 || !slices.Equal(runner.argvLog[1], []string{"/usr/bin/gh", "auth", "token"}) {
-					t.Fatalf("calls = %v", runner.argvLog)
-				}
-			})
-		}
-	}
-}
-
-func TestCheckGitHubAuth_AcceptsActiveEnterpriseHost(t *testing.T) {
-	runner := &fakeCommandRunner{stdout: `{"hosts":{"github.example.com":[{"active":true,"state":"success"}]}}`}
-	svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{
-		"gh": "/usr/bin/gh",
-	})), runner)
-
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if !auth.Satisfied {
-		t.Fatalf("github-auth = %+v, want satisfied for active Enterprise host", auth)
-	}
-}
-
-func TestCheckGitHubAuth_MissingCommandRunnerDoesNotReportAuthenticated(t *testing.T) {
-	svc := NewWithLookPath(&fakeHarnessCatalog{}, lookPathFound(map[string]string{"gh": "/usr/bin/gh"}))
-
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil {
-		t.Fatalf("CheckGitHubAuth() error = %v", err)
-	}
-	if auth.Satisfied || auth.Required {
-		t.Fatalf("github-auth = %+v, want unsatisfied advisory", auth)
-	}
-}
-
-func TestOpenGitHubAuthTerminalUsesTrustedCommand(t *testing.T) {
-	svc := NewWithLookPath(&fakeHarnessCatalog{}, lookPathFound(map[string]string{"gh": "/usr/local/bin/gh"}))
+		return "", errors.New("absent")
+	})
 	opener := &fakeGitHubAuthTerminalOpener{}
-	svc.SetGitHubAuthTerminalOpener(opener)
-
-	terminal, err := svc.OpenGitHubAuthTerminal(context.Background())
-	if err != nil {
-		t.Fatalf("OpenGitHubAuthTerminal() error = %v", err)
+	service.SetGitHubAuthTerminalOpener(opener)
+	for _, run := range []func(context.Context) (Report, error){service.CheckStartup, service.Check} {
+		result, err := run(t.Context())
+		if err != nil || !result.Ready || len(result.Requirements) != 3 {
+			t.Fatalf("local checks failed: %+v %v", result, err)
+		}
+		for _, req := range result.Requirements {
+			if req.Required != (req.ID == "git") {
+				t.Fatalf("unexpected prerequisite: %+v", req)
+			}
+		}
 	}
-	if terminal.HandleID != "shellterm-github" {
-		t.Fatalf("terminal handle = %q, want shellterm-github", terminal.HandleID)
+	if _, err := service.CheckGitHubAuth(t.Context()); err == nil {
+		t.Fatal("legacy authentication probe succeeded")
 	}
-	if got, want := opener.input.Argv, []string{"/usr/local/bin/gh", "auth", "login"}; !slices.Equal(got, want) {
-		t.Fatalf("terminal argv = %#v, want %#v", got, want)
-	}
-	if opener.input.Title != "Connect GitHub" {
-		t.Fatalf("terminal title = %q, want Connect GitHub", opener.input.Title)
+	if _, err := service.OpenGitHubAuthTerminal(t.Context()); err == nil || opener.input.Argv != nil {
+		t.Fatal("opened an SCM login terminal")
 	}
 }
 
@@ -524,41 +366,4 @@ func requirementByID(t *testing.T, report Report, id string) Requirement {
 	}
 	t.Fatalf("no requirement with id %q in %+v", id, report.Requirements)
 	return Requirement{}
-}
-
-// The first subprocess consumes its entire budget; fallback must still be able
-// to read credentials, without extending a caller's own cancellation deadline.
-func TestCheckGitHubAuth_FallbackHasFreshDeadline(t *testing.T) {
-	calls := 0
-	runner := &fakeCommandRunner{run: func(ctx context.Context) error {
-		calls++
-		if calls == 1 {
-			<-ctx.Done()
-			return ctx.Err()
-		}
-		if err := ctx.Err(); err != nil {
-			t.Fatalf("fallback started with expired context: %v", err)
-		}
-		if _, ok := ctx.Deadline(); !ok {
-			t.Fatal("fallback has no deadline")
-		}
-		return nil
-	}}
-	svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil || !auth.Satisfied || calls != 2 {
-		t.Fatalf("auth = %+v, err = %v, calls = %d", auth, err, calls)
-	}
-}
-
-func TestCheckGitHubAuth_EmptyHostsIsSignedOut(t *testing.T) {
-	runner := &fakeCommandRunner{stdout: `{"hosts":{}}`}
-	svc := NewWithCommandRunner(&fakeHarnessCatalog{}, executableFinderFunc(lookPathFound(map[string]string{"gh": "/usr/bin/gh"})), runner)
-	auth, err := svc.CheckGitHubAuth(context.Background())
-	if err != nil || auth.Satisfied {
-		t.Fatalf("auth = %+v, err = %v", auth, err)
-	}
-	if len(runner.argvLog) != 1 {
-		t.Fatalf("unexpected token fallback: %v", runner.argvLog)
-	}
 }

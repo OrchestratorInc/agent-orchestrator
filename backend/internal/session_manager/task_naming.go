@@ -253,7 +253,7 @@ func (m *Manager) nameTaskBranchLater(ctx context.Context, rec domain.SessionRec
 			done()
 		}
 		branch := ws.Branch
-		if namer, ok := m.workspace.(ports.WorkspaceTaskNamer); ok && name.Slug != "" && ws.Branch != "" {
+		if namer, ok := m.workspace.(ports.WorkspaceTaskNamer); ok && !ws.DirectCheckout && name.Slug != "" && ws.Branch != "" {
 			renamed, err := m.renameTaskBranch(namer, rec, ws, project, name.Slug)
 			if err != nil {
 				m.logger.Warn("task naming: rename branch", "sessionID", rec.ID, "branch", renamed, "error", err)

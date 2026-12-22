@@ -323,11 +323,11 @@ describe("AgentModelPicker", () => {
 	it("keeps the effort last picked for the pending agent when another of its models is picked", async () => {
 		const user = userEvent.setup();
 		rememberLastEffort("codex", "low");
-		const { onPendingChange } = open({ harness: "codex", model: "gpt-x", effort: "low", approvalMode: "bypass-permissions" });
+		const { onPendingChange } = open({ harness: "codex", model: "gpt-x", effort: "low", approvalMode: "default" });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT Y/ }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
-			harness: "codex", model: "gpt-y", effort: "low", approvalMode: "bypass-permissions",
+			harness: "codex", model: "gpt-y", effort: "low", approvalMode: "default",
 		}));
 	});
 
@@ -1103,11 +1103,11 @@ describe("AgentModelPicker", () => {
 
 		it("keeps the permission mode picked for a switch", async () => {
 			const user = userEvent.setup();
-			const { onPendingChange } = open({ harness: "claude-code", effort: "high", approvalMode: "auto" }, false, "codex");
+			const { onPendingChange } = open({ harness: "claude-code", effort: "high", approvalMode: "default" }, false, "codex");
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			await user.click(await screen.findByRole("menuitem", { name: /Effort/ }));
 			fireEvent.click(await screen.findByRole("menuitem", { name: /Ultracode/ }));
-			expect(onPendingChange).toHaveBeenLastCalledWith(expect.objectContaining({ ultracode: true, approvalMode: "auto" }));
+			expect(onPendingChange).toHaveBeenLastCalledWith(expect.objectContaining({ ultracode: true, approvalMode: "default" }));
 		});
 	});
 

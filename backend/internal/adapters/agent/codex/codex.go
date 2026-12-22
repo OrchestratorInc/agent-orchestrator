@@ -121,12 +121,18 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // instructions, and the initial prompt (passed after `--` so a leading "-" is
 // not read as a flag).
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("codex"); err != nil {
+		return nil, err
+	}
 	binary, err := p.codexBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	var providerArgs []string
+	if cfg.Config.Launch.DirectCheckout || cfg.Config.Launch.TrustedProject {
+		providerArgs = ProjectTrustArgs(cfg.WorkspacePath, cfg.Config.Launch.TrustedProject)
+	}
 	if err := appendSessionHookFlags(&providerArgs); err != nil {
 		return nil, err
 	}
@@ -146,6 +152,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		SystemPromptFile: cfg.SystemPromptFile,
 		Permission:       agentruntime.PermissionPolicy(cfg.Permissions),
 		ProviderArgs:     providerArgs,
+		TrustedProject:   cfg.Config.Launch.TrustedProject,
 	})
 }
 
@@ -154,6 +161,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // native session id has not landed yet, so callers can fall back to fresh
 // launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("codex"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -170,6 +180,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 
 	var providerArgs []string
+	if cfg.Config.Launch.DirectCheckout || cfg.Config.Launch.TrustedProject {
+		providerArgs = ProjectTrustArgs(cfg.Session.WorkspacePath, cfg.Config.Launch.TrustedProject)
+	}
 	if err := appendSessionHookFlags(&providerArgs); err != nil {
 		return nil, false, err
 	}
@@ -191,6 +204,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		SystemPromptFile: cfg.SystemPromptFile,
 		Permission:       agentruntime.PermissionPolicy(cfg.Permissions),
 		ProviderArgs:     providerArgs,
+		TrustedProject:   cfg.Config.Launch.TrustedProject,
 	})
 }
 
@@ -617,15 +631,9 @@ func (p *Plugin) InvalidateBinaryResolution() {
 
 // DoctorLaunchProbes returns argv tails `ao doctor` runs against the installed
 // codex binary to smoke-test the launch surface AO's hook delivery depends on.
-// Probe 1 confirms --dangerously-bypass-hook-trust still exists (clap rejects
-// unknown flags with a non-zero exit even alongside --version). Probe 2 loads
-// codex's config with AO's `-c` session-flag overrides through the offline
-// `features list` subcommand, so an override-parse regression surfaces as a
-// non-zero exit or warning output. Both are built from the same flag builders
-// the launch command uses, so the probes cannot drift from the real spawn argv.
 func DoctorLaunchProbes() [][]string {
 	flagProbe := make([]string, 0, 2)
-	appendHookTrustBypassFlag(&flagProbe)
+
 	flagProbe = append(flagProbe, "--version")
 
 	overrideProbe := []string{"features", "list"}
@@ -651,14 +659,6 @@ func appendHideRateLimitNudgeFlag(cmd *[]string) {
 	// In a headless AO pane that dialog hangs the session invisibly and
 	// swallows the auto-submitted spawn prompt, so suppress it.
 	*cmd = append(*cmd, "-c", "notice.hide_rate_limit_model_nudge=true")
-}
-
-func appendHookTrustBypassFlag(cmd *[]string) {
-	// AO's activity hooks ride the launch command as session-flag config (see
-	// appendSessionHookFlags) and carry no persisted trust hash in the user's
-	// `[hooks.state]`. Without this flag Codex would hold them for an
-	// interactive hooks review, leaving AO without activity signals.
-	*cmd = append(*cmd, "--dangerously-bypass-hook-trust")
 }
 
 func appendTerminalCompatibilityFlags(cmd *[]string) {

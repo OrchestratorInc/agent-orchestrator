@@ -4,7 +4,6 @@ import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { resumeOnce } from "../hooks/useCanResumeAgent";
 import type { OrchestratorSpawnSource } from "./orchestrator-spawn-sources";
-import { captureRendererEvent } from "./telemetry";
 import { clientForSessionHost } from "./host-clients";
 import { sessionUiKey } from "./hosts";
 import type { SessionMode } from "../types/conversation";
@@ -42,17 +41,6 @@ export function isChatPreflightCode(code?: string): boolean {
 	return Boolean(code && CHAT_PREFLIGHT_CODES.has(code));
 }
 
-/** True when the daemon refused Chat only for the missing approvals channel
- *  and allows retrying without approvals. Mirrors the worker fallback. */
-export function canBypassOrchestratorApprovals(code?: string, details?: Record<string, unknown>): boolean {
-	if (code !== "SESSION_MODE_UNSUPPORTED" || !details) return false;
-	const has = (key: string, value: string) => {
-		const entry = details[key];
-		return entry === value || (Array.isArray(entry) && entry.includes(value));
-	};
-	return has("missingCapabilities", "approvals") && has("allowedApprovalModes", "bypass-permissions");
-}
-
 export function isChatPreflightError(error: unknown): error is OrchestratorSpawnError {
 	return error instanceof OrchestratorSpawnError && isChatPreflightCode(error.code);
 }
@@ -62,10 +50,10 @@ export function isChatPreflightError(error: unknown): error is OrchestratorSpawn
  *  re-spawns one on the canonical branch (reattaching the existing branch). */
 export async function spawnOrchestrator(
 	projectId: string,
-	source: OrchestratorSpawnSource,
+	_source: OrchestratorSpawnSource,
 	clean = false,
 	mode?: SessionMode,
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions",
+	approvalMode?: "default" | "ask",
 	hostId?: string,
 ): Promise<string> {
 	try {
@@ -85,14 +73,8 @@ export async function spawnOrchestrator(
 				apiErrorDetails(error),
 			);
 		}
-
-		void captureRendererEvent("ao.orchestrators.spawned", { project_id: projectId, source });
 		return data.orchestrator.id;
 	} catch (err) {
-		void captureRendererEvent("ao.orchestrators.spawn_failed", {
-			project_id: projectId, source,
-			...(err instanceof OrchestratorSpawnError ? { error_code: err.code, http_status: err.status } : {}),
-		});
 		throw err;
 	}
 }

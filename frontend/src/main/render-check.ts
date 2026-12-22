@@ -1,3 +1,4 @@
+import { readEndpoint } from "./local-security";
 import type { BrowserWindow, NativeImage, Session } from "electron";
 import { isOwnPageRequest } from "../shared/agent-page-url";
 import { allowRenderPage, type RenderNetwork, startRenderCheckProxy } from "./render-check-proxy";
@@ -16,7 +17,7 @@ export type RenderCheckResult = {
 };
 export type RenderMeasureResult = { heights: Array<[number, number]> };
 
-type RenderCheckDeps = { BrowserWindow: typeof BrowserWindow };
+type RenderCheckDeps = { BrowserWindow: typeof BrowserWindow; runFile?: string };
 
 // Only the daemon's own render pages, published or temporary checks; never an arbitrary URL.
 const RENDER_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/v1\/sessions\/[^/]+\/renders\/[A-Za-z0-9_-]+$/;
@@ -65,21 +66,23 @@ export const CONTENT_HEIGHT_SCRIPT = `(() => {
 const proxiedSessions = new WeakMap<Session, Promise<void>>();
 
 // The page each open check window shows, by webContents id, and where its refusals go.
-const checkPages = new Map<number, { page: URL; onRefused: (destination: string) => void }>();
+const checkPages = new Map<number, { page: URL; runFile?: string; onRefused: (destination: string) => void }>();
 
-/**
- * Keeps each check window's daemon requests on its own page. The proxy lets
- * the page's host and port through, and that is the daemon, whose other
- * routes would otherwise be open to the page: one fetches any URL it is
- * given, which reaches the network a "none" check withholds.
- */
 function guardDaemonRequests(session: Session): void {
 	session.webRequest.onBeforeRequest((details, callback) => {
 		const check = details.webContentsId === undefined ? undefined : checkPages.get(details.webContentsId);
 		const url = URL.canParse(details.url) ? new URL(details.url) : undefined;
-		const refused = !!check && !!url && url.host === check.page.host && !isOwnPageRequest(check.page, url);
-		if (refused) check.onRefused(`${url.host}${url.pathname}`);
+		const refused = !check || !url || (!["data:", "blob:", "about:"].includes(url.protocol) && (url.host !== check.page.host || !isOwnPageRequest(check.page, url)));
+		if (refused && url) check?.onRefused(url.host);
 		callback({ cancel: refused });
+	});
+	session.webRequest.onBeforeSendHeaders((details, callback) => {
+		const check = details.webContentsId === undefined ? undefined : checkPages.get(details.webContentsId);
+		const endpoint = check?.runFile && readEndpoint(check.runFile);
+		if (!check || !endpoint || Number(check.page.port) !== endpoint.port || details.url !== check.page.href || details.method !== "GET") {
+			return callback({ cancel: true });
+		}
+		callback({ requestHeaders: { ...details.requestHeaders, "X-AO-Local-Token": endpoint.localToken } });
 	});
 }
 
@@ -300,14 +303,14 @@ async function withRenderWindow<T>(
 		const why =
 			network === "none"
 				? "The agent has no network access, so the check loads no network resources."
-				: "A render check loads only public addresses.";
+				: "A render check loads only its own local page.";
 		const onRefused = (destination: string) => {
 			if (refused.has(destination)) return;
 			refused.add(destination);
 			record({ level: "warning", text: `Orchestrator blocked a request to ${destination}. ${why}` });
 		};
 		const releasePage = allowRenderPage(page.hostname, Number(page.port || 80), onRefused);
-		checkPages.set(contents.id, { page, onRefused });
+		checkPages.set(contents.id, { page, runFile: deps.runFile, onRefused });
 		release = () => {
 			releasePage();
 			checkPages.delete(contents.id);

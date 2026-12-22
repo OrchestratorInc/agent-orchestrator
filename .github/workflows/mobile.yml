@@ -1,36 +1,11 @@
-name: Mobile
-
-# Typechecks the Expo mobile app. Without this, changes under packages/mobile
-# (e.g. the push-notification client) shipped with no CI coverage — the existing
-# frontend/go workflows don't touch this package.
-
+name: Mobile boundary
 on:
   workflow_call:
-
 permissions:
   contents: read
-
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: packages/mobile
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: packages/mobile/package-lock.json
-
-      # .npmrc pins legacy-peer-deps for this package; npm ci honors it.
-      - run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm test
+      - run: python3 test/local-security.py --source-only

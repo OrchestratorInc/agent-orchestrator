@@ -442,6 +442,10 @@ type SessionMetadata struct {
 	BrowserCapabilityVerifier string `json:"-"`
 }
 
+func (m SessionMetadata) IsDirectCheckout() bool {
+	return m.WorkspacePath != "" && m.WorkspacePath == m.WorkspaceRepoPath
+}
+
 // SessionMove records the AO Cloud session a session moved to.
 type SessionMove struct {
 	MoveID    string    `json:"moveId"`

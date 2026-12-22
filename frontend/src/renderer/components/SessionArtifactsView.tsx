@@ -33,7 +33,7 @@ import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
-import { ShareArtifactButton, useHostShareLinks, useReconciledShareLinks, useShareAvailable } from "./ShareArtifactPopover";
+import { useHostShareLinks, useReconciledShareLinks, useShareAvailable } from "./ShareArtifactPopover";
 import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind } from "./artifact-comments/ArtifactComments";
 import { ARTIFACT_VIEW_IN_CHAT_EVENT, LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
@@ -1224,32 +1224,7 @@ export function SessionArtifactsView({
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}
-						{editingFile || session.cloud?.shared ? null : session.cloud ? (!cloudOwner ? null : (
-							<ShareArtifactButton
-								file={{ source: "cloud", orgId: session.cloud.orgId, sessionId: session.id, path: selected.path, projectId: "", ...(selected.id ? { artifactId: selected.id } : {}), ...(selected.sha256 ? { fingerprint: selected.sha256 } : {}) }}
-								name={selected.name}
-								published={Boolean(selected.shareUrl)}
-								revision={listed?.updatedAt}
-								onOutdatedChange={setPublishedOutdated}
-							/>
-						)) : !hostId ? (
-							<ShareArtifactButton
-								file={{ sessionId: session.id, path: selected.path, projectId: session.workspaceId, ...(selected.id ? { artifactId: selected.id } : {}) }}
-								name={selected.name}
-								published={Boolean(selected.shareUrl)}
-								revision={listed?.updatedAt}
-								onOutdatedChange={setPublishedOutdated}
-							/>
-						) : (
-							// Downloaded from the host through its proxy, then uploaded from here.
-							<ShareArtifactButton
-								file={{ source: "host", hostId, sessionId: session.id, path: selected.path, projectId: session.workspaceId, ...(selected.id ? { artifactId: selected.id } : {}) }}
-								name={selected.name}
-								published={Boolean(findHostShareLink(hostShareLinks, hostId, session.id, selected))}
-								revision={listed?.updatedAt}
-								onOutdatedChange={setPublishedOutdated}
-							/>
-						)}
+						{editingFile || session.cloud?.shared ? null : session.cloud ? (!cloudOwner ? null :null) : !hostId ?null :null}
 						{commentsSlug ? (
 							<ArtifactCommentsButton
 								onToggle={() => {

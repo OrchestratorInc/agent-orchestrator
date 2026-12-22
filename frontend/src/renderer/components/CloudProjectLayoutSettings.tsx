@@ -437,7 +437,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			setPhase("uploading");
 			await pushFolderToCreatedRepository(pending.folder, repository);
 		} catch (caught) {
-			if ((caught instanceof CloudCpError && caught.status === 401) || (caught instanceof FolderPushError && caught.code === "signed_out")) void aoBridge.cloud.signIn();
+			if ((caught instanceof CloudCpError && caught.status === 401) || (caught instanceof FolderPushError && caught.code === "signed_out")) {}
 			if (mounted.current) {
 				setError({
 					...(caught instanceof FolderPushError
@@ -460,7 +460,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			setPending(null);
 			setCreated(null);
 		} catch (caught) {
-			if (caught instanceof CloudCpError && caught.status === 401) void aoBridge.cloud.signIn();
+			if (caught instanceof CloudCpError && caught.status === 401) {}
 			if (!mounted.current) return;
 			setPending(null);
 			setCreated(null);

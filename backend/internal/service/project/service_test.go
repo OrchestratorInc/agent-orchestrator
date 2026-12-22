@@ -2080,7 +2080,7 @@ func TestManager_AddWorkspaceAcceptsUnbornChildAsNeedsInit(t *testing.T) {
 	}
 }
 
-func TestManager_AddWorkspaceAcceptsChildWithoutOriginAsNeedsInit(t *testing.T) {
+func TestManager_AddWorkspaceAcceptsChildWithoutOriginAsReady(t *testing.T) {
 	configureCommitter(t)
 	ctx := context.Background()
 	m := newManager(t)
@@ -2095,19 +2095,13 @@ func TestManager_AddWorkspaceAcceptsChildWithoutOriginAsNeedsInit(t *testing.T) 
 	if len(proj.WorkspaceRepos) != 2 {
 		t.Fatalf("expected 2 child repos, got %d", len(proj.WorkspaceRepos))
 	}
-	var needsInitRepo *project.WorkspaceRepo
-	for i := range proj.WorkspaceRepos {
-		if proj.WorkspaceRepos[i].GitStatus == string(domain.GitStatusNeedsInit) {
-			needsInitRepo = &proj.WorkspaceRepos[i]
-			break
+	for _, repo := range proj.WorkspaceRepos {
+		if repo.GitStatus != string(domain.GitStatusReady) {
+			t.Fatalf("expected ready local child, got %#v", repo)
 		}
-	}
-	if needsInitRepo == nil {
-		t.Fatalf("expected a needs_init child")
-		return
-	}
-	if needsInitRepo.Repo != "" {
-		t.Fatalf("Repo = %q, want empty", needsInitRepo.Repo)
+		if repo.Name == "api" && repo.Repo != "" {
+			t.Fatalf("unexpected origin %q", repo.Repo)
+		}
 	}
 }
 
@@ -2525,8 +2519,8 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	for _, tc := range []struct {
 		source domain.AgentHarness
 		want   domain.PermissionMode
-	}{{domain.HarnessCodex, domain.PermissionModeBypassPermissions}, {domain.HarnessClaudeCode, domain.PermissionModeDefault}, {"", domain.PermissionModeDefault}} {
-		got, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: tc.source, Permissions: domain.PermissionModeDefault})
+	}{{domain.HarnessCodex, domain.PermissionModeDefault}, {domain.HarnessCodex, domain.PermissionModeAutoReview}, {domain.HarnessClaudeCode, domain.PermissionModeAutoReview}, {"", domain.PermissionModeDefault}} {
+		got, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: tc.source, Permissions: tc.want})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2536,6 +2530,9 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 	if _, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: "unknown", Permissions: domain.PermissionModeAuto}); err == nil {
 		t.Fatal("accepted unknown harness")
+	}
+	if _, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: domain.HarnessOpenCode, Permissions: domain.PermissionModeAutoReview}); err == nil {
+		t.Fatal("accepted automatic review for an unsupported harness")
 	}
 }
 

@@ -1,6 +1,5 @@
 import { APP_HIGHLIGHT_GLOBAL, APP_HIGHLIGHT_NOTE_MAX, isAppHighlightTarget, type AppHighlightReply, type AppHighlightTarget } from "../../shared/app-highlight";
 import { getIntroChat, noteIntroChatHighlightClicked } from "./intro-chat";
-import { captureRendererEvent } from "./telemetry";
 
 // `ao app highlight <target>`: a pulsing outline and an optional one-line note
 // on a named part of the app (`data-ao-target`), until it is clicked or
@@ -61,7 +60,6 @@ function fromIntroChat(sessionId: string, fromChat: boolean): boolean {
 }
 
 function report(target: AppHighlightTarget, chat: boolean, outcome: Outcome) {
-	void captureRendererEvent("ao.app.highlight_shown", { target, source: chat ? "onboarding_chat" : "session", outcome });
 	// A click on what the chat pointed at is how its first project starts.
 	if (chat && outcome === "clicked") noteIntroChatHighlightClicked(target);
 }

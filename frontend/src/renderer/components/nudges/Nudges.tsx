@@ -14,7 +14,6 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleArrowUp, Clock, Cloud, Gauge } from "@/components/app-icons";
 import { useCloudProjectsQuery } from "../../hooks/useWorkspaceQuery";
 import { useCloudSession } from "../../lib/cloud-session";
-import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { formatNudgeDay, formatNudgeLeft, formatNudgeReset, nudgePlanName } from "../../lib/nudges/format";
 import {
@@ -27,7 +26,6 @@ import {
 	type ShownNudge,
 } from "../../lib/nudges/hooks";
 import { canContinueOnCredits, nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type UpgradeNudge } from "../../lib/nudges/rules";
-import type { NudgeSurface } from "../../lib/nudges/telemetry";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { SettingsRow } from "../settings/SettingsRow";
@@ -371,7 +369,6 @@ export function TryCloudNudge({ hidden }: { hidden?: boolean }) {
 				className="h-auto p-0 text-xs"
 				onClick={() => {
 					visible.act(status === "authenticated" ? "try_cloud" : "sign_in");
-					if (status !== "authenticated") noteSignInSource("nudge");
 					useUiStore.getState().requestCreateCloudProject();
 				}}
 			>
@@ -435,4 +432,4 @@ export function NudgeTipsSettingRow() {
 	);
 }
 
-export type { NudgeSurface };
+export type NudgeSurface = string;

@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/localonly"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -24,7 +26,7 @@ import (
 
 // NewDaemonClient calls the daemon the run file names, as the ao CLI does.
 func NewDaemonClient() Daemon {
-	return daemonClient{http: &http.Client{Timeout: 2 * time.Minute}}
+	return daemonClient{http: localonly.Client(2 * time.Minute)}
 }
 
 type daemonClient struct{ http *http.Client }
@@ -148,7 +150,7 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 		// Bound stalled daemon responses after the upload body finishes without
 		// imposing a total request timeout that would cut off large uploads.
 		base, ok := client.Transport.(*http.Transport)
-		if !ok || base == nil {
+		if !ok && client.Transport == nil {
 			base, _ = http.DefaultTransport.(*http.Transport)
 		}
 		if base != nil {
@@ -235,14 +237,4 @@ func agentMessage(message, code string) string {
 		message += ". " + step
 	}
 	return message
-}
-
-func reportToolCall(d Daemon, name string, failed bool) {
-	outcome := "ok"
-	if failed {
-		outcome = "error"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = d.PostJSON(ctx, "/internal/telemetry/mcp-tool-called", map[string]string{"tool": name, "outcome": outcome}, nil)
 }

@@ -1,12 +1,4 @@
-/**
- * Daemon-resolved offering gates.
- *
- * While settings are still loading (or the daemon predates the gates), cloud
- * stays off and local stays on, so the UI never flashes cloud affordances at
- * a deployment that may not have them.
- */
 
-import { useSettings } from "./useSettings";
 
 export interface CloudGate {
 	/** Whether the cloud offering is available (user toggle or flag, plus a control plane). */
@@ -20,12 +12,6 @@ export interface CloudGate {
 	loading: boolean;
 }
 
-export function useCloudGate(enabled = true): CloudGate {
-	const { settings, isLoading } = useSettings(undefined, enabled);
-	return {
-		cloudEnabled: settings?.cloudEnabled ?? false,
-		localEnabled: settings?.localEnabled ?? true,
-		client: settings?.client ?? "",
-		loading: isLoading,
-	};
+export function useCloudGate(_enabled = true): CloudGate {
+	return { localEnabled: true, cloudEnabled: false, client: "", loading: false };
 }

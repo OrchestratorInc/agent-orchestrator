@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
-import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
+import { isChatApprovalMode, type ApprovalMode, type ChatModel, type TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
@@ -20,7 +20,6 @@ import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning";
-import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
@@ -46,7 +45,6 @@ import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createClou
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
-import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
 import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
@@ -76,7 +74,6 @@ import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice"
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
 import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
-import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { startFreeCloudTrialCheckout } from "./FreeCloud";
@@ -203,12 +200,7 @@ class TaskCreateError extends Error {
 	}
 }
 
-type FallbackAction = "tui" | "bypass-permissions";
-
-function hasErrorDetail(details: components["schemas"]["APIError"]["details"] | undefined, key: string, value: string) {
-	const values = details?.[key];
-	return Array.isArray(values) && values.includes(value);
-}
+type FallbackAction = "tui";
 
 export type TaskComposerProps = {
 	projectId?: string;
@@ -403,7 +395,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.mode ? { interfaceMode: input.mode } : {}),
 					// Only a permission the user picked, as for a local task; without
 					// one the worker derives it from the session's mode.
-					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
+					...(input.approvalMode && input.approvalMode !== "auto-review" ? { approvalMode: input.approvalMode } : {}),
 				};
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
 				// The name above is cut from the brief; a control plane that offers it
@@ -415,9 +407,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 				const orgId = cloudOrg.id;
 				let session;
 				if (isCloudStandalone) {
-					// The agent and its project come back together; its project joins
-					// the list now so the Scratchpad shows the agent at once.
-					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
 						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
 							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
@@ -449,10 +438,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// new session on the board immediately.
 				seedCreatedFreestyleSession(queryClient, cloudBaseUrl, cloudOrg.id, session);
 				void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
 				return session.id;
 			} catch (err) {
-				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
 				// Cloud refused a model the account's list lacks: the list the picker
 				// showed is older than Cloud's, so it is read again (the message says why).
 				if (err instanceof CloudCpError && err.code === "MODEL_UNAVAILABLE" && cloudOrg?.id && input.agent) {
@@ -502,11 +489,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 					);
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
-				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
 				await publishCreatedSession(queryClient, data.workerId, hostId);
 				return data.workerId;
 			} catch (err) {
-				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
 				if (
 					err instanceof TaskCreateError &&
 					err.code &&
@@ -553,11 +538,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
-			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
-				void captureRendererEvent("ao.tasks.create_failed", { scope: "standalone" });
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
@@ -1137,7 +1120,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
-	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : settings?.harnessDefaults?.[selectedAgent]?.permissions ?? "auto");
+	const requestedApproval = approvalMode ?? projectPermissions ?? settings?.harnessDefaults?.[selectedAgent]?.permissions;
+	const wantedApproval = isChatApprovalMode(selectedAgent, requestedApproval) &&
+		(requestedApproval !== "auto-review" || usesChatPermissions) ? requestedApproval : "default";
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
@@ -1145,7 +1130,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effectiveApproval = usesNativePermissions ? "default" : wantedApproval;
 	// Preserve omission so the daemon can apply project and harness defaults.
 	// Only a default-only catalog needs a correction in the launch payload.
-	const launchApproval = usesNativePermissions ? "default" : approvalMode;
+	const launchApproval = usesNativePermissions || approvalMode ? effectiveApproval : undefined;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
 	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
@@ -1475,15 +1460,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			return sessionId;
 		} catch (err) {
-			const canBypassApprovals =
-				err instanceof TaskCreateError &&
-				err.code === "SESSION_MODE_UNSUPPORTED" &&
-				hasErrorDetail(err.details, "missingCapabilities", "approvals") &&
-				hasErrorDetail(err.details, "allowedApprovalModes", "bypass-permissions");
 			setFallbackAction(
-				canBypassApprovals
-					? "bypass-permissions"
-					: !isChatOnlyAgent(selectedAgent) && interfaceMode !== "tui" &&
+				!isChatOnlyAgent(selectedAgent) && interfaceMode !== "tui" &&
 							err instanceof TaskCreateError &&
 							Boolean(err.code && CHAT_PREFLIGHT_CODES.has(err.code))
 						? "tui"
@@ -1534,7 +1512,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 					const manager = cloudOffering.canManageBilling;
 					if (manager) setErrorAction("free-cloud-used");
 					else message = t("cloudFree.createRefusedMember");
-					reportFreeCloudCardShown({ reason: "create_refused", manager, moveHere: false });
 				}
 			}
 			setError(message);
@@ -1549,9 +1526,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
 	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
-		fallbackAction === "bypass-permissions"
-			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
-			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
+		launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
 		setError(undefined);
@@ -1761,9 +1736,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		modelWarning,
 		modelWarningRetries,
 		fallbackAction,
-		fallbackLabel: fallbackAction === "bypass-permissions"
-			? t("newTask.startWithoutApprovals", { defaultValue: "Start without approvals" })
-			: t("newTask.createAsTui"),
+		fallbackLabel: t("newTask.createAsTui"),
 		agent: {
 			label: t("newTask.agent"),
 			placeholder: t("newTask.selectAgent"),
@@ -1951,7 +1924,7 @@ export function TaskComposer({
 			renderEffortControl={task.renderEffortControl}
 			renderModelControl={task.renderModelControl}
 			renderSubmitControl={({ disabled, loading, label }) => (
-				<Button type="submit" data-telemetry-id="task.start" disabled={disabled} loading={loading} loadingLabel={t("newTask.starting")}>
+				<Button type="submit" disabled={disabled} loading={loading} loadingLabel={t("newTask.starting")}>
 					{label}
 				</Button>
 			)}
@@ -1959,8 +1932,6 @@ export function TaskComposer({
 		/>
 	);
 }
-
-const APPROVAL_MODES: ApprovalMode[] = ["default", "accept-edits", "auto", "bypass-permissions"];
 
 /**
  * The model of the newest Cloud session of this agent that named one, when the

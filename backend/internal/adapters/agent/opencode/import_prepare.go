@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -317,7 +318,7 @@ func sameOpenCodeDir(stored, launch string) bool {
 // when the import's store is not the one OpenCode would otherwise use.
 func (p *Plugin) openCodeCommandEnv(ctx context.Context, overrides map[string]string, configDir string) ([]string, error) {
 	env := map[string]string{}
-	for _, kv := range os.Environ() {
+	for _, kv := range agentlaunch.EnvironmentFor("", os.Environ()) {
 		if key, value, ok := strings.Cut(kv, "="); ok {
 			env[key] = value
 		}

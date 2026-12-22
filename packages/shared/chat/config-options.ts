@@ -310,18 +310,6 @@ export function dedupeChoicesByName<T extends { value: string; name: string; gro
 	});
 }
 
-// agy acp runs AO's auto tiers in accept-edits and reports the mode before them
-// until the next turn applies one, so show the session's own tier instead.
-function agyApprovalMode<O extends ConfigOption>(option: O, approvalMode: string | undefined): O {
-	const aoTier = approvalMode === "auto" || approvalMode === "bypass-permissions";
-	const choices = option.choices;
-	const auto = choices.find((choice) => choice.permissionMode === "auto");
-	const reported = choices.find((choice) => choice.value === option.currentValue)?.permissionMode;
-	if (!aoTier || !auto || !reported || reported === "auto") return option;
-	const shown = { ...auto, permissionMode: approvalMode };
-	return { ...option, choices: choices.map((choice) => choice === auto ? shown : choice), currentValue: shown.value };
-}
-
 /** The option Antigravity's synthesized effort control is sent as: its model option. */
 export const AGY_MODEL_EFFORT = "ao-agy-model-effort";
 const AGY_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
@@ -331,7 +319,7 @@ const AGY_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
  * effort menu as Codex while sending only the original, advertised model IDs.
  * `approvalLabel` names a mode the daemon maps a choice to.
  */
-export function agyComposerOptions<O extends ConfigOption>(options: O[], approvalLabel: (mode: string) => string, approvalMode?: string): O[] {
+export function agyComposerOptions<O extends ConfigOption>(options: O[], approvalLabel: (mode: string) => string, _approvalMode?: string): O[] {
 	const model = options.find(isModelOption);
 	const filtered = options.filter((option) =>
 		!isAgentOption(option) && (option.id === "mode" || (
@@ -347,7 +335,7 @@ export function agyComposerOptions<O extends ConfigOption>(options: O[], approva
 			name: choice.permissionMode ? approvalLabel(choice.permissionMode)
 				: choice.value === "default" ? "Ask for approval" : choice.name,
 		})),
-	} : option).map((option) => option.id === "mode" ? agyApprovalMode(option, approvalMode) : option);
+	} : option);
 	if (!model || options.some(isEffortOption)) return filtered;
 	const variants = model.choices.map((choice) => {
 		const match = /^(.*)-(minimal|low|medium|high|xhigh)$/i.exec(choice.value);
@@ -406,6 +394,16 @@ export function displayConfigOptions<O extends ConfigOption>(
 	approvalLabel: (mode: string) => string,
 	approvalMode?: string,
 ): O[] {
+	options = options.map((option) => ({
+		...option,
+		choices: option.choices.filter((choice) => {
+			if (harness === "claude-code" && option.id === "mode" && choice.value === "auto" && choice.permissionMode === "auto-review") return true;
+			if ((isModeOption(option) || choice.permissionMode) && (isDontAskChoice(choice) || /(?:bypass|accept[-_ ]?edits?|auto|full[-_ ]?access|yolo)/i.test(choice.value))) return false;
+			if (choice.permissionMode) return choice.permissionMode === "default" || (harness === "codex" && choice.permissionMode === "ask");
+			if (!isModeOption(option)) return true;
+			return executionChoiceValues(option.choices).has(choice.value) || /^(?:manual|default|ask)$/i.test(choice.value);
+		}),
+	}));
 	const claudeLabels = harness === "claude-code" ? claudeChoiceLabels(catalog) : undefined;
 	return (harness === "agy" ? agyComposerOptions(options, approvalLabel, approvalMode) : options).map((option) => isModelOption(option) ? {
 		...option,

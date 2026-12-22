@@ -254,10 +254,11 @@ type BotRepo struct {
 // BotRepoSetup is the per-repo workspace setup applied when a bot session's
 // worktree is created and removed. It mirrors the same ProjectConfig fields.
 type BotRepoSetup struct {
-	Env        map[string]string `json:"env,omitempty"`
-	Symlinks   []string          `json:"symlinks,omitempty"`
-	PostCreate []string          `json:"postCreate,omitempty"`
-	PreRemove  []string          `json:"preRemove,omitempty"`
+	ScriptTrust string            `json:"scriptTrust,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	Symlinks    []string          `json:"symlinks,omitempty"`
+	PostCreate  []string          `json:"postCreate,omitempty"`
+	PreRemove   []string          `json:"preRemove,omitempty"`
 }
 
 // Validate checks the repo's own fields.

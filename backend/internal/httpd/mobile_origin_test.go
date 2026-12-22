@@ -2,7 +2,6 @@ package httpd
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,68 +105,6 @@ func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 	}
 }
 
-func TestMobileControlTrustedPairingLifecycle(t *testing.T) {
-	for _, origin := range []string{"app://renderer", "http://localhost:5173", ""} {
-		t.Run(origin, func(t *testing.T) {
-			router, bridge, lan, tunnel := mobileOriginRouter(t)
-			call := func(method, path string) controllers.MobileStatusResponse {
-				t.Helper()
-				r := httptest.NewRequest(method, "/api/v1/mobile/"+path, nil)
-				if origin != "" {
-					r.Header.Set("Origin", origin)
-				}
-				w := httptest.NewRecorder()
-				router.ServeHTTP(w, r)
-				if w.Code != http.StatusOK {
-					t.Fatalf("%s: status=%d body=%s", path, w.Code, w.Body.String())
-				}
-				if w.Header().Get("Cache-Control") != "no-store" {
-					t.Fatal("credential response is cacheable")
-				}
-				var status controllers.MobileStatusResponse
-				if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
-					t.Fatal(err)
-				}
-				return status
-			}
-			first := call(http.MethodPost, "enable")
-			if !first.Enabled || first.Password == "" || !lan.Running() || tunnel.starts.Load() != 1 {
-				t.Fatal("trusted enable did not start bridge")
-			}
-			if call(http.MethodGet, "status").Password != first.Password {
-				t.Fatal("trusted status cannot redisplay pairing password")
-			}
-			for _, path := range []string{"status", "regenerate"} {
-				method := http.MethodPost
-				if path == "status" {
-					method = http.MethodGet
-				}
-				r := httptest.NewRequest(method, "/api/v1/mobile/"+path, nil)
-				r.Header.Set("Origin", "http://hostile.localhost")
-				w := httptest.NewRecorder()
-				router.ServeHTTP(w, r)
-				if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), first.Password) {
-					t.Fatal("hostile page reached active credentials")
-				}
-			}
-			state, err := mobilebridge.Load(bridge.ConfigPath)
-			if err != nil || state.Password != first.Password {
-				t.Fatal("blocked request changed password")
-			}
-			next := call(http.MethodPost, "regenerate")
-			if next.Password == "" || next.Password == first.Password {
-				t.Fatal("trusted rotation failed")
-			}
-			if mobilebridge.PasswordMatches(lan.PasswordHash(), first.Password) || !mobilebridge.PasswordMatches(lan.PasswordHash(), next.Password) {
-				t.Fatal("password rotation not applied to listener")
-			}
-			if call(http.MethodPost, "disable").Enabled || lan.Running() {
-				t.Fatal("disable failed")
-			}
-		})
-	}
-}
-
 func TestMobileControlNoOriginIsNotBrowserTrust(t *testing.T) {
 	router, _, _, _ := mobileOriginRouter(t)
 	for _, headers := range []http.Header{{"Sec-Fetch-Site": {"cross-site"}}, {"Sec-Fetch-Site": {"none"}}, {"Origin": {""}}, {"Origin": {"app://renderer", "http://localhost"}}} {
@@ -241,47 +178,3 @@ func TestMobileControlOriginElectron(t *testing.T) {
 }
 
 // Only this machine's app or CLI may make a pairing code, not a page on another origin.
-func TestPairingCodeIsMadeOnlyForTheLocalApp(t *testing.T) {
-	router, bridge, _, _ := mobileOriginRouter(t)
-	devices, err := mobilebridge.LoadAccessDevices(filepath.Join(filepath.Dir(bridge.ConfigPath), "access-devices.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	bridge.Devices, bridge.Codes = devices, mobilebridge.NewPairingCodes(nil)
-	post := func(path, origin string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/mobile/"+path, strings.NewReader(`{"enabled":true}`))
-		if origin != "" {
-			r.Header.Set("Origin", origin)
-		}
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
-		return w
-	}
-	// Remote access is off: there is nothing to pair with.
-	if w := post("pairing-code", "app://renderer"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "REMOTE_ACCESS_OFF") {
-		t.Fatalf("pairing code while off: status=%d body=%s", w.Code, w.Body.String())
-	}
-	if w := post("enable-lan-only", "app://renderer"); w.Code != http.StatusOK {
-		t.Fatalf("enable: status=%d body=%s", w.Code, w.Body.String())
-	}
-	for _, origin := range []string{"app://renderer", ""} {
-		w := post("pairing-code", origin)
-		var body struct{ Code string }
-		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if w.Code != http.StatusOK || len(body.Code) != 8 || w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("pairing code for origin %q: status=%d body=%s", origin, w.Code, w.Body.String())
-		}
-		if !bridge.Codes.Valid(body.Code) {
-			t.Fatalf("the code returned for origin %q is not valid", origin)
-		}
-	}
-	for _, path := range []string{"pairing-code", "require-device-credentials"} {
-		if w := post(path, "http://evil.example"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "ORIGIN_FORBIDDEN") {
-			t.Fatalf("%s from another origin: status=%d body=%s", path, w.Code, w.Body.String())
-		}
-	}
-	state, err := mobilebridge.Load(bridge.ConfigPath)
-	if err != nil || state.RequireDeviceCredentials {
-		t.Fatalf("another origin changed the setting: %+v %v", state, err)
-	}
-}

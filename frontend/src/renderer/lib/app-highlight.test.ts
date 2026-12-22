@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => true));
-vi.mock("./telemetry", () => ({ captureRendererEvent: capture }));
 
 import { APP_HIGHLIGHT_MS, installAppHighlight } from "./app-highlight";
 import { closeIntroChat, openIntroChat, updateIntroChat } from "./intro-chat";
@@ -38,7 +37,6 @@ describe("ao app highlight in the renderer", () => {
 		closeIntroChat();
 		expect(highlight("board", "", "ao-1")).toBe("not_visible");
 		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
-		expect(capture).not.toHaveBeenCalled();
 	});
 
 	it("reports not_visible for a target that is not on screen", () => {
@@ -46,10 +44,6 @@ describe("ao app highlight in the renderer", () => {
 		mark("board", { left: 0, top: 0, width: 0, height: 0 });
 		expect(highlight("board", "", "ao-1")).toBe("not_visible");
 		expect(highlight("#evil", "", "ao-1")).toBe("not_visible");
-		expect(capture.mock.calls.map(([, props]) => props)).toEqual([
-			{ target: "add-project", source: "onboarding_chat", outcome: "not_visible" },
-			{ target: "board", source: "onboarding_chat", outcome: "not_visible" },
-		]);
 	});
 
 	it("draws an outline with its note until the target is clicked", () => {
@@ -59,7 +53,6 @@ describe("ao app highlight in the renderer", () => {
 		expect(layer?.textContent).toBe("Click here to add a project");
 		button.dispatchEvent(new Event("click", { bubbles: true }));
 		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
-		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "add-project", source: "onboarding_chat", outcome: "clicked" });
 	});
 
 	it("keeps the current outline when the next target is not on screen", () => {
@@ -75,7 +68,6 @@ describe("ao app highlight in the renderer", () => {
 		expect(highlight("new-chat", "", "ao-9")).toBe("shown");
 		vi.advanceTimersByTime(APP_HIGHLIGHT_MS);
 		expect(document.querySelector("[data-ao-highlight]")).toBeNull();
-		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "new-chat", source: "onboarding_chat", outcome: "timed_out" });
 	});
 
 	it("keeps whole emoji in an 80-character note and follows its target on scroll", () => {

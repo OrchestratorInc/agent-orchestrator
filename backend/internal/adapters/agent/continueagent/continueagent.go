@@ -133,6 +133,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // onto Continue's two booleans (--auto / --readonly); Default and AcceptEdits
 // emit no flag so Continue resolves behavior from the user's config.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("continue"); err != nil {
+		return nil, err
+	}
 	binary, err := p.continueBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -182,6 +185,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 // id; Continue's `--resume` only continues the last session and so cannot target
 // a particular AO session.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("continue"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -253,16 +259,7 @@ func continueClaudeSettingsPath(workspacePath string) string {
 // and the two flags are mutually exclusive. Default and AcceptEdits emit no flag
 // so Continue defers to the user's own config / default behavior.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's Continue config / default behavior.
-	case ports.PermissionModeAcceptEdits:
-		// Continue has no granular "accept edits only" mode; defer to config.
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--auto")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--auto")
-	}
+
 }
 
 func appendSystemPromptRule(cmd *[]string, inline, file string) {

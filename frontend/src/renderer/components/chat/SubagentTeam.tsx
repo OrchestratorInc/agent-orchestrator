@@ -68,9 +68,9 @@ export function SubagentsBubble({ launches, harness, onOpen }: {
 			<span key={launch.id}>
 				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
 				{onOpen ? (
-					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+					<Pressable type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
 						{readSubagent(launch, [], false).title}
-					</button>
+					</Pressable>
 				) : (
 					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
 				)}

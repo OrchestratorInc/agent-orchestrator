@@ -460,7 +460,6 @@ export function TaskComposerView({
 				{renderSubmitControl ? renderSubmitControl({ disabled: !canSubmit, loading: submission.isSubmitting, label: labels.start }) : (
 					<button
 						type="submit"
-						data-telemetry-id="task.start"
 						disabled={submission.isSubmitting || !canSubmit}
 						aria-busy={submission.isSubmitting || undefined}
 						className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50 aria-busy:disabled:opacity-100"

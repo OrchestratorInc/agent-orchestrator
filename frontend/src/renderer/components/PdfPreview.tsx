@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
-import { aoBridge } from "../lib/bridge";
 import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage } from "./WorkspaceDiffView";
 import { usePdfArtifactFind } from "../hooks/usePdfArtifactFind";
@@ -131,7 +130,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 		setTooLarge(null);
 		void (async () => {
 			const pdfjs = await loadPdfjs();
-			const data = loadRef.current ? await loadRef.current() : cloud ? await aoBridge.cloudArtifact.fetch(src) : await readPdf(src);
+			const data = loadRef.current ? await loadRef.current() : cloud ? await Promise.reject<ArrayBuffer>(new Error("Offline")) : await readPdf(src);
 			if (data.byteLength > MAX_PDF_BYTES) throw new PdfTooLargeError(data.byteLength);
 			if (cancelled) return;
 			loadingTask = pdfjs.getDocument({ data });

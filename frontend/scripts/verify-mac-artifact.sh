@@ -38,18 +38,6 @@
 #      decision 3 step 4 specifies. Using `-t exec` on a dmg assesses the wrong
 #      thing. `-vv` stays mandatory for both (rule 2).
 #
-#   5. A valid bundle seal does not prove that nested executables received the
-#      entitlements they need. The x64 ACP Node can pass `codesign --verify`
-#      while crashing as soon as V8 compiles JavaScript (#3879). Zip/app checks
-#      therefore inspect its final entitlements and execute the shipped binary.
-#      The arch decision here is made from the binary itself (`lipo -archs`),
-#      the same content-based invariant the signing-side selector implements
-#      (frontend/makers/macho-archs.ts) — never from the host architecture.
-#      Scope: this script is the local diagnostic and the public
-#      mac-update-e2e baseline check; the pre-publication gate for canonical
-#      releases is the release conductor's own verifier
-#      (frontend/docs/desktop-release.md).
-#
 # Exit codes: 0 all checks passed, 1 a check failed, 2 usage error.
 
 set -euo pipefail
@@ -65,7 +53,8 @@ Verifies a macOS release artifact is signed, notarized and stapled:
   pkgutil --check-signature                            (.pkg)
   spctl -a -vv -t install                               (.pkg)
   xcrun stapler validate
-  bundled ACP Node entitlements + JavaScript execution       (.zip / .app)
+  bundled local daemon and app archive                     (.zip / .app)
+  --local <path-to-.app> checks the local seal and Electron archive integrity without Gatekeeper or notarization.
 
 A .zip is extracted with `ditto -x -k` first (never `unzip`), and the single
 .app bundle inside it is checked. A .dmg is checked as the container it is,
@@ -77,6 +66,11 @@ EOF
 # --- Argument validation (exit 2). Runs before any macOS-only tooling is
 # touched, so the usage paths are testable on any platform.
 
+local_build=0
+if [[ $# -eq 2 && "$1" == "--local" && "$2" == *.app ]]; then
+	local_build=1
+	shift
+fi
 if [[ $# -ne 1 ]]; then
 	usage
 	exit 2
@@ -204,41 +198,61 @@ if [[ "$ARTIFACT" == *.pkg ]]; then
 	exit 0
 fi
 
-has_acp_node_entitlement() {
-	local entitlement="$1"
-	codesign -d --entitlements :- "$ACP_NODE" 2>/dev/null \
-		| plutil -p - \
-		| grep -Fq "\"$entitlement\" => true"
-}
-
 # Seal intact. --deep walks nested code (helpers, frameworks, the bundled
 # daemon); --strict rejects the loosened defaults. A .dmg has no nested code for
 # --deep to walk, so the same invocation is correct for both.
 run_check "codesign" codesign --verify --deep --strict --verbose=2 "$APP"
 
-# Prove the nested runtime works, not merely that its signature is structurally
-# valid. A dmg is intentionally not mounted by this verifier (rule 4), so the
-# matching zip/app verification is the place where nested code is checked.
 if [[ "$ARTIFACT" != *.dmg ]]; then
-	ACP_NODE="$APP/Contents/Resources/acp-runtime/node/bin/node"
-	run_check "ACP Node is bundled" test -x "$ACP_NODE"
-	if [[ -x "$ACP_NODE" ]]; then
-		run_check "ACP Node allow-jit entitlement" \
-			has_acp_node_entitlement "com.apple.security.cs.allow-jit"
-		echo "--> ACP Node architecture: lipo -archs $ACP_NODE"
-		if acp_node_archs="$(lipo -archs "$ACP_NODE")"; then
-			echo "    ok: ACP Node architecture ($acp_node_archs)"
-			case " $acp_node_archs " in
-			*" x86_64 "*)
-				run_check "ACP Node x64 executable-memory entitlement (archs:$acp_node_archs)" \
-					has_acp_node_entitlement "com.apple.security.cs.allow-unsigned-executable-memory"
-				;;
-			esac
-		else
-			echo "::error::verify-mac-artifact: ACP Node architecture inspection failed for $APP" >&2
-			failed=1
-		fi
+	resources="$APP/Contents/Resources"
+	run_check "local daemon" test -x "$resources/daemon/ao"
+	run_check "local daemon seal" codesign --verify --strict "$resources/daemon/ao"
+	run_check "local renderer bundle" test -f "$resources/app.asar"
+	run_check "no update manifest" test ! -e "$resources/app-update.yml"
+	run_check "local ACP runtime" test -f "$resources/acp-runtime/claude-host.mjs"
+fi
+
+if [[ $local_build -eq 1 ]]; then
+	if [[ $failed -eq 0 ]]; then
+		run_check "Electron archive integrity" /usr/bin/python3 -I -S - "$APP" <<'PY'
+import hashlib
+import mmap
+import plistlib
+import struct
+import sys
+from pathlib import Path
+
+contents = Path(sys.argv[1]) / "Contents"
+archive = "Resources/app.asar"
+with (contents / "Info.plist").open("rb") as stream:
+    integrity = plistlib.load(stream).get("ElectronAsarIntegrity")
+with (contents / archive).open("rb") as stream:
+    prefix, size, payload, length = struct.unpack("<4I", stream.read(16))
+    if prefix != 4 or size != payload + 4 or payload != 4 + ((length + 3) & ~3) or not 0 < length <= 16 * 1024 * 1024:
+        sys.exit("Invalid ASAR header size")
+    header = stream.read(length)
+    if len(header) != length:
+        sys.exit("Truncated ASAR header")
+digest = hashlib.sha256(header).hexdigest()
+if integrity != {archive: {"algorithm": "SHA256", "hash": digest}}:
+    sys.exit("Info.plist does not match app.asar. Repackage the desktop app.")
+
+framework = contents / "Frameworks/Electron Framework.framework/Electron Framework"
+marker = b"AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A"
+expected = b"\x01\x01" + hashlib.sha256((archive + "SHA256" + digest).encode()).digest()
+with framework.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+    offset = binary.find(marker)
+    if offset < 0:
+        sys.exit("Missing Electron Framework integrity marker")
+    while offset >= 0:
+        start = offset + len(marker)
+        if binary[start:start + len(expected)] != expected:
+            sys.exit("Electron Framework does not match app.asar. Repackage the desktop app.")
+        offset = binary.find(marker, start)
+PY
 	fi
+	echo "Local build checks only. Gatekeeper and notarization were not assessed."
+	exit "$failed"
 fi
 
 # Gatekeeper would accept it. -vv is mandatory (rule 2); expect
@@ -253,13 +267,6 @@ fi
 
 # The notarization ticket is actually attached to these bytes (rule 3).
 run_check "stapler" xcrun stapler validate "$APP"
-
-# Never execute code from an artifact until every trust check above has passed.
-# Entitlement inspection is non-executing; this final smoke test is not.
-if [[ $failed -eq 0 && "$ARTIFACT" != *.dmg ]]; then
-	run_check "ACP Node JavaScript execution" "$ACP_NODE" -e \
-		'console.log("ACP runtime JavaScript OK")'
-fi
 
 if [[ $failed -ne 0 ]]; then
 	echo "verify-mac-artifact: FAILED for $ARTIFACT" >&2

@@ -6,7 +6,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	automationobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/automations"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -34,7 +33,7 @@ func runAutomations(ctx context.Context, reconcile func(context.Context) error, 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer sentryobs.RecoverBackground()
+
 		if err := reconcile(ctx); err != nil {
 			logger.Warn("automation startup reconciliation completed with errors", "err", err)
 		}

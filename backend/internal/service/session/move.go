@@ -279,6 +279,8 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_AGENT_RUNNING", "Stop the agent before moving the session.", nil)
 	case rec.Metadata.WorkspacePath == "":
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
+	case rec.Metadata.IsDirectCheckout():
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("MOVE_UNSUPPORTED_SESSION", "A session sharing the project's checkout cannot move.", nil)
 	}
 	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
 	if err != nil {
@@ -522,7 +524,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 	if !rec.IsTerminated {
 		// The branch continues in AO Cloud. A worktree the archive keeps for
 		// files the move left here (an untracked .env) must not hold it.
-		if wt := rec.Metadata.WorkspacePath; wt != "" {
+		if wt := rec.Metadata.WorkspacePath; wt != "" && !rec.Metadata.IsDirectCheckout() {
 			if err := sessionmove.ReleaseBranch(ctx, wt); err != nil {
 				s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", id, "err", err)
 			}
@@ -1010,7 +1012,7 @@ func moveWIPNotice(m MoveManifest) string {
 // validPermissionMode accepts an approval mode this machine knows, and none.
 func validPermissionMode(mode domain.PermissionMode) bool {
 	switch mode {
-	case "", domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions:
+	case "", domain.PermissionModeDefault, domain.PermissionModeAsk:
 		return true
 	}
 	return false

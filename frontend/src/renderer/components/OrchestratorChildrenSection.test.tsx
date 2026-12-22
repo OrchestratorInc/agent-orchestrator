@@ -18,8 +18,6 @@ const { captureRendererEvent, navigate, childrenQuery, killMutate, sendMutate } 
 	killMutate: vi.fn(),
 	sendMutate: vi.fn(),
 }));
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../hooks/useOrchestratorChildren", async (importOriginal) => ({
 	...(await importOriginal<object>()),
@@ -174,23 +172,12 @@ describe("OrchestratorChildrenSection", () => {
 		expect(screen.getByRole("link", { name: "acme/app pull request #42, open, CI passing" })).toHaveTextContent(/^#42$/);
 	});
 
-	test("row click navigates to the worker and reports telemetry", async () => {
-		childrenQuery.data = [childView({})];
-		renderSection();
-		await userEvent.click(screen.getByText("Fix CI"));
-		expect(navigate).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "project-1", sessionId: "child-1" },
-		});
-		expect(captureRendererEvent).toHaveBeenCalledWith("ao.renderer.cloud_worker_opened", { has_pr: false });
-	});
-
-	test("reports the workers-viewed event once with the count", () => {
+	test("does not emit a worker count on render or refresh", () => {
 		childrenQuery.data = [childView({}), childView({ id: "child-2" })];
 		const { rerender } = renderSection();
 		rerender(<TooltipProvider><OrchestratorChildrenSection session={session} /></TooltipProvider>);
 		const viewed = captureRendererEvent.mock.calls.filter((c) => c[0] === "ao.renderer.cloud_workers_viewed");
-		expect(viewed).toEqual([["ao.renderer.cloud_workers_viewed", { worker_count: 2 }]]);
+		expect(viewed).toEqual([]);
 	});
 
 	test("kill asks for confirmation before deleting the worker", async () => {

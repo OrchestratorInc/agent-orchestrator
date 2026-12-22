@@ -40,7 +40,7 @@ vi.mock("./ChatWorkspace", () => ({
 		<button type="button" data-draft-owner={draftOwner?.sessionId} onClick={() => onSessionLinkOpen?.("ao://sessions/project/session")}>
 			Open session
 		</button>
-		<button type="button" data-approval-modes={approvalModes?.join(",")} onClick={() => onChooseSettings?.({ model: models?.[0]?.id, reasoningEffort: "high", approvalMode: "auto" })}>Choose reviewer settings</button>
+		<button type="button" data-approval-modes={approvalModes?.join(",")} onClick={() => onChooseSettings?.({ model: models?.[0]?.id, reasoningEffort: "high", approvalMode: "default" })}>Choose reviewer settings</button>
 		</>
 	),
 }));
@@ -75,12 +75,12 @@ describe("ReviewerChatSurface", () => {
 		expect(mocks.openSessionLink).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
-	it("exposes reviewer models and effort while keeping unattended permissions fixed", () => {
+	it("exposes reviewer models and effort while keeping interactive permissions fixed", () => {
 		render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="review-1" />);
 		const choose = screen.getByRole("button", { name: "Choose reviewer settings" });
-		expect(choose).toHaveAttribute("data-approval-modes", "auto");
+		expect(choose).toHaveAttribute("data-approval-modes", "default");
 		fireEvent.click(choose);
-		expect(mocks.chooseSettings).toHaveBeenCalledWith({ model: "review-model", reasoningEffort: "high", approvalMode: "auto" });
+		expect(mocks.chooseSettings).toHaveBeenCalledWith({ model: "review-model", reasoningEffort: "high", approvalMode: "default" });
 	});
 
 	it("applies a palette hit once, to the reviewer chat it names", () => {

@@ -120,12 +120,9 @@ function DefaultPermissions() {
 		>
 			<SettingsOptionMenu<ApprovalMode>
 				aria-label={label}
-				value={settings?.harnessDefaults?.["claude-code"]?.permissions ?? "auto"}
+				value="default"
 				options={[
 					{ value: "default", label: t("settings.project.permissionUseClaude") },
-					{ value: "accept-edits", label: t("settings.project.permissionAcceptEdits") },
-					{ value: "auto", label: t("settings.project.permissionAuto") },
-					{ value: "bypass-permissions", label: t("settings.project.permissionBypass") },
 				]}
 				onChange={(permissions) => void update({ agentId: "claude-code", permissions }).catch(() => undefined)}
 				disabled={!settings || saving}

@@ -99,6 +99,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // an always-applied .cursor/rules entry instead, which is the channel Cursor
 // actually reads on both a fresh launch and a resume of the same worktree.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("cursor"); err != nil {
+		return nil, err
+	}
 	binary, err := p.cursorBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -122,6 +125,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // callers can fall back to fresh launch behavior. ports.RestoreConfig carries no
 // prompt, so none is appended.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("cursor"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}

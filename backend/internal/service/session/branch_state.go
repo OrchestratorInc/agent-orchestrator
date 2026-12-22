@@ -655,6 +655,44 @@ func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAnce
 	}
 }
 
+func withCurrentCheckoutBranch(rec domain.SessionRecord, branches map[string]string) domain.SessionRecord {
+	if rec.IsTerminated || !rec.Metadata.IsDirectCheckout() {
+		return rec
+	}
+	root := rec.Metadata.WorkspacePath
+	branch, cached := branches[root]
+	if !cached {
+		_, _, name, head, ok := readGitHead(root)
+		if !ok || (!validWorkspaceBranchName(name) && !fullCommitSHA.MatchString(head)) {
+			return rec
+		}
+		branch = name
+		if branches != nil {
+			branches[root] = branch
+		}
+	}
+	if rec.BranchState != nil && rec.BranchState.Branch != branch {
+		rec.BranchState = nil
+	}
+	if branch == "" {
+		branch = "HEAD"
+	}
+	rec.Metadata.Branch = branch
+	return rec
+}
+
+func gitMetadataText(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	raw, binary, truncated, err := readWorkspaceTextFile(path, 16<<10)
+	if err != nil || binary || truncated {
+		return ""
+	}
+	return strings.TrimSpace(raw)
+}
+
 // readGitHead reads a worktree's common git dir and HEAD from the files git
 // itself reads, so finding them costs no git process.
 func readGitHead(root string) (commonDir, gitDir, branch, head string, ok bool) {
@@ -664,12 +702,8 @@ func readGitHead(root string) (commonDir, gitDir, branch, head string, ok bool) 
 		return "", "", "", "", false
 	}
 	if !info.IsDir() {
-		raw, err := os.ReadFile(gitDir)
-		if err != nil {
-			return "", "", "", "", false
-		}
-		path, found := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
-		if !found {
+		path, found := strings.CutPrefix(gitMetadataText(gitDir), "gitdir:")
+		if !found || strings.TrimSpace(path) == "" {
 			return "", "", "", "", false
 		}
 		gitDir = filepath.FromSlash(strings.TrimSpace(path))
@@ -678,17 +712,13 @@ func readGitHead(root string) (commonDir, gitDir, branch, head string, ok bool) 
 		}
 	}
 	commonDir = gitDir
-	if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-		commonDir = filepath.FromSlash(strings.TrimSpace(string(raw)))
+	if raw := gitMetadataText(filepath.Join(gitDir, "commondir")); raw != "" {
+		commonDir = filepath.FromSlash(raw)
 		if !filepath.IsAbs(commonDir) {
 			commonDir = filepath.Join(gitDir, commonDir)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
-	if err != nil {
-		return "", "", "", "", false
-	}
-	text := strings.TrimSpace(string(raw))
+	text := gitMetadataText(filepath.Join(gitDir, "HEAD"))
 	if ref, symbolic := strings.CutPrefix(text, "ref: "); symbolic {
 		branch, ok = strings.CutPrefix(ref, "refs/heads/")
 		return filepath.Clean(commonDir), filepath.Clean(gitDir), branch, "", ok

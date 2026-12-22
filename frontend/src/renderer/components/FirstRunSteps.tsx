@@ -5,28 +5,10 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import aoMascot from "../../../assets/ao-mascot.svg";
-import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
-import type { TerminalSessionState } from "../hooks/useTerminalSession";
-import {
-	completeOnboardingStepIfViewed,
-	finishOnboardingAction,
-	onboardingActionAttempt,
-	onboardingInProgress,
-	reportOnboardingStep,
-	skipOnboardingStep,
-	startOnboardingAction,
-	useOnboardingStep,
-} from "../lib/onboarding-telemetry";
 import { agentLabel } from "../lib/agent-options";
 import { type ImportCandidate, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown } from "../lib/session-import";
-import { useShellMaybe } from "../lib/shell-context";
-import { useResolvedTheme } from "../stores/ui-store";
-import { TerminalPane } from "./TerminalPane";
-import { GitHubRepoPicker, preloadGitHubRepos } from "./GitHubRepoPicker";
-import { GitHubIcon } from "./GitHubIcon";
+import { preloadGitHubRepos } from "./GitHubRepoPicker";
 import { AgentAvatar } from "./AgentAvatar";
-import { InstallAction, useInstallRunner } from "./InstallDependencyDialog";
 import { FolderImport } from "./SessionImportDialog";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -85,175 +67,12 @@ export const NO_GITHUB_STATE: GitHubState = { known: true, hasGitHub: false, nee
 
 /** Reads the GitHub CLI state for first-run children; the checks run only while this is mounted. */
 export function WithGitHubState({ children }: { children: (state: GitHubState) => ReactNode }) {
-	const { query, requirements } = useSystemRequirementsGate();
-	const auth = useGitHubAuthRequirement();
-	// A probe that errors, never starts (preview builds) or hangs must not leave
-	// the source step on its placeholder: after a short wait, treat GitHub as unavailable.
-	const [gaveUp, setGaveUp] = useState(false);
-	useEffect(() => {
-		const timer = window.setTimeout(() => setGaveUp(true), 4000);
-		return () => window.clearTimeout(timer);
-	}, []);
-	const answered = (query.isSuccess || query.isError) && (auth.isSuccess || auth.isError);
-	const known = answered || gaveUp;
-	const installed = requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
-	const hasGitHub = known && installed && auth.data?.satisfied === true;
-	useEffect(() => {
-		if (hasGitHub) completeOnboardingStepIfViewed("github_auth");
-	}, [hasGitHub]);
-	const needsSetup = !installed || auth.data?.satisfied === false;
-	return <>{children({ known, hasGitHub, needsSetup })}</>;
+	return children(NO_GITHUB_STATE);
 }
 
-/** Install the GitHub CLI if it is missing, then sign in. Calls `onReady` once both are done. */
-export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onSkip?: () => void }) {
-	const { t } = useTranslation();
-	const { query, requirements } = useSystemRequirementsGate();
-	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
-	const [terminalState, setTerminalState] = useState<TerminalSessionState>("idle");
-	const loginRunning = terminalState === "connecting" || terminalState === "attached" || terminalState === "reattaching";
-	const auth = useGitHubAuthRequirement(loginRunning);
-	const startLogin = useStartGitHubAuthTerminal();
-	const terminalQuery = useGitHubAuthTerminal();
-	const terminal = terminalQuery.data;
-	const { mutate: closeTerminal } = useCloseShellTerminal();
-	const theme = useResolvedTheme();
-	const shell = useShellMaybe();
-	const authRefetch = useRef(auth.refetch);
-	authRefetch.current = auth.refetch;
-	const readyRef = useRef(onReady);
-	readyRef.current = onReady;
-	// This panel also serves the clone dialog long after onboarding; it reports
-	// to the funnel only while onboarding (the first-run window or the tour) shows.
-	const install = useInstallRunner(() => {
-		void Promise.resolve(query.refetch())
-			.then(() => authRefetch.current())
-			.then((result) => {
-				if (result.data?.satisfied) readyRef.current();
-			});
-	}, () => (onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined));
-	const { inspect } = install;
-	useEffect(() => {
-		if (cliMissing) void inspect("gh");
-	}, [cliMissing, inspect]);
+export function GitHubSetupPanel(_props: { onReady: () => void; onSkip?: () => void }) { return null; }
+export function FirstRunGitHubStep(_props: { onDone: () => void; onBack: () => void; onClose: () => void }) { return null; }
 
-	// The onboarding funnel's GitHub step: viewed while setup is actually
-	// needed, abandoned if the window goes away first, completed once signed in.
-	const needsSetup = cliMissing || auth.data?.satisfied === false;
-	useEffect(() => {
-		if (!needsSetup || !onboardingInProgress()) return;
-		reportOnboardingStep("github_auth", "viewed");
-		const onHide = () => reportOnboardingStep("github_auth", "abandoned");
-		window.addEventListener("pagehide", onHide);
-		return () => window.removeEventListener("pagehide", onHide);
-	}, [needsSetup]);
-
-	// Signed in, from the login terminal or from outside the app: nothing left to do.
-	const signedIn = auth.data?.satisfied === true;
-	useEffect(() => {
-		if (!signedIn) return;
-		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
-		completeOnboardingStepIfViewed("github_auth");
-		if (terminal) closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
-		readyRef.current();
-	}, [signedIn, terminal, closeTerminal, terminalQuery.clear]);
-	// The onboarding attempt this panel's own Sign in started, if any. Its
-	// login failing ends only that one: an attempt started elsewhere (the
-	// Tools page's login, before Skip setup) is not this panel's to end.
-	const ownAttempt = useRef<number | undefined>(undefined);
-	useEffect(() => {
-		if (startLogin.isError && ownAttempt.current !== undefined) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "start_failed", attempt: ownAttempt.current });
-	}, [startLogin.isError]);
-	// The login process ending usually means it finished; confirm with a fresh check.
-	useEffect(() => {
-		if (terminalState !== "exited" && terminalState !== "error") return;
-		// The attempt this login belonged to, so a retry started before the check answers is left alone.
-		const attempt = ownAttempt.current;
-		void authRefetch.current().then((result) => {
-			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
-		});
-	}, [terminalState]);
-	const signIn = () => {
-		if (onboardingInProgress()) {
-			startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
-			ownAttempt.current = onboardingActionAttempt("gh_sign_in", "gh");
-		} else {
-			ownAttempt.current = undefined;
-		}
-		startLogin.mutate();
-	};
-
-	const loginEnded = terminalState === "exited" || terminalState === "error";
-	return (
-		<div className="flex flex-col gap-3">
-			<GitHubIcon className="mx-auto my-10 size-10 text-foreground" />
-			{cliMissing ? (
-				<InstallAction
-					primaryLabel={t("startup.installGh")}
-					disabled={install.running}
-					job={install.jobFor("gh")}
-					planChecked={install.inspectionFinished("gh")}
-					error={install.target === "gh" ? install.startError : undefined}
-					onInstall={() => void install.start("gh")}
-					t={t}
-				/>
-			) : (
-				<>
-					<Button
-						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
-						type="button"
-						variant="primary"
-						className="w-full"
-						disabled={loginRunning && !loginEnded}
-						onClick={() => {
-							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); signIn(); } });
-							else signIn();
-						}}
-					>
-						{loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
-					</Button>
-					{startLogin.isError ? <p className="text-xs text-destructive" role="alert">{startLogin.error.message}</p> : null}
-					{terminal ? (
-						<div className="overflow-hidden rounded-lg border border-[var(--color-border-import-modal)] bg-terminal" data-testid="github-auth-terminal">
-							<div className="h-[220px] min-h-0">
-								<TerminalPane daemonReady={shell ? shell.daemonStatus.state === "ready" : true} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
-							</div>
-						</div>
-					) : null}
-				</>
-			)}
-			{onSkip ? <Button type="button" variant="quiet" className="w-full" disabled={install.running} onClick={onSkip}>{t("firstRun.ghContinue")}</Button> : null}
-		</div>
-	);
-}
-
-/** First-run step: GitHub setup for a clone. The user can continue without it, since public repos clone over plain git. */
-export function FirstRunGitHubStep({ onDone, onBack, onClose }: { onDone: () => void; onBack: () => void; onClose: () => void }) {
-	const { t } = useTranslation();
-	const { requirements } = useSystemRequirementsGate();
-	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
-	return (
-		<div>
-			<FirstRunHeader
-				onBack={onBack}
-				onClose={onClose}
-				title={t(cliMissing ? "firstRun.ghTitle" : "firstRun.ghLoginTitle")}
-				description={t(cliMissing ? "firstRun.ghBody" : "firstRun.ghLoginBody")}
-			/>
-			<div className="px-4 pb-4 pt-4">
-				<GitHubSetupPanel onReady={onDone} onSkip={onDone} />
-			</div>
-		</div>
-	);
-}
-
-/**
- * Whether first run offers the import step: an agent whose chats can be imported
- * is installed, and the scan of this computer has not come back empty. The scan
- * starts here, so the folder list is usually ready when the step opens. A scan
- * still running is not waited for: the step shows it reading, and moves on by
- * itself if the scan then finds nothing (see `onNothingToImport`).
- */
 export function WithImportOffer({ children }: { children: (offer: boolean) => ReactNode }) {
 	const agents = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: agents.length > 0 });
@@ -294,27 +113,16 @@ export function FirstRunImport({
 	useImportOfferShown("onboarding", true);
 	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
 	const nothingToImport = !expanded && (preview.isError || (preview.isSuccess && !chats.length));
-	// The onboarding funnel's import step, viewed once the scan has found chats
-	// to offer (so the view carries how many): Skip and Choose folders report
-	// themselves; the folder count is on ao.session_imports.completed.
-	const completeImport = useOnboardingStep("import_chats", preview.isSuccess && chats.length > 0, {
-		autoComplete: false,
-		viewed: { chats_found: chats.length },
-	});
 	const skip = () => {
-		skipOnboardingStep("import_chats", "user");
 		onSkip();
 	};
 	const imported = () => {
-		completeImport();
 		onImported();
 	};
 	const nothingRef = useRef(onNothingToImport);
 	nothingRef.current = onNothingToImport;
 	useEffect(() => {
 		if (!nothingToImport) return;
-		// Only a scan that answered says there is nothing to do; a failed one moves on unreported.
-		if (preview.isSuccess) skipOnboardingStep("import_chats", "already_done");
 		nothingRef.current();
 	}, [nothingToImport]);
 	const agents = [...new Set(chats.map((chat) => chat.harness))];
@@ -376,7 +184,7 @@ export function FirstRunSources({
 	gh,
 	onBack,
 	onClose,
-	onPickRepo,
+	onPickRepo: _onPickRepo,
 	onSubmitUrl,
 	onOpenLocalFolder,
 	onStartStandaloneAgent,
@@ -411,9 +219,7 @@ export function FirstRunSources({
 			<FirstRunHeader onBack={onBack} onClose={onClose} disabled={disabled} title={t("firstRun.startProject")} description={t("firstRun.description")} />
 			<div className="space-y-2 px-4 pb-4 pt-4">
 				<p className="text-control font-semibold text-[var(--color-text-import-title)]">{t(gh.hasGitHub ? "firstRun.pickRepo" : "createProject.cloneRepositoryUrl")}</p>
-				{gh.hasGitHub ? (
-					<GitHubRepoPicker disabled={disabled} value="" onChange={onPickRepo} />
-				) : !gh.known ? (
+				{gh.hasGitHub ?null : !gh.known ? (
 					<div className="h-control-form rounded-md bg-[var(--color-bg-import-card)]" aria-hidden="true" />
 				) : (
 					<form

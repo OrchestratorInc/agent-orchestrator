@@ -12,8 +12,6 @@ import { settingsQueryKey, type Settings } from "./useSettings";
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
-import type { WorkspaceSummary } from "../types/workspace";
-import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 
 export type RestoreSessionResult =
 	| { status: "success" }
@@ -62,10 +60,6 @@ export function useRestoreSession(): (sessionId: string, hostId?: string, cloudO
 	return useCallback(
 		async (sessionId: string, hostId?: string, cloudOrgId?: string) => {
 			const cloudSession = hostId ? undefined : findCloudSession(queryClient, sessionId, cloudOrgId);
-			const role = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
-				?.flatMap((workspace) => workspace.sessions)
-				.find((session) => session.id === sessionId)?.kind;
-			recordDirectWorkerInteraction(sessionId, "lifecycle", role ?? cloudSession?.kind, hostId);
 			// Cloud sessions re-provision through the control plane, not the local
 			// daemon: restore keeps the conversation and work intact server-side.
 			if (cloudSession !== undefined) {

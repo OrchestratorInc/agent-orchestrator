@@ -11,8 +11,8 @@ func TestTelemetryAppVersion(t *testing.T) {
 		{"unstamped build", "", "dev", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := telemetryAppVersion(tc.configured, tc.build); got != tc.want {
-				t.Fatalf("telemetryAppVersion = %q, want %q", got, tc.want)
+			if got := localAppVersion(tc.configured, tc.build); got != tc.want {
+				t.Fatalf("localAppVersion = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -82,6 +82,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // OpenHands assigns its own conversation id and reports it through hooks, so
 // cfg.NativeSessionID is ignored.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("openhands"); err != nil {
+		return nil, err
+	}
 	cmd, err := p.command(ctx, cfg.Permissions, cfg.Config, cfg.AllowedTools, cfg.DisallowedTools, cfg.Env)
 	if err != nil {
 		return nil, err
@@ -97,6 +100,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // ok is false until a hook has reported the native id, so callers fall back to
 // a fresh launch.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("openhands"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -186,14 +192,8 @@ func sessionEnv(env map[string]string, name string) string {
 //     predicted high-risk actions, the nearest match to a classifier mode.
 //   - bypass       → --always-approve.
 func approvalFlag(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAuto:
-		return "--llm-approve"
-	case ports.PermissionModeBypassPermissions:
-		return "--always-approve"
-	default:
-		return ""
-	}
+
+	return ""
 }
 
 // appendTask seeds the TUI with the initial task. The `--task=` form keeps a

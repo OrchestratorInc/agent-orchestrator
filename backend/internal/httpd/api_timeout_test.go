@@ -146,24 +146,6 @@ func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _, _ string)
 
 // move/targets fetches origin for every project with the repository, which
 // can take minutes on a large repository.
-func TestMoveTargetsRouteUsesExtendedTimeout(t *testing.T) {
-	mover := &timeoutProbeSessionMover{budget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond},
-		discardLogger(),
-		nil,
-		APIDeps{SessionMoves: mover},
-		ControlDeps{},
-	)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/move/targets?repoKey=github.com/acme/app&branch=feat/x", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("GET move/targets status = %d, want 200; body=%s", response.Code, response.Body.String())
-	}
-	if budget := <-mover.budget; budget < 9*time.Minute || budget > 10*time.Minute {
-		t.Fatalf("move/targets budget = %s, want about 10 minutes", budget)
-	}
-}
 
 // A managed preview carries the dev server's HMR socket and event streams; the
 // REST budget cut them at a minute (504) and reloaded the page.
@@ -277,35 +259,6 @@ func (p *timeoutProbePRs) MergeStack(ctx context.Context, _ prsvc.StackMergeRequ
 // A stack merge waits up to two minutes for GitHub to land it; the one-minute
 // REST budget cancelled it, and the layers it landed went unrecorded. A plain
 // merge keeps the ordinary budget.
-func TestStackMergeRouteUsesExtendedTimeout(t *testing.T) {
-	const configuredTimeout = 250 * time.Millisecond
-	svc := &timeoutProbePRs{budget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(config.Config{RequestTimeout: configuredTimeout}, discardLogger(), nil, APIDeps{PRs: svc}, ControlDeps{})
-	const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	for _, tc := range []struct {
-		path, body string
-		long       bool
-	}{
-		{path: "/api/v1/prs/2/stack/merge", body: `{"prUrl":"https://github.com/acme/widgets/pull/2","expectedHeads":[{"number":2,"headSha":"` + head + `"}]}`, long: true},
-		{path: "/api/v1/prs/2/merge", body: `{"prUrl":"https://github.com/acme/widgets/pull/2","expectedHeadSha":"` + head + `"}`},
-	} {
-		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
-		req.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		select {
-		case budget := <-svc.budget:
-			if tc.long && (budget < 179*time.Second || budget > 3*time.Minute) {
-				t.Fatalf("%s budget = %s, want about 3 minutes", tc.path, budget)
-			}
-			if !tc.long && (budget <= 0 || budget > configuredTimeout) {
-				t.Fatalf("%s budget = %s, want no more than %s", tc.path, budget, configuredTimeout)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("%s never reached the PR service: status=%d body=%s", tc.path, response.Code, response.Body.String())
-		}
-	}
-}
 
 // timeoutProbeConnectors records the request budget a connector call runs under.
 type timeoutProbeConnectors struct {
@@ -336,69 +289,6 @@ func (p *timeoutProbeConnectors) FinishFromAddress(ctx context.Context, _, _ str
 
 // A connector test, a sign-in start and a sign-in finish each wait on the
 // connector's own server, which a short configured REST budget would cut off.
-func TestConnectorServerRoutesUseExtendedTimeout(t *testing.T) {
-	const configuredTimeout = 250 * time.Millisecond
-	svc := &timeoutProbeConnectors{budget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(config.Config{RequestTimeout: configuredTimeout}, discardLogger(), nil, APIDeps{Connectors: svc}, ControlDeps{})
-	for _, tc := range []struct{ path, body string }{
-		{path: "/api/v1/connectors/linear/test"},
-		{path: "/api/v1/connectors/linear/connect"},
-		{path: "/api/v1/connectors/linear/connect/finish", body: `{"callbackUrl":"http://127.0.0.1:3001/oauth/mcp/callback?code=c&state=s"}`},
-	} {
-		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
-		req.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		select {
-		case budget := <-svc.budget:
-			if budget < 119*time.Second || budget > 2*time.Minute {
-				t.Fatalf("%s budget = %s, want about 2 minutes", tc.path, budget)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("%s never reached the connector service: status=%d body=%s", tc.path, response.Code, response.Body.String())
-		}
-	}
-}
-
-func TestPRCommentWithFilesUsesExtendedTimeout(t *testing.T) {
-	const configuredTimeout = 250 * time.Millisecond
-	prs := &timeoutProbePRs{budget: make(chan time.Duration, 2)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: configuredTimeout},
-		discardLogger(),
-		nil,
-		APIDeps{PRs: prs},
-		ControlDeps{},
-	)
-	for _, tc := range []struct {
-		name   string
-		body   string
-		upload bool
-	}{
-		{name: "text", body: `{"prUrl":"https://github.com/acme/app/pull/7","body":"hello"}`},
-		{name: "files", body: `{"prUrl":"https://github.com/acme/app/pull/7","body":"![a.png](attachment:0)","attachments":[{"name":"a.png","contentType":"image/png","data":"iVBORw=="}]}`, upload: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/prs/7/comments", bytes.NewBufferString(tc.body))
-			req.Header.Set("Content-Type", "application/json")
-			if tc.upload {
-				req.Header.Set(attachmentUploadHeader, "1")
-			}
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, req)
-			if response.Code != http.StatusOK {
-				t.Fatalf("comment status = %d, want 200; body=%s", response.Code, response.Body.String())
-			}
-			budget := <-prs.budget
-			if tc.upload && (budget < 9*time.Minute || budget > 10*time.Minute) {
-				t.Fatalf("comment with files budget = %s, want about 10 minutes", budget)
-			}
-			if !tc.upload && (budget <= 0 || budget > configuredTimeout) {
-				t.Fatalf("text comment budget = %s, want no more than %s", budget, configuredTimeout)
-			}
-		})
-	}
-}
 
 type timeoutProbeProjectManager struct {
 	projectsvc.Manager
@@ -421,29 +311,6 @@ func (m *timeoutProbeProjectManager) Clone(ctx context.Context, _ projectsvc.Clo
 
 // A clone downloads the whole repository inside the request; a ~500 MB
 // repository took longer than the one-minute REST budget and failed.
-func TestCloneRoutesUseExtendedTimeout(t *testing.T) {
-	mgr := &timeoutProbeProjectManager{budget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond},
-		discardLogger(),
-		nil,
-		APIDeps{Projects: mgr},
-		ControlDeps{},
-	)
-	for _, path := range []string{"/api/v1/projects/clone", "/api/v1/projects/clone/prepare", "/api/v1/projects/clone/prepare/stream"} {
-		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{"remoteUrl":"https://github.com/acme/repo","destinationParent":"/tmp"}`))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(httptest.NewRecorder(), req)
-		select {
-		case budget := <-mgr.budget:
-			if budget < 29*time.Minute || budget > 30*time.Minute {
-				t.Fatalf("%s budget = %s, want about 30 minutes", path, budget)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("%s never reached the project manager", path)
-		}
-	}
-}
 
 type timeoutProbeComputerUse struct {
 	controllers.ComputerUse
@@ -472,7 +339,7 @@ func TestComputerUseCallUsesExtendedTimeout(t *testing.T) {
 		ControlDeps{},
 	)
 	// A call from another computer runs the same batch, so it gets the same budget.
-	for _, path := range []string{"/api/v1/computer-use/call", "/api/v1/remote-computer-use/call"} {
+	for _, path := range []string{"/api/v1/computer-use/call"} {
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{"tool":"run_steps","arguments":{"steps":[]}}`))
 		req.Header.Set("Content-Type", "application/json")
 		// Only a paired device may call the remote route, as the LAN listener marks it.
@@ -728,6 +595,23 @@ func TestDeviceCommandRoutesOutlastTheRESTBudget(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Fatalf("%s never reached the service: status=%d body=%s", tc.path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestLocalRemoteRoutesCannotStartWork(t *testing.T) {
+	r := newTestRouter(config.Config{}, discardLogger(), nil)
+	for _, path := range []string{"/sessions/move/targets", "/prs/2/stack/merge", "/connectors/linear/test", "/prs/7/comments", "/projects/clone", "/remote-computer-use/call", "/computer-use/lent/call", "/projects/clone/prepare", "/mobile/enable", "/mobile/pairing-code"} {
+		for _, method := range []string{"GET", "POST"} {
+			if path == "/projects/clone" && method == "GET" {
+				continue
+			}
+			req := httptest.NewRequest(method, "/api/v1"+path, nil)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != 404 && rec.Code != 403 && rec.Code != 405 {
+				t.Errorf("%s %s: %d", method, path, rec.Code)
+			}
 		}
 	}
 }

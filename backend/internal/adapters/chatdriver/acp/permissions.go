@@ -36,26 +36,9 @@ func PermissionOption(
 // Bindings differ only in which modes they can blanket-allow over ACP: a
 // provider with a launch-time auto-approve flag passes fewer, because that flag
 // already settled those modes before the session opened.
-func StandardPermissionPolicy(blanketAllow ...ports.PermissionMode) PermissionPolicy {
-	allowAny := make(map[ports.PermissionMode]bool, len(blanketAllow))
-	for _, mode := range blanketAllow {
-		allowAny[ports.NormalizePermissionMode(mode)] = true
-	}
-	return func(
-		mode ports.PermissionMode,
-		params acpsdk.RequestPermissionRequest,
-	) (acpsdk.PermissionOptionId, bool) {
-		switch mode = ports.NormalizePermissionMode(mode); {
-		case mode == ports.PermissionModeAcceptEdits:
-			if !changesFiles(params.ToolCall.Kind) {
-				return "", false
-			}
-			return PermissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-		case allowAny[mode]:
-			return PermissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
-		default:
-			return "", false
-		}
+func StandardPermissionPolicy(...ports.PermissionMode) PermissionPolicy {
+	return func(ports.PermissionMode, acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+		return "", false
 	}
 }
 

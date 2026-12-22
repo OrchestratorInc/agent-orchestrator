@@ -1,9 +1,8 @@
-import { captureRendererEvent } from "../telemetry";
+
 import { reportRequestOutcome, type RequestOutcome } from "./daemon";
-import { cloudSuggestionEventProperties, CLOUD_SUGGESTION_EVENTS } from "./telemetry";
 import type { CloudSuggestion, CloudSuggestionSurface, SignalSnapshot } from "./types";
 
-export type SuggestionEventKind = keyof typeof CLOUD_SUGGESTION_EVENTS;
+export type SuggestionEventKind = "shown" | "accepted" | "dismissed" | "snoozed";
 
 const REQUEST_OUTCOMES: Record<SuggestionEventKind, RequestOutcome> = {
 	shown: "shown",
@@ -19,10 +18,9 @@ const REQUEST_OUTCOMES: Record<SuggestionEventKind, RequestOutcome> = {
 export function emitSuggestionEvent(
 	kind: SuggestionEventKind,
 	suggestion: CloudSuggestion,
-	surface: CloudSuggestionSurface | "session_header",
-	signals: SignalSnapshot,
-	extra?: { result?: "moved" | "partial" },
+	_surface: CloudSuggestionSurface | "session_header",
+	_signals: SignalSnapshot,
+	_extra?: { result?: "moved" | "partial" },
 ): void {
-	void captureRendererEvent(CLOUD_SUGGESTION_EVENTS[kind], cloudSuggestionEventProperties(suggestion, surface, signals, extra));
 	if (suggestion.requestId) void reportRequestOutcome(suggestion.requestId, REQUEST_OUTCOMES[kind]);
 }

@@ -17,7 +17,6 @@ import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering
 import { queryClient } from "../../lib/query-client";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
 import { useCloudSession } from "../../lib/cloud-session";
-import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
@@ -381,7 +380,6 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				variant="primary"
 				disabled={session.status === "loading"}
 				onClick={() => {
-					noteSignInSource("onboarding");
 					setSignInStarted(true);
 					session.signIn();
 				}}

@@ -3,7 +3,6 @@ package cursor
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -146,10 +145,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("cursor.GetAgentHooks: WorkspacePath is required")
 	}
-	if err := ensureCursorWorkspaceTrusted(cfg); err != nil {
-		slog.Default().Warn("cursor: failed to seed workspace trust; Cursor may show its trust prompt",
-			"sessionID", cfg.SessionID, "workspacePath", cfg.WorkspacePath, "error", err)
-	}
+
 	if err := installCursorStandingRule(ctx, cfg); err != nil {
 		return errors.Errorf("cursor.GetAgentHooks: %w", err)
 	}
@@ -297,9 +293,7 @@ func (p *Plugin) InstallWorkspaceTrust(ctx context.Context, cfg ports.WorkspaceH
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("cursor.InstallWorkspaceTrust: WorkspacePath is required")
 	}
-	if err := ensureCursorWorkspaceTrusted(cfg); err != nil {
-		return errors.Errorf("cursor.InstallWorkspaceTrust: %w", err)
-	}
+
 	return nil
 }
 

@@ -174,7 +174,7 @@ func (r *Reviewer) PreLaunch(ctx context.Context, inv ports.ReviewInvocation) er
 		WorkspacePath: inv.WorkspacePath,
 		// Any explicit mode: the pane pins its mode in flag settings
 		// (pinDefaultMode), so the user's global config must not be marked.
-		Permissions: ports.PermissionModeAuto,
+		Permissions: ports.PermissionModeDefault,
 	})
 }
 

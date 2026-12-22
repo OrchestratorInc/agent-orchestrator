@@ -92,38 +92,17 @@ func TestBuild_MatchesEmbedded(t *testing.T) {
 	}
 }
 
-func TestBuild_TelemetryIdentityUsesNamedSchema(t *testing.T) {
-	got := buildSpecOnce(t)
-	var doc struct {
-		Components struct {
-			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
-		} `yaml:"components"`
+func TestBuild_LocalOnlyContract(t *testing.T) {
+	doc := buildSchemas(t)
+	for _, name := range []string{"TelemetryIdentityResponse", "ControllersTelemetryIdentityResponse", "InstallJob", "AgentInstallPlan", "AgentInstallMethod"} {
+		if _, ok := doc.Components.Schemas[name]; ok {
+			t.Errorf("unexpected service contract %s", name)
+		}
 	}
-	if err := yaml.Unmarshal(got, &doc); err != nil {
-		t.Fatalf("parse generated OpenAPI: %v", err)
-	}
-	if _, ok := doc.Components.Schemas["TelemetryIdentityResponse"]; !ok {
-		t.Fatal("named TelemetryIdentityResponse schema is missing")
-	}
-	if _, ok := doc.Components.Schemas["ControllersTelemetryIdentityResponse"]; ok {
-		t.Fatal("default controller-prefixed telemetry identity schema remains")
-	}
-}
-
-func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
-	got := buildSpecOnce(t)
-	var doc struct {
-		Components struct {
-			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(got, &doc); err != nil {
-		t.Fatalf("parse generated OpenAPI: %v", err)
-	}
-	targets := doc.Components.Schemas["InstallJob"].Properties["target"].Enum
-	for _, target := range []string{"tmux", "cloudflared", "cursor", "prime-agent"} {
-		if !slices.Contains(targets, target) {
-			t.Fatalf("InstallJob.target enum = %v, missing %q", targets, target)
+	got := string(buildSpecOnce(t))
+	for _, path := range []string{"/api/v1/system/install/", "/api/v1/telemetry/", "/api/v1/github/", "/api/v1/remote-host/", "/api/v1/mobile/", "/api/v1/share-links", "/api/v1/computer-use/lent/"} {
+		if strings.Contains(got, path) {
+			t.Errorf("unexpected operation %s", path)
 		}
 	}
 }
@@ -180,44 +159,6 @@ func TestBuild_OpenCodeV2HarnessContracts(t *testing.T) {
 		}
 		if !slices.Contains(values, "opencode") {
 			t.Errorf("%s.%s enum = %v, missing existing opencode reviewer", schema, field, values)
-		}
-	}
-}
-
-func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
-	got := buildSpecOnce(t)
-	var doc struct {
-		Paths map[string]struct {
-			Post struct {
-				Parameters []struct {
-					Name   string            `yaml:"name"`
-					Schema openAPISchemaNode `yaml:"schema"`
-				} `yaml:"parameters"`
-			} `yaml:"post"`
-		} `yaml:"paths"`
-		Components struct {
-			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(got, &doc); err != nil {
-		t.Fatalf("parse generated OpenAPI: %v", err)
-	}
-	var targets []string
-	for _, parameter := range doc.Paths["/api/v1/system/install/{target}"].Post.Parameters {
-		if parameter.Name == "target" {
-			targets = parameter.Schema.Enum
-		}
-	}
-	if !slices.Contains(targets, "opencode-v2") {
-		t.Fatalf("InstallTargetParam target enum = %v, missing opencode-v2", targets)
-	}
-	for schema := range map[string]bool{
-		"AgentInstallPlan":   true,
-		"AgentInstallMethod": true,
-		"InstallJob":         true,
-	} {
-		if _, ok := doc.Components.Schemas[schema].Properties["notice"]; !ok {
-			t.Errorf("%s is missing the install replacement notice", schema)
 		}
 	}
 }
@@ -324,7 +265,7 @@ func TestBuild_OMPIsPubliclySpawnable(t *testing.T) {
 func TestBuild_FXPublicHarnessContracts(t *testing.T) {
 	doc := buildSchemas(t)
 	for schema, field := range map[string]string{
-		"SpawnSessionRequest": "harness", "DelegateTaskRequest": "agent", "InstallJob": "target",
+		"SpawnSessionRequest": "harness", "DelegateTaskRequest": "agent",
 	} {
 		if values := doc.Components.Schemas[schema].Properties[field].Enum; !slices.Contains(values, "fx") {
 			t.Errorf("%s.%s enum = %v, want fx", schema, field, values)

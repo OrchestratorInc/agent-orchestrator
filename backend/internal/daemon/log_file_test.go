@@ -29,7 +29,7 @@ func TestNewLoggerPersistsToDataDir(t *testing.T) {
 	log.Error("reconcile: live pass failed, skipping", "sessionID", "mer-1")
 
 	got := readLog(t, filepath.Join(dataDir, daemonLogName))
-	if !strings.Contains(got, "reconcile: live pass failed, skipping") || !strings.Contains(got, "sessionID=mer-1") {
+	if !strings.Contains(got, "local daemon event") || strings.Contains(got, "reconcile") || strings.Contains(got, "mer-1") {
 		t.Fatalf("daemon.log = %q, want the logged record", got)
 	}
 	// Before the data-dir lock, a predecessor may still rotate daemon.log.

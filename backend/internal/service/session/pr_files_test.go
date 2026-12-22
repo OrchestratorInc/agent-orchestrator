@@ -399,51 +399,17 @@ func TestRemoteURLMatchesPRThroughRecordedRenames(t *testing.T) {
 	}
 }
 
-func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {
-	remoteRoot := t.TempDir()
-	upstream := filepath.Join(remoteRoot, "upstream.git")
-	if err := os.MkdirAll(upstream, 0o755); err != nil {
-		t.Fatal(err)
+func TestLocalReviewRefusesUnavailableRevisions(t *testing.T) {
+	checkout := newWorkspaceRepo(t)
+	runGit(t, checkout, "remote", "add", "origin", "https://example.invalid/acme/repo.git")
+	sha := strings.TrimSpace(runGit(t, checkout, "rev-parse", "HEAD"))
+	for _, missing := range []string{strings.Repeat("a", 40), "--help"} {
+		pr := domain.PullRequest{BaseSHA: sha, HeadSHA: missing}
+		if err := ensurePRRevisionObjects(t.Context(), checkout, "origin", pr); err == nil {
+			t.Fatal("accepted an unavailable revision")
+		}
 	}
-	runGit(t, upstream, "init", "--bare")
-
-	source := newWorkspaceRepo(t)
-	runGit(t, source, "branch", "-M", "main")
-	runGit(t, source, "switch", "-c", "feature")
-	writeWorkspaceFile(t, source, "feature.txt", "feature\n")
-	runGit(t, source, "add", "feature.txt")
-	runGit(t, source, "commit", "-m", "feature")
-	head := strings.TrimSpace(runGit(t, source, "rev-parse", "HEAD"))
-	runGit(t, source, "switch", "main")
-	writeWorkspaceFile(t, source, "base.txt", "base advanced\n")
-	runGit(t, source, "add", "base.txt")
-	runGit(t, source, "commit", "-m", "advance base")
-	base := strings.TrimSpace(runGit(t, source, "rev-parse", "HEAD"))
-	runGit(t, source, "remote", "add", "publish", upstream)
-	runGit(t, source, "push", "publish", "main:refs/heads/main", head+":refs/pull/42/head")
-
-	checkout := filepath.Join(remoteRoot, "checkout")
-	if err := os.MkdirAll(checkout, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, checkout, "init")
-	runGit(t, checkout, "remote", "add", "origin", "https://gitlab.example.com/acme/repo.git")
-	runGit(t, checkout, "remote", "add", "fork", "https://github.com/fork/repo.git")
-	runGit(t, checkout, "remote", "add", "upstream", "https://github.com/acme/repo.git")
-	runGit(t, checkout, "config", "url.file://"+upstream+".insteadOf", "https://github.com/acme/repo.git")
-
-	st := newFakeStore()
-	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
-	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://github.com/acme/repo/pull/42", Provider: "github", Host: "github.com", Repo: "acme/repo", TargetBranch: "main", BaseSHA: base, HeadSHA: head}}
-
-	files, err := (&Service{store: st}).ListPRFiles(context.Background(), "ao-1", 42, "https://github.com/acme/repo/pull/42")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files.Files) != 1 || files.Files[0].Path != "feature.txt" {
-		t.Fatalf("files = %#v, want feature.txt", files.Files)
-	}
-	if !gitCommitExists(context.Background(), checkout, base) || !gitCommitExists(context.Background(), checkout, head) {
-		t.Fatal("persisted base and head revisions were not both fetched")
+	if _, err := os.Stat(filepath.Join(checkout, ".git", "FETCH_HEAD")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected fetch state")
 	}
 }

@@ -539,12 +539,11 @@ func (s *Service) prepareSideStart(ctx context.Context, draft domain.SideConvers
 	cfg.Env["AO_SIDE_CONVERSATION_ID"] = idNew
 	cfg.Env["AO_SESSION_ID"] = "btw-" + s.sides.launchID() + "-" + idNew
 	cfg.Env["AO_SESSION"] = cfg.Env["AO_SESSION_ID"]
-	delete(cfg.Env, "AO_BROWSER_CAPABILITY")
-	delete(cfg.Env, "AO_PREVIEW_CAPABILITY")
 	// Tool servers inherit the main session's identity too. Rewrite it on a copy
 	// (the main controller still owns the original maps) so a side's `ao` tools,
 	// such as html_render, never attach output to the main chat's turn.
 	cfg.MCPServers = cloned.MCPServers
+	removeSideCredentials(cfg.Env, cfg.MCPServers)
 	for i := range cfg.MCPServers {
 		if _, ok := cfg.MCPServers[i].Env["AO_SESSION_ID"]; ok {
 			cfg.MCPServers[i].Env["AO_SESSION_ID"] = cfg.Env["AO_SESSION_ID"]
@@ -2327,11 +2326,27 @@ type frozenSideConfig struct {
 	MCPServers            []ports.ChatMCPServerConfig
 }
 
+func removeSideCredentials(env map[string]string, servers []ports.ChatMCPServerConfig) {
+	clearEnv := func(values map[string]string) {
+		for key := range values {
+			switch strings.ToUpper(key) {
+			case "AO_SESSION_KEY", "AO_BROWSER_CAPABILITY", "AO_PREVIEW_CAPABILITY", "AO_TOKEN":
+				delete(values, key)
+			}
+		}
+	}
+	clearEnv(env)
+	for _, server := range servers {
+		clearEnv(server.Env)
+	}
+}
+
 func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
 	var frozen frozenSideConfig
 	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
 		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
+	removeSideCredentials(frozen.Env, frozen.MCPServers)
 	driver, err := s.drivers.Driver(side.Harness)
 	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, NoFileEdits: frozen.NoFileEdits, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
 }

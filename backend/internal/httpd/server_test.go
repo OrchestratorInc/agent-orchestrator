@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localonly"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,7 +161,7 @@ func TestServerLifecycle(t *testing.T) {
 
 	// Wait for the handshake file to confirm the server is up.
 	base := "http://" + srv.Addr().String()
-	waitForHealth(t, base)
+	waitForHealth(t, base, srv.token)
 
 	info, err := runfile.Read(runPath)
 	if err != nil {
@@ -216,7 +219,7 @@ func TestServerRunWithReadyPublishesBeforeCallback(t *testing.T) {
 	if info, err := runfile.Read(runPath); err != nil || info == nil {
 		t.Fatalf("run-file unavailable in ready callback: info=%v err=%v", info, err)
 	}
-	waitForHealth(t, "http://"+srv.Addr().String())
+	waitForHealth(t, "http://"+srv.Addr().String(), srv.token)
 
 	cancel()
 	if err := <-runErr; err != nil {
@@ -242,7 +245,7 @@ func TestServerShutdownEndpoint(t *testing.T) {
 	go func() { runErr <- srv.Run(context.Background()) }()
 
 	base := "http://" + srv.Addr().String()
-	waitForHealth(t, base)
+	waitForHealth(t, base, srv.token)
 
 	// Not http.Post: the shared DefaultTransport races the health poll's conn
 	// return-to-pool and dials a spare that never carries a request; the server
@@ -250,7 +253,9 @@ func TestServerShutdownEndpoint(t *testing.T) {
 	// a flaky 5s failure under -race). DisableKeepAlives keeps this POST off
 	// the shared pool entirely.
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-	resp, err := client.Post(base+"/shutdown", "application/json", nil)
+	req, _ := http.NewRequest("POST", base+"/shutdown", nil)
+	req.Header.Set("X-AO-Local-Token", srv.token)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("POST /shutdown: %v", err)
 	}
@@ -273,7 +278,7 @@ func TestServerShutdownEndpoint(t *testing.T) {
 	}
 }
 
-func waitForHealth(t *testing.T, base string) {
+func waitForHealth(t *testing.T, base, token string) {
 	t.Helper()
 	// Per-request timeout so a stalled connect or hung handshake doesn't park
 	// the test for the full Go test timeout; the outer deadline only bounds
@@ -283,7 +288,9 @@ func waitForHealth(t *testing.T, base string) {
 	client := &http.Client{Timeout: 500 * time.Millisecond, Transport: &http.Transport{DisableKeepAlives: true}}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, err := client.Get(base + "/healthz")
+		req, _ := http.NewRequest("GET", base+"/healthz", nil)
+		req.Header.Set("X-AO-Local-Token", token)
+		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -343,10 +350,12 @@ func requireIPv6Loopback(t *testing.T) {
 }
 
 // probeIPv6Loopback reads a health probe and its ipv6Loopback flag.
-func probeIPv6Loopback(t *testing.T, base string) (pid int, ipv6Loopback bool) {
+func probeIPv6Loopback(t *testing.T, base, token string) (pid int, ipv6Loopback bool) {
 	t.Helper()
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-	resp, err := client.Get(base + "/healthz")
+	req, _ := http.NewRequest("GET", base+"/healthz", nil)
+	req.Header.Set("X-AO-Local-Token", token)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s/healthz: %v", base, err)
 	}
@@ -384,10 +393,10 @@ func TestServerAlsoServesIPv6Loopback(t *testing.T) {
 
 	base4 := "http://" + srv.Addr().String()
 	base6 := fmt.Sprintf("http://[::1]:%d", srv.boundPort())
-	waitForHealth(t, base4)
-	waitForHealth(t, base6)
-	pid4, flag4 := probeIPv6Loopback(t, base4)
-	pid6, flag6 := probeIPv6Loopback(t, base6)
+	waitForHealth(t, base4, srv.token)
+	waitForHealth(t, base6, srv.token)
+	pid4, flag4 := probeIPv6Loopback(t, base4, srv.token)
+	pid6, flag6 := probeIPv6Loopback(t, base6, srv.token)
 	if !flag4 || !flag6 || pid4 != os.Getpid() || pid6 != os.Getpid() {
 		t.Fatalf("probes: 127.0.0.1 pid %d ipv6Loopback %v, ::1 pid %d ipv6Loopback %v; want this daemon with true on both", pid4, flag4, pid6, flag6)
 	}
@@ -452,8 +461,8 @@ func TestServerReportsIPv6LoopbackTaken(t *testing.T) {
 		runErr := make(chan error, 1)
 		go func() { runErr <- srv.Run(ctx) }()
 		base := "http://" + srv.Addr().String()
-		waitForHealth(t, base)
-		if _, flag := probeIPv6Loopback(t, base); flag {
+		waitForHealth(t, base, srv.token)
+		if _, flag := probeIPv6Loopback(t, base, srv.token); flag {
 			t.Fatal("ipv6Loopback = true while another socket holds [::1]; want false")
 		}
 		cancel()
@@ -475,5 +484,70 @@ func TestBindIPv6LoopbackOnlyForTheLoopbackHost(t *testing.T) {
 	if ln := bindIPv6Loopback(config.Config{Host: "localhost"}, primary, discardLogger()); ln != nil {
 		_ = ln.Close()
 		t.Fatal("bound [::1] for a non-loopback-IP host; want nothing")
+	}
+}
+
+func TestLocalDaemonHTTPAndWebSocketBoundary(t *testing.T) {
+	if err := caller.LoadSessionSecret(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("a", 64)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(localonly.Header) != "" {
+			t.Fatal("forwarded private credential")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	gate := localAccess(next, token, 8832, []string{"app://renderer"})
+	for _, tc := range []struct {
+		name, origin, host, session, key string
+		status                           int
+	}{
+		{"desktop", "app://renderer", "", "", token, 204}, {"cli", "", "", "", token, 204},
+		{"missing", "", "", "", "", 401}, {"web", "https://untrusted.invalid", "", "", token, 403},
+		{"null", "null", "", "", token, 403}, {"host", "", "public.invalid:8832", "", token, 403},
+		{"port", "", "127.0.0.1:8833", "", token, 403}, {"forged", "", "", "worker", token, 401},
+		{"agent", "", "", "worker", caller.SessionKey("worker"), 204},
+		{"other session", "", "", "worker", caller.SessionKey("other"), 401},
+		{"owner impersonation", "", "", "", caller.SessionKey("worker"), 401},
+	} {
+		for _, path := range []string{"/shutdown", "/api/v1/sessions", "/terminal/ws"} {
+			t.Run(tc.name+path, func(t *testing.T) {
+				req := httptest.NewRequest("GET", path, nil)
+				req.Host = "127.0.0.1:8832"
+				if tc.host != "" {
+					req.Host = tc.host
+				}
+				if tc.key != "" {
+					req.Header.Set(localonly.Header, tc.key)
+				}
+				if tc.session != "" {
+					req.Header.Set(caller.Header, tc.session)
+				}
+				if tc.origin != "" {
+					req.Header.Set("Origin", tc.origin)
+				}
+				if path == "/terminal/ws" {
+					req.Header.Set("Upgrade", "websocket")
+					req.Header.Set("Connection", "Upgrade")
+				}
+				w := httptest.NewRecorder()
+				gate.ServeHTTP(w, req)
+				if w.Code != tc.status {
+					t.Fatalf("status %d want %d", w.Code, tc.status)
+				}
+			})
+		}
+	}
+}
+
+func TestLocalDaemonRemovedEndpoints(t *testing.T) {
+	router := newTestRouter(config.Config{}, discardLogger(), nil)
+	for _, path := range []string{"/api/v1/telemetry/identity", "/api/v1/identity", "/api/v1/mobile", "/api/v1/github", "/api/v1/host-update", "/api/v1/connectors", "/api/v1/prs", "/api/v1/push", "/api/v1/remote-computer-use", "/api/v1/links/preview"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 404 {
+			t.Errorf("%s still registered: %d", path, w.Code)
+		}
 	}
 }

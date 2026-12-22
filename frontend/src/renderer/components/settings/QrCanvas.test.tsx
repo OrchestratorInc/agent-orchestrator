@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { paintQr, quietZonePx } from "./qr-paint";
+import { paintQr } from "./qr-paint";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 
 // The quiet-zone tests read the matrix and margin where QrCanvas hands them to
@@ -35,14 +35,6 @@ function pairingPayload(bytes: number): string {
 	return prefix + "a".repeat(bytes - prefix.length);
 }
 
-function painted(value: string, version?: number) {
-	render(<QrCanvas value={value} size={SIZE} version={version} showLogo={false} />);
-	expect(paintQr).toHaveBeenCalledTimes(1);
-	const [, matrix, { margin }] = vi.mocked(paintQr).mock.calls[0];
-	const cell = (SIZE - 2 * margin) / matrix.modules;
-	return { modules: matrix.modules, margin, quietZone: margin / cell };
-}
-
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
@@ -62,28 +54,9 @@ describe("QrCanvas", () => {
 	});
 });
 
-describe("QrCanvas quiet zone", () => {
-	it("is four modules of the pinned version when the payload fits it", () => {
-		const { modules, margin, quietZone } = painted(pairingPayload(400), PAIRING_QR_VERSION);
-		expect(modules).toBe(85);
-		expect(margin).toBe(quietZonePx(SIZE, 85));
-		expect(quietZone).toBeGreaterThanOrEqual(4);
-		expect(quietZone).toBeLessThan(4.5);
-	});
-
-	// The pin only sets the density: a payload too long for it is drawn at a
-	// bigger version, and the quiet zone has to follow the modules painted.
-	it("is four modules of the matrix painted when the payload overflows the pin", () => {
-		const { modules, margin, quietZone } = painted(pairingPayload(505), PAIRING_QR_VERSION);
-		expect(modules).toBe(89);
-		expect(margin).toBe(quietZonePx(SIZE, 89));
-		expect(quietZone).toBeGreaterThanOrEqual(4);
-		expect(quietZone).toBeLessThan(4.1);
-	});
-
-	it("follows the encoder's choice when no version is pinned", () => {
-		const { modules, margin } = painted(pairingPayload(40));
-		expect(modules).toBeLessThan(85);
-		expect(margin).toBe(quietZonePx(SIZE, modules));
-	});
+it.each([40, 400, 2000])("does not paint or expose a saved pairing code (%i bytes)", bytes => {
+	const value = pairingPayload(bytes);
+	const { container } = render(<QrCanvas value={value} size={SIZE} version={PAIRING_QR_VERSION} showLogo={false} />);
+	expect(paintQr).not.toHaveBeenCalled();
+	expect(container.innerHTML).not.toContain(value);
 });

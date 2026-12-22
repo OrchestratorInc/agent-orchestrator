@@ -344,7 +344,7 @@ func (m *Manager) fitText(ctx context.Context, rec domain.SessionRecord, prefix,
 		prefix += "\n\n"
 	}
 	limit := attachmentstore.AgentTextLimit - len(prefix)
-	if len(text) <= limit || m.dataDir == "" || rec.Metadata.WorkspacePath == "" {
+	if len(text) <= limit || m.dataDir == "" || rec.Metadata.WorkspacePath == "" || rec.Metadata.IsDirectCheckout() {
 		return prefix + text
 	}
 	fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, rec.ID, rec.Metadata.WorkspacePath, text, items, limit)

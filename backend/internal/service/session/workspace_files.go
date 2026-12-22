@@ -25,7 +25,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -2871,7 +2870,7 @@ func classifyWorkspaceGitError(ctx context.Context, root, operation string, err 
 	}
 	failed := apierr.Internal("WORKSPACE_GIT_READ_FAILED", "Unable to read workspace Git state")
 	if repeatedWorkspaceGitFailure(root, operation, err, detail) {
-		return sentryobs.Repeat(failed)
+		return errors.Repeat(failed)
 	}
 	return failed
 }

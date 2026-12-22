@@ -100,6 +100,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // System-prompt text/file is appended (not replaced), matching Droid's
 // --append-system-prompt semantics.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("droid"); err != nil {
+		return nil, err
+	}
 	binary, err := p.droidBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -134,6 +137,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // when the hook-derived native session id has not landed yet, so callers fall
 // back to fresh launch behavior — mirroring the Codex and opencode adapters.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("droid"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -189,16 +195,8 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 //	bypass-permissions → high   (max interactive autonomy; Droid's interactive
 //	                             TUI has no exec-style --skip-permissions-unsafe)
 func droidAutonomyLevel(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return "low"
-	case ports.PermissionModeAuto:
-		return "medium"
-	case ports.PermissionModeBypassPermissions:
-		return "high"
-	default:
-		return ""
-	}
+
+	return ""
 }
 
 // runtimeSettingsArgs renders a non-default permission mode and/or a model

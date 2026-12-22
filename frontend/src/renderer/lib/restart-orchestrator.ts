@@ -17,7 +17,7 @@ type RestartProjectOrchestratorOptions = {
 	setOrchestratorReplacementError: (projectId: string, failure: OrchestratorReplacementFailure | null) => void;
 	onError?: (error: unknown) => void;
 	mode?: SessionMode;
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+	approvalMode?: "default" | "ask";
 };
 
 async function refreshWorkspaceState(queryClient: QueryClient) {

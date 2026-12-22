@@ -1,4 +1,4 @@
-import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -65,7 +65,6 @@ import { TryCloudNudge } from "./nudges/Nudges";
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
 export function NewChatPage({ projectId, hostId, report }: { projectId: string; hostId?: string; report?: boolean }) {
-	useTelemetrySurface("new_chat");
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -537,11 +536,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		const clientMessageId = fallbackRequest.current;
 		const opening = openingAttachments(text, heldAttachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
-		const fallback = task.fallbackAction;
-		// The bar shows what the fallback actually sends.
-		const settings = fallback === "bypass-permissions"
-			? barFor({ ...task.turnSettings, approvalMode: "bypass-permissions" })
-			: barSettings;
+		const settings = barSettings;
 		setFallbackFailed(false);
 		setFallbackStarting(true);
 		setEcho(brief);
@@ -553,7 +548,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			writeChatComposerText(draftScope, "");
 			writeChatAttachments(draftScope, []);
 			purgeFileAttachments(chatDraftScopeKey(draftScope));
-			await openSession(sessionId, brief, settings, fallback === "tui" ? "tui" : task.effectiveInterface, target);
+			await openSession(sessionId, brief, settings, "tui", target);
 		} catch (error) {
 			if (!sendIsUncertain(error)) fallbackRequest.current = undefined;
 			// The hook keeps the reason; the notice below shows it.
@@ -648,7 +643,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	) : null);
 
 	return (
-		<div className="relative flex h-full min-h-0 flex-col" data-telemetry-surface="new_chat">
+		<div className="relative flex h-full min-h-0 flex-col">
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}

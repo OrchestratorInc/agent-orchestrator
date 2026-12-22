@@ -2,6 +2,7 @@
 package processenv
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"os"
 	"runtime"
 	"sort"
@@ -12,7 +13,7 @@ import (
 // the KEY=VALUE form expected by os/exec. Sorting makes launches deterministic
 // enough to inspect and compare in tests and process diagnostics.
 func Merge(overlay map[string]string) []string {
-	return merge(os.Environ(), overlay, runtime.GOOS == "windows")
+	return merge(agentlaunch.EnvironmentFor("", os.Environ()), overlay, runtime.GOOS == "windows")
 }
 
 func merge(environ []string, overlay map[string]string, caseInsensitive bool) []string {

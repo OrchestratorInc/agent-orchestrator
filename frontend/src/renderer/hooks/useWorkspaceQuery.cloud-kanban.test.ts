@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn().mockResolvedValue(undefined) }));
+import { describe, expect, it } from "vitest";
 
 import type { CloudCpSession } from "../lib/cloud-cp/types";
 import { toKanbanColumn } from "../types/workspace";

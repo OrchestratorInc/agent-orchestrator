@@ -75,6 +75,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 //	autohand [--path <workspace>] [<approval flags>] [--model <value>] [--sys-prompt <value>]
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	if err := cfg.Prepare("autohand"); err != nil {
+		return nil, err
+	}
 	binary, err := p.autohandBinary(ctx)
 	if err != nil {
 		return nil, err
@@ -127,6 +130,9 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // sub-command only accepts the workspace path, model, and session id, so
 // approval and system-prompt flags are not re-applied here.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	if err := cfg.Prepare("autohand"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -171,16 +177,7 @@ func appendWorkspaceFlag(cmd *[]string, workspacePath string) {
 // mode, so it maps to --yes (auto-confirm risky actions) -- the least-privileged
 // non-interactive option -- while auto/bypass map to --unrestricted.
 func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to the user's Autohand config/default behavior.
-	case ports.PermissionModeAcceptEdits:
-		*cmd = append(*cmd, "--yes")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--unrestricted")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--unrestricted")
-	}
+
 }
 
 var autohandBinarySpec = binaryutil.BinarySpec{

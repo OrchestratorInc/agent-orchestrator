@@ -161,11 +161,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		config = map[string]any{}
 	}
 	permissionMode := ports.NormalizePermissionMode(cfg.Config.Permissions)
-	if permissionMode == ports.PermissionModeBypassPermissions {
-		config["permissionMode"] = "bypassPermissions"
-	} else {
-		config["permissionMode"] = string(permissionMode)
+	if err := permissionMode.ValidateFor("minimax-code"); err != nil {
+		return err
 	}
+	config["permissionMode"] = string(permissionMode)
 	data, err = yaml.Marshal(config)
 	if err != nil {
 		return errors.New("MiniMax provider config could not be encoded")

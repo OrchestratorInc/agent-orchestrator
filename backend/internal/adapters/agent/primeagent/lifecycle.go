@@ -1,6 +1,7 @@
 package primeagent
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"context"
@@ -42,7 +43,7 @@ func runPrimeCommand(ctx context.Context, binary, workingDir string, env map[str
 	}
 	// The socket comes only from env: an inherited one would point the
 	// default-socket probe at some other daemon.
-	for _, kv := range os.Environ() {
+	for _, kv := range agentlaunch.EnvironmentFor("", os.Environ()) {
 		if !strings.HasPrefix(kv, "PRIME_AGENT_DAEMON_SOCKET=") {
 			cmd.Env = append(cmd.Env, kv)
 		}

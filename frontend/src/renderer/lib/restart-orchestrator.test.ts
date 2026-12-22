@@ -170,7 +170,7 @@ describe("restartProjectOrchestrator", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
 		const setOrchestratorReplacementError = vi.fn();
-		const details = { missingCapabilities: ["approvals"], allowedApprovalModes: ["bypass-permissions"] };
+		const details = { missingCapabilities: ["approvals"], allowedApprovalModes: ["default"] };
 		spawnMock.mockRejectedValue(
 			new OrchestratorSpawnError(
 				"chat needs approvals",
@@ -187,10 +187,10 @@ describe("restartProjectOrchestrator", () => {
 			navigate: vi.fn(),
 			setProjectRestarting: vi.fn(),
 			setOrchestratorReplacementError,
-			approvalMode: "bypass-permissions",
+			approvalMode: "default",
 		});
 
-		expect(spawnMock).toHaveBeenCalledWith("proj-1", "restart", true, undefined, "bypass-permissions");
+		expect(spawnMock).toHaveBeenCalledWith("proj-1", "restart", true, undefined, "default");
 		expect(setOrchestratorReplacementError).toHaveBeenLastCalledWith("proj-1", {
 			message: "chat needs approvals",
 			code: "SESSION_MODE_UNSUPPORTED",

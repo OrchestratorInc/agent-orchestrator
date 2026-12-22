@@ -324,6 +324,9 @@ func (m *Service) canonicalGitHubRepo(ctx context.Context, origin string) ports.
 // check and the store write — two concurrent calls for the same path would both
 // pass FindProjectByPath and then race on those mutations.
 func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
+	if in.Config != nil && (in.Config.ClaudeTrust != "" || in.Config.ProjectTrust != "") {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", "Review agent settings after registering the project", nil)
+	}
 	if strings.TrimSpace(in.Path) == "" && (in.Name != nil || in.Repos != nil) {
 		return m.addOwned(ctx, in)
 	}
@@ -622,6 +625,9 @@ func (m *Service) InitializeRepository(ctx context.Context, in InitializeReposit
 		if _, err := gitOutput(ctx, path, "config", "--local", projectCreateIDConfigKey, in.CreateID); err != nil {
 			return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not record the new project in its repository.", map[string]any{"error": err.Error()})
 		}
+	}
+	if err := aoprocess.CheckGitRepository(ctx, path); err != nil {
+		return InitializeRepositoryResult{}, err
 	}
 	if err := gitdefault.New("git", nil).RecordInitialBranch(ctx, path); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("GIT_INIT_FAILED", "Could not record the default branch for this repository.", map[string]any{"error": err.Error()})
@@ -972,7 +978,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
 		return Project{}, err
 	}
-	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config, ""); err != nil {
 		return Project{}, err
 	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
@@ -1025,7 +1031,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := m.routineIDsFree(ctx, row.ID, in.Config.Routines); err != nil {
 		return Project{}, err
 	}
-	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config); err != nil {
+	if err := m.refuseAgentAccessChange(ctx, row.ID, in.Config, in.BaseRevision); err != nil {
 		return Project{}, err
 	}
 	updated, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, in.BaseRevision, in.Config)
@@ -1507,8 +1513,9 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	if in.SourceHarness != "" && !in.SourceHarness.IsKnown() {
 		return Project{}, apierr.Invalid("INVALID_HARNESS", "Unknown source harness", nil)
 	}
-	// Codex default grants full access; remember its portable equivalent so
-	// another harness does not interpret it as its own manual baseline.
+	if in.Permissions == domain.PermissionModeAutoReview && in.Permissions.ValidateFor(in.SourceHarness) != nil {
+		return Project{}, apierr.Invalid("INVALID_PERMISSIONS", "Automatic approval review requires Codex or Claude Code", nil)
+	}
 	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 

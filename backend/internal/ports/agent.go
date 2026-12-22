@@ -1070,25 +1070,17 @@ const (
 	PermissionModeDefault           = domain.PermissionModeDefault
 	PermissionModeAcceptEdits       = domain.PermissionModeAcceptEdits
 	PermissionModeAuto              = domain.PermissionModeAuto
+	PermissionModeAutoReview        = domain.PermissionModeAutoReview
 	PermissionModeBypassPermissions = domain.PermissionModeBypassPermissions
 	PermissionModeAsk               = domain.PermissionModeAsk
 )
 
-// NormalizePermissionMode collapses an empty or unrecognized mode to
-// PermissionModeDefault, leaving the known modes unchanged. Adapters call
-// it so a stored value they don't recognize defers to the agent's own config
-// (usually by emitting no flag) rather than mapping onto a bogus one.
+// NormalizePermissionMode resolves only an omitted mode. Unknown modes remain invalid.
 func NormalizePermissionMode(mode PermissionMode) PermissionMode {
-	switch mode {
-	case PermissionModeDefault,
-		PermissionModeAcceptEdits,
-		PermissionModeAuto,
-		PermissionModeBypassPermissions,
-		PermissionModeAsk:
-		return mode
-	default:
+	if mode == "" {
 		return PermissionModeDefault
 	}
+	return mode
 }
 
 // PromptDeliveryStrategy describes how AO should deliver the initial prompt.

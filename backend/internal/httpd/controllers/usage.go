@@ -92,7 +92,7 @@ type UsageController struct {
 // Register mounts usage routes on the supplied router.
 func (c *UsageController) Register(r chi.Router) {
 	r.Get("/usage/report", c.getReport)
-	r.Post("/usage/report/cloud", c.cloudReport)
+
 	r.Get("/usage/limit-windows", c.getLimitWindows)
 	r.Put("/usage/limit-history", c.setLimitHistory)
 	r.Get("/usage/prices", c.getPrices)

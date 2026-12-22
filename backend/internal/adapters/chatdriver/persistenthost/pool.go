@@ -68,7 +68,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, errors.Errorf("connect %s: %w: %w", protocol, err, ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

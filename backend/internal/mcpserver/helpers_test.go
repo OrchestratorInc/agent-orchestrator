@@ -18,6 +18,16 @@ import (
 
 type testConfig struct{ runFile string }
 
+func setTestSession(t *testing.T, id string) {
+	t.Helper()
+	t.Setenv("AO_SESSION_ID", id)
+	key := ""
+	if id != "" {
+		key = strings.Repeat("b", 64)
+	}
+	t.Setenv("AO_SESSION_KEY", key)
+}
+
 func setConfigEnv(t *testing.T) testConfig {
 	t.Helper()
 	dir := t.TempDir()
@@ -43,7 +53,7 @@ func writeRunFileFor(t *testing.T, cfg testConfig, srv *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: port, StartedAt: time.Unix(100, 0).UTC()}); err != nil {
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: port, LocalToken: strings.Repeat("a", 64), StartedAt: time.Unix(100, 0).UTC()}); err != nil {
 		t.Fatalf("write run-file: %v", err)
 	}
 }

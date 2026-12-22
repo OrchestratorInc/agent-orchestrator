@@ -44,6 +44,63 @@ func requireAPIError(t *testing.T, err error, kind apierr.Kind, code string) *ap
 	return apiError
 }
 
+func TestSharedCheckoutFollowsManualSwitchWithoutChangingFiles(t *testing.T) {
+	ctx := context.Background()
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "branch", "-M", "main")
+	base := gitHead(t, repo)
+	svc := branchViewService(repo)
+	st := svc.store.(*fakeStore)
+	for id, kind := range map[domain.SessionID]domain.SessionKind{"ao-1": domain.KindWorker, "ao-2": domain.KindOrchestrator} {
+		st.sessions[id] = domain.SessionRecord{
+			ID: id, ProjectID: "proj", Kind: kind, Mode: domain.SessionModeChat,
+			Metadata:    domain.SessionMetadata{Branch: "main", WorkspacePath: repo, WorkspaceRepoPath: repo, DiffBaseSHA: base, DiffBaseRef: base},
+			BranchState: &domain.SessionBranchState{Branch: "main", Unpushed: 1},
+		}
+	}
+	runGit(t, repo, "switch", "-c", "user/feature")
+	writeWorkspaceFile(t, repo, "README.md", "staged\n")
+	runGit(t, repo, "add", "README.md")
+	writeWorkspaceFile(t, repo, "README.md", "unstaged\n")
+	status := runGit(t, repo, "status", "--porcelain")
+	sessions, err := svc.List(ctx, ListFilter{})
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("sessions = %d, err = %v", len(sessions), err)
+	}
+	for _, sess := range sessions {
+		if sess.Metadata.Branch != "user/feature" || sess.BranchState != nil {
+			t.Fatalf("session %s: branch = %q, state = %+v", sess.ID, sess.Metadata.Branch, sess.BranchState)
+		}
+		view, err := svc.resolveWorkspaceView(ctx, sess.ID, WorkspaceView{})
+		if err != nil || view.Name != "user/feature" {
+			t.Fatalf("checked out = %q, err = %v", view.Name, err)
+		}
+		files, err := svc.ListWorkspaceFiles(ctx, sess.ID)
+		if err != nil || len(files.Sections.Staged) != 1 || len(files.Sections.Unstaged) != 1 {
+			t.Fatalf("sections = %+v, err = %v", files.Sections, err)
+		}
+		diff, err := svc.GetWorkspaceFile(ctx, sess.ID, "README.md", WorkspaceFileSectionUnstaged)
+		if err != nil || !strings.Contains(diff.Diff, "-staged\n+unstaged") {
+			t.Fatalf("unstaged diff = %q, err = %v", diff.Diff, err)
+		}
+	}
+	if gitBranch := strings.TrimSpace(runGit(t, repo, "branch", "--show-current")); gitBranch != "user/feature" {
+		t.Fatalf("current branch = %q", gitBranch)
+	}
+	if got := runGit(t, repo, "status", "--porcelain"); got != status {
+		t.Fatalf("status changed from %q to %q", status, got)
+	}
+	runGit(t, repo, "switch", "--detach")
+	if sess, err := svc.Get(ctx, "ao-1"); err != nil || sess.Metadata.Branch != "HEAD" || sess.BranchState != nil {
+		t.Fatalf("detached: branch = %q, state = %+v, err = %v", sess.Metadata.Branch, sess.BranchState, err)
+	}
+	runGit(t, repo, "switch", "main")
+	sess, err := svc.Get(ctx, "ao-1")
+	if err != nil || sess.Metadata.Branch != "main" || sess.BranchState == nil {
+		t.Fatalf("returned to main: branch = %q, state = %+v, err = %v", sess.Metadata.Branch, sess.BranchState, err)
+	}
+}
+
 func TestBranchViewListsCommitsSinceDefaultMergeBase(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "branch", "-M", "main")

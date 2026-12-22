@@ -55,7 +55,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		Prompt:           inv.Prompt,
 		SystemPrompt:     inv.SystemPrompt,
 		SystemPromptFile: inv.SystemPromptFile,
-		Permissions:      ports.PermissionModeAuto,
+		Permissions:      ports.PermissionModeAsk,
 	})
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
@@ -66,7 +66,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 // ReviewRestoreCommand resumes the reviewer Codex conversation captured from
 // Codex hooks when AO recreates the reviewer pane after worker restore.
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAuto, Env: inv.EndpointEnv})
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAsk, Env: inv.EndpointEnv})
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
@@ -112,7 +112,7 @@ func insertBeforeLastArg(argv []string, extra ...string) []string {
 }
 
 func codexReadOnlyArgs(inv ports.ReviewInvocation) []string {
-	return append([]string{"--sandbox", "read-only"}, workeragent.ReviewerShellArgs(map[string]string{
+	return append([]string{}, workeragent.ReviewerShellArgs(map[string]string{
 		"AO_PORT":                     os.Getenv("AO_PORT"),
 		"AO_DATA_DIR":                 firstNonEmpty(inv.DataDir, os.Getenv("AO_DATA_DIR")),
 		"AO_RUN_FILE":                 firstNonEmpty(inv.RunFilePath, os.Getenv("AO_RUN_FILE")),

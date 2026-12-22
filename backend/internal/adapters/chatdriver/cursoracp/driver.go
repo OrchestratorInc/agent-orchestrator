@@ -84,11 +84,8 @@ func cursorProcessPermissionMode(mode ports.PermissionMode) bool {
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := make([]string, 0, 4)
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAuto:
-		args = append(args, "--auto-review")
-	case ports.PermissionModeBypassPermissions:
-		args = append(args, "--force")
+	if err := cfg.Permissions.ValidateFor("cursor"); err != nil {
+		return nil, nil, err
 	}
 	args = append(args, "acp")
 	var env map[string]string

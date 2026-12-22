@@ -8,11 +8,9 @@ import (
 	"context"
 	"html"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +20,6 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const (
@@ -207,13 +203,6 @@ func (s *Service) fetchRecovered(ctx context.Context, pageURL *url.URL) (p Previ
 		if rec == nil {
 			return
 		}
-		kind := telemetrymeta.PanicKind(rec)
-		log.Printf("link preview fetch panic: %v\n%s", rec, debug.Stack())
-		sentryobs.CapturePanic(context.Background(), map[string]string{
-			"component":  "linkpreview",
-			"operation":  "fetch_panic",
-			"panic_kind": kind,
-		}, telemetrymeta.Fingerprint("linkpreview", "fetch_panic", kind), telemetrymeta.SafeRoute{}, telemetrymeta.CurrentFailureSite())
 		p, failure, err = Preview{}, failureFetch, errors.Errorf("%w: fetch panicked", ErrFetchFailed)
 	}()
 	return s.fetch(ctx, pageURL)

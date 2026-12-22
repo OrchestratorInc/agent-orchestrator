@@ -129,7 +129,7 @@ type RemoveResult struct {
 // SetPermissionsInput remembers a project-wide policy for future sessions.
 type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
-	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
+	Permissions   domain.PermissionMode `json:"permissions" enum:"default,ask,auto-review"`
 }
 
 // SetInstructionsInput updates one or both per-project instruction fields

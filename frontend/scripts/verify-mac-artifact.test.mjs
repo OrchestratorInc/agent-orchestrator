@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync, statSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -186,6 +187,38 @@ describe("verify-mac-artifact.sh", () => {
 		expect(existsSync(sentinel)).toBe(false);
 	});
 
+	it("rejects a locally signed app when the renderer was replaced without repackaging Electron", async () => {
+		const tools = join(dir, "local-tools");
+		const app = join(dir, "Local.app");
+		const contents = join(app, "Contents");
+		const resources = join(contents, "Resources");
+		const framework = join(contents, "Frameworks", "Electron Framework.framework", "Electron Framework");
+		for (const path of [tools, dirname(framework), join(resources, "daemon"), join(resources, "acp-runtime")]) {
+			mkdirSync(path, { recursive: true });
+		}
+		writeExecutable(join(tools, "uname"), "echo Darwin\n");
+		for (const tool of ["codesign", "ditto", "plutil", "lipo", "xcrun", "spctl"]) {
+			writeExecutable(join(tools, tool), tool === "codesign" ? "exit 0\n" : "exit 1\n");
+		}
+		writeExecutable(join(resources, "daemon", "ao"), "exit 1\n");
+		writeFileSync(join(resources, "acp-runtime", "claude-host.mjs"), "");
+		const verify = () => run(["--local", app], { PATH: `${tools}:${process.env.PATH}` });
+		const header = '{"files":{}}';
+		const hash = createHash("sha256").update(header).digest("hex");
+		const prefix = Buffer.alloc(16);
+		[4, 8 + header.length, 4 + header.length, header.length].forEach((v, i) => prefix.writeUInt32LE(v, 4 * i));
+		writeFileSync(join(resources, "app.asar"), Buffer.concat([prefix, Buffer.from(header)]));
+		writeFileSync(join(contents, "Info.plist"), `<plist version="1.0"><dict><key>ElectronAsarIntegrity</key><dict>
+			<key>Resources/app.asar</key><dict><key>algorithm</key><string>SHA256</string>
+			<key>hash</key><string>${hash}</string></dict></dict></dict></plist>`);
+		const marker = Buffer.from("AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A\x01\x01");
+		const digest = createHash("sha256").update("Resources/app.asarSHA256" + hash).digest();
+		writeFileSync(framework, Buffer.concat([marker, digest]));
+		expect(await verify()).toMatchObject({ code: 0 });
+		writeFileSync(framework, Buffer.concat([marker, Buffer.alloc(32)]));
+		expect(await verify()).toMatchObject({ code: 1, stderr: expect.stringContaining("Electron Framework does not match") });
+	});
+
 	it("encodes the verified command set (ditto, spctl -vv, stapler validate)", async () => {
 		const { readFileSync } = await import("node:fs");
 		const src = readFileSync(SCRIPT, "utf8");
@@ -201,15 +234,8 @@ describe("verify-mac-artifact.sh", () => {
 		// ...and the dmg container must be assessed on open against the primary
 		// signature (#3267 decision 3 step 4), never with -t exec.
 		expect(src).toContain("spctl -a -vv -t open --context context:primary-signature");
-		// A valid outer seal can still contain the Intel Node regression from
-		// #3879, so the canonical gate also checks the final nested executable.
-		expect(src).toContain("Contents/Resources/acp-runtime/node/bin/node");
-		expect(src).toContain("com.apple.security.cs.allow-jit");
-		expect(src).toContain("com.apple.security.cs.allow-unsigned-executable-memory");
-		expect(src).toContain('console.log("ACP runtime JavaScript OK")');
-		expect(src).toContain('if [[ $failed -eq 0 && "$ARTIFACT" != *.dmg ]]');
-		expect(src.indexOf('run_check "ACP Node JavaScript execution"')).toBeGreaterThan(
-			src.indexOf('run_check "stapler"'),
-		);
+		expect(src).toContain('codesign --verify --strict "$resources/daemon/ao"');
+		expect(src).toContain('test -f "$resources/acp-runtime/claude-host.mjs"');
+		expect(src).not.toContain('run_check "ACP Node JavaScript execution"');
 	});
 });

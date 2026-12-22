@@ -19,11 +19,6 @@ vi.mock("../lib/api-client", () => ({
 vi.mock("../lib/host-clients", () => ({
 	clientForHost: (hostId: string) => ({ DELETE: (...args: unknown[]) => remoteDeleteMock(hostId, ...args) }),
 }));
-vi.mock("../lib/telemetry", () => ({
-	addRendererExceptionStep: vi.fn(),
-	captureRendererEvent: vi.fn(),
-	captureRendererException: vi.fn(),
-}));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	useNavigate: () => navigateMock,

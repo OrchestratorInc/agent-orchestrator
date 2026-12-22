@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -28,7 +29,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -288,7 +291,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
 	c.registerCanvasRoutes(r)
 	c.registerArtifactSnapshotRoutes(r)
-	c.registerShareLinkRoutes(r)
+
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -321,11 +324,9 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/search/content", c.searchWorkspaceContent)
 	r.Get("/sessions/{sessionId}/workspace/resolve", c.resolveWorkspacePath)
 	r.Get("/sessions/{sessionId}/workspace/tree", c.listWorkspaceTree)
-	r.Get("/sessions/{sessionId}/pr/{prNumber}/files", c.listPRFiles)
-	r.Get("/sessions/{sessionId}/pr/{prNumber}/file", c.getPRFile)
-	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
+
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
-	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -334,17 +335,10 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/transfer/receive", c.receiveTransfer)
 	r.Post("/sessions/{sessionId}/transfer/commit", c.commitTransfer)
 	r.Post("/sessions/{sessionId}/transfer/cancel", c.cancelTransfer)
-	r.Post("/sessions/{sessionId}/move", c.startHostMove)
-	r.Get("/sessions/{sessionId}/move", c.getHostMove)
-	r.Delete("/sessions/{sessionId}/move", c.cancelHostMove)
-	r.Post("/sessions/{sessionId}/move-request", c.requestMove)
-	r.Get("/sessions/{sessionId}/move-request", c.getMoveRequest)
-	r.Delete("/sessions/{sessionId}/move-request", c.clearMoveRequest)
-	r.Post("/projects/{id}/move", c.startProjectMove)
-	r.Get("/projects/{id}/move", c.getProjectMove)
+
 	r.Patch("/sessions/{sessionId}", c.rename)
 	r.Delete("/sessions/{sessionId}", c.deleteSession)
-	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
+
 	r.Patch("/sessions/{sessionId}/auto-inject-review", c.setAutoInjectReviewPolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-ci", c.setAutoInjectCIPolicy)
 	r.Put("/sessions/{sessionId}/reviewer", c.setReviewer)
@@ -696,6 +690,16 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if (sess.Harness == domain.HarnessClaudeCode || sess.Harness == domain.HarnessCodex) &&
+		caller.From(r.Context()) == "" && access.CallerFrom(r.Context()).Kind == access.CallerUser {
+		id := sess.Metadata.ProviderConversationID
+		if sess.Mode == domain.SessionModeTUI {
+			id = sess.Metadata.AgentSessionID
+		}
+		if parsed, err := uuid.Parse(id); err == nil && parsed != uuid.Nil && parsed.String() == id {
+			views[0].NativeSessionID = id
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: views[0]})
 }
@@ -2727,6 +2731,14 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if len(in.Message) > maxMessageLen {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MESSAGE_TOO_LONG", "Message is too long", nil)
 		return
+	}
+	if source := caller.From(r.Context()); source != "" {
+		if in.UserAuthored || in.SenderSessionID != "" && in.SenderSessionID != source || in.Attachment != nil {
+			envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "SESSION_SOURCE_MISMATCH", "Agent messages cannot impersonate another caller", nil)
+			return
+		}
+		in.SenderSessionID = source
+		in.SenderName = ""
 	}
 	if text, token := relayed(r, in.Message); token {
 		in.Message, in.SenderSessionID = text, ""

@@ -49,11 +49,14 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv for a fresh MiMo Code session.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
+	if err := cfg.Prepare("mimo-code"); err != nil {
+		return nil, err
+	}
 	binary, err := p.mimoBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cmd := []string{binary, "--trust"}
+	cmd := []string{binary}
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	if usesAOAgent(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile) {
 		cmd = append(cmd, "--agent", mimoAgentName(cfg.SessionID))
@@ -66,6 +69,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand builds the argv for restoring an exact MiMo Code session.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+	if err := cfg.Prepare("mimo-code"); err != nil {
+		return nil, false, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -77,7 +83,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd := []string{binary, "--trust"}
+	cmd := []string{binary}
 	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
 	if usesAOAgent(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile) {
 		cmd = append(cmd, "--agent", mimoAgentName(cfg.Session.ID))
@@ -111,12 +117,7 @@ func usesAOAgent(mode ports.PermissionMode, inlinePrompt, promptFile string) boo
 
 // mimoAgentPermission is the permission block AO's agent file carries for mode.
 func mimoAgentPermission(mode ports.PermissionMode) string {
-	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
-		return "permission:\n  edit: allow\n"
-	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
-		return "permission:\n  \"*\": allow\n"
-	}
+
 	return ""
 }
 

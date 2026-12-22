@@ -60,7 +60,6 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 			<Pressable
 				aria-disabled={Boolean(selection?.disabledReason) || undefined}
 				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
-				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}
 				{...(selection ? { tabIndex: -1, "aria-hidden": true } : artifactDragProps(row))}

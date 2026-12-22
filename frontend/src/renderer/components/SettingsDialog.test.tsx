@@ -162,12 +162,12 @@ describe("SettingsDialog", () => {
 		teamsGate.myTeamsAsked = [];
 	});
 
-	it("lists Teams where the workspace can share, in a build with Teams", async () => {
+	it("keeps Teams out of the settings rail even if a stale workspace advertises sharing", async () => {
 		teamsGate.cloudEnabled = true;
 		useUiStore.getState().openGlobalSettings();
 		renderSettingsDialog();
 		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-		expect(within(nav).getByRole("button", { name: "Teams" })).toBeInTheDocument();
+		expect(within(nav).queryByRole("button", { name: "Teams" })).toBeNull();
 		expect(teamsGate.myTeamsAsked).toContain(true);
 	});
 
@@ -494,12 +494,13 @@ describe("SettingsDialog", () => {
 		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 
-	it("opens the requested global settings page", async () => {
-		useUiStore.getState().openGlobalSettings("mobile");
+	it.each(["mobile", "updates", "connectors", "billing", "compute", "coder", "teams", "apiKeys"] as const)("falls back to General for a stale %s deep link", async (section) => {
+		useUiStore.getState().openGlobalSettings(section);
 		renderSettingsDialog();
 
-		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("mobile");
-		expect(screen.getByRole("button", { name: "Mobile" })).toHaveAttribute("data-active", "true");
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("data-active", "true");
+		expect(screen.queryByRole("button", { name: /Mobile|Updates|Connectors|Upgrade|Teams|API keys/ })).toBeNull();
 	});
 
 	it("scrolls to and briefly highlights the setting a deep link names", async () => {
@@ -520,7 +521,7 @@ describe("SettingsDialog", () => {
 	});
 
 	it("searches settings from the rail, opens a hit's page on its row, and clears on the first Escape", async () => {
-		useUiStore.getState().openGlobalSettings("mobile");
+		useUiStore.getState().openGlobalSettings("shortcuts");
 		renderSettingsDialog();
 		await screen.findByTestId("global-settings-section");
 
@@ -541,7 +542,7 @@ describe("SettingsDialog", () => {
 		expect(useUiStore.getState().settingsModal).not.toBeNull();
 		// The hit was a visit, so Back returns to the page the search started on.
 		await swipeSettings("back");
-		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("mobile");
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("shortcuts");
 
 		await userEvent.type(field, "zzzz");
 		expect(screen.getByRole("status")).toHaveTextContent("No matching settings");
@@ -595,13 +596,14 @@ describe("SettingsDialog", () => {
 		}
 	});
 
-	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {
+	it("redirects a remote host settings link to General without enabling remote access", async () => {
 		useUiStore.setState({ developerMode: false, remoteHosts: false });
 		useUiStore.getState().openGlobalSettings("remoteHosts");
 		renderSettingsDialog();
 
-		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("remoteHosts");
-		expect(screen.getByRole("button", { name: "Remote hosts" })).toHaveAttribute("data-active", "true");
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
+		expect(screen.queryByRole("button", { name: "Remote hosts" })).toBeNull();
+		expect(useUiStore.getState().remoteHosts).toBe(false);
 	});
 
 	it("opens Agents, where accounts live, and forwards its agent focus target", async () => {
@@ -729,10 +731,10 @@ describe("SettingsDialog", () => {
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
-	it("lists Connectors only in Developer mode", () => {
+	it("does not list Connectors even in Developer mode", () => {
 		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
 		expect(ids(false)).not.toContain("connectors");
-		expect(ids(true)).toContain("connectors");
+		expect(ids(true)).not.toContain("connectors");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {
@@ -748,19 +750,12 @@ describe("SettingsDialog", () => {
 		const pages = (context: { customCoder: boolean; selfServeBilling: boolean; cloudEnabled?: boolean }) =>
 			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, ...context }).map((item) => item.id);
 
-		it("a B2C self-serve org sees Upgrade and no Coder page", () => {
-			expect(pages({ customCoder: false, selfServeBilling: true })).toContain("billing");
-			expect(pages({ customCoder: false, selfServeBilling: true })).not.toContain("coder");
-		});
-
-		it("a B2B contract org sees the Coder page and no Upgrade", () => {
-			expect(pages({ customCoder: true, selfServeBilling: false })).toContain("coder");
-			expect(pages({ customCoder: true, selfServeBilling: false })).not.toContain("billing");
-		});
-
-		it("an org on both sees both, and Upgrade only while self-serve", () => {
-			expect(pages({ customCoder: true, selfServeBilling: true })).toEqual(expect.arrayContaining(["coder", "billing"]));
-			expect(pages({ customCoder: true, selfServeBilling: false })).not.toContain("billing");
+		it.each([[false, true], [true, false], [true, true]])("ignores stale Coder %s and billing %s entitlements", (customCoder, selfServeBilling) => {
+			const ids = pages({ customCoder, selfServeBilling });
+			expect(ids).toContain("harness");
+			expect(ids).toContain("general");
+			expect(ids).not.toContain("billing");
+			expect(ids).not.toContain("coder");
 		});
 
 		it("shows neither cloud page with cloud off", () => {
@@ -769,11 +764,11 @@ describe("SettingsDialog", () => {
 			expect(ids).not.toContain("billing");
 		});
 
-		it("shows Teams only where sharing is on, or for teams the person is in elsewhere", () => {
+		it("understands previous team membership without exposing a sharing page", () => {
 			const withTeams = (teams: TeamsPage, cloudEnabled = true) =>
 				visibleGlobalSettings({ cloudEnabled, diagnostics: false, customCoder: false, selfServeBilling: false, teams }).map((item) => item.id);
-			expect(withTeams("manage")).toContain("teams");
-			expect(withTeams("member")).toContain("teams");
+			expect(withTeams("manage")).not.toContain("teams");
+			expect(withTeams("member")).not.toContain("teams");
 			expect(withTeams("none")).not.toContain("teams");
 			expect(withTeams("manage", false)).not.toContain("teams");
 

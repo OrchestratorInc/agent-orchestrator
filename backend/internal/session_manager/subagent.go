@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -39,6 +40,9 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.RequestedMode == domain.SessionModeTUI || cfg.Fork != nil || cfg.Transfer != nil || cfg.TaskPreparation != "" || cfg.AutomationRunID != nil {
 		return fail(errors.Errorf("%w: it is always a new chat", ErrSubagentInvalid))
 	}
+	if from := domain.SessionID(caller.From(ctx)); from != "" && (from != cfg.ParentSessionID || cfg.SenderSessionID != "" && from != cfg.SenderSessionID || cfg.AgentConfig.Permissions != "") {
+		return fail(errors.Errorf("%w: unverified subagent request", ErrSubagentInvalid))
+	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 		if err != nil {
@@ -54,6 +58,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("load parent session %s: %w", cfg.ParentSessionID, err))
 	}
 	switch {
+	case cfg.ProjectID != "" && parent.ProjectID != cfg.ProjectID:
+		return fail(errors.Errorf("%w: parent project mismatch", ErrSubagentInvalid))
 	case !found || parent.IsTerminated:
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case m.isBotSession(parent):
@@ -118,6 +124,9 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(err)
 	}
 	if cfg.AgentConfig, err = m.resolveAgentConfig(ctx, cfg, project.Config); err != nil {
+		return fail(err)
+	}
+	if err := ports.ValidateLaunch(cfg.Harness, cfg.AgentConfig.Permissions, cfg.AgentConfig.Model, cfg.AgentConfig.Effort); err != nil {
 		return fail(err)
 	}
 	cfg.AgentConfigResolved = true
@@ -241,6 +250,9 @@ func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord
 		rec = parent
 	}
 	ws := workspaceInfo(rec)
+	if ws.DirectCheckout {
+		return m.restoreDirectCheckout(ctx, ws)
+	}
 	missing, err := workspacePathMissing(ws.Path)
 	if err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("read the folder of session %s: %w", rec.ID, err)
@@ -281,13 +293,18 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	if err != nil {
 		return wrapSpawnStage(id, ErrChatController, err)
 	}
+	if ws.DirectCheckout {
+		in.systemPrompt = m.directCheckoutPrompt(id, in.systemPrompt)
+	}
 	systemPromptFile, err := m.prepareSystemPromptFile(id, in.cfg.Harness, in.systemPrompt)
 	if err != nil {
 		return wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
-		if err := m.prepareSubagentWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {
+		if ws.DirectCheckout {
+			m.syncSkills(ctx, agent, id, ws.Path, env)
+		} else if err := m.prepareSubagentWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {
 			return wrapSpawnStage(id, ErrSpawnPrepare, err)
 		}
 	}
@@ -513,7 +530,7 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 		}
 	}
 	if settings.ApprovalMode == "" {
-		settings.ApprovalMode = ports.PermissionModeAuto
+		settings.ApprovalMode = ports.PermissionModeDefault
 	}
 	settings.ApprovalMode = domain.PortablePermissionMode(parent.Harness, settings.ApprovalMode)
 	return settings, nil
@@ -573,8 +590,8 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 		return "", err
 	}
 	ceiling := m.childPermissionCeiling(settings.ApprovalMode, harness, project)
-	if capAtAuto && permissionRank(ceiling) > permissionRank(ports.PermissionModeAuto) {
-		ceiling = ports.PermissionModeAuto
+	if capAtAuto && permissionRank(ceiling) > permissionRank(ports.PermissionModeDefault) {
+		ceiling = ports.PermissionModeDefault
 	}
 	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind, AgentConfig: ports.AgentConfig{
 		Permissions: appPermissions,
@@ -588,6 +605,9 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 
 // childPermissionCeiling is the stricter of the parent's mode and the project's own setting.
 func (m *Manager) childPermissionCeiling(parent domain.PermissionMode, harness domain.AgentHarness, project domain.ProjectConfig) domain.PermissionMode {
+	if parent == domain.PermissionModeAutoReview {
+		parent = domain.PermissionModeDefault
+	}
 	setting := project.AgentConfig.Permissions
 	if role := roleOverride(domain.KindWorker, project).AgentConfig.Permissions; role != "" {
 		setting = role
@@ -611,15 +631,18 @@ func (m *Manager) chatPermissionModes(ctx context.Context, harness domain.AgentH
 	if err != nil {
 		return nil
 	}
-	if harness == domain.HarnessCodex {
-		return append([]domain.PermissionMode{ports.PermissionModeAsk}, modes...)
-	}
 	return modes
 }
 
 // clampPermission picks a child's mode: the one requested, else preferred, else the loosest supported, never looser than ceiling.
 func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling domain.PermissionMode, supported []domain.PermissionMode) (domain.PermissionMode, error) {
+	if !ceiling.Valid() || requested.ValidateFor(harness) != nil || preferred.ValidateFor(harness) != nil {
+		return "", errors.Errorf("%w: invalid permission ceiling or requested mode", ErrSpawnPermissionExceedsPolicy)
+	}
 	within := func(mode domain.PermissionMode) bool {
+		if mode.ValidateFor(harness) != nil {
+			return false
+		}
 		return permissionRank(domain.PortablePermissionMode(harness, mode)) <= permissionRank(ceiling)
 	}
 	if requested != "" {
@@ -643,7 +666,7 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 }
 
 func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
-	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
+	sections := []string{publishingScopePrompt(), subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",
@@ -652,7 +675,7 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		return "", err
 	}
 	if rules = strings.TrimSpace(rules); rules != "" {
-		sections = append(sections, "## Project Rules\n"+rules)
+		sections = append(sections, "## Project Rules\n"+projectContextData(rules))
 	}
 	if projectID != "" {
 		workspace, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)

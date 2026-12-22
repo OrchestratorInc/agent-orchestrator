@@ -176,6 +176,11 @@ type ProjectIDParam struct {
 	ID string `path:"id" description:"Project identifier (registry key)."`
 }
 
+type ProjectReviewQuery struct {
+	ReviewTrust  bool `query:"reviewTrust,omitempty" description:"Include the project settings digest for local operator review."`
+	ReviewClaude bool `query:"reviewClaude,omitempty" description:"Include the Claude Code settings digest for operator review."`
+}
+
 // ProjectRepoParam addresses one repo of a project.
 type ProjectRepoParam struct {
 	ID   string `path:"id" description:"Project identifier (registry key)."`
@@ -368,8 +373,10 @@ type ClonePrepareStreamEvent struct {
 // GetProjectResponse is the { status, project } body of GET /projects/{id},
 // where project is oneOf Project|Degraded discriminated by status.
 type GetProjectResponse struct {
-	Status  string            `json:"status" enum:"ok,degraded"`
-	Project ProjectOrDegraded `json:"project"`
+	ProjectTrustDigest   string            `json:"projectTrustDigest,omitempty"`
+	ClaudeSettingsDigest string            `json:"claudeSettingsDigest,omitempty"`
+	Status               string            `json:"status" enum:"ok,degraded"`
+	Project              ProjectOrDegraded `json:"project"`
 }
 
 // ProjectOrDegraded is the discriminated `project` field: exactly one of
@@ -675,8 +682,9 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
-	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
-	Branch string `json:"branch,omitempty"`
+	NativeSessionID string `json:"nativeSessionId,omitempty" description:"Claude Code session or Codex thread UUID for the operator to resume after exiting the managed agent."`
+	URL             string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
+	Branch          string `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
@@ -838,7 +846,7 @@ type SpawnSessionRequest struct {
 	// explicit request fails rather than quietly producing the other kind of session.
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
 	// ApprovalMode overrides the project/default policy for this spawn.
-	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,ask,auto-review"`
 	Prompt       string                `json:"prompt,omitempty" maxLength:"102400"`
 	// Model is an optional agent model override scoped to this single spawn. Empty
 	// keeps the resolved project/role default. The daemon validates that the
@@ -1730,9 +1738,8 @@ type DelegateTaskRequest struct {
 	// Effort is an explicit, provider-advertised model tuning override. Nil
 	// inherits the project default; an empty string selects the provider default.
 	Effort *string `json:"effort,omitempty" maxLength:"64"`
-	// ApprovalMode is an optional per-session override. The UI uses the explicit
-	// bypass value only after the user accepts an approval-less Chat fallback.
-	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	// ApprovalMode is an optional per-session override.
+	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,ask,auto-review"`
 	// Mode is omitted for the daemon-owned default. The UI sends tui only when
 	// the user explicitly accepts the fallback after Chat preflight fails.
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"tui,chat"`
@@ -2300,9 +2307,8 @@ type SpawnOrchestratorRequest struct {
 	// idempotent ensure returns the existing orchestrator unchanged, and a clean
 	// replacement inherits the existing orchestrator's currently committed mode.
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
-	// ApprovalMode is an optional per-session override. The UI uses the explicit
-	// bypass value only after the user accepts an approval-less Chat fallback.
-	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	// ApprovalMode is an optional per-session override.
+	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,ask,auto-review"`
 }
 
 // SpawnOrchestratorResponse is the body of POST /api/v1/orchestrators.
@@ -4143,7 +4149,7 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool   `json:"ultracode,omitempty"`
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
-	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	PermissionMode string `json:"permissionMode,omitempty" enum:"default,ask,auto-review"`
 	Force          bool   `json:"force,omitempty"`
 	// QueueWhenBusy queues Message when the agent is still working instead of
 	// refusing the switch. The switch runs when the message's turn comes, after
@@ -4372,7 +4378,7 @@ type ConversationConfigOptionResponse struct {
 
 // ConversationConfigChoiceResponse is one value in a provider select.
 type ConversationConfigChoiceResponse struct {
-	PermissionMode domain.PermissionMode `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	PermissionMode domain.PermissionMode `json:"permissionMode,omitempty" enum:"default,ask,auto-review"`
 	Value          string                `json:"value"`
 	Name           string                `json:"name"`
 	Description    string                `json:"description,omitempty"`
@@ -4436,7 +4442,7 @@ type ConversationSkillResponse struct {
 type ConversationTurnSettingsPayload struct {
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
-	ApprovalMode    string `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	ApprovalMode    string `json:"approvalMode,omitempty" enum:"default,ask,auto-review"`
 	// The rest are described on domain.ConversationSettings.
 	FastMode          bool   `json:"fastMode,omitempty"`
 	PlanMode          bool   `json:"planMode,omitempty"`
@@ -5185,7 +5191,7 @@ type UpdateHarnessDefaultRequest struct {
 	DisabledModels *[]string `json:"disabledModels,omitempty" maxItems:"20000"`
 	// Permissions is the mode new sessions start in when neither the session nor
 	// its project sets one; empty clears it. Claude Code only.
-	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
+	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,ask,auto-review"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.

@@ -105,90 +105,24 @@ describe("SessionPeopleControl", () => {
 	});
 	afterEach(() => vi.restoreAllMocks());
 
-	it("in a build without Teams, Share opens the dialog with links only", () => {
-		mocks.teams = false;
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		fireEvent.click(screen.getByRole("button", { name: "Share" }));
-		expect(screen.getByTestId("share-dialog").dataset.people).toBe("false");
-	});
-
-	it("in a build with Teams, Share opens the people and teams dialog", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		fireEvent.click(screen.getByRole("button", { name: "Share" }));
-		expect(screen.getByTestId("share-dialog").dataset.people).toBe("true");
-	});
-
-	it("is one plain Share button, with no menu beside it, that opens this session's dialog", async () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		const { container } = render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		// Google Docs' Share: the one control in the header is the button itself.
-		expect(screen.getAllByRole("button")).toHaveLength(1);
-		const share = screen.getByRole("button", { name: "Share" });
-		expect(share).not.toHaveAttribute("aria-haspopup");
-		expect(share.className).not.toContain("rounded-r-none");
-		expect(screen.queryByRole("button", { name: "More sharing options" })).toBeNull();
-		expect(container.querySelector("[data-share-menu], [data-share-split]")).toBeNull();
-		await userEvent.click(share);
-		expect(screen.getByTestId("share-dialog").dataset.session).toBe("session");
-		// Nothing to copy from the header: Copy link is in the dialog, never a disabled menu item here.
+	it.each([
+		{ role: "worker", teams: false, present: false },
+		{ role: "worker", teams: true, present: false },
+		{ role: "worker", teams: true, present: true },
+		{ role: "orchestrator", teams: true, present: false },
+		{ role: "orchestrator", teams: true, present: true },
+	])("keeps sharing inactive with saved $role settings, Teams=$teams, other participants=$present", async ({ role, teams, present }) => {
+		mocks.teams = teams;
+		mocks.live = live([{ userId: "me", name: "Mohak" }, ...(present ? [{ userId: "b", name: "Bob" }] : [])]);
+		const { container } = render(<SessionPeopleControl orgId="org" projectId="project" sessionId={role} projectName="acme/web" canShare shareProject={role === "orchestrator"} />);
+		if (present) expect(container.querySelector("[data-session-people]")).toHaveTextContent("B");
+		for (const button of screen.queryAllByRole("button")) await userEvent.click(button);
+		expect(screen.queryByTestId("share-dialog")).toBeNull();
+		expect(mocks.dialog).not.toHaveBeenCalled();
 		expect(screen.queryByRole("menu")).toBeNull();
-		expect(screen.queryByRole("menuitem")).toBeNull();
-		expect(screen.queryByText("Link access is off")).toBeNull();
-		// It reads no links of its own: the dialog does.
-		expect(mocks.listShareLinks).not.toHaveBeenCalled();
-	});
-
-	it("keeps no menu beside the circles when someone else is here", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }, { userId: "b", name: "Bob" }], "b");
-		const { container } = render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		expect(screen.getAllByRole("button")).toHaveLength(1);
-		expect(screen.queryByRole("button", { name: "More sharing options" })).toBeNull();
 		expect(container.querySelector("[data-share-menu], [data-share-split]")).toBeNull();
-		fireEvent.click(container.querySelector("[data-session-people]")!);
-		expect(screen.getByTestId("share-dialog").dataset.session).toBe("session");
-	});
-
-	it("shows the owner a Share button while nobody else is here", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		fireEvent.click(screen.getByRole("button", { name: "Share" }));
-		expect(screen.getByTestId("share-dialog")).toBeTruthy();
-	});
-
-	it("shows who else is here instead, and the circles open the share dialog", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }, { userId: "b", name: "Bob", avatarUrl: "https://lh3.googleusercontent.com/bob" }], "b");
-		const { container } = render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
-		expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
-		expect(container.querySelector("[data-session-people] img")?.getAttribute("src")).toBe("https://lh3.googleusercontent.com/bob");
-		fireEvent.click(container.querySelector("[data-session-people]")!);
-		expect(screen.getByTestId("share-dialog")).toBeTruthy();
-	});
-
-	it("shares the whole project from an orchestrator, from the Share button and from the circles, never the session", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		const alone = render(<SessionPeopleControl orgId="org" projectId="project" sessionId="orchestrator" sessionName="Orchestrator" projectName="acme/web" canShare shareProject />);
-		fireEvent.click(screen.getByRole("button", { name: "Share" }));
-		const dialog = screen.getByTestId("share-dialog");
-		// No session: the dialog shares the project only, titled with its name.
-		expect(dialog.dataset.session).toBe("");
-		expect(dialog.dataset.sessionName).toBe("");
-		expect(dialog.dataset.projectName).toBe("acme/web");
-		alone.unmount();
-
-		mocks.live = live([{ userId: "me", name: "Mohak" }, { userId: "b", name: "Bob" }], "b");
-		const { container } = render(<SessionPeopleControl orgId="org" projectId="project" sessionId="orchestrator" projectName="acme/web" canShare shareProject />);
-		fireEvent.click(container.querySelector("[data-session-people]")!);
-		expect(screen.getByTestId("share-dialog").dataset.session).toBe("");
-	});
-
-	it("keeps both the session and the project to share from a worker", () => {
-		mocks.live = live([{ userId: "me", name: "Mohak" }]);
-		render(<SessionPeopleControl orgId="org" projectId="project" sessionId="worker" sessionName="Fix login" projectName="acme/web" canShare />);
-		fireEvent.click(screen.getByRole("button", { name: "Share" }));
-		expect(screen.getByTestId("share-dialog").dataset.session).toBe("worker");
-		expect(screen.getByTestId("share-dialog").dataset.sessionName).toBe("Fix login");
+		expect(mocks.listShareLinks).not.toHaveBeenCalled();
+		expect(mocks.createShareLink).not.toHaveBeenCalled();
 	});
 
 	it("shows a guest only who else is here, never a way to share", () => {

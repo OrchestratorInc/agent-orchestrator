@@ -23,31 +23,25 @@ import { NotificationRuntime } from "../components/NotificationCenter";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
-import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
 import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
-import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
-import { ShareLinkHost } from "../components/OpenShareLinkDialog";
-import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
+import { reviewProjectTrust } from "../lib/project-trust";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
 import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
-import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
 import { OrchestratorReplacementDialog } from "../components/OrchestratorReplacementDialog";
-import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
 import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
-import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
@@ -55,7 +49,6 @@ import { SidebarV2 } from "../components/SidebarV2";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
-import { useHostUpdatePolling } from "../hooks/useHostUpdates";
 import { useSettingsPolling } from "../hooks/useSettings";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TitlebarNav, useCanGoForward } from "../components/TitlebarNav";
@@ -78,17 +71,11 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
-import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
-import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
-import { noteUpgradeSource } from "../lib/cloud-telemetry";
-import { reportOnboardingProjectAdded } from "../lib/onboarding-telemetry";
 import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
-import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
@@ -109,7 +96,6 @@ import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
-import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
 import { useSessionSwitchSnap } from "../hooks/useSessionSwitchSnap";
 import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
@@ -130,10 +116,6 @@ import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type S
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
-import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
-import { markLaunchUsable } from "../lib/launch-telemetry";
-import { useSessionOpenTiming } from "../lib/performance-telemetry";
-import { uiUsage } from "../lib/ui-usage-telemetry";
 
 const SHELL_LOADER_STALE_MS = 2_000;
 // The agent update notice checks every installed harness, and on a daemon that
@@ -223,10 +205,10 @@ function ShellLayoutWithSettings() {
 		<SettingsProvider useRoutedProjectIsCloud={useRoutedProjectIsCloud}>
 			<MemoShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
-			<ExitFeedbackPrompt />
+
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
-			<SharedArtifactLinkHost />
+
 		</SettingsProvider>
 	);
 }
@@ -247,13 +229,12 @@ function ShellOutlet({ startingChat }: { startingChat: ReactNode }) {
 				{startingChat}
 			</div>
 			<SettingsPane />
-			<ShareLinkHost />
+
 		</>
 	);
 }
 
-function captureSessionViewCrash(error: Error) {
-	void captureRendererException(error, { source: "react-error-boundary", operation: "session_view" });
+function captureSessionViewCrash(_error: Error) {
 }
 
 /**
@@ -280,7 +261,6 @@ function LocalSessionHost() {
 	const liveProjectId = projectSession?.projectId;
 	const historyPending = useSwitchHistoryRead(liveSessionId);
 	const { sessionId, projectId } = useHeldSession(liveSessionId, liveProjectId, historyPending);
-	useSessionOpenTiming(liveSessionId, sessionId);
 	const view = useMemo(
 		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} /> : null),
 		[cloudOrgId, projectId, sessionId],
@@ -403,13 +383,9 @@ function shellRouteKind(pathname: string): "home" | "new" | "settings" | "" {
 }
 
 function ShellLayout() {
-	// Reports how many agents this install has available, once per launch.
-	useAgentInventoryTelemetry();
-	useSetupCheckedTelemetry();
 	useSessionSwitchSnap();
 	useLinkThisComputerOnSignIn();
 	useSyncPersonalSkillsToCloud();
-	useReturnToUpgradeAfterSignIn();
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -439,17 +415,12 @@ function ShellLayout() {
 		keepArtifactFrameHosts([]);
 	}, [cloudScopeKey]);
 	const { loading: cloudGateLoading } = useCloudGate();
-	// The shell is on screen (even if only its startup loader), so a pending
-	// macOS update restart is done. Waiting for the workspace to load let a slow
-	// startup run past the update helper's budget and surface its window.
-	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSettingsPolling();
 	useSyncNotificationsRevamp();
 	const workspaceQuery = useWorkspaceQuery();
 	const workspaces = workspaceQuery.data ?? [];
 	const { hosts: remoteHosts, listed: remoteHostsListed, settled: remoteHostsSettled, retryNow: retryRemoteHostsNow } = useRemoteHosts();
-	useHostUpdatePolling(remoteHosts);
 	const remoteHostIdsKey = remoteHosts.map((host) => host.hostId).join("\0");
 	const remoteHostIds = useMemo(() => remoteHostIdsKey ? remoteHostIdsKey.split("\0") : [], [remoteHostIdsKey]);
 	// What each host showed last stays only for the hosts still saved, and shows
@@ -707,15 +678,9 @@ function ShellLayout() {
 			.find((session) => session.id === routeParams.sessionId)
 		: undefined;
 	useEffect(() => {
-		recordSessionSurface(
-			scopedSession?.kind === "orchestrator" || scopedSession?.kind === "worker"
-				? { kind: scopedSession.kind, sessionId: sessionUiKey(scopedSession.id, routeParams.hostId) }
-				: null,
-		);
 	}, [routeParams.hostId, scopedSession?.id, scopedSession?.kind]);
 	// Counts a switch to another session and where it started (sidebar, tab, Cmd+K…).
 	useEffect(() => {
-		if (scopedSession?.id) uiUsage.sessionViewed(sessionUiKey(scopedSession.id, routeParams.hostId));
 	}, [routeParams.hostId, scopedSession?.id]);
 	// Warms the New Task composer's model-catalog cache while the user is just
 	// looking at the project, so the picker never shows a loading flash the
@@ -802,8 +767,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (!workspaceShown) return;
 		let frame = requestAnimationFrame(() => {
 			frame = requestAnimationFrame(() => {
-				markLaunchUsable();
-				aoBridge.app.reportSessionsShown();
 			});
 		});
 		return () => cancelAnimationFrame(frame);
@@ -823,7 +786,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, []);
 	const openNavSession = useCallback(
 		(entry: SidebarNavSession) => {
-			if (entry.session.kind === "worker") recordManualWorkerOpen(sessionUiKey(entry.sessionId, entry.hostId));
 			void navigate(sessionNavigateTarget(entry.projectId, entry.sessionId, entry.hostId));
 		},
 		[navigate],
@@ -861,7 +823,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		async (
 			workspace: WorkspaceSummary,
 			input: CreateProjectConfigInput,
-			source: "project_add" | "project_clone",
+			_source: "project_add" | "project_clone",
 		) => {
 		// Safety: a hung spawn must never wedge the board behind the
 		// provisioning gate. If it outlives this budget, release the gate and
@@ -896,10 +858,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					: `Failed to spawn orchestrator (${spawnResponse.status})`;
 				throw new Error(message);
 			}
-			void captureRendererEvent("ao.orchestrators.spawned", {
-				project_id: workspace.id,
-				source,
-			});
 			const sessionId = spawnData.session.id;
 			// Publish before navigating so Chat does not wait for a list refresh.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
@@ -927,10 +885,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		} catch (spawnError) {
 			window.clearTimeout(provisioningGuard);
 			setProjectProvisioning(workspace.id, false);
-			void captureRendererEvent("ao.orchestrators.spawn_failed", {
-				project_id: workspace.id,
-				source,
-			});
 			const message = spawnError instanceof Error ? spawnError.message : "Could not start orchestrator";
 			const startupMessage = `Project added, but orchestrator did not start: ${message}`;
 			setOrchestratorStartupError(workspace.id, startupMessage);
@@ -945,8 +899,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			input: CreateProjectConfigInput,
 			source: "project_add" | "project_clone",
 			// The onboarding tour's project source; a prepared clone is added as a project but came from a clone.
-			onboardingSource: "clone" | "local_folder" = source === "project_add" ? "local_folder" : "clone",
+			_onboardingSource: "clone" | "local_folder" = source === "project_add" ? "local_folder" : "clone",
 		) => {
+			await reviewProjectTrust(project, "import");
 			const workspace: WorkspaceSummary = {
 				id: project.id,
 				name: project.name,
@@ -957,8 +912,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				orchestratorAgent: input.orchestratorAgent as WorkspaceSummary["orchestratorAgent"],
 				sessions: [],
 			};
-			void captureRendererEvent(source === "project_add" ? "ao.projects.added" : "ao.renderer.project_clone_succeeded", { project_id: workspace.id });
-			reportOnboardingProjectAdded(onboardingSource, workspace.id);
 			// A pre-create list request must not erase the newly registered project.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			// Ids come from the folder name: a folder removed and added again is the same id.
@@ -983,15 +936,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			asWorkspace?: boolean;
 			clonePreparationId?: string;
 		}) => {
-			void addRendererExceptionStep("Project add requested", {
-				source: "project-add",
-				operation: "project_add",
-				surface: "project_board",
-			});
-			const reportFailure = (code: string | undefined) => captureProjectAddFailed(
-				(event, properties) => { void captureRendererEvent(event, properties); },
-				code,
-			);
+			const reportFailure = (_code: string | undefined) => {};
 			const status = await refreshDaemonStatus();
 			if (status.state !== "ready" || !status.port) {
 				reportFailure("DAEMON_NOT_READY");
@@ -1041,8 +986,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					if (registeredWorkspace) {
 						if (input.clonePreparationId) {
-							// The clone registered before its response was lost: still a clone for the tour.
-							reportOnboardingProjectAdded("clone", registeredWorkspace.id);
 							setOrchestratorStartupError(registeredWorkspace.id, null);
 							setProjectProvisioning(registeredWorkspace.id, true);
 							await navigate({ to: "/projects/$projectId", params: { projectId: registeredWorkspace.id } });
@@ -1057,11 +1000,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 				}
 				reportFailure(failure.code);
-				void captureRendererException(failure, {
-					source: "project-add",
-					operation: "project_add",
-					surface: "project_board",
-				});
 				throw failure;
 			}
 			if (!data?.project) {
@@ -1083,13 +1021,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
 			signal?: AbortSignal;
 		}) => {
-			void addRendererExceptionStep("Project clone requested", {
-				source: "project-clone",
-				operation: "project_clone",
-				surface: "project_board",
-			});
-			const reportFailure = (code: string | undefined) => {
-				void captureRendererEvent("ao.projects.clone_failed", { error_code: code || "unknown" });
+			const reportFailure = (_code: string | undefined) => {
 			};
 			const status = await refreshDaemonStatus();
 			if (status.state !== "ready" || !status.port) {
@@ -1118,11 +1050,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				failure.details = apiErrorDetails(error);
 				failure.requestId = apiErrorRequestId(error);
 				reportFailure(failure.code);
-				void captureRendererException(failure, {
-					source: "project-clone",
-					operation: "project_clone",
-					surface: "project_board",
-				});
 				throw failure;
 			}
 			if (!data?.project) {
@@ -1276,7 +1203,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [toggleSidebar]);
 
 	const restartOrchestrator = useCallback(
-		async (projectId: string, mode?: "chat" | "tui", approvalMode?: "bypass-permissions") => {
+		async (projectId: string, mode?: "chat" | "tui") => {
 			await restartProjectOrchestrator({
 				projectId,
 				queryClient,
@@ -1284,9 +1211,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				setProjectRestarting,
 				setOrchestratorReplacementError,
 				mode,
-				approvalMode,
-				onError: (error) => {
-					captureOrchestratorReplacementFailure(error, projectId);
+				onError: (_error) => {
 				},
 			});
 		},
@@ -1574,7 +1499,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() => aoBridge.app.onOpenSettingsShortcut((section) => {
 			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
-			if (billing) noteUpgradeSource("checkout_return");
 			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
 		}),
 		[queryClient],
@@ -1774,7 +1698,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<TrayRuntime />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
-				<CloudModelCatalogWarmer />
+
 				{isDragActive ? (
 					<div
 						aria-hidden="true"
@@ -1798,14 +1722,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ProjectClickOrchestratorNotice />
 				<ArchiveOnMergeNotice />
 				<BotOnboarding />
-				<FirstTaskFunnel />
+
 				<ArchiveModalHost />
 				<GlobalToast />
-				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
+				{onboardingCoversShell ? null :null}
 				<SessionImportDialog />
 				<MoveSessionDialog />
 				<NewOrchestratorDialog />
-				<CloudSuggestionsHost />
+
 				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}
@@ -1917,9 +1841,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}}
 					onRetry={(projectId) => void restartOrchestrator(projectId)}
 					onRetryAsTui={(projectId) => void restartOrchestrator(projectId, "tui")}
-					onRetryWithoutApprovals={(projectId) =>
-						void restartOrchestrator(projectId, undefined, "bypass-permissions")
-					}
 					projectId={replacementErrorProjectId}
 					workspaces={workspaces}
 				/>

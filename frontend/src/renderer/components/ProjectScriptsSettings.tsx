@@ -58,13 +58,21 @@ export function ProjectScriptsSettings({ projectId, onSaveState, asOrchestrator 
 		if (current.error) throw apiErrorException(current.error);
 		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const latest = current.data.project as Project;
+		const config = { ...latest.config, ...scripts, scriptTrust: "" };
+		if (config.postCreate.length || config.preRemove?.length || config.symlinks?.length || Object.keys(config.env ?? {}).length) {
+			const approved = await aoBridge.app.approveScripts({
+				id: latest.id, path: latest.path, postCreate: config.postCreate, preRemove: config.preRemove, symlinks: config.symlinks, env: config.env,
+			});
+			if (!approved) throw new Error(t("settings.project.scriptsNotApproved", { defaultValue: "Scripts were not approved. Changes have not been saved." }));
+			config.scriptTrust = approved;
+		}
 		const { error } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: project.id } },
-			body: { displayName: latest.name, config: { ...latest.config, ...scripts } },
+			body: { displayName: latest.name, config },
 		});
 		if (error) throw apiErrorException(error);
 	};
-	return <ScriptsEditor key={projectId} projectId={project.id} scratch={scratch} postCreate={localSteps(project.config?.postCreate)} preRemove={localSteps(project.config?.preRemove)}
+	return <ScriptsEditor reviewTrust={!project.config?.scriptTrust} key={projectId} projectId={project.id} scratch={scratch} postCreate={localSteps(project.config?.postCreate)} preRemove={localSteps(project.config?.preRemove)}
 		save={save} onSaveState={onSaveState} onSaved={() => {
 			void client.invalidateQueries({ queryKey: ["project", projectId] });
 			void client.invalidateQueries({ queryKey: workspaceQueryKey });
@@ -224,8 +232,9 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 	</Button>;
 }
 
-function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories = [], cloud, save, onSaveState, onSaved }: {
+function ScriptsEditor({ reviewTrust, projectId, scratch, postCreate, preRemove, repositories = [], cloud, save, onSaveState, onSaved }: {
 	/** The local project, for retrying its cleanup; absent for a Cloud project. */
+	reviewTrust?: boolean;
 	projectId?: string;
 	scratch: boolean;
 	postCreate?: ScriptStepDraft[];
@@ -274,7 +283,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, repositories
 	const showRepositoryMenu = repositories.length > 0 || [...drafts.setup, ...drafts.cleanup].some((step) => step.folder !== "");
 	const [saved, setSaved] = useState(() => JSON.stringify(commands));
 	const [savedAt, setSavedAt] = useState(false);
-	const dirty = JSON.stringify(commands) !== saved;
+	const dirty = JSON.stringify(commands) !== saved || Boolean(reviewTrust && !savedAt && (commands.postCreate.length || commands.preRemove?.length));
 	const mutation = useMutation({
 		mutationFn: async (scripts: ScriptSteps) => {
 			await save(scripts);

@@ -185,7 +185,7 @@ func TestDoneWithAWatchWakesNowSayingTheWatchFired(t *testing.T) {
 		t.Fatalf("submissions = %+v", r.delivery.sent)
 	}
 	msg := r.delivery.sent[0].message
-	for _, want := range []string{"Why you woke:", "Your watch on", "What's new:", "PR ready", "Status:", "after your last command"} {
+	for _, want := range []string{"Why you woke:", "Your watch on", "What's new:", "PR ready", "Status:", "after your last command", "Keep the scope the user assigned", "reports and status only", DigestMarker, "Otherwise end with no text"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("wake is missing %q:\n%s", want, msg)
 		}
@@ -751,7 +751,7 @@ func TestUserTurnCarriesReportsWithoutTheStatusSnapshot(t *testing.T) {
 			t.Fatalf("user turn is missing %q:\n%s", want, text)
 		}
 	}
-	for _, unwanted := range []string{"Status:", "ao wake done", "Why you woke"} {
+	for _, unwanted := range []string{"Status:", "ao wake done", "Why you woke", "after your last command", DigestMarker} {
 		if strings.Contains(text, unwanted) {
 			t.Fatalf("user turn carries %q:\n%s", unwanted, text)
 		}

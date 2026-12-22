@@ -16,7 +16,6 @@ function render(ui: React.ReactNode) {
 
 const test = vi.hoisted(() => ({ mac: true, get: vi.fn(), post: vi.fn() }));
 vi.mock("../lib/platform", () => ({ isMacPlatform: () => test.mac }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: test.get, POST: test.post },
 	apiErrorMessage: (e: unknown) => String(e),

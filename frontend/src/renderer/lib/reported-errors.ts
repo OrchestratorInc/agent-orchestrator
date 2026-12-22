@@ -1,5 +1,4 @@
-// Identity markers stay local. They carry no messages, keys, URLs or IDs.
-import { wasCapturedBeforeRenderer } from "../../shared/renderer-error-handlers";
+
 const apiErrors = new WeakSet<object>();
 const capturedErrors = new WeakSet<object>();
 const expectedTimeouts = new WeakSet<object>();
@@ -35,7 +34,7 @@ export function isApiError(error: unknown): boolean {
 export function reserveException(error: unknown): boolean {
 	if ((error instanceof Error || error instanceof DOMException) && error.name === "AbortError") return false;
 	if (error !== null && (typeof error === "object" || typeof error === "function")) {
-		if (isApiError(error) || capturedErrors.has(error) || wasCapturedBeforeRenderer(error)) return false;
+		if (isApiError(error) || capturedErrors.has(error)) return false;
 		capturedErrors.add(error);
 	}
 	return true;

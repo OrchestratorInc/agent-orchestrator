@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { appI18n } from "../../i18n";
 import type { CloudCpBillingSummary, CloudCpNudges } from "../../lib/cloud-cp/types";
 import { resetNudgeLedgerForTest, useNudgeLedger } from "../../lib/nudges/ledger";
@@ -15,7 +16,6 @@ const DAY = 24 * HOUR;
 
 const mocks = vi.hoisted(() => ({
 	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn() },
-	capture: vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true),
 	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
 	role: "owner",
 	nudges: { enabled: true } as CloudCpNudges | undefined,
@@ -37,7 +37,6 @@ vi.mock("../../hooks/useCloudCp", () => ({
 vi.mock("../../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: { id: "org-1", role: mocks.role, offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [], nudges: mocks.nudges } } }),
 }));
-vi.mock("../../lib/telemetry", async (original) => ({ ...(await original<typeof import("../../lib/telemetry")>()), captureRendererEvent: mocks.capture }));
 vi.mock("../../hooks/useWorkspaceQuery", async (original) => ({
 	...(await original<typeof import("../../hooks/useWorkspaceQuery")>()),
 	useWorkspaceQuery: (options: { includeCloud?: boolean } = {}) => ({
@@ -69,10 +68,6 @@ function renderWith(node: ReactNode) {
 	return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>);
 }
 
-function events(name: string) {
-	return mocks.capture.mock.calls.filter(([event]) => event === name).map(([, props]) => props);
-}
-
 describe("in-app nudges", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
@@ -93,30 +88,18 @@ describe("in-app nudges", () => {
 	});
 
 	describe("Cloud chat composer", () => {
-		it("warns at 75% with the reset time, and a dismissal holds for the window", async () => {
-			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
-			const { unmount } = renderWith(<CloudChatNudge shared={false} />);
-			const band = await screen.findByTestId("nudge-composer-band");
-			expect(band).toHaveAttribute("data-nudge", "info");
-			expect(band).toHaveTextContent(/You've used 75% of this 6-hour window of cloud time\. Resets at .+\./);
-			await waitFor(() => expect(events("ao.renderer.nudge_shown")).toEqual([{ nudge: "near_limit", surface: "chat", level: "warn", scope: "window", plan: "starter" }]));
-			fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
-			expect(events("ao.renderer.nudge_dismissed")).toHaveLength(1);
-			unmount();
-			renderWith(<CloudChatNudge shared={false} />);
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
-		});
-
-		it("See usage opens Usage on Cloud > AO Cloud, not Plans", async () => {
-			useUiStore.setState({ settingsModal: null });
-			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 270 }));
-			renderWith(<CloudChatNudge shared={false} />);
-			fireEvent.click(await screen.findByRole("button", { name: "See usage" }));
-			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
-			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "see_usage" })]);
-			expect(useUiStore.getState().settingsModal).toBeNull();
+		it.each([270, 330, 360])("does not poll, promote upgrades or spend credits locally at %i used minutes", async (window) => {
+			const gate = await vi.importActual<typeof import("../../hooks/useCloudGate")>("../../hooks/useCloudGate");
+			const session = await vi.importActual<typeof import("../../lib/cloud-session")>("../../lib/cloud-session");
+			mocks.cloudEnabled = gate.useCloudGate().cloudEnabled;
+			mocks.status = session.useCloudSession().status;
+			mocks.client.getBilling.mockResolvedValue(billing({}, { window }));
+			const view = renderWith(<><CloudChatNudge shared={false} /><UsageNudge /><TryCloudNudge /></>);
+			expect(view.container).toBeEmptyDOMElement();
+			expect(mocks.client.getBilling).not.toHaveBeenCalled();
+			expect(mocks.client.getPublicFreeCloud).not.toHaveBeenCalled();
+			expect(mocks.client.setCreditOverflow).not.toHaveBeenCalled();
+			expect(mocks.navigate).not.toHaveBeenCalled();
 		});
 
 		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
@@ -131,23 +114,12 @@ describe("in-app nudges", () => {
 			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeLessThanOrEqual(6 * HOUR);
 		});
 
-		it("urges at 90% with minutes left and Upgrade plan", async () => {
-			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
-			renderWith(<CloudChatNudge shared={false} />);
-			const band = await screen.findByTestId("nudge-composer-band");
-			expect(band).toHaveAttribute("data-nudge", "warn");
-			expect(band).toHaveTextContent("91% of this 6-hour window used");
-			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
-			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
-			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
-			fireEvent.click(screen.getByRole("button", { name: "See usage" }));
-			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
-			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
-			expect(events("ao.renderer.nudge_clicked")).toEqual([
-				expect.objectContaining({ action: "see_usage", level: "urgent" }),
-				expect.objectContaining({ action: "upgrade", level: "urgent" }),
-			]);
-			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		it("refuses a stale upgrade action without opening billing or navigating", () => {
+			useUiStore.setState({ settingsModal: null });
+			expect(() => openCloudUpgrade("nudge")).toThrow(/Only local projects/);
+			expect(useUiStore.getState().settingsModal).toBeNull();
+			expect(mocks.navigate).not.toHaveBeenCalled();
+			expect(mocks.client.getBilling).not.toHaveBeenCalled();
 		});
 
 		it("names the week when it is the tighter one, and offers Upgrade plan whatever the person's role", async () => {
@@ -171,21 +143,6 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. Local agents keep working\./);
 			expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 			expect(band).not.toHaveTextContent(/credit/i);
-		});
-
-		it("at the limit offers Continue on credits when credits are on, and it turns running on credits on", async () => {
-			const credits = { enabled: true, balance: 12, balanceMinutes: 720, pendingMinutes: 0, overflowEnabled: false, low: false };
-			mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
-			mocks.client.setCreditOverflow.mockImplementation(async () => {
-				mocks.client.getBilling.mockResolvedValue(billing({ credits: { ...credits, overflowEnabled: true } }, { window: 360 }));
-				return { enabled: true };
-			});
-			renderWith(<CloudChatNudge shared={false} />);
-			fireEvent.click(await screen.findByRole("button", { name: "Continue on credits" }));
-			await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", true));
-			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "continue_on_credits", level: "full" })]);
-			// Running on credits, nothing is paused: the strip goes.
-			await waitFor(() => expect(screen.queryByTestId("nudge-composer-band")).toBeNull());
 		});
 
 		it("says nothing is paused once it runs on credits, and offers no credits with none left", async () => {

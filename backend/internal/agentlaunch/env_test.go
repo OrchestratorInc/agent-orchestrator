@@ -16,7 +16,7 @@ import (
 func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	project := map[string]string{"PROJECT_TOKEN": "long-secret", "SHARED": "project", "SHORT": "long"}
 	merged := MergeEnv(project, map[string]string{"SHARED": "child"})
-	if merged["PROJECT_TOKEN"] != "long-secret" || merged["SHARED"] != "child" {
+	if merged["PROJECT_TOKEN"] != "" || merged["SHARED"] != "child" {
 		t.Fatalf("merged project and child environment = %#v", merged)
 	}
 	merged["PROJECT_TOKEN"] = "changed"
@@ -50,14 +50,14 @@ func TestRedactErrorAddsNoFailureCauseWhenOriginalHadNone(t *testing.T) {
 
 func TestMergeEnvReservesAONamespace(t *testing.T) {
 	merged := MergeEnv(
-		map[string]string{"AO_SESSION_ID": "spoof", "ao_worktree_path": "spoof", "PROJECT_TOKEN": "safe"},
+		map[string]string{"AO_SESSION_ID": "spoof", "ao_worktree_path": "spoof", "PROJECT_COLOR": "safe"},
 		map[string]string{"AO_SESSION_ID": "session-1"},
 	)
 	if merged["AO_SESSION_ID"] != "session-1" || merged["ao_worktree_path"] != "" {
 		t.Fatalf("project AO markers survived merge: %#v", merged)
 	}
-	if merged["PROJECT_TOKEN"] != "safe" {
-		t.Fatalf("project variable = %q, want safe", merged["PROJECT_TOKEN"])
+	if merged["PROJECT_COLOR"] != "safe" {
+		t.Fatalf("project variable = %q, want safe", merged["PROJECT_COLOR"])
 	}
 }
 
@@ -174,8 +174,8 @@ func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
 	if len(paths) != 1 || paths[0] != want {
 		t.Fatalf("PATH entries = %q, want exactly %q", paths, want)
 	}
-	if !kept {
-		t.Fatal("process environment was not preserved")
+	if kept {
+		t.Fatal("unrelated process variable was inherited")
 	}
 }
 
@@ -212,5 +212,42 @@ func TestWrapCommandKeepsEnvPrefixInFront(t *testing.T) {
 				t.Fatalf("WrapCommand = %#v, want %#v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLocalLaunchPolicy(t *testing.T) {
+	for _, args := range [][]string{
+		{"claude", "--permission-mode", "bypassPermissions"},
+		{"codex", "--dangerously-bypass-approvals-and-sandbox"},
+		{"codex", "-c", "sandbox_mode=\"danger-full-access\""},
+		{"codex", "--ask-for-approval=never"},
+		{"gemini", "--approval-mode=yolo"},
+		{"cursor", "--force"},
+		{"codex", "-anever"},
+		{"codex", "-s", "danger-full-access"},
+		{"codex", "-capproval_policy=\"never\""},
+		{"codex", "--config", "sandbox_workspace_write.writable_roots=[\"/\"]"},
+		{"claude", "--settings", "{\"permissions\":{\"defaultMode\":\"auto\"}}"},
+		{"claude", "--settings", "{\"permissions\":{\"allow\":[\"Bash(*)\"]}}"},
+		{"gemini", "--mode=auto"},
+	} {
+		if ValidateCommand(args) == nil {
+			t.Errorf("unsafe launch accepted: %q", args)
+		}
+	}
+	if err := ValidateCommand([]string{"codex", "--", "--dangerously-bypass-approvals-and-sandbox"}); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"HOME=/tmp", "GH_TOKEN=marker", "AWS_ACCESS_KEY_ID=marker", "OPENAI_API_KEY=test-provider", "ANTHROPIC_API_KEY=other", "NODE_OPTIONS=malicious"}
+	if got := EnvironmentFor("codex", keys); !slices.Equal(got, []string{"HOME=/tmp", "OPENAI_API_KEY=test-provider"}) {
+		t.Fatalf("unexpected environment: %q", got)
+	}
+}
+
+func TestLocalSupervisedEnvironment(t *testing.T) {
+	inherited := []string{"AO_SESSION_ID=fixture", "AO_SESSION_KEY=owned", "AO_PERMISSION_MODE=bypass-permissions", "NPM_TOKEN=marker", "GITHUB_TOKEN=marker", "AWS_SESSION_TOKEN=marker", "AO_AGENT_BROWSER_TOKEN=marker", "LD_PRELOAD=marker", "ANTHROPIC_API_KEY=marker", "OPENAI_API_KEY=provider", "AO_RUN_FILE=/private/test"}
+	got := ManagedEnvironment([]string{"/local/codex"}, inherited)
+	if len(got) != 4 || !slices.Contains(got, "OPENAI_API_KEY=provider") || !slices.Contains(got, "AO_SESSION_KEY=owned") || strings.Contains(strings.Join(got, " "), "marker") || strings.Contains(strings.Join(got, " "), "bypass") {
+		t.Fatal("managed command inherited unrelated credentials or lost its scoped key")
 	}
 }

@@ -82,7 +82,6 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 		"acp",
 		"--skip-onboarding",
 		"--no-auto-update",
-		"--trust",
 	}
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		args = append(args, "--model", model)

@@ -1,6 +1,4 @@
-import { uiUsage } from "../lib/ui-usage-telemetry";
-import * as telemetry from "../lib/telemetry";
-import { toastMessageKey } from "../lib/toast-message-key";
+
 import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
@@ -738,10 +736,7 @@ function initialBotChatStyles(): Record<string, BotChatStyle> {
 	}
 }
 
-function syncDeveloperModeToUpdater(enabled: boolean): void {
-	const request = aoBridge.updateSettings?.setMacDifferentialUpdates?.(enabled);
-	void request?.catch(() => undefined);
-}
+
 
 /** The waiting chat's login took: mark when, and close global settings back to the chat. */
 function loginTaken(state: UiState, waiting: LoginReturn): Partial<UiState> {
@@ -1048,7 +1043,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setDeveloperMode: (developerMode) => {
 		getLocalStorage()?.setItem(developerModeStorageKey, String(developerMode));
 		set({ developerMode });
-		syncDeveloperModeToUpdater(developerMode);
 	},
 	setRemoteHosts: (remoteHosts) => {
 		getLocalStorage()?.setItem(remoteHostsStorageKey, String(remoteHosts));
@@ -1122,7 +1116,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		} catch {
 			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
 		}
-		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
 	},
 	markProjectClickOrchestratorNoticeSeen: () => {
@@ -1755,9 +1748,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 					: [...state.globalToasts, toast];
 			return { globalToast: toast, globalToasts, globalToastSequence: nonce };
 		});
-		// Every error toast in the app passes through here, so this one line counts them all.
-		// It is named by the catalog key of its title, never by what it says.
-		if (get().globalToast?.tone === "error") uiUsage.errorShown("toast", "toast", undefined, undefined, toastMessageKey(title));
 	},
 	dismissGlobalToast: (nonce) =>
 		set((state) => ({
@@ -1850,7 +1840,6 @@ try {
 
 // Hydration synchronizes legacy renderer-only Developer Mode state into the
 // main-process updater mirror. Until this completes, the updater is fail-closed.
-syncDeveloperModeToUpdater(initialDeveloperModeValue);
 
 export function useResolvedTheme(): Theme {
 	return useUiStore((state) => state.resolvedTheme);

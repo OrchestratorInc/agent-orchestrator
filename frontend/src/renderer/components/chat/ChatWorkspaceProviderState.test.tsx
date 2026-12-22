@@ -589,12 +589,12 @@ describe("empty project session permissions", () => {
 		const user = userEvent.setup();
 		const remember = vi.fn();
 		render(<ChatWorkspace sessionRole={role} snapshot={{ ...chatFixture, items: [], turns: [],
-			controller: { state: "ready" }, settings: { approvalMode: "auto" } }}
+			controller: { state: "ready" }, settings: { approvalMode: "default" } }}
 			onChooseSettings={vi.fn()} onRememberPermissions={remember} />);
 		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
 		expect(picker).toBeEnabled();
 		await user.click(picker);
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
-		expect(remember).toHaveBeenCalledWith("auto");
+		expect(remember).toHaveBeenCalledWith("default");
 	});
 });

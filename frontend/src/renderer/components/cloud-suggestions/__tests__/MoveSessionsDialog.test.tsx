@@ -6,7 +6,6 @@ import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true));
-vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
@@ -113,7 +112,6 @@ describe("moving several sessions", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
 		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
 		expect(started).toEqual(["w1", "w2", "w3"]);
-		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" }));
 		expect(useCloudSuggestionsStore.getState().history.open).toEqual({});
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
 	});
@@ -162,13 +160,11 @@ describe("moving several sessions", () => {
 		await screen.findByText("2 of 3 moved. The others stay on this computer; each row says why.");
 		expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes("push refused"))).toBe(true);
 		expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
-		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ result: "partial" }));
 		// Trying again moves the failed one and closes, without counting the acceptance twice.
 		scripts.set("w2", { outcome: "moved" });
 		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
 		expect(started).toEqual(["w1", "w2", "w3", "w2"]);
-		expect(capture.mock.calls.filter(([event]) => event === "ao.renderer.cloud_suggestion_accepted")).toHaveLength(1);
 	});
 
 	it("does not record acceptance when nothing moved", async () => {
@@ -177,7 +173,6 @@ describe("moving several sessions", () => {
 		open();
 		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
 		await screen.findByText(/0 of 3 moved/);
-		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
 		expect(Object.keys(useCloudSuggestionsStore.getState().history.open)).toHaveLength(1);
 	});
 
@@ -258,6 +253,6 @@ describe("what counts as the whole batch", () => {
 		await waitFor(() => expect(useCloudSuggestionsStore.getState().batchMove).toBeUndefined());
 		expect(useUiStore.getState().globalToast?.title).toBeTruthy();
 		const accepted = capture.mock.calls.find(([event]) => event === "ao.renderer.cloud_suggestion_accepted");
-		expect(accepted?.[1]).toMatchObject({ result: "moved" });
+		expect(accepted).toBeUndefined();
 	});
 });
