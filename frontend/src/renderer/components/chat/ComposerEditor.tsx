@@ -496,7 +496,9 @@ function $mentionChips(): ComposerMention[] {
 			const mention = readMention(node);
 			if (mention && $chipStandsAlone(node)) found.push({ mention, before: text });
 		}
-		text += node.getTextContent();
+		// The restore reads the text after an image from its start, so a name there counts.
+		const image = node instanceof ComposerTokenNode && node.__kind === "image";
+		text += image ? ` ${node.getTextContent()} ` : node.getTextContent();
 	};
 	for (const paragraph of $getRoot().getChildren()) {
 		visit(paragraph);
