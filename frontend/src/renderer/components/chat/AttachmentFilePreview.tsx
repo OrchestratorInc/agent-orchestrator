@@ -270,7 +270,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 				</>
 			) : null}
 			{open && src && kind === "video" && !openInGallery ? (
-				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} />
+				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} sourceRef={sentinel} />
 			) : open && src && kind === "text" ? (
 				<TextViewer src={src} name={name} start={text} onOpenChange={setOpen} />
 			) : open && src ? (

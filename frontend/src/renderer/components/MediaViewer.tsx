@@ -16,12 +16,13 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FilePlus, Image, Pla
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
+import { cssEase, EASE_OUT, MOTION_MS } from "../lib/motion";
 import { claimSwipe } from "../lib/swipe-ownership";
 import { useUiStore } from "../stores/ui-store";
 import { saveChatImage } from "./chat/chat-image-actions";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button, type ButtonProps } from "./ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogTitle } from "./ui/dialog";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { VideoPlayer } from "./VideoPlayer";
@@ -46,6 +47,99 @@ export interface MediaViewerItem {
 	errorFallback?: ReactNode;
 	loadingFallback?: ReactNode;
 	extraActions?: ReactNode;
+	sourceRef?: RefObject<HTMLElement | null>;
+}
+
+function prefersReducedMotion(): boolean {
+	return typeof window !== "undefined"
+		&& typeof window.matchMedia === "function"
+		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function resolveSourceElement(sourceRef?: RefObject<HTMLElement | null>): HTMLElement | null {
+	const element = sourceRef?.current ?? null;
+	if (!element || !element.isConnected) return null;
+	if (element.tagName === "IMG" || element.tagName === "VIDEO") return element;
+	return element.querySelector<HTMLElement>("img, video") ?? element;
+}
+
+interface SourceMetrics {
+	rect: DOMRect;
+	clipPath?: string;
+}
+
+function getVisibleSourceMetrics(element: HTMLElement | null): SourceMetrics | null {
+	if (!element || !element.isConnected) return null;
+	const rect = element.getBoundingClientRect();
+	if (rect.width <= 0 || rect.height <= 0) return null;
+
+	let clipTop = 0;
+	let clipLeft = 0;
+	let clipRight = window.innerWidth;
+	let clipBottom = window.innerHeight;
+
+	let parent = element.parentElement;
+	while (parent && parent !== document.body && parent !== document.documentElement) {
+		const style = getComputedStyle(parent);
+		const clipsX = style.overflowX === "hidden" || style.overflowX === "clip" || style.overflowX === "auto" || style.overflowX === "scroll";
+		const clipsY = style.overflowY === "hidden" || style.overflowY === "clip" || style.overflowY === "auto" || style.overflowY === "scroll";
+		if (clipsX || clipsY) {
+			const pRect = parent.getBoundingClientRect();
+			if (clipsX) {
+				clipLeft = Math.max(clipLeft, pRect.left);
+				clipRight = Math.min(clipRight, pRect.right);
+			}
+			if (clipsY) {
+				clipTop = Math.max(clipTop, pRect.top);
+				clipBottom = Math.min(clipBottom, pRect.bottom);
+			}
+		}
+		parent = parent.parentElement;
+	}
+
+	const scrollViewport = element.closest(".chat-scroll-viewport");
+	if (scrollViewport?.parentElement) {
+		const composer = scrollViewport.parentElement.querySelector<HTMLElement>("[data-chat-composer-box]");
+		if (composer) {
+			const cRect = composer.getBoundingClientRect();
+			if (cRect.width > 0 && cRect.height > 0 && cRect.left < rect.right && cRect.right > rect.left) {
+				clipBottom = Math.min(clipBottom, cRect.top);
+			}
+		}
+	}
+
+	if (
+		clipBottom <= clipTop
+		|| clipRight <= clipLeft
+		|| rect.bottom <= clipTop
+		|| rect.top >= clipBottom
+		|| rect.right <= clipLeft
+		|| rect.left >= clipRight
+	) {
+		return null;
+	}
+
+	const topPct = Math.max(0, ((clipTop - rect.top) / rect.height) * 100);
+	const bottomPct = Math.max(0, ((rect.bottom - clipBottom) / rect.height) * 100);
+	const leftPct = Math.max(0, ((clipLeft - rect.left) / rect.width) * 100);
+	const rightPct = Math.max(0, ((rect.right - clipRight) / rect.width) * 100);
+	const clipped = topPct > 0.5 || bottomPct > 0.5 || leftPct > 0.5 || rightPct > 0.5;
+
+	return {
+		rect,
+		clipPath: clipped
+			? `inset(${topPct.toFixed(2)}% ${rightPct.toFixed(2)}% ${bottomPct.toFixed(2)}% ${leftPct.toFixed(2)}%)`
+			: undefined,
+	};
+}
+
+function computeFlipTransform(sourceRect: DOMRect, targetRect: DOMRect): string {
+	const dx = (sourceRect.left + sourceRect.width / 2) - (targetRect.left + targetRect.width / 2);
+	const dy = (sourceRect.top + sourceRect.height / 2) - (targetRect.top + targetRect.height / 2);
+	const scaleX = sourceRect.width / targetRect.width;
+	const scaleY = sourceRect.height / targetRect.height;
+	const scale = Math.max(0.08, Math.min(scaleX, scaleY));
+	return `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
 }
 
 function ViewerAction({ label, children, ...props }: ButtonProps & { label: string }) {
@@ -331,32 +425,136 @@ export function MediaViewer({
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [last, setLast] = useState(0);
 	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
+	const [closing, setClosing] = useState(false);
+	const [mediaSlotEl, setMediaSlotEl] = useState<HTMLDivElement | null>(null);
+	const wasOpenRef = useRef(false);
+	const navDirectionRef = useRef<-1 | 0 | 1>(0);
+	const activeAnimRef = useRef<Animation | null>(null);
+	const hiddenSourceRef = useRef<HTMLElement | null>(null);
+	const closingRef = useRef(false);
 
-	const close = useCallback(() => {
+	const restoreHiddenSource = useCallback(() => {
+		if (hiddenSourceRef.current) {
+			hiddenSourceRef.current.style.visibility = "";
+			hiddenSourceRef.current = null;
+		}
+	}, []);
+
+	const hideSource = useCallback((element: HTMLElement | null) => {
+		restoreHiddenSource();
+		if (!element) return;
+		element.style.visibility = "hidden";
+		hiddenSourceRef.current = element;
+	}, [restoreHiddenSource]);
+
+	const cancelActiveAnimation = useCallback(() => {
+		if (activeAnimRef.current) {
+			activeAnimRef.current.cancel();
+			activeAnimRef.current = null;
+		}
+		restoreHiddenSource();
+	}, [restoreHiddenSource]);
+
+	const commitClose = useCallback(() => {
+		cancelActiveAnimation();
+		closingRef.current = false;
+		setClosing(false);
 		onIndexChange?.(null);
 		onOpenChange?.(false);
-	}, [onIndexChange, onOpenChange]);
-
-	const select = useCallback((next: number) => {
-		onIndexChange?.(next);
-	}, [onIndexChange]);
+	}, [cancelActiveAnimation, onIndexChange, onOpenChange]);
 
 	useEffect(() => {
 		if (index !== null) setLast(index);
 	}, [index]);
 
 	useEffect(() => {
-		if (index !== null && index >= items.length) close();
-	}, [close, index, items.length]);
+		if (index !== null && index >= items.length) commitClose();
+	}, [commitClose, index, items.length]);
 
 	const count = items.length;
 	const shown = Math.min(index ?? last, Math.max(0, count - 1));
 	const item = items[shown];
+	const itemSourceRef = item?.sourceRef;
+
+	const close = useCallback(() => {
+		if (closingRef.current) {
+			commitClose();
+			return;
+		}
+		if (!mediaSlotEl || typeof mediaSlotEl.animate !== "function" || prefersReducedMotion()) {
+			commitClose();
+			return;
+		}
+		cancelActiveAnimation();
+		closingRef.current = true;
+		setClosing(true);
+
+		const sourceEl = resolveSourceElement(itemSourceRef);
+		const source = getVisibleSourceMetrics(sourceEl);
+		const targetRect = mediaSlotEl.getBoundingClientRect();
+
+		let anim: Animation;
+		if (sourceEl && source && targetRect.width > 0 && targetRect.height > 0) {
+			hideSource(sourceEl);
+			const fromFrame: Keyframe = { transform: "translate3d(0, 0, 0) scale(1)" };
+			const toFrame: Keyframe = { transform: computeFlipTransform(source.rect, targetRect) };
+			if (source.clipPath) {
+				fromFrame.clipPath = "inset(0% 0% 0% 0%)";
+				toFrame.clipPath = source.clipPath;
+			}
+			anim = mediaSlotEl.animate(
+				[fromFrame, toFrame],
+				{
+					duration: MOTION_MS.normal,
+					easing: cssEase(EASE_OUT),
+					fill: "forwards",
+				},
+			);
+		} else {
+			anim = mediaSlotEl.animate(
+				[
+					{ transform: "scale(1)", opacity: 1 },
+					{ transform: "scale(0.95)", opacity: 0 },
+				],
+				{
+					duration: MOTION_MS.quick,
+					easing: cssEase(EASE_OUT),
+					fill: "forwards",
+				},
+			);
+		}
+
+		activeAnimRef.current = anim;
+		void anim.finished.then(
+			() => {
+				if (activeAnimRef.current === anim) activeAnimRef.current = null;
+				if (!closingRef.current) return;
+				commitClose();
+			},
+			() => {},
+		);
+	}, [cancelActiveAnimation, commitClose, hideSource, itemSourceRef, mediaSlotEl]);
+
+	const select = useCallback((next: number) => {
+		if (closingRef.current) {
+			cancelActiveAnimation();
+			closingRef.current = false;
+			setClosing(false);
+		}
+		navDirectionRef.current = next > shown ? 1 : next < shown ? -1 : 0;
+		onIndexChange?.(next);
+	}, [cancelActiveAnimation, onIndexChange, shown]);
 
 	const step = useCallback((delta: number) => {
 		if (index === null || count < 2) return;
-		select((index + delta + count) % count);
-	}, [count, index, select]);
+		if (closingRef.current) {
+			cancelActiveAnimation();
+			closingRef.current = false;
+			setClosing(false);
+		}
+		navDirectionRef.current = delta >= 0 ? 1 : -1;
+		onIndexChange?.((index + delta + count) % count);
+	}, [cancelActiveAnimation, count, index, onIndexChange]);
 
 	useEffect(() => {
 		if (index === null || count < 2) return;
@@ -374,9 +572,119 @@ export function MediaViewer({
 		return () => window.removeEventListener("keydown", onKey);
 	}, [count, index, step]);
 
+	const itemKey = item ? (item.key ?? `${item.src ?? ""}-${shown}`) : "";
+
+	useLayoutEffect(() => {
+		if (!open) {
+			wasOpenRef.current = false;
+			navDirectionRef.current = 0;
+			if (closingRef.current) {
+				closingRef.current = false;
+				setClosing(false);
+			}
+			cancelActiveAnimation();
+			return;
+		}
+		if (!mediaSlotEl) return;
+		const isInitialOpen = !wasOpenRef.current;
+		wasOpenRef.current = true;
+		if (typeof mediaSlotEl.animate !== "function" || prefersReducedMotion()) {
+			navDirectionRef.current = 0;
+			return;
+		}
+
+		cancelActiveAnimation();
+
+		if (!isInitialOpen) {
+			hideSource(resolveSourceElement(itemSourceRef));
+			const dir = navDirectionRef.current;
+			navDirectionRef.current = 0;
+			const offset = dir === 0 ? 0 : dir * 16;
+			const anim = mediaSlotEl.animate(
+				[
+					{ transform: `translate3d(${offset}px, 0, 0) scale(0.98)`, opacity: 0 },
+					{ transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+				],
+				{
+					duration: MOTION_MS.fast,
+					easing: cssEase(EASE_OUT),
+				},
+			);
+			activeAnimRef.current = anim;
+			void anim.finished.then(
+				() => {
+					if (activeAnimRef.current === anim) activeAnimRef.current = null;
+				},
+				() => {},
+			);
+			return;
+		}
+
+		const sourceEl = resolveSourceElement(itemSourceRef);
+		const source = getVisibleSourceMetrics(sourceEl);
+
+		const playOpenAnimation = () => {
+			const targetRect = mediaSlotEl.getBoundingClientRect();
+			let anim: Animation;
+			if (sourceEl && source && targetRect.width > 0 && targetRect.height > 0) {
+				hideSource(sourceEl);
+				const fromFrame: Keyframe = { transform: computeFlipTransform(source.rect, targetRect) };
+				const toFrame: Keyframe = { transform: "translate3d(0, 0, 0) scale(1)" };
+				if (source.clipPath) {
+					fromFrame.clipPath = source.clipPath;
+					toFrame.clipPath = "inset(0% 0% 0% 0%)";
+				}
+				anim = mediaSlotEl.animate(
+					[fromFrame, toFrame],
+					{
+						duration: MOTION_MS.moderate,
+						easing: cssEase(EASE_OUT),
+					},
+				);
+			} else {
+				anim = mediaSlotEl.animate(
+					[
+						{ transform: "scale(0.95)", opacity: 0 },
+						{ transform: "scale(1)", opacity: 1 },
+					],
+					{
+						duration: MOTION_MS.normal,
+						easing: cssEase(EASE_OUT),
+					},
+				);
+			}
+			activeAnimRef.current = anim;
+			void anim.finished.then(
+				() => {
+					if (activeAnimRef.current === anim) activeAnimRef.current = null;
+				},
+				() => {},
+			);
+		};
+
+		const img = mediaSlotEl.querySelector("img");
+		if (img && (!img.complete || img.naturalWidth === 0)) {
+			mediaSlotEl.style.opacity = "0";
+			const onReady = () => {
+				mediaSlotEl.style.opacity = "";
+				playOpenAnimation();
+			};
+			img.addEventListener("load", onReady, { once: true });
+			img.addEventListener("error", onReady, { once: true });
+			return () => {
+				img.removeEventListener("load", onReady);
+				img.removeEventListener("error", onReady);
+				mediaSlotEl.style.opacity = "";
+			};
+		}
+
+		playOpenAnimation();
+	}, [open, mediaSlotEl, itemKey, itemSourceRef, cancelActiveAnimation, hideSource, restoreHiddenSource]);
+
+	useEffect(() => () => cancelActiveAnimation(), [cancelActiveAnimation]);
+
 	if (!item) return null;
 
-	const itemKey = item.key ?? `${item.src ?? ""}-${shown}`;
 	const crossOrigin = resolveCrossOrigin(item);
 	const broken = Boolean(item.src && failedKeys.has(itemKey));
 	const hasMinimap = count > 1;
@@ -443,8 +751,10 @@ export function MediaViewer({
 			<DialogContent
 				showCloseButton={false}
 				surface="bare"
+				overlay={<DialogOverlay className={closing ? "media-viewer-overlay-closing" : undefined} />}
 				{...(ariaDescription ? {} : { "aria-describedby": undefined })}
 				data-has-minimap={hasMinimap ? "" : undefined}
+				data-viewer-closing={closing ? "" : undefined}
 				data-testid={testId}
 				onCloseAutoFocus={restoreFocusOnClose}
 				onOpenAutoFocus={(event) => {
@@ -464,12 +774,12 @@ export function MediaViewer({
 				<TooltipProvider>
 					{hasMinimap ? (
 						<>
-							<div className="media-viewer-nav-prev">
+							<div className="media-viewer-nav-prev media-viewer-chrome">
 								<Button aria-label={t("pr.description.previousImage")} onClick={() => step(-1)} size="icon" type="button" variant="media">
 									<ChevronLeft aria-hidden="true" className="size-icon-md" />
 								</Button>
 							</div>
-							<div className="media-viewer-nav-next">
+							<div className="media-viewer-nav-next media-viewer-chrome">
 								<Button aria-label={t("pr.description.nextImage")} onClick={() => step(1)} size="icon" type="button" variant="media">
 									<ChevronRight aria-hidden="true" className="size-icon-md" />
 								</Button>
@@ -478,7 +788,7 @@ export function MediaViewer({
 					) : null}
 					<div className="media-viewer-stage">
 						<div className="relative">
-							<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
+							<div className="media-viewer-chrome pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-1">
 								{item.extraActions}
 								{item.openOriginalUrl ? (
 									<Tooltip>
@@ -508,9 +818,11 @@ export function MediaViewer({
 									</ViewerAction>
 								</DialogClose>
 							</div>
-							{item.wrapMedia ? item.wrapMedia(bare) : bare}
+							<div className="media-viewer-media-slot" ref={setMediaSlotEl}>
+								{item.wrapMedia ? item.wrapMedia(bare) : bare}
+							</div>
 						</div>
-						<div className="media-viewer-caption pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
+						<div className="media-viewer-caption media-viewer-chrome pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
 							<div className="flex max-w-full items-baseline gap-2">
 								<DialogTitle className="min-w-0 truncate text-control font-normal text-foreground">{item.name}</DialogTitle>
 								{hasMinimap ? (
@@ -524,7 +836,7 @@ export function MediaViewer({
 					</div>
 				</TooltipProvider>
 				{hasMinimap ? (
-					<div className="media-viewer-minimap" role="group" aria-label={t("chat.image.gallery")}>
+					<div className="media-viewer-minimap media-viewer-chrome" role="group" aria-label={t("chat.image.gallery")}>
 						{items.map((entry, i) => (
 							<MinimapThumb
 								key={entry.key ?? `${entry.src ?? ""}-${i}`}
@@ -608,7 +920,10 @@ export function MediaGalleryProvider({ children }: { children: ReactNode }) {
 	}, [syncSnapshot]);
 
 	const value = useMemo<MediaGalleryContextValue>(() => ({ register, unregister, open }), [open, register, unregister]);
-	const items = useMemo(() => snapshot.map((entry) => entry.item), [snapshot]);
+	const items = useMemo(
+		() => snapshot.map((entry) => (entry.item.sourceRef || !entry.elementRef ? entry.item : { ...entry.item, sourceRef: entry.elementRef })),
+		[snapshot],
+	);
 	const activeIndex = useMemo(() => {
 		if (openId === null) return null;
 		const found = snapshot.findIndex((entry) => entry.id === openId);

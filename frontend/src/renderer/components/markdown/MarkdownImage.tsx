@@ -47,7 +47,7 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 	const label = alt ?? "";
 	const usable = Boolean(resolvedSrc && resolvedSrc !== failedSrc && interactive && !inLink);
 	const viewerItem = useMemo<MediaViewerItem | null>(
-		() => (usable && resolvedSrc ? { kind: "image", src: resolvedSrc, name: label || t("chat.image.untitled") } : null),
+		() => (usable && resolvedSrc ? { kind: "image", src: resolvedSrc, name: label || t("chat.image.untitled"), sourceRef: triggerRef } : null),
 		[label, resolvedSrc, t, usable],
 	);
 	const openInGallery = useMediaGalleryItem(galleryId, viewerItem, triggerRef);

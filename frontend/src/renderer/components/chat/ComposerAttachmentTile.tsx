@@ -141,7 +141,7 @@ function ImageTile({ src, name, details, children }: { src: string; name: string
 			>
 				<img src={src} alt="" className="block size-full object-cover" />
 			</Pressable>
-			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} />}
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} details={details} sourceRef={triggerRef} />}
 			{children}
 		</li>
 	);
@@ -200,7 +200,7 @@ function VideoTile({ src, name, details, children }: { src?: string; name: strin
 					</span>
 				)}
 			</Pressable>
-			{src && !openInGallery ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} /> : null}
+			{src && !openInGallery ? <AttachmentLightbox open={open} onOpenChange={setOpen} kind="video" src={src} name={name} details={details} sourceRef={triggerRef} /> : null}
 			{children}
 		</li>
 	);

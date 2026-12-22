@@ -63,7 +63,7 @@ export type DialogSize = keyof typeof DIALOG_SIZE;
 
 const DIALOG_MOTION = "outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none";
 const DIALOG_CENTERED = `fixed left-[50%] top-[50%] z-overlay flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col gap-4 p-4 ${DIALOG_MOTION}`;
-const DIALOG_FULL_WINDOW = `fixed inset-0 z-overlay ${DIALOG_MOTION}`;
+const DIALOG_FULL_WINDOW = "fixed inset-0 z-overlay outline-none";
 
 function DialogContent({
 	className,

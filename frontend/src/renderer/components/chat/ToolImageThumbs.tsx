@@ -186,7 +186,7 @@ function ToolImageThumbView({ path, src }: { path: string; src: string | undefin
 					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
 			</Pressable>
-			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />}
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} sourceRef={triggerRef} />}
 		</>
 	);
 }
