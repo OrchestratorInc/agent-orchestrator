@@ -1130,7 +1130,22 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !ok {
 		return errors.New("wire subagents: session manager cannot end them")
 	}
-	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log})
+	subagents := subagentsvc.New(subagentsvc.Deps{Store: store, Chat: chatSvc, Sessions: subagentSessions, Reports: reportSvc, Logger: log,
+		Hidden: func(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+			for seen := map[domain.SessionID]bool{}; rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" && !seen[rec.ID]; {
+				seen[rec.ID] = true
+				parent, ok, err := store.GetSession(ctx, rec.ParentSessionID)
+				if err != nil || !ok {
+					return false, err
+				}
+				rec = parent
+			}
+			if rec.Kind != domain.KindOrchestrator {
+				return false, nil
+			}
+			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
+			return mode == domain.OrchestratorModeV2, err
+		}})
 	unsubscribeSubagents := cdcPipe.Broadcaster.Subscribe(subagents.Observe)
 	subagentsDone := subagents.Start(ctx)
 	healthLoop := orchestratorevent.NewHealthLoop(store, wakeFilter.Handle, settingsSvc.OrchestratorMode, nil, log)
