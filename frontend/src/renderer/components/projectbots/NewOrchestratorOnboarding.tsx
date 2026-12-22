@@ -102,6 +102,8 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg border-y border-transparent bg-clip-padding px-3 py-2 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
+const OBJECTIVE_INPUT_MAX_LENGTH = 2000;
+
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
 	return (
@@ -291,12 +293,13 @@ export function NewOrchestratorOnboarding() {
 					id="new-orchestrator-objective"
 					value={objectiveValue}
 					placeholder={t("projectBots.objectives.writeOwn")}
-					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+					maxLength={OBJECTIVE_INPUT_MAX_LENGTH}
 					rows={3}
 					aria-invalid={objectiveTooLong || undefined}
 					onChange={(event) => setEdited(event.target.value)}
 					className="min-h-0 resize-none placeholder:text-passive"
 				/>
+				<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objectiveValue.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
