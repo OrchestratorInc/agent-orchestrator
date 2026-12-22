@@ -133,7 +133,7 @@ export default function DictationSettingsScreen() {
 			<SettingsForm testID="settings-dictation-form">
 				<SettingsSection
 					title="Active engines"
-					footer="Mobile currently uses the phone's on-device recognizer with the shared language setting. Streaming microphone audio to the desktop engine requires a native audio-capture build."
+					footer="Mobile uses the phone's system speech recognizer with the shared language setting. Streaming microphone audio to the desktop engine requires a native audio-capture build."
 				>
 					<SettingsValueRow icon="device" label="This phone" value="Phone recognizer" testID="dictation-mobile-engine" />
 					<SettingsValueRow icon="notPublished" label="Phone language" value={resolved.locale} wraps testID="dictation-resolved-locale" />
