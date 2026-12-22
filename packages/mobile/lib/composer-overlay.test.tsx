@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 } }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 }, keysUp: false, keysShown: new Set<() => void>() }));
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock("react-native", async () => {
@@ -9,6 +9,10 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		DeviceEventEmitter: { addListener: () => ({ remove: () => {} }) },
+		Keyboard: {
+			isVisible: () => fixtures.keysUp,
+			addListener: (event: string, listener: () => void) => { if (event === "keyboardDidShow") fixtures.keysShown.add(listener); return { remove: () => fixtures.keysShown.delete(listener) }; },
+		},
 		Platform: { get OS() { return fixtures.os; }, Version: 34 },
 		Pressable: host("Pressable"),
 		StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
@@ -23,7 +27,7 @@ vi.mock("react-native-gesture-handler", async () => {
 vi.mock("react-native-keyboard-controller", async () => {
 	const React = await import("react");
 	return {
-		OverKeyboardView: ({ children }: { children?: React.ReactNode }) => React.createElement("OverKeyboardView", null, children),
+		OverKeyboardView: ({ children, visible }: { children?: React.ReactNode; visible: boolean }) => React.createElement("OverKeyboardView", { visible }, children),
 		useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }),
 	};
 });
@@ -48,7 +52,7 @@ vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 import { ComposerOverlay, overlayStages, VEIL_LEAD } from "./composer-overlay";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.keysShown.clear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -65,6 +69,44 @@ describe("composer overlay over the keyboard", () => {
 		expect(onDismiss).toHaveBeenCalledOnce();
 		act(() => renderer!.update(<ComposerOverlay overKeyboard visible={false} onDismiss={onDismiss}><></></ComposerOverlay>));
 		expect(escapable()).toHaveLength(0);
+	});
+
+	describe("opened with the keyboard down", () => {
+		const overlay = (visible: boolean) => <ComposerOverlay overKeyboard visible={visible}><></></ComposerOverlay>;
+		const attached = () => renderer!.root.find((node) => hostType(node) === "OverKeyboardView").props.visible;
+		const open = () => {
+			act(() => { renderer = create(overlay(false)); });
+			act(() => renderer!.update(overlay(true)));
+		};
+		beforeEach(() => { vi.useFakeTimers(); });
+		afterEach(() => { vi.useRealTimers(); });
+
+		it("attaches on iOS only once the keys are up, or they cover it", () => {
+			open();
+			expect(attached()).toBe(false);
+			act(() => { for (const listener of [...fixtures.keysShown]) listener(); });
+			expect(attached()).toBe(true);
+		});
+
+		it("still attaches when no keyboard comes, as with a hardware one", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(attached()).toBe(true);
+		});
+
+		it("does not attach once closed again while waiting", () => {
+			open();
+			act(() => renderer!.update(overlay(false)));
+			act(() => { vi.advanceTimersByTime(1000); });
+			expect(fixtures.keysShown.size).toBe(0);
+			expect(attached()).toBe(false);
+		});
+
+		it("attaches at once on Android, whose window is always above the keys", () => {
+			fixtures.os = "android";
+			open();
+			expect(attached()).toBe(true);
+		});
 	});
 });
 
