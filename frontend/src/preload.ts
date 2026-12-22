@@ -1,3 +1,4 @@
+import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
 import type { VaultListResult } from "./main/browser-vault-ipc";
@@ -313,6 +314,9 @@ const firstRunLaunch = (() => {
 })();
 
 const api = {
+	wrapped: {
+		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},

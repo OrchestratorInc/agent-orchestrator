@@ -1,5 +1,6 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
+import { IS_DEV } from "../lib/is-dev";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,6 +23,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	CalendarClock,
+	WandSparkles,
 	ChevronDown,
 	ChevronRight,
 	Copy,
@@ -597,6 +599,7 @@ function useSelection() {
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
+	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
@@ -628,6 +631,7 @@ function useSelection() {
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
+		isWrapped: pathname === "/wrapped",
 		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
@@ -638,6 +642,7 @@ function useSelection() {
 		goHome,
 		goAutomations,
 		goArtifacts,
+		goWrapped,
 		goThreads,
 		goUsage,
 		goStandaloneBoard,
@@ -648,7 +653,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [highlightedGroup, goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [highlightedGroup, goArtifacts, goWrapped, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1252,6 +1257,11 @@ export const SidebarV2 = memo(function SidebarV2({
 								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
 									<Package aria-hidden="true" />
 								</SidebarStripButton>
+								{IS_DEV ? (
+									<SidebarStripButton active={selection.isWrapped} label="Wrapped 2026" onClick={selection.goWrapped}>
+										<WandSparkles aria-hidden="true" />
+									</SidebarStripButton>
+								) : null}
 								{threads.supported ? (
 									<SidebarStripButton
 										active={selection.isThreads}
@@ -1343,6 +1353,18 @@ export const SidebarV2 = memo(function SidebarV2({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					{IS_DEV ? (
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isWrapped}
+								icon={<WandSparkles aria-hidden="true" />}
+								label="Wrapped"
+								onClick={selection.goWrapped}
+								tooltip={isCollapsed ? "Wrapped" : undefined}
+								trailing="2026"
+							/>
+						</SidebarMenuItem>
+					) : null}
 					{/* The comment threads the person is in, once the control plane has the view. */}
 					{threads.supported ? (
 						<SidebarMenuItem>

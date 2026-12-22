@@ -76,6 +76,7 @@ const deferredLocalizationFiles = new Set([
 	"components/chat/TurnPlan.tsx",
 	"components/chat/TurnSettingsBar.tsx",
 	"components/chat/QueuedMessageDock.tsx",
+	"components/wrapped/WrappedView.tsx",
 ]);
 
 function rendererFiles(directory: string): string[] {
