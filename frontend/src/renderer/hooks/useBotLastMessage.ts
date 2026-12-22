@@ -52,8 +52,8 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 		return { text: "", at: "", fromUser: false, ...(page.hasMoreBefore ? {} : { assistantMessageTimes: [] }) };
 	}
 	const times = assistantMessageTimes(messages);
-	// No reply on a page with older history says nothing: the session's own unread mark stands.
-	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
+	// In V2, no reply on a page with older history says nothing: the session's own unread mark stands.
+	return { ...preview, ...(times.length > 0 || !page.hasMoreBefore || !hideWakes ? { assistantMessageTimes: times } : {}), truncated: page.hasMoreBefore };
 }
 
 /**
