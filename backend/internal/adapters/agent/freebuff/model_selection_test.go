@@ -268,6 +268,27 @@ func TestInitializeTerminalNavigatesUpWhenRequestedModelIsAbove(t *testing.T) {
 	}
 }
 
+func TestInitializeTerminalNavigatesUpWhenRequestedEffortIsAbove(t *testing.T) {
+	shortModelMoveSettle(t)
+	last := startupEffortPicker("GLM 5.3 Flash", "high")
+	terminal := &startupTerminalFixture{t: t, output: startupComposer("GLM 5.3 Flash", "high"), steps: []startupTerminalStep{
+		{"/model", startupModelCommand()},
+		{"\r", startupModelPicker("GLM 5.3 Flash", "high")},
+		{"\t", last},
+		{"\x1b[B", last}, // already on the last row
+		{"\x1b[A", startupEffortPicker("GLM 5.3 Flash", "low")},
+		{"\r", startupModelPicker("GLM 5.3 Flash", "low")},
+		{"\r", startupComposer("GLM 5.3 Flash", "low")},
+	}}
+	err := initializeStartupFixture(context.Background(), t, ports.LaunchConfig{Config: ports.AgentConfig{Model: "z-ai/glm-5.3-flash", Effort: "low"}}, terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(terminal.steps) != 0 {
+		t.Fatalf("%d native input steps were not performed", len(terminal.steps))
+	}
+}
+
 // A move that leaves the picker is not a list boundary: AO stops instead of
 // sending Up to a screen it does not recognize.
 func TestInitializeTerminalStopsWhenPickerIsLostDuringNavigation(t *testing.T) {

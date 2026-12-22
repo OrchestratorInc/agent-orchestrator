@@ -243,29 +243,45 @@ func selectNativeEffort(ctx context.Context, terminal ports.AgentStartupTerminal
 	if err != nil {
 		return errors.Errorf("freebuff: native reasoning picker was not confirmed: %w", err)
 	}
+	focused, ok := focusedNativeEffort(output, model)
+	if !ok {
+		return errors.New("freebuff: native reasoning picker changed while selecting effort")
+	}
 	seen := map[string]bool{}
-	for steps := 0; steps < 8; steps++ {
-		focused, ok := focusedNativeEffort(output, model)
-		if !ok {
-			return errors.New("freebuff: native reasoning picker changed while selecting effort")
+	for _, key := range []string{"\x1b[B", "\x1b[A"} {
+		for steps := 0; steps < 8 && focused != effort; steps++ {
+			seen[focused] = true
+			if err := terminal.SendInput(ctx, key); err != nil {
+				return errors.Errorf("freebuff: navigate reasoning picker: %w", err)
+			}
+			moveCtx, cancel := context.WithTimeout(ctx, nativeModelMoveSettle)
+			next, err := waitStartupOutput(moveCtx, terminal, func(output string) bool {
+				label, ok := focusedNativeEffort(output, model)
+				return ok && label != focused
+			})
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+					return errors.Errorf("freebuff: native reasoning navigation was not confirmed: %w", err)
+				}
+				latest, err := terminal.Output(ctx)
+				if err != nil {
+					return errors.Errorf("freebuff: read native reasoning picker: %w", err)
+				}
+				if label, ok := focusedNativeEffort(latest, model); !ok || label != focused {
+					return errors.New("freebuff: native reasoning picker changed while selecting effort")
+				}
+				break
+			}
+			output = next
+			focused, _ = focusedNativeEffort(output, model)
+			if seen[focused] && key == "\x1b[B" {
+				break
+			}
 		}
-		if focused == effort {
-			break
-		}
-		if seen[focused] {
-			return errors.Errorf("freebuff: native picker does not offer reasoning effort %q", effort)
-		}
-		seen[focused] = true
-		if err := terminal.SendInput(ctx, "\x1b[B"); err != nil {
-			return errors.Errorf("freebuff: navigate reasoning picker: %w", err)
-		}
-		output, err = waitStartupOutput(ctx, terminal, func(output string) bool {
-			next, ok := focusedNativeEffort(output, model)
-			return ok && next != focused
-		})
-		if err != nil {
-			return errors.Errorf("freebuff: native reasoning navigation was not confirmed: %w", err)
-		}
+	}
+	if focused != effort {
+		return errors.Errorf("freebuff: native picker does not offer reasoning effort %q", effort)
 	}
 	if focused, ok := focusedNativeEffort(output, model); !ok || focused != effort {
 		return errors.Errorf("freebuff: native picker did not reach reasoning effort %q", effort)
