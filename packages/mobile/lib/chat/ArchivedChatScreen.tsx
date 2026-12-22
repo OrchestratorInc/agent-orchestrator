@@ -20,7 +20,7 @@ import { fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useRefreshActions } from "../useRefreshActions";
 import { workerActionSymbol } from "../worker-action-model";
-import { sessionLink } from "./automationMessages";
+import { artifactLink, sessionLink } from "./automationMessages";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { useChatPushTiming } from "./chatPushTiming";
@@ -73,6 +73,11 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		const target = sessionLink(url);
 		if (target) {
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: currentHostId } });
+			return;
+		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: currentHostId } });
 			return;
 		}
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);

@@ -11,6 +11,8 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import { SidebarToastProvider, SidebarToastSlot } from "./SidebarToastSlot";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { clearMentionFocus, peekMentionFocus } from "../lib/cloud-mention-open";
 import { peekOpenAside, resetOpenAsides } from "../lib/cloud-asides";
@@ -1642,8 +1644,67 @@ describe("NotificationCenter aside reply rows", () => {
 	});
 });
 
+it.each([false, true])("shows a cloud on the row of a Cloud-started session only (revamp: %s)", async (revamp) => {
+	useUiStore.setState({ developerMode: revamp, notificationsRevamp: revamp });
+	const message = (id: string, sessionId: string, title: string) => ({ ...allNotifications[0], id, sessionId, target: { kind: "session", sessionId }, title, type: "orchestrator_message" }) as NotificationDTO;
+	const page = notificationQueryResult("all");
+	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "A Cloud agent started Checkout"), message("told", "sess-2", "Acme needs your input")];
+	notificationQueryMock.mockReturnValue(page);
+	workspaceQueryMock.mockReturnValue({ ...workspaceQueryMock(), data: [{ id: "proj-1", name: "acme/app", sessions: [
+		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme", walled: true } },
+		{ id: "sess-2", isTerminated: false, status: "working", title: "Orchestrator" },
+	] }] });
+	renderNotificationCenter();
+	await clickOpen();
+
+	const cloud = rowOf("A Cloud agent started Checkout").querySelector(".icon-cloud-filled");
+	expect(cloud).toHaveAttribute("aria-hidden", "true");
+	expect(cloud?.parentElement).toHaveClass("text-muted-foreground");
+	expect(rowOf("Acme needs your input").querySelector(".icon-cloud-filled")).toBeNull();
+	expect(rowOf("Acme needs your input").querySelector(".icon-message-square")).not.toBeNull();
+});
+
 describe("NotificationCenter with the Notifications revamp", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
+
+	it("toggles a resizable sidebar section and keeps its height independent of Orchestrators", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const originalHeight = useSidebarViewStore.getState().orchestratorsHeight;
+		render(
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<SidebarToastProvider>
+						<aside><SidebarToastSlot /></aside>
+						<NotificationCenter placement="footer" />
+					</SidebarToastProvider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		const region = () => screen.queryByRole("region", { name: "Notifications" });
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		const panel = screen.getByRole("region", { name: "Notifications" });
+		expect(screen.getByRole("complementary")).toContainElement(panel);
+		expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull();
+		expect(within(panel).getByText("Checkout flow needs input")).toBeInTheDocument();
+		vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		const divider = within(panel).getByRole("separator");
+		fireEvent.pointerDown(divider, { button: 0, clientY: 400, pointerId: 1 });
+		fireEvent.pointerMove(divider, { clientY: 350, pointerId: 1 });
+		fireEvent.pointerUp(divider, { pointerId: 1 });
+		expect(panel.style.height).toBe("230px");
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(originalHeight);
+		await userEvent.click(trigger);
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		expect(region()?.style.height).toBe("230px");
+		const resetDivider = screen.getByRole("separator", { name: "Notifications" });
+		vi.spyOn(region()!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		fireEvent.doubleClick(resetDivider);
+		expect(resetDivider).toHaveAttribute("aria-valuenow", "180");
+		expect(region()?.style.height).toBe("");
+	});
 
 	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
 		renderNotificationCenter(undefined, placement);

@@ -50,6 +50,12 @@ func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	return func() { forcedHandoffInterruptLimit = previous }
 }
 
+func SetEndpointRefreshTimeout(timeout time.Duration) (restore func()) {
+	previous := endpointRefreshTimeout
+	endpointRefreshTimeout = timeout
+	return func() { endpointRefreshTimeout = previous }
+}
+
 // ContinuedRequest and HasAttachments expose what a resumed request is read from.
 var (
 	ContinuedRequest = continuedRequest
@@ -67,4 +73,11 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	previous := writeSnapshotRefs
 	writeSnapshotRefs = fn
 	return func() { writeSnapshotRefs = previous }
+}
+
+// QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
+func (c *Controller) QueuedSwitchDeferred() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedSwitchDeferred
 }
