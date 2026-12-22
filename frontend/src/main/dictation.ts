@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { app, ipcMain, type WebContents } from "electron";
 import type { DictationAuthorization, DictationEvent, DictationMessage } from "../shared/dictation";
