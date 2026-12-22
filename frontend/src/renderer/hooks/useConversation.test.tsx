@@ -1,5 +1,5 @@
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -1881,6 +1881,32 @@ describe("controller recovery", () => {
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
 			params: { path: { sessionId: "ao-1" } },
 		});
+	});
+
+	it("switches stale merged chat records to archived when resume reports termination", async () => {
+		const client = new QueryClient();
+		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+		const session = { id: "ao-1", status: "merged", isTerminated: false };
+		const stale = [{ sessions: [session] }];
+		client.setQueryData(workspaceQueryKey, stale);
+		client.setQueryData(["session", session.id], session);
+		const pending = deferred<typeof session>();
+		const read = client.fetchQuery({ queryKey: ["session", session.id], queryFn: () => pending.promise, staleTime: 0 }).catch(() => undefined);
+		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
+			return useConversationCommands(session.id);
+		}, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => {
+			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
+		});
+		pending.resolve(session);
+		await read;
+		const archived = { ...session, isTerminated: true };
+		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
+		expect(client.getQueryData(["session", session.id])).toEqual(archived);
 	});
 
 	it("restores a terminated session, which the daemon refuses to resume", async () => {

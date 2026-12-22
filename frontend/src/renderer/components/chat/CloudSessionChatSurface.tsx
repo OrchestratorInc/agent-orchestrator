@@ -46,7 +46,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
@@ -58,6 +58,7 @@ import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionSta
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
+import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib/cloud-model-catalog";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
@@ -313,28 +314,38 @@ function rememberAgentSwitchPick(key: string, pick: PendingAgentSwitch) {
 	}
 }
 
-// The model and effort the session's worker last reported as its own, so a
-// catalog read that reports the same ones again (a refocus, a remount, a
-// reconnect) does not override a model or effort picked since.
-function readSeenNativeSettings(key: string): { model?: string; reasoningEffort?: string } | undefined {
+// The model and effort the session's agent was last known to be on: what its
+// worker last reported, or, while the session is in the terminal, what it was
+// started with there. `sequence` is the newest event read before the report.
+interface SeenNativeSettings { model?: string; reasoningEffort?: string; sequence?: number; terminal?: boolean }
+
+function readSeenNativeSettings(key: string): SeenNativeSettings | undefined {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
 		if (!saved || typeof saved !== "object") return undefined;
 		return {
 			model: typeof saved.model === "string" ? saved.model : undefined,
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
+			sequence: typeof saved.sequence === "number" ? saved.sequence : undefined,
+			terminal: saved.terminal === true || undefined,
 		};
 	} catch {
 		return undefined;
 	}
 }
 
-function writeSeenNativeSettings(key: string, native: { model?: string; reasoningEffort?: string }) {
+function writeSeenNativeSettings(key: string, seen: SeenNativeSettings) {
 	try {
-		localStorage.setItem(key, JSON.stringify({ model: native.model || undefined, reasoningEffort: native.reasoningEffort || undefined }));
+		localStorage.setItem(key, JSON.stringify({ ...seen, model: seen.model || undefined, reasoningEffort: seen.reasoningEffort || undefined }));
 	} catch {
 		// Without it, a pick still holds for this mounted session.
 	}
+}
+
+/** A session in the terminal was started on its Chat pick, so another model reported after it is the terminal's own (/model). */
+export function recordCloudTerminalSelection(orgId: string, sessionId: string, provider: string) {
+	const { model, reasoningEffort } = readCloudTurnSettings(`cloud-chat-settings:${orgId}:${sessionId}:${provider}`);
+	if (model) writeSeenNativeSettings(`cloud-chat-native:${orgId}:${sessionId}:${provider}`, { model, reasoningEffort, terminal: true });
 }
 
 // The project's remembered approval mode. Only "Remember for this project"
@@ -497,6 +508,41 @@ function queuedSteerRefusal(error: unknown): Error {
 		default:
 			return new Error(couldNotSteer(error.message));
 	}
+}
+
+const TURN_END_EVENTS = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_failed", "chat.turn_aborted"]);
+
+/**
+ * The models and efforts Chat's own turns may have put the agent on since a
+ * report: the last turn to end, and every turn not ended by `sequence`. A
+ * report naming one of them is Chat's doing, not a change made in the terminal.
+ */
+export function chatTurnSelections(events: readonly CloudCpClientEvent[], sequence: number | undefined): Pick<CloudTurnSettings, "model" | "reasoningEffort">[] {
+	const turns = new Map<string, { selection: Pick<CloudTurnSettings, "model" | "reasoningEffort">; end?: number }>();
+	let lastEnded: string | undefined;
+	for (const event of events) {
+		const payload = eventPayload(event);
+		if (typeof payload.turnId !== "string") continue;
+		if (event.type === "chat.user_message") {
+			turns.set(payload.turnId, { selection: {
+				model: typeof payload.model === "string" && payload.model ? payload.model : undefined,
+				reasoningEffort: typeof payload.reasoningEffort === "string" && payload.reasoningEffort ? payload.reasoningEffort : undefined,
+			} });
+		} else if (TURN_END_EVENTS.has(event.type)) {
+			const turn = turns.get(payload.turnId);
+			if (!turn) continue;
+			turn.end = event.sequence;
+			lastEnded = payload.turnId;
+		}
+	}
+	return [...turns].flatMap(([id, turn]) =>
+		id === lastEnded || turn.end === undefined || sequence === undefined || turn.end > sequence ? [turn.selection] : []);
+}
+
+/** Whether a turn that ran after `sequence` was sent before the loaded events, so its model isn't known. */
+function hasTurnSentEarlier(events: readonly CloudCpClientEvent[], sequence: number): boolean {
+	const sent = new Set(events.filter((event) => event.type === "chat.user_message").map((event) => eventPayload(event).turnId));
+	return events.some((event) => event.sequence > sequence && (event.type === "chat.turn_started" || TURN_END_EVENTS.has(event.type)) && !sent.has(eventPayload(event).turnId));
 }
 
 /**
@@ -2402,13 +2448,13 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
-			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
+			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
 			if (leftOut) setFastLeftOut(settingsKey);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
@@ -2484,6 +2530,7 @@ export function CloudSessionChatSurface({
 			: modelsRetryDelay(failures, error),
 		queryFn: async ({ signal }) => {
 			const selectionVersionAtFetch = catalogSyncRef.current.version;
+			const sequenceAtFetch = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", cloud!.orgId, session.id])?.at(-1)?.sequence;
 			const catalog = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.listChatModels(cloud!.orgId, session.id, { signal }));
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
@@ -2491,7 +2538,7 @@ export function CloudSessionChatSurface({
 			if (catalog.accountListed && userId) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
-			return { ...catalog, selectionVersionAtFetch };
+			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
@@ -2607,16 +2654,21 @@ export function CloudSessionChatSurface({
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
-	const accountLacksPick = session.provider === "agy" && Boolean(modelsQuery.data?.accountListed) &&
-		!listedModels.some((model) => model.id === settings.model);
-	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model && !accountLacksPick ? settings : {
+	const eventsSettled = eventsQuery.isSuccess || eventsQuery.isError;
+	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
+		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
+	// The agent's own model is never "unavailable": it is what the session runs.
+	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
+		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
+	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [accountLacksPick, pendingEffort, pendingModel, settings]);
+	}, [pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
-		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
+		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
@@ -2634,7 +2686,13 @@ export function CloudSessionChatSurface({
 		});
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
-	const selectedModel = listedModels.find((model) => model.id === shownSettings.model) ?? listedModels.find((model) => model.default);
+	// Offered without an entry of its own ("opusplan" where opus is listed).
+	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
+		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
+	const ownPick = unavailablePick || unnamedPick;
+	const selectedModel: (typeof listedModels)[number] | undefined = ownPick
+		? { id: ownPick, displayName: ownPick, default: false }
+		: cloudCatalogModel(listedModels, shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
 	const selectedModelApprovalModes = selectedModel?.approvalModes;
@@ -2697,37 +2755,57 @@ export function CloudSessionChatSurface({
 		const timer = setTimeout(() => setPlanNow(Date.now()), Math.min(wait, 2 ** 31 - 1) + 50);
 		return () => clearTimeout(timer);
 	}, [planPauseResetsAt]);
-	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
-		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
+	const oldestSequence = eventsQuery.data?.[0]?.sequence;
+	const historyReadsRef = useRef({ key: settingsKey, count: 0 });
 	useEffect(() => {
 		const native = modelsQuery.data;
 		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
 		const chosenSince = native.selectionVersionAtFetch !== manualSelectionRef.current.version;
 		catalogSyncRef.current = { key: settingsKey, version: manualSelectionRef.current.version };
 		const current = settingsRef.current.key === settingsKey ? settingsRef.current.settings : readSettings();
-		// A model picked from the local list before the catalog arrived is kept
-		// only if this worker can run it; otherwise the worker's own model applies.
 		const catalog = native.models ?? [];
-		const accountCatalog = catalogQuery.data?.models ?? [];
-		const runnable = !current.model || catalog.length === 0 ||
-			catalog.some((model) => model.id === current.model) ||
-			(session.provider === "agy" && !native.accountListed && accountCatalog.some((model) => model.id === current.model));
-		// The worker's own model applies where nothing is picked, and when it
-		// changed since it was last seen (the TUI's /model); a refetch that
-		// reports the same one again leaves a pick made since then alone.
+		// A person's pick stays until they pick again or the agent's own model
+		// changes after it (the TUI's /model). A report that only catches up
+		// with the default's name or with a turn Chat ran is no such change.
 		const seen = readSeenNativeSettings(nativeKey);
-		writeSeenNativeSettings(nativeKey, native);
-		const nativeChanged = seen !== undefined &&
-			((seen.model ?? "") !== (native.model ?? "") || (seen.reasoningEffort ?? "") !== (native.reasoningEffort ?? ""));
+		const same = (a: string, b: string) => sameCloudModel(catalog, a, b);
 		const picked = Boolean(current.model || current.reasoningEffort);
-		if (runnable && (chosenSince || (picked && !nativeChanged) || (!native.model && !native.reasoningEffort))) return;
+		const differs = Boolean(seen?.model && native.model && !same(seen.model, native.model)) ||
+			Boolean(seen?.reasoningEffort && native.reasoningEffort && seen.reasoningEffort !== native.reasoningEffort);
+		if (picked && differs && !seen?.terminal && !eventsSettled) return;
+		const turns = seen?.terminal ? [] : chatTurnSelections(eventsQuery.data ?? [], seen?.sequence);
+		const historyReachesReport = seen?.terminal || (eventsQuery.data !== undefined && (!history?.hasOlder ||
+			(oldestSequence !== undefined && seen?.sequence !== undefined && oldestSequence <= seen.sequence + 1 &&
+				!hasTurnSentEarlier(eventsQuery.data, seen.sequence))));
+		const modelChanged = Boolean(seen?.model && native.model) &&
+			![seen!.model, ...turns.map((turn) => turn.model)].some((model) => model !== undefined && same(model, native.model!));
+		const effortChanged = Boolean(seen?.reasoningEffort && native.reasoningEffort) &&
+			(!current.model || !native.model || same(current.model, native.model)) &&
+			![seen!.reasoningEffort, ...turns.map((turn) => turn.reasoningEffort)].includes(native.reasoningEffort);
+		if (picked && (modelChanged || effortChanged) && !historyReachesReport) {
+			// A Chat turn not loaded yet may explain the report: keep the pick, and read a few older pages to tell.
+			if (historyReadsRef.current.key !== settingsKey) historyReadsRef.current = { key: settingsKey, count: 0 };
+			if (history?.hasOlder && !history.recentPending && !history.loadingOlder && historyReadsRef.current.count < CLOUD_CHAT_READ_BACK_PAGES) {
+				historyReadsRef.current.count++;
+				loadOlder();
+			}
+			return;
+		}
+		const keepsSeenModel = !native.model && Boolean(seen?.model);
+		writeSeenNativeSettings(nativeKey, {
+			model: native.model || seen?.model || catalog.find((model) => model.default)?.id,
+			reasoningEffort: native.reasoningEffort || (keepsSeenModel ? seen?.reasoningEffort : undefined),
+			sequence: keepsSeenModel && !seen?.terminal ? seen?.sequence : native.sequenceAtFetch,
+		});
+		if (chosenSince || (!native.model && !native.reasoningEffort) || (picked && !modelChanged && !effortChanged)) return;
+		if (session.provider === "agy" && native.model && !cloudCatalogOffers(catalog, native.model)) return;
+		const adoptsModel = !picked || modelChanged;
 		const next: CloudTurnSettings = {
 			...current,
-			...(runnable ? {} : { model: undefined, reasoningEffort: undefined }),
-			...(native.model ? { model: native.model } : {}),
-			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
+			...(adoptsModel && native.model ? { model: native.model } : {}),
+			reasoningEffort: native.reasoningEffort || undefined,
 		};
-		if (next.fastMode && !(catalog.find((model) => model.id === next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
+		if (next.fastMode && !(cloudCatalogModel(catalog, next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
@@ -2736,7 +2814,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
-	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, modelsQuery.dataUpdatedAt, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -2825,7 +2903,7 @@ export function CloudSessionChatSurface({
 			// cannot run is sent as the mode the composer shows in its place.
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
-			const turnModel = listedModels.find((model) => model.id === (selectedSettings.model ?? pendingModel)) ?? listedModels.find((model) => model.default);
+			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
@@ -3395,11 +3473,15 @@ export function CloudSessionChatSurface({
 		// An error kept from an earlier worker is not this one's.
 		: workerConnected && modelsQuery.error instanceof Error && !isWorkerUnavailable(modelsQuery.error)
 			? `Model choices unavailable: ${modelsQuery.error.message}`
-			: undefined;
+			: unavailablePickReason;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
 	// Effort levels are named as the local chat and New Task name them ("Extra high" for xhigh).
 	const claudeOptions: ChatConfigOption[] = session.provider === "claude-code" && listedModels.length > 0 ? [
-		{ id: "model", name: "Model", category: "model", type: "select", currentValue: selectedModel?.id, choices: listedModels.map((model) => ({ value: model.id, name: model.displayName, description: model.description })) },
+		{ id: "model", name: "Model", category: "model", type: "select", currentValue: selectedModel?.id, choices: [
+			...(unavailablePick ? [{ value: unavailablePick, name: unavailablePick, unavailableReason: unavailablePickReason }] : []),
+			...(unnamedPick ? [{ value: unnamedPick, name: unnamedPick }] : []),
+			...listedModels.map((model) => ({ value: model.id, name: model.displayName, description: model.description })),
+		] },
 		...(selectedModel?.efforts?.length
 			? [{ id: "effort", name: "Effort", category: "thought_level", type: "select" as const, currentValue: shownSettings.reasoningEffort ?? selectedModel.defaultEffort, choices: selectedModel.efforts.map((value) => ({ value, name: formatEffortLabel(value, appI18n.t) })) }]
 			: []),
@@ -3504,7 +3586,11 @@ export function CloudSessionChatSurface({
 		...(catalogQuery.data ? unavailableCloudModels(session.provider, catalogQuery.data) : [])
 			.filter((model) => !listedModels.some((listed) => listed.id === model.id))
 			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
-	], [catalogQuery.data, listedModels, session.provider]);
+		...(unavailablePick && !(catalogQuery.data?.unavailableModels ?? []).some((model) => model.id === unavailablePick)
+			? [{ id: unavailablePick, displayName: unavailablePick, default: false, unavailableReason: unavailablePickReason }] : []),
+		...(unnamedPick && !(catalogQuery.data?.unavailableModels ?? []).some((model) => model.id === unnamedPick)
+			? [{ id: unnamedPick, displayName: unnamedPick, default: false }] : []),
+	], [catalogQuery.data, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
 	// With no list of the session's own yet, Claude's choices come from the device's
@@ -3579,6 +3665,7 @@ export function CloudSessionChatSurface({
 		undefined,
 		sideBackend,
 		sideComposerOptions,
+		shownSettings,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -3869,7 +3956,7 @@ export function CloudSessionChatSurface({
 				if (!("value" in choice)) return;
 				if (id === "model") updateSettings({
 					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
-					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
+					fastMode: cloudCatalogModel(listedModels, choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
 				});
 				else if (id === "effort") updateSettings({ ...settingsRef.current.settings, reasoningEffort: choice.value });
 				else if (id === "mode" && planOptions?.[0].choices.some((option) => option.value === choice.value)) {

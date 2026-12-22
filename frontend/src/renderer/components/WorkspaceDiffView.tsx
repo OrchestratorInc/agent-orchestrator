@@ -733,7 +733,7 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 		<div className="p-2 font-sans">
 			<ArtifactNoteBox
 				// A line's box sits in the code column, which a narrow panel makes narrower than chat's box.
-				className="w-full max-w-80"
+				className={isPickedTarget(target) ? "w-80 max-w-full" : "w-full max-w-80"}
 				initialText={annotation.draftFor(target)}
 				label={t("files.feedbackLabel", { target: label })}
 				onAdd={(text) => add(target, text)}

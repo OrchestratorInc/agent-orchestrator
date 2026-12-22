@@ -138,7 +138,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 	const quote = comment.place.kind === "selection" ? comment.place.quote : undefined;
 	return (
 		// A long thread scrolls inside the room it is given, its reply box with it.
-		<div className={cn(selectionToolbarClass, "board-scrollbar max-h-[calc(100vh-2rem)] min-h-0 w-85 max-w-full flex-col flex-nowrap items-stretch gap-3 overflow-y-auto rounded-(--radius-overlay) p-3", className)} data-artifact-comment-ui="" data-local-thread-card="" data-testid="local-thread-card">
+		<div className={cn(selectionToolbarClass, "board-scrollbar max-h-[calc(100vh-2rem)] min-h-0 w-80 max-w-full flex-col flex-nowrap items-stretch gap-3 overflow-y-auto rounded-(--radius-overlay) p-3", className)} data-artifact-comment-ui="" data-local-thread-card="" data-testid="local-thread-card">
 			{quote ? <blockquote className="line-clamp-3 border-l-2 border-border-strong pl-2.5 text-xs leading-5 break-words text-muted-foreground">{quote}</blockquote> : null}
 			<ArtifactCommentChatContext.Provider value={chat}>
 				<ThreadView comments={actions} thread={thread} version={0} viewer={LOCAL_VIEWER} />

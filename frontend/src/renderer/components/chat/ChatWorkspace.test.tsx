@@ -16,7 +16,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -10735,6 +10735,24 @@ describe("ChatWorkspace guided tour signal", () => {
 		view.rerender(<ChatWorkspace snapshot={holding(snapshot, clientMessageId)} onSend={onSend} />);
 		expect(sent).toHaveBeenCalledOnce();
 		stop();
+	});
+});
+
+describe("a new orchestrator's loader", () => {
+	it("is cleared by the chat once its first turn settles, not while the hello is still queued or running", async () => {
+		const report = vi.fn();
+		const view = (snapshot: ConversationSnapshot) => (
+			<ReportChatSetUp.Provider value={report}>
+				<ChatWorkspace snapshot={snapshot} />
+			</ReportChatSetUp.Provider>
+		);
+		const { rerender } = render(view(startingSnapshot("queued")));
+		rerender(view(startingSnapshot("running")));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(report).not.toHaveBeenCalled();
+		const done = startingSnapshot("running");
+		rerender(view({ ...done, controller: { state: "ready" }, turns: done.turns.map((turn) => ({ ...turn, state: "completed" as const })) }));
+		await waitFor(() => expect(report).toHaveBeenCalled());
 	});
 });
 

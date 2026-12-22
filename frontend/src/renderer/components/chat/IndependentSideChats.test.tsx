@@ -384,3 +384,43 @@ describe("side chat references", () => {
 		expect(appendReference(again, { ...selection, id: "c" }).draft).toBe(again);
 	});
 });
+
+it("keeps what is being typed when a render brings back an earlier keystroke's text", async () => {
+	const onChange = vi.fn();
+	const composer = (text: string) => (
+		<SideComposer
+			draft={{ ...emptySideChatDraft(), text }}
+			onChange={onChange}
+			onSend={vi.fn()}
+			onInterrupt={vi.fn()}
+			onAttach={vi.fn()}
+			files={[]}
+			onRemoveFile={vi.fn()}
+			ready
+			running
+			sending={false}
+			models={[]}
+			skills={[]}
+			side={side}
+			onSettings={vi.fn()}
+			onRemoveReference={vi.fn()}
+			onRemoveAllReferences={vi.fn()}
+			focusKey={0}
+		/>
+	);
+	const { rerender } = render(composer(""));
+	const field = screen.getByLabelText("Side chat question") as HTMLElement;
+	await typeInLexicalEditor(field, "Now");
+	await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("Now"));
+	await typeInLexicalEditor(field, " add");
+	await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("Now add"));
+
+	rerender(composer("Now"));
+	expect(lexicalEditorText(field)).toBe("Now add");
+	rerender(composer("Now add"));
+	expect(lexicalEditorText(field)).toBe("Now add");
+	rerender(composer(""));
+	expect(lexicalEditorText(field)).toBe("");
+	rerender(composer("Now add"));
+	expect(lexicalEditorText(field)).toBe("Now add");
+});

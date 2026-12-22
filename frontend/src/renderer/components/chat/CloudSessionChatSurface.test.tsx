@@ -22,7 +22,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMes
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { workerUpdatesOf } from "./WorkerUpdates";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
+import { recordCloudTerminalSelection, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -2372,14 +2372,18 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(fast()?.currentBoolean).toBe(true));
 	});
 
-	it("keeps Fast mode when the worker reports only an effort and its default model has Fast", async () => {
+	it.each([
+		["its default model has Fast", undefined, true],
+		["the model saved by its full ID has Fast", "claude-opus-5-6", false],
+	])("keeps Fast mode when the worker reports only an effort and %s", async (_, model, opusDefault) => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ reasoningEffort: "high", models: [
-			{ id: "opus", displayName: "Opus", default: true, supportsFast: true, efforts: ["medium", "high"] },
-			{ id: "haiku", displayName: "Haiku", default: false },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: opusDefault, supportsFast: true, efforts: ["medium", "high"] },
+			{ id: "haiku", displayName: "Haiku", default: !opusDefault },
 		] });
 		cloudMocks.chatProps.mockClear();
-		localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ fastMode: true }));
+		localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ model, fastMode: true }));
+		if (model) localStorage.setItem("cloud-chat-native:org-1:session-1:claude-code", JSON.stringify({ model, reasoningEffort: "medium" }));
 		render(
 			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
 				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
@@ -2441,7 +2445,7 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "agy"] }));
 	});
 
-	it("shows the models an AGY plan lacks, and names the default once the account lacks the picked one", async () => {
+	it("shows the models an AGY plan lacks, and names the default when the agent's own model is one of them", async () => {
 		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
 		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false, description: "Needs Google AI Pro or Ultra" };
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, model: neon.id, models: [hydrogen] });
@@ -2459,7 +2463,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(props().snapshot.settings.model).toBeUndefined();
 	});
 
-	it("keeps a saved AGY account model on a release fallback only when the account catalog lists it", async () => {
+	it("keeps a saved AGY model, and says so once the account's list lacks it", async () => {
 		const key = `cloud-chat-settings:org-1:${session.id}:agy`;
 		const hydrogen = { id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true };
 		const neon = { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", default: false };
@@ -2496,10 +2500,12 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(verifiedClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
-		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-hydrogen-high" }));
+		const notice = "gemini-4-neon-high isn't available to your AGY account in the cloud, so it won't run. Pick another model.";
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe(notice));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings.model).toBe("gemini-4-neon-high");
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
 		verified.unmount();
 
-		localStorage.setItem(key, JSON.stringify({ model: "gemini-4-neon-high" }));
 		cloudMocks.listChatModels.mockResolvedValue({ accountListed: false, models: [hydrogen] });
 		const emptyClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
@@ -2508,7 +2514,8 @@ describe("CloudSessionChatSurface", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(emptyClient.getQueryState(["cloud-chat-models", "org-1", session.id, "agy", ""])?.status).toBe("success"));
-		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({}));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe(notice));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toEqual({ model: "gemini-4-neon-high" });
 	});
 
 	it("leaves the Cloud model lists alone when the session's list is the CLI's built-in one", async () => {
@@ -3283,7 +3290,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5" }), { idempotencyKey: "model-boot" });
 	});
 
-	it("replaces a model picked while the worker was starting when the worker cannot run it", async () => {
+	it("keeps a picked model the worker cannot run and says so", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "opus", reasoningEffort: "medium", models: [
 			{ id: "opus", displayName: "Opus", default: true, efforts: ["low", "medium"] },
@@ -3308,9 +3315,13 @@ describe("CloudSessionChatSurface", () => {
 				<CloudSessionChatSurface session={{ ...starting, runtimeConnected: true }} />
 			</QueryClientProvider>,
 		);
-		await waitFor(() => expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("opus"));
+		await waitFor(() => expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("claude-haiku-local"));
+		await waitFor(() => expect(props().commandError).toBe("claude-haiku-local isn't available to your Claude Code account in the cloud, so it won't run. Pick another model."));
+		expect(JSON.parse(localStorage.getItem(`cloud-chat-settings:org-1:${session.id}:claude-code`) ?? "{}")).toMatchObject({ model: "claude-haiku-local", reasoningEffort: "high" });
 		await props().onSend("go", [], "model-unrunnable");
-		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "opus", reasoningEffort: "medium" }), { idempotencyKey: "model-unrunnable" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-haiku-local", reasoningEffort: "high" }), { idempotencyKey: "model-unrunnable" });
+		act(() => props().onChooseConfigOption("model", { value: "opus" }));
+		await waitFor(() => expect(props().commandError).toBeUndefined());
 	});
 
 	it("does not wake a connected session, nor one that pauses while Chat is open", async () => {
@@ -3668,6 +3679,8 @@ describe("CloudSessionChatSurface", () => {
 		});
 		cloudMocks.sendSessionMessage.mockResolvedValue({ event: {} });
 		localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ model: "old-chat-model", reasoningEffort: "low" }));
+		// The session moved to the terminal on its Chat pick; /model changed it there.
+		recordCloudTerminalSelection("org-1", session.id, "codex");
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}>
 			<CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} />
@@ -3979,16 +3992,189 @@ describe("CloudSessionChatSurface", () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "gpt-6-luna", reasoningEffort: "high" });
 
-		// A model changed in the terminal since then is the worker's new one, and applies.
-		cloudMocks.listChatModels.mockResolvedValue({
-			models: [
-				{ id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", default: true, efforts: ["low", "high"] },
-				{ id: "gpt-6-luna", displayName: "GPT-6 Luna", default: false, efforts: ["medium", "high"] },
-			],
-			model: "gpt-6.1-sol", reasoningEffort: "high",
+		// The same model reported with an effort is not a change of model, so the pick stays everywhere.
+		const report = (native: { model?: string; reasoningEffort?: string }) => {
+			cloudMocks.listChatModels.mockResolvedValue({
+				models: [
+					{ id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol", default: true, efforts: ["low", "high"] },
+					{ id: "gpt-6-luna", displayName: "GPT-6 Luna", default: false, efforts: ["medium", "high"] },
+					{ id: "gpt-6-terra", displayName: "GPT-6 Terra", default: false, efforts: ["low", "medium"] },
+				],
+				...native,
+			});
+			return act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-chat-models"] }); });
+		};
+		await report({ model: "gpt-6.1-sol", reasoningEffort: "high" });
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "gpt-6-luna", reasoningEffort: "high" });
+		expect(JSON.parse(localStorage.getItem(`cloud-chat-settings:org-1:${session.id}:codex`) ?? "{}")).toMatchObject({ model: "gpt-6-luna", reasoningEffort: "high" });
+
+		// A model changed in the terminal since the pick is the agent's new one, and applies.
+		await report({ model: "gpt-6-terra", reasoningEffort: "medium" });
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "gpt-6-terra", reasoningEffort: "medium" }));
+	});
+
+	describe("a picked model and the agent's report", () => {
+		const claudeModels = [
+			{ id: "default", displayName: "Default (recommended)", description: "Sonnet 5.6 · Best for everyday tasks", default: true, efforts: ["medium", "high"] },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: false, efforts: ["medium", "high"] },
+			{ id: "haiku", displayName: "Haiku", description: "Haiku 4.5 · Fastest", default: false },
+			{ id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", default: false, efforts: ["medium", "high"] },
+		];
+		const claudeSession = { ...session, provider: "claude-code" as const, cloud: { orgId: "org-1", permissionMode: "trusted" as const } };
+		const settingsKey = `cloud-chat-settings:org-1:${session.id}:claude-code`;
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		const shownModel = () => props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue;
+		const turnEvents = (model: string, end = "chat.turn_completed"): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence: 11, type: "chat.user_message", payload: { text: "go", turnId: "turn-1", model }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 12, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: 13, type: end, payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
+		];
+		const open = (native: { model?: string; reasoningEffort?: string }, readEvents: (...args: any[]) => Promise<unknown> = async () => ({ events: [], hasMore: false, nextAfter: 0 })) => {
+			cloudMocks.listChatEvents.mockReset().mockImplementation(readEvents);
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: claudeModels, ...native });
+			cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={claudeSession} /></QueryClientProvider>);
+			return {
+				report: async (next: { model?: string; reasoningEffort?: string }) => {
+					cloudMocks.listChatModels.mockResolvedValue({ models: claudeModels, ...next });
+					await act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-chat-models"] }); });
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				},
+				events: async (events: CloudCpClientEvent[]) => {
+					cloudMocks.listChatEvents.mockResolvedValue({ events, hasMore: false, nextAfter: events.at(-1)?.sequence ?? 0 });
+					await act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-chat-events"] }); });
+				},
+			};
+		};
+
+		it("keeps a pick made after a turn ran another picked model", async () => {
+			const chat = open({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("claude-sonnet-5-6"));
+			act(() => props().onChooseConfigOption("model", { value: "opus" }));
+			await chat.events(turnEvents("opus"));
+			act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+			// The report catches up with the turn that ran before the pick, twice.
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			await chat.report({ model: "opus", reasoningEffort: "high" });
+			expect(shownModel()).toBe("haiku");
+			expect(JSON.parse(localStorage.getItem(settingsKey) ?? "{}")).toMatchObject({ model: "haiku" });
+			// /model in the terminal afterwards is a real change.
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "medium" });
+			expect(shownModel()).toBe("claude-sonnet-5-6");
 		});
-		await act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-chat-models"] }); });
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "gpt-6.1-sol", reasoningEffort: "high" }));
+
+		it("keeps a pick when the report first names the model the default already ran", async () => {
+			const chat = open({ model: "default" });
+			await waitFor(() => expect(shownModel()).toBe("default"));
+			act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+			await chat.report({ model: "default" });
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			expect(shownModel()).toBe("haiku");
+		});
+
+		it("keeps a pick when the agent reports no model and later names one", async () => {
+			const chat = open({});
+			await waitFor(() => expect(props().models.length).toBeGreaterThan(0));
+			act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+			await chat.report({});
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			expect(shownModel()).toBe("haiku");
+		});
+
+		it("keeps a pick when a report without a model comes between two naming the same one", async () => {
+			const chat = open({ model: "opus", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("opus"));
+			act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+			await chat.report({ model: "opus", reasoningEffort: "high" });
+			await chat.report({ reasoningEffort: "medium" });
+			await chat.report({ model: "opus", reasoningEffort: "medium" });
+			expect(shownModel()).toBe("haiku");
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "medium" });
+			expect(shownModel()).toBe("claude-sonnet-5-6");
+		});
+
+		describe("when the first page of history starts after the last report", () => {
+			const update = { sessionId: session.id, sequence: 50, type: "session.updated", payload: {}, createdAt: session.updatedAt } as CloudCpClientEvent;
+			const reopen = (older: () => Promise<unknown>, recent: CloudCpClientEvent[] = [update]) => {
+				localStorage.setItem(settingsKey, JSON.stringify({ model: "haiku" }));
+				localStorage.setItem(`cloud-chat-native:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-sonnet-5-6", reasoningEffort: "high", sequence: 10 }));
+				open({ model: "opus", reasoningEffort: "high" }, async (_org: string, _session: string, query: { before?: number; after?: number }) => {
+					if (query.after !== undefined) return { events: [], hasMore: false, nextAfter: query.after, hasOlder: false };
+					if (query.before === 9007199254740991) return { events: recent, hasMore: false, nextAfter: 50, hasOlder: true, nextBefore: recent[0].sequence };
+					return older();
+				});
+			};
+			const saved = () => JSON.parse(localStorage.getItem(settingsKey) ?? "{}").model;
+			const baseline = () => JSON.parse(localStorage.getItem(`cloud-chat-native:org-1:${session.id}:claude-code`) ?? "{}").model;
+
+			it("keeps the pick once older pages show Chat ran that model", async () => {
+				reopen(async () => ({ events: turnEvents("opus"), hasMore: false, nextAfter: 13, hasOlder: true, nextBefore: 11 }));
+				await waitFor(() => expect(baseline()).toBe("opus"));
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+			});
+
+			it("keeps the pick when a turn that ended after the report was sent before it", async () => {
+				const [message, started, ended] = turnEvents("opus");
+				reopen(async () => ({ events: [{ ...message, sequence: 5 }], hasMore: false, nextAfter: 5, hasOlder: true, nextBefore: 5 }), [{ ...started, sequence: 11 }, ended, update]);
+				await waitFor(() => expect(baseline()).toBe("opus"));
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+			});
+
+			it("follows a model Chat never ran once older pages show it", async () => {
+				reopen(async () => ({ events: turnEvents("haiku"), hasMore: false, nextAfter: 13, hasOlder: true, nextBefore: 11 }));
+				await waitFor(() => expect(shownModel()).toBe("opus"));
+			});
+
+			it("keeps the pick, and stops asking, when older pages can't be read", async () => {
+				const older = vi.fn(async () => { throw new Error("offline"); });
+				reopen(older);
+				await waitFor(() => expect(older).toHaveBeenCalled());
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				// The recent half hour, the chat's own read back, and the reads to explain the report.
+				expect(older.mock.calls.length).toBeLessThanOrEqual(11);
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+				expect(baseline()).toBe("claude-sonnet-5-6");
+			});
+		});
+
+		it("shows a pick the list offers without naming it, not the default", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "opusplan" }));
+			open({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("opusplan"));
+			expect(props().commandError).toBeUndefined();
+			expect(props().configOptions.find((option: { id: string }) => option.id === "model").choices).toContainEqual({ value: "opusplan", name: "opusplan" });
+		});
+
+		it("lists the agent's own model once when the account's list calls it unavailable", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "fable" }));
+			cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: claudeModels, unavailableModels: [{ id: "fable", displayName: "Fable" }] });
+			open({ model: "fable" });
+			await waitFor(() => expect(props().models.map((model: { id: string }) => model.id)).toContain("fable"));
+			await waitFor(() => expect(props().models.find((model: { id: string }) => model.id === "fable").unavailableReason).toBeTruthy());
+			expect(props().models.filter((model: { id: string }) => model.id === "fable")).toHaveLength(1);
+		});
+
+		it("follows /model in the terminal back to the model reported before Chat ran another", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "opus", reasoningEffort: "high" }));
+			localStorage.setItem(`cloud-chat-native:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-sonnet-5-6", reasoningEffort: "medium", sequence: 10 }));
+			recordCloudTerminalSelection("org-1", session.id, "claude-code");
+			open({ model: "claude-sonnet-5-6", reasoningEffort: "medium" });
+			await waitFor(() => expect(shownModel()).toBe("claude-sonnet-5-6"));
+		});
+
+		it("shows a full model id the list offers through an alias as that model", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "claude-opus-5-6", reasoningEffort: "high" }));
+			open({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("opus"));
+			expect(props().commandError).toBeUndefined();
+			await props().onSend("go", [], "alias-pick");
+			expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5-6", reasoningEffort: "high" }), { idempotencyKey: "alias-pick" });
+		});
 	});
 
 	it("surfaces send errors and sends cancellation to the active turn", async () => {

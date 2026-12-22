@@ -659,6 +659,10 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+/** What a tell or digest says, as the chat draws it. */
+export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : [message.text, message.detail].filter(Boolean).join("\n\n");
+
 export interface SystemEventDetail {
 	event?:
 		| "compaction"
