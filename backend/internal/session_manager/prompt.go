@@ -598,10 +598,12 @@ You are a worker in an Orchestrator-managed session. Complete the assigned task 
 
 `+intro+` Every report needs a state and `+"`"+`--note <text>`+"`"+`:
 
-- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` with validation summarized.`+wakes+` This does not end the session.
+- When the assigned work is complete, run `+"`"+`ao report --done --note <text>`+"`"+` to say it is done, with a small gist of the work.`+wakes+` This does not end the session.
 - When you have a question, need a decision, or cannot proceed, run `+"`"+`ao report --blocked --note <text>`+"`"+`.`+wakes+`
 - When you go quiet on purpose, waiting on CI, a long build or a deploy, run `+"`"+`ao report --waiting --note <what you are waiting on>`+"`"+`, adding `+"`"+`--for <duration>`+"`"+` (such as `+"`"+`30m`+"`"+`) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
 - When the orchestrator asked you about something by a follow-up id, add `+"`"+`--follow-up <id>`+"`"+` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain `+"`"+`--done`+"`"+` report without the id.
+
+Don't be verbose in a note. Give all the information that is necessary, including anything that failed, any risk and any decision needed, and leave out the rest. The user will ask if they want more. The exception is a task that asks for the whole result in the note.
 
 There are no progress or milestone reports: keep working until you are done or blocked. Add `+"`"+`--pr-created <url>`+"`"+` or `+"`"+`--pr-reviewed <url>`+"`"+` for a PR, and `+"`"+`--artifact <absolute-path>`+"`"+` for finished files the human asked for or needs to review to make a decision (run `+"`"+`ao artifact add <path>`+"`"+` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the `+"`"+`commands/report.md`+"`"+` guide.`)
 	} else if s.reports {
