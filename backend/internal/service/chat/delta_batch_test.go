@@ -636,3 +636,51 @@ func TestSubscribeChatDeltasSkipsRollbackAndEmitsBeforeProviderAck(t *testing.T)
 		t.Fatalf("delta = %+v, want rev 0 'committed'", d)
 	}
 }
+
+func TestSubscribeChatDeltasClosesSlowSubscriberOnOverflow(t *testing.T) {
+	restore := chatsvc.SetDeltaFlushInterval(0)
+	defer restore()
+	h := newHarness(t)
+	slow, unsubSlow := h.svc.SubscribeChatDeltas()
+	defer unsubSlow()
+	fast, unsubFast := h.svc.SubscribeChatDeltas()
+	defer unsubFast()
+
+	const total = 260
+	go func() {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "pt-overflow"})
+		for i := 0; i < total; i++ {
+			itemID := "msg-a"
+			if i%2 == 1 {
+				itemID = "msg-b"
+			}
+			h.conv.emit(ports.ChatEvent{
+				Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-overflow",
+				ProviderItemID: itemID, Delta: "x",
+			})
+		}
+	}()
+
+	deadline := time.After(10 * time.Second)
+	for seen := 0; seen < total; seen++ {
+		select {
+		case _, ok := <-fast:
+			if !ok {
+				t.Fatalf("healthy subscriber closed after %d/%d deltas", seen, total)
+			}
+		case <-deadline:
+			t.Fatalf("healthy subscriber received %d/%d deltas", seen, total)
+		}
+	}
+
+	for {
+		select {
+		case _, ok := <-slow:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("slow chat delta subscriber channel was not closed after buffer overflow")
+		}
+	}
+}

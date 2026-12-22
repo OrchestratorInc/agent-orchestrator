@@ -19,7 +19,7 @@ import {
 	stepSprings,
 } from "../../lib/bot-figure";
 import { type BotCharacter, botBodyColor, parseBotLook } from "../../lib/bot-palette";
-import { useMascotPose } from "./useMascotPose";
+import { type MascotAnimation, useMascotPose } from "./useMascotPose";
 import { cn } from "../../lib/utils";
 
 export type BotMascotSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -42,7 +42,7 @@ export interface BotMascotProps {
 	size?: BotMascotSize;
 	sidebar?: boolean;
 	working?: boolean;
-	blinking?: boolean;
+	animation?: MascotAnimation;
 	className?: string;
 	/** An accessible name. Without one the mascot is decorative. */
 	label?: string;
@@ -295,7 +295,7 @@ export function BotMascot({
 	baton = true,
 	sidebar = false,
 	working = false,
-	blinking = false,
+	animation,
 	size = "md",
 	className,
 	label,
@@ -309,7 +309,7 @@ export function BotMascot({
 		[base],
 	);
 	const small = size === "xs" || size === "sm";
-	const { ref, pose } = useMascotPose(sidebar, !small, working, blinking);
+	const { ref, pose } = useMascotPose(sidebar, !small, working, animation);
 	const motion = useRef<Motion | null>(null);
 	if (motion.current?.figure !== figure) motion.current = createMotion(figure, pose, base, !small);
 	// Each face's own smoothing, so no face depends on another's staying in the page.
