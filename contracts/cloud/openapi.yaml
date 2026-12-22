@@ -7477,6 +7477,10 @@ paths:
               properties:
                 kind:
                   $ref: "#/components/schemas/TerminalKind"
+                terminalId:
+                  type: string
+                  format: uuid
+                  description: Reviewer terminal ID for agent tickets or pending pane.split request ID for workspace tickets.
       responses:
         "201":
           description: Short-lived, single-use terminal access ticket.
@@ -7518,6 +7522,12 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/TerminalKind"
+        - name: terminalId
+          in: query
+          description: Must match the terminalId supplied when minting the ticket.
+          schema:
+            type: string
+            format: uuid
       responses:
         "101":
           description: WebSocket protocol upgrade accepted.
@@ -16831,8 +16841,31 @@ components:
           const: workspace.startup
         payload:
           $ref: "#/components/schemas/WorkerWorkspaceStartupPayload"
+    PaneSplitPayload:
+      type: object
+      additionalProperties: false
+      required: [requestId, side]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: One-time workspace terminal request, valid for 30 seconds in the requesting sandbox.
+        side:
+          type: string
+          enum: [left, right, top, bottom]
+    WorkerPaneSplitInput:
+      type: object
+      additionalProperties: false
+      required: [type, payload]
+      properties:
+        type:
+          type: string
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
     WorkerEventInput:
       oneOf:
+        - $ref: "#/components/schemas/WorkerPaneSplitInput"
         - $ref: "#/components/schemas/WorkerActivityEventInput"
         - $ref: "#/components/schemas/WorkerReadyEventInput"
         - $ref: "#/components/schemas/WorkerOutputEventInput"
@@ -16848,6 +16881,7 @@ components:
           workspace.setup: "#/components/schemas/WorkerSetupEventInput"
           workspace.startup: "#/components/schemas/WorkerWorkspaceStartupEventInput"
           workspace.script.step: "#/components/schemas/WorkerScriptStepEventInput"
+          pane.split: "#/components/schemas/WorkerPaneSplitInput"
     WorkerOKResponse:
       type: object
       additionalProperties: false
@@ -23425,8 +23459,27 @@ components:
         createdAt:
           type: string
           format: date-time
+    PaneSplitEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
+        - $ref: "#/components/schemas/PaneSplitEvent"
         - $ref: "#/components/schemas/UserMessageEvent"
         - $ref: "#/components/schemas/UserMessageEditedEvent"
         - $ref: "#/components/schemas/ChatBranchActivatedEvent"
