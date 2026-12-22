@@ -213,6 +213,7 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	orchestratorMessageText,
 	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
@@ -241,7 +242,6 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
 /** The daemon's longest tell (MaxTellCharacters). */
-const ORCHESTRATOR_TELL_LENGTH = 240;
 
 /**
  * The start of a long markdown message, cut at a fixed length. A code fence the cut
@@ -1631,6 +1631,11 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
+/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
+export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+/** How long a chat with nothing coming stays behind that loader. */
+export const STALLED_SETUP_MS = 30_000;
+
 /** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
 export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
 
@@ -1895,7 +1900,7 @@ export function HumanMessage({
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? (
-				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
+				<time className={cn("self-center pb-2 text-xs tabular-nums text-muted-foreground", animateIn && "chat-bot-row-enter")} dateTime={message.createdAt} data-message-time-stamp="">
 					{formatDayStamp(message.createdAt)}
 				</time>
 			) : null}
@@ -2602,7 +2607,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
+			<div className={cn("min-w-0", labelEnters && entranceKey && "chat-bot-row-enter")} hidden={hideStartup && Boolean(startupLabel)}>
 				<BotWorkingBubble face={markOverride} label={said} phrase={phrase} resting={phrase === "waiting" || phrase === "you"} />
 			</div>
 		);
@@ -5073,27 +5078,9 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
-/**
- * A tell and its detail as one reply. A daemon before the fix could end the tell
- * inside a Markdown link; the two halves are put back together so the link draws.
- */
-export function orchestratorTellText(text: string, detail?: string): string {
-	if (!detail) return text;
-	const cut = text.endsWith("…");
-	const head = cut ? text.slice(0, -1) : text;
-	const inLinkText = /\[[^\]]*$/.test(head) && /^[^[\]]*\]\([^)\s]*\)/.test(detail);
-	const inLinkTarget = /\]\([^)\s]*$/.test(head) && /^[^\s()]*\)/.test(detail);
-	if (!inLinkText && !inLinkTarget) return `${text}\n\n${detail}`;
-	// The tell was cut at a space or a line break, except when it ran to the full length.
-	const gap = !cut ? "\n" : [...head].length >= ORCHESTRATOR_TELL_LENGTH ? "" : " ";
-	return `${head}${gap}${detail}`;
-}
-
 /** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const text = message.kind === "digest"
-		? (message.items ?? []).join("\n\n")
-		: orchestratorTellText(message.text, message.detail);
+	const text = orchestratorMessageText(message);
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,

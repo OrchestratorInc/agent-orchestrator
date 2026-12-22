@@ -14,7 +14,6 @@ import {
 	SteerMessage,
 	liveTaskLabel,
 	markdownPreview,
-	orchestratorTellText,
 	ProviderSwitchMarker,
 	TurnActions,
 	TurnActionsCopyOnly,
@@ -25,7 +24,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 

@@ -796,7 +796,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
+	it("shows only the avatar in the footer row, and the first name in the account menu, which opens the profile", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -810,9 +810,14 @@ describe("Sidebar", () => {
 
 		await user.click(account);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada Park")).toBeVisible();
-		expect(within(menu).getByText("ada@example.com")).toBeVisible();
-		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
+		expect(within(menu).getByText("Ada")).toBeVisible();
+		expect(menu).not.toHaveTextContent("Ada Park");
+		expect(menu).not.toHaveTextContent("ada@example.com");
+		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
+
+		await user.click(account);
+		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
