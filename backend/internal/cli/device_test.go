@@ -388,6 +388,15 @@ func TestDeviceOpen_OwnNeedsADaemonThatMakesDevices(t *testing.T) {
 	}
 }
 
+func TestDeviceOpen_OwnOutsideASessionIsAUsageError(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	setConfigEnv(t)
+	var usage usageError
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return false }}, "device", "open", "--own"); !errors.As(err, &usage) {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+}
+
 func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)

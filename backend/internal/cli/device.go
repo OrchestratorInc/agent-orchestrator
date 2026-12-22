@@ -266,10 +266,21 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
+func deviceSessionID() (string, error) {
+	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if id == "" {
+		return "", usageError{errors.New("ao device must run inside an AO session (AO_SESSION_ID is not set)")}
+	}
+	return id, nil
+}
+
 // requireDeviceMaking refuses --own and --model on a daemon from before it could
 // make devices: that one ignores them and opens any free device. A platform
 // that does not run here is left for the daemon to explain.
 func (c *commandContext) requireDeviceMaking(ctx context.Context, platform string) error {
+	if _, err := deviceSessionID(); err != nil {
+		return err
+	}
 	var status deviceStatusDTO
 	if err := c.getJSON(ctx, "devices", &status); err != nil {
 		return err
@@ -292,9 +303,9 @@ func (c *commandContext) requireDeviceMaking(ctx context.Context, platform strin
 
 // sessionDeviceCall posts to this session's device route with its capability.
 func (c *commandContext) sessionDeviceCall(ctx context.Context, action string, body, out any) error {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-	if sessionID == "" {
-		return usageError{errors.New("ao device must run inside an AO session (AO_SESSION_ID is not set)")}
+	sessionID, err := deviceSessionID()
+	if err != nil {
+		return err
 	}
 	headers := map[string]string{}
 	if capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")); capability != "" {
@@ -307,9 +318,9 @@ func (c *commandContext) sessionDeviceCall(ctx context.Context, action string, b
 // sessionDeviceGet reads this session's lease of platform (its only one, or
 // the most recently opened, when empty; null when it holds none).
 func (c *commandContext) sessionDeviceGet(ctx context.Context, platform string, out *sessionDeviceDTO) error {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-	if sessionID == "" {
-		return usageError{errors.New("ao device must run inside an AO session (AO_SESSION_ID is not set)")}
+	sessionID, err := deviceSessionID()
+	if err != nil {
+		return err
 	}
 	headers := map[string]string{}
 	if capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")); capability != "" {
