@@ -5798,6 +5798,11 @@ export function Timeline({
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
 	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex(groupHasHumanPrompt), [groups]);
+	const latestPromptKey = groups[lastHumanPromptIndex]?.key;
+	const laidOutPromptKey = useRef(latestPromptKey);
+	useLayoutEffect(() => {
+		laidOutPromptKey.current = latestPromptKey;
+	}, [latestPromptKey]);
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
@@ -6551,6 +6556,7 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
+			if (followsBubbles && latestPromptKey && latestPromptKey !== laidOutPromptKey.current) return;
 			syncStreamedGrowth();
 			return;
 		}

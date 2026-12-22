@@ -1,5 +1,6 @@
 import { useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef } from "react";
+import { CLASSIC_INSPECTOR_SPRING, stepSpring, type SpringState } from "../lib/motion";
 import { pageHidden } from "../lib/page-hidden";
 
 /** Writes this close to the current position are skipped. */
@@ -26,7 +27,7 @@ const FLIGHT_MAX_MS = 1500;
 const cannotAnimate = () => import.meta.env.MODE === "test";
 
 /** `deliberate`: the reader asked for it (glideToEnd: a send, Jump to latest), not automatic follow. */
-type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean };
+type Flight = { from: number; to: number; aimedAt: number; deliberate: boolean; spring?: SpringState };
 
 /**
  * Moves a scroll viewport toward its end without snapping and without stutter.
@@ -88,6 +89,25 @@ export function useScrollFollow(
 			write(node, top - Math.sign(distance) * longest);
 		}
 		const now = performance.now();
+		if (instantGrowth && deliberate) {
+			const spring = flight.current?.spring ?? { x: node.scrollTop, v: 0 };
+			spring.x = node.scrollTop;
+			const move = { from: node.scrollTop, to: top, aimedAt: now, deliberate, spring };
+			flight.current = move;
+			let previous = now;
+			const advance = (time: number) => {
+				if (flight.current !== move) return;
+				const dt = Math.max(0, time - previous) / 1000;
+				previous = time;
+				move.to = endOf(node);
+				const landed = instant() || time - now > FLIGHT_MAX_MS || stepSpring(spring, move.to, dt, CLASSIC_INSPECTOR_SPRING);
+				write(node, landed ? move.to : spring.x);
+				if (landed) flight.current = null;
+				else requestAnimationFrame(advance);
+			};
+			requestAnimationFrame(advance);
+			return;
+		}
 		flight.current = { from: flight.current?.from ?? node.scrollTop, to: top, aimedAt: now, deliberate };
 		lastAimAt.current = now;
 		lastWritten.current = top;
@@ -100,7 +120,9 @@ export function useScrollFollow(
 	};
 
 	const cancel = useCallback(() => {
+		const spring = flight.current?.spring;
 		flight.current = null;
+		if (spring) return;
 		if (performance.now() - lastAimAt.current > FLIGHT_MAX_MS) return;
 		lastAimAt.current = 0;
 		// Stop a native smooth scroll in place. Two writes, because Chromium may skip
@@ -163,7 +185,7 @@ export function useScrollFollow(
 		}
 		if (flying()) {
 			// Let the scroll in flight land; re-aim only when its target moved a lot.
-			if (Math.abs(flight.current!.to - end) > REAIM_PX) smoothTo(node, end);
+			if (!flight.current!.spring && Math.abs(flight.current!.to - end) > REAIM_PX) smoothTo(node, end);
 			return;
 		}
 		const gap = end - node.scrollTop;
@@ -207,8 +229,8 @@ export function useScrollFollow(
 			write(node, node.scrollHeight);
 			return;
 		}
-		if (Math.abs(flight.current!.to - endOf(node)) > REAIM_PX) smoothTo(node, endOf(node));
-	}, [getNode]);
+		if (!flight.current!.spring && Math.abs(flight.current!.to - endOf(node)) > REAIM_PX) smoothTo(node, endOf(node));
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * Rows above the view were added, dropped or resized, moving everything on screen
@@ -234,7 +256,7 @@ export function useScrollFollow(
 		}
 		flight.current = { ...current, from: current.from + delta, to: current.to + delta };
 		smoothTo(node, end);
-	}, [getNode]);
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * The browser finished a scroll (wire to the scroller's onScrollEnd). Only a
@@ -245,7 +267,7 @@ export function useScrollFollow(
 	const endFlight = useCallback(() => {
 		const node = getNode();
 		const current = flight.current;
-		if (!node || !current) return;
+		if (!node || !current || current.spring) return;
 		if (Math.abs(node.scrollTop - current.to) > OWN_SCROLL_PX && node.scrollTop < endOf(node) - OWN_SCROLL_PX) return;
 		flight.current = null;
 		followEndRef.current();
