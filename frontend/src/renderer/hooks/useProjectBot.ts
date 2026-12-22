@@ -3,14 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
-import { ORCHESTRATOR_OBJECTIVES_FEATURE } from "../lib/cloud-offering";
+import { cloudMeQueryKey, ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
-import { useCloudOffering } from "./useCloudOffering";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
@@ -266,13 +265,16 @@ export function useCreateOrchestratorProject(hostId?: string) {
  */
 export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
-	const { client } = useCloudCp(Boolean(orgId));
-	const { features } = useCloudOffering(Boolean(orgId), orgId);
+	const { client, baseUrl, userId } = useCloudCp(Boolean(orgId));
 	return useMutation({
 		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-			// An older control plane refuses the field.
-			const template = objectiveTemplate && features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE) ? { objectiveTemplate } : {};
+			let template = {};
+			if (objective && objectiveTemplate) {
+				// An older control plane refuses the field. The cached offering may be missing or stale, so read it now.
+				const me = await queryClient.fetchQuery({ queryKey: [...cloudMeQueryKey, baseUrl, userId], queryFn: ({ signal }) => client.me({ signal }), staleTime: 0 });
+				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
+			}
 			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
 			return project.id;
 		},

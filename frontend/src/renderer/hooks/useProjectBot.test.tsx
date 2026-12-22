@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAddNewOrchestratorRepos, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
 
@@ -19,7 +19,7 @@ vi.mock("../lib/host-clients", () => ({
 
 const cloud = vi.hoisted(() => ({
 	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
-	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn() },
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn() },
 }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
 vi.mock("./useCloudGitHubAppRepositories", () => ({
@@ -47,6 +47,39 @@ describe("useCreateOrchestratorProject", () => {
 		});
 		// The daemon refuses an unknown config key, so the retired name must not come back.
 		expect(postMock.mock.calls[0][1].body.config).not.toHaveProperty("bot");
+	});
+});
+
+describe("useCreateCloudOrchestrator", () => {
+	const input = { name: "Nova", color: "violet", objective: "Keep my PR review queue clear", objectiveTemplate: "pr-reviewer" };
+	const me = (features: string[]) => ({ organizations: [{ id: "org-1", offering: { providers: ["nodeops"], features } }] });
+	beforeEach(() => {
+		cloud.client.me.mockReset();
+		cloud.client.createOrchestrator.mockReset().mockResolvedValue({ project: { id: "nova" } });
+	});
+
+	it("sends the picked objective's template when the control plane takes it by the time of the create", async () => {
+		cloud.client.me.mockResolvedValue(me([]));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenLastCalledWith("org-1", { name: "Nova", color: "violet", objective: input.objective });
+		cloud.client.me.mockResolvedValue(me(["orchestrator.objectives"]));
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenLastCalledWith("org-1", input);
+	});
+
+	it("fails rather than drop the template when the offering cannot be read", async () => {
+		cloud.client.me.mockRejectedValue(new Error("offline"));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => expect(result.current.mutateAsync(input)).rejects.toThrow("offline"));
+		expect(cloud.client.createOrchestrator).not.toHaveBeenCalled();
+	});
+
+	it("does not read the offering without a template", async () => {
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", objective: "Mine" }));
+		expect(cloud.client.me).not.toHaveBeenCalled();
+		expect(cloud.client.createOrchestrator).toHaveBeenCalledWith("org-1", { name: "Nova", color: "violet", objective: "Mine" });
 	});
 });
 
