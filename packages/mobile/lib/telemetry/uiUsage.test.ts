@@ -687,6 +687,23 @@ describe("journey steps", () => {
 		expect(steps[2].at! - steps[1].at!).toBe(6_000);
 	});
 
+	it("starts from the session in front when telemetry is turned back on", () => {
+		const t = setup();
+		t.tracker.setRoute("session");
+		t.tracker.sessionOpened("h|o1", "orchestrator");
+		t.advance(3_000);
+		t.tracker.setEnabled(false);
+		t.tracker.sessionLoading("h|w1");
+		t.advance(3_000);
+		t.tracker.sessionOpened("h|w1", "worker");
+		t.advance(3_000);
+		expect(t.of(UI_EVENTS.journeyStep)).toEqual([]);
+		t.tracker.setEnabled(true);
+		t.advance(3_000);
+		t.tracker.setForeground(false);
+		expect(t.of(UI_EVENTS.journeyStep).map((c) => c.props)).toEqual([{ screen: "worker", step_number: 1 }]);
+	});
+
 	it("sends nothing while telemetry is off, and starts afresh after", () => {
 		const t = setup();
 		t.tracker.setRoute("board");

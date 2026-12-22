@@ -323,6 +323,7 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 		for (const opening of kindsPending) if (opening.key === key) byEntry[opening.entry] = (byEntry[opening.entry] ?? 0) + 1;
 		kindsPending = kindsPending.filter((opening) => opening.key !== key);
 	};
+	// Follows the screen in front while telemetry is off too; only the send is gated.
 	const journeys = createJourneys({
 		now: deps.now,
 		send: (properties, at) => {
@@ -496,9 +497,8 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			}
 		},
 		sessionOpened(key, kind) {
-			if (!enabled) return;
 			journeys.show(kind ?? "session", key);
-			if (key === countedSession) return;
+			if (!enabled || key === countedSession) return;
 			const fromSession = countedSession !== null;
 			countedSession = key;
 			const now = deps.now();
@@ -526,11 +526,11 @@ export function createUiUsageTracker(deps: UiUsageDeps): UiUsageTracker {
 			}
 		},
 		sessionLoading(key) {
-			if (enabled) journeys.show("session", key);
+			journeys.show("session", key);
 		},
 		sessionReturned(key, kind) {
-			if (!enabled) return;
 			journeys.show(kind ?? "session", key);
+			if (!enabled) return;
 			countKind(key, kind);
 			countedSession = key;
 			// A return is not an opening, so nothing after it is timed from that
