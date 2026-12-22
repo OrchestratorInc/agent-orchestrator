@@ -16,7 +16,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -2626,7 +2626,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(onResolveInput).not.toHaveBeenCalledWith("which-repo", expect.anything());
 	});
 
-	function openQuestionChat(props: { onSteer?: ComponentProps<typeof ChatWorkspace>["onSteer"]; onSend?: ComponentProps<typeof ChatWorkspace>["onSend"]; after?: ConversationItem[] }) {
+	function openQuestionChat({ after, ...props }: Partial<ComponentProps<typeof ChatWorkspace>> & { after?: ConversationItem[] }) {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";
 		const question = {
@@ -2638,9 +2638,9 @@ describe("ChatWorkspace timeline", () => {
 		render(
 			<BubbleReplies.Provider value>
 				<ChatWorkspace
-					snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }], items: [question, ...(props.after ?? [])] }}
-					onSend={props.onSend ?? vi.fn()}
-					onSteer={props.onSteer}
+					snapshot={{ ...chatFixtureEmpty, latestSequence: 2, turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }], items: [question, ...(after ?? [])] }}
+					onSend={vi.fn()}
+					{...props}
 					onResolveInput={onResolveInput}
 				/>
 			</BubbleReplies.Provider>,
@@ -2706,6 +2706,43 @@ describe("ChatWorkspace timeline", () => {
 		const routine = { kind: "message" as const, id: "routine", sequence: 2, revision: 0, role: "user" as const, origin: "automation" as const, text: "Daily digest", streaming: false, createdAt: "2026-08-11T10:02:00Z" };
 		openQuestionChat({ after: [routine] });
 		expect(within(screen.getByTestId("bot-question-card")).getByRole("radio", { name: /api/ })).toBeEnabled();
+	});
+
+	it("keeps a local steer with an image in the composer when the turn ended first", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn();
+		openQuestionChat({ onSteer, onSend, onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/shot.png"]), nativeImages: true, snapshot: { ...chatFixtureEmpty, sessionId: "local-steer-image", latestSequence: 2, turns: [{ id: "asking", state: "running", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] } });
+		const field = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(field, "Use this");
+		fireEvent.paste(field, { clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [], getData: () => "", setData: () => undefined } });
+		await screen.findByRole("button", { name: /remove.*shot\.png/i });
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
+		expect(onSteer).toHaveBeenCalledTimes(1);
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field).toHaveTextContent("Use this");
+		expect(screen.getByRole("button", { name: /remove.*shot\.png/i })).toBeInTheDocument();
+	});
+
+	it.each([[true, 0], [false, 1]])("shows a steer that names Cloud files at once unless Cloud queues it (Cloud: %s)", async (cloud, shown) => {
+		let accept: (outcome: { status: "accepted" }) => void = () => undefined;
+		const onSteer = vi.fn(() => new Promise<{ status: "accepted" }>((resolve) => { accept = resolve; }));
+		openQuestionChat({ onSteer, ...(cloud ? { cloudAttachments: { maxBytes: 1024 } } : {}) });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }),
+			"Use this\n\nAttached files (read these files in the workspace):\n- ao-cloud-attachment:file-1/shot.png");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		expect([...document.querySelectorAll("[data-chat-focus-bubble]")].filter((bubble) => bubble.textContent?.includes("Use this"))).toHaveLength(shown);
+		await act(async () => { accept({ status: "accepted" }); });
+	});
+
+	it("steers a message a Cloud steer with files queued", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", queuedTurnId: "queued-7" });
+		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+		openQuestionChat({ onSteer, onPromoteQueuedTurn });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Use this");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledExactlyOnceWith("queued-7"));
 	});
 
 	it("hands a late steer's refused fallback send back to the composer with its reason", async () => {
@@ -10709,6 +10746,24 @@ describe("ChatWorkspace guided tour signal", () => {
 		view.rerender(<ChatWorkspace snapshot={holding(snapshot, clientMessageId)} onSend={onSend} />);
 		expect(sent).toHaveBeenCalledOnce();
 		stop();
+	});
+});
+
+describe("a new orchestrator's loader", () => {
+	it("is cleared by the chat once its first turn settles, not while the hello is still queued or running", async () => {
+		const report = vi.fn();
+		const view = (snapshot: ConversationSnapshot) => (
+			<ReportChatSetUp.Provider value={report}>
+				<ChatWorkspace snapshot={snapshot} />
+			</ReportChatSetUp.Provider>
+		);
+		const { rerender } = render(view(startingSnapshot("queued")));
+		rerender(view(startingSnapshot("running")));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(report).not.toHaveBeenCalled();
+		const done = startingSnapshot("running");
+		rerender(view({ ...done, controller: { state: "ready" }, turns: done.turns.map((turn) => ({ ...turn, state: "completed" as const })) }));
+		await waitFor(() => expect(report).toHaveBeenCalled());
 	});
 });
 

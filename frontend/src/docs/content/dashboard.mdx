@@ -142,7 +142,7 @@ In **Settings → Browser**, manage named profiles, saved passwords, and downloa
 
 Archive a session from the session tab's **⋮** menu, its sidebar row menu, or with Cmd+Shift+A (Ctrl+Shift+A). When the session has artifacts, the dialog offers **Also delete** them; leave it unchecked to keep them on the Artifacts page. Archiving stops the agent and removes the session's worktree; a worktree with uncommitted changes is kept.
 
-Open **Archived sessions** at the bottom of the **Sessions** list or from a project's row menu. The list is searchable; choose **Restore** to bring a session back, or **Delete permanently** to remove it. **Settings → General → Archive on merge** (for a session on a remote host or in Cloud, the switch in its inspector, together with that host's own **Archive on merge** setting) archives a worker once all its pull requests merge; if you keep using it, it stays open until 7 days after your last message, and **Delete archived sessions** sets how long archived sessions are kept.
+Open **Archived sessions** at the bottom of the **Sessions** list or from a project's row menu. The list is searchable; choose **Restore** to bring a session back, or **Delete permanently** to remove it. **Settings → General → Archive on merge** (for a session on a remote host or in Cloud, the switch in its inspector, together with that host's own **Archive on merge** setting) archives a worker once all its pull requests merge. Merging a PR manually in the desktop inspector counts as using the local session, so it stays open for follow-up work. After 7 days of inactivity, the session can archive automatically. **Delete archived sessions** sets how long archived sessions are kept.
 
 Closing a terminal or switching views does not archive a session. Some detached terminal and Chat processes can survive a daemon restart; reconnecting depends on the computer and provider state. Stopping only its agent leaves a session you can resume. See [session commands](/cli#ao-session) for resume, restore, and cleanup.
 
@@ -173,6 +173,7 @@ The desktop app writes settings through the daemon API; it does not directly edi
 **App settings** (the gear in the sidebar footer, or Cmd+,):
 
 - **General**: theme and color theme, language, the **Default session interface** (Chat or Terminal), default editor, chat send key, terminal shell, archive and retention, and **Developer mode**.
+  In Orchestrator V2, turn on **Appearance → Legacy sidebar** to restore the previous left sidebar and use number shortcuts to switch sessions.
 - **Agents**: install, sign in, and check each agent. An agent's page has **Account**, **Models**, and **Health** tabs, plus **Import** for agents whose chats can be imported. Claude Code, Codex, and Antigravity (agy) can hold several subscription accounts.
 - **Notifications**, **Browser**, **Computer use agents**, **Remote hosts**, **Mobile**, **Shortcuts**, **Updates**, and **Help**. Cloud accounts can also see pages such as **Upgrade**, **Compute**, and **Teams**.
 
@@ -206,7 +207,7 @@ Press Cmd+/ (Ctrl+/) to list every shortcut. Change or add bindings in **Setting
 | Close tab | Cmd+W | Ctrl+W or Ctrl+Shift+W |
 | Reopen closed tab | Cmd+Shift+T | Ctrl+Shift+T |
 | Previous or next session | Cmd+Shift+\[ or Cmd+Shift+\], or Cmd+Option+Up or Cmd+Option+Down | Ctrl+PageUp or Ctrl+PageDown, or Ctrl+Shift+\[ or Ctrl+Shift+\] |
-| Jump to orchestrator 1–9 in sidebar order (session 1–9 in V1) | Cmd+1 to Cmd+9 | Ctrl+1 to Ctrl+9 |
+| Jump to orchestrator 1–9 in sidebar order (session 1–9 in V1 or with **Legacy sidebar** enabled) | Cmd+1 to Cmd+9 | Ctrl+1 to Ctrl+9 |
 | Previous or next tab | Ctrl+Shift+Tab or Ctrl+Tab, or Cmd+Option+Left or Cmd+Option+Right | Ctrl+Shift+Tab or Ctrl+Tab |
 | Choose model | Cmd+Shift+M | Ctrl+Shift+M |
 | Open orchestrator | Cmd+Shift+O | Ctrl+Shift+G |

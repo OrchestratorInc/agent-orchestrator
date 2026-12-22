@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
+import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -175,62 +176,6 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	});
 }
 
-const NEW_ORCHESTRATOR_START_POLL_MS = 500;
-const NEW_ORCHESTRATOR_START_BUDGET_MS = 10_000;
-
-/**
- * Starts a new orchestrator's chat on this computer, or on the self-hosted
- * machine it was made on (hostId), and resolves once its
- * agent is up, so the pop-up opens on a live chat and not on an empty one
- * still starting. Past the budget it resolves anyway and the chat page shows
- * the start as it does for any orchestrator.
- */
-export function useStartNewOrchestratorChat(hostId?: string) {
-	const queryClient = useQueryClient();
-	const start = async (projectId: string, signal: AbortSignal) => {
-		const wait = () => new Promise((resolve) => setTimeout(resolve, NEW_ORCHESTRATOR_START_POLL_MS));
-		let sessionId = "";
-		while (!signal.aborted) {
-			// A request that fails to reach the daemon (it throws, not an error reply) tries again within
-			// the budget; an abort ends the wait.
-			const started = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } }, signal }).catch(() => null);
-			if (signal.aborted) return;
-			if (!started) {
-				await wait();
-				continue;
-			}
-			const { data, error } = started;
-			if (error) throw error;
-			if (data.state === "failed") throw new AoError("ORCHESTRATOR_START_FAILED", data.reason || "The orchestrator could not start.");
-			if (data.state === "ready") {
-				queryClient.setQueryData(["ensure-chat", orchestratorTargetKey({ hostId }), projectId], data);
-				sessionId = data.session?.id ?? "";
-				break;
-			}
-			await wait();
-		}
-		while (sessionId && !signal.aborted) {
-			const read = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId } }, signal }).catch(() => null);
-			if (signal.aborted) return;
-			if (read && !read.error && read.data?.session && read.data.session.provisionState !== "provisioning") break;
-			await wait();
-		}
-		if (!signal.aborted) await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-	};
-	// The budget also bounds a request that never answers: past it, the chat opens and shows the start itself.
-	return (projectId: string) => {
-		const controller = new AbortController();
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const budget = new Promise<void>((resolve) => {
-			timer = setTimeout(() => {
-				resolve();
-				controller.abort();
-			}, NEW_ORCHESTRATOR_START_BUDGET_MS);
-		});
-		return Promise.race([start(projectId, controller.signal), budget]).finally(() => clearTimeout(timer));
-	};
-}
-
 /**
  * A new orchestrator's name, look token and, when one was picked or written, its objective. A picked ready objective
  * keeps its setup even when the user adds to its text.
@@ -266,9 +211,15 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective } : {}) });
+			let template = {};
+			if (objective && objectiveTemplate) {
+				// An older control plane refuses the field. The cached offering, or a read already in flight, may be stale, so read it now.
+				const me = await client.me();
+				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
+			}
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
@@ -322,24 +273,39 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];
-		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		let { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
 		for (const repo of attached) {
 			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
 			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
-			await client.removeProjectRepository(cloudOrgId, projectId, repo.name);
+			({ repositories: attached } = await client.removeProjectRepository(cloudOrgId, projectId, repo.name));
 			addedRepositories.current.delete(mine);
 		}
+		const missing: { url: string; id: string }[] = [];
 		for (const url of paths) {
+			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+			if (!grant) {
+				failures.push({ repo: url, error: new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`) });
+				continue;
+			}
+			const id = grant.githubRepositoryId;
+			if (attached.some((repo) => repo.githubRepositoryId === id) || missing.some((repo) => repo.id === id)) continue;
+			missing.push({ url, id });
+		}
+		const add = async ({ url, id }: { url: string; id: string }) => {
 			try {
-				const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-				if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
-				if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
-				await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+				await client.addProjectRepository(cloudOrgId, projectId, id);
 				addedRepositories.current.add(url);
+				return true;
 			} catch (error) {
 				failures.push({ repo: url, error });
+				return false;
 			}
-		}
+		};
+		// The first repository to join a project with none becomes its main one, so until then they go one at a time.
+		let hasMain = attached.length > 0;
+		while (!hasMain && missing.length) hasMain = await add(missing.shift()!);
+		await Promise.all(missing.map(add));
+		failures.sort((a, b) => paths.indexOf(a.repo) - paths.indexOf(b.repo));
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		throwRepoFailures(failures, paths.length);
 	};
