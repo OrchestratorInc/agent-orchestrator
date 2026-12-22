@@ -646,9 +646,14 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 		if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
 			return err
 		}
-		m.cleanupAgentWorkspace(ctx, rec, ws.Path)
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Agent state outlives the folder, so a replay after removal clears it too.
+	// If shutdown cut it short, the error keeps the marker for the next boot.
+	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return m.releaseTransferBranch(ctx, rec, departure)
