@@ -19,11 +19,13 @@ import {
 	GitPullRequestArrow,
 	GitPullRequestClosed,
 	LoaderCircle,
+	LogOut,
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
 	RotateCcw,
 	Trash2,
+	UserPlus,
 	X,
 } from "@/components/app-icons";
 import { createPortal } from "react-dom";
@@ -2274,6 +2276,10 @@ function notificationIcon(type: string) {
 		case "automation_run_failed":
 		case "automation_run_skipped":
 			return CalendarClock;
+		case "share_left":
+			return LogOut;
+		case "share_reinvited":
+			return UserPlus;
 		default:
 			return Bell;
 	}
