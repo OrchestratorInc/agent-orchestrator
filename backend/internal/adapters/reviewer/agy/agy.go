@@ -312,13 +312,22 @@ func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	return writePrivateJSON(path, settings)
 }
 
-// oauthTokenFile is the file where Agy stores its OAuth token on Linux and
-// other file-backed installs.
-const oauthTokenFile = "antigravity-oauth-token" //nolint:gosec // filename only, not a credential
+// oauthTokenFile and unifiedOAuthTokenFile are the files where Agy stores its
+// OAuth token on Linux and other file-backed installs (legacy and unified).
+const (
+	oauthTokenFile           = "antigravity-oauth-token" //nolint:gosec // filename only, not a credential
+	unifiedOAuthTokenFile    = oauthTokenFile + "-unified"
+	unifiedOAuthSessionFile  = unifiedOAuthTokenFile + "-session"
+	unifiedSessionMarkerFile = "antigravity-unified-session"
+)
 
 var (
-	oauthTokenRelPath = filepath.Join(".gemini", agentagy.CLIStorageDir, oauthTokenFile)
-	keychainRelPaths  = []string{
+	oauthTokenRelPath          = filepath.Join(".gemini", agentagy.CLIStorageDir, oauthTokenFile)
+	unifiedOAuthTokenRelPath   = filepath.Join(".gemini", agentagy.CLIStorageDir, unifiedOAuthTokenFile)
+	unifiedOAuthSessionRelPath = filepath.Join(".gemini", agentagy.CLIStorageDir, unifiedOAuthSessionFile)
+	oauthTokenRelPaths         = []string{unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath, oauthTokenRelPath}
+	unifiedSessionMarkerPath   = filepath.Join(".gemini", unifiedSessionMarkerFile)
+	keychainRelPaths           = []string{
 		filepath.Join("Library", "Keychains", "login.keychain-db"),
 		filepath.Join("Library", "Keychains", "login.keychain"),
 	}
@@ -329,7 +338,7 @@ var (
 // shadow the host Agy login.
 func localCredentialPaths(configRoot string) []string {
 	var paths []string
-	candidates := append([]string{oauthTokenRelPath}, keychainRelPaths...)
+	candidates := append(append([]string(nil), oauthTokenRelPaths...), keychainRelPaths...)
 	for _, rel := range candidates {
 		p := filepath.Join(configRoot, rel)
 		info, err := os.Lstat(p)
@@ -363,8 +372,16 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 	if hostHome == "" || filepath.Clean(hostHome) == filepath.Clean(configRoot) {
 		return
 	}
-	// File-backed OAuth token (Linux and any install that writes it).
-	_ = linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath))
+	if !hasLocalOAuthToken(configRoot) {
+		if linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthTokenRelPath), filepath.Join(configRoot, unifiedOAuthTokenRelPath)) {
+			_ = linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthSessionRelPath), filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, oauthTokenRelPath))
+		} else if linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath)) {
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthTokenRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+		}
+		_ = linkFileIfPresent(filepath.Join(hostHome, unifiedSessionMarkerPath), filepath.Join(configRoot, unifiedSessionMarkerPath))
+	}
 	// On macOS, Agy stores its OAuth token in the user's Login Keychain under
 	// ~/Library/Keychains/login.keychain-db. Link only the login keychain file
 	// rather than the whole Keychains directory so Local Items / iCloud
@@ -373,6 +390,22 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 		if linkFileIfPresent(filepath.Join(hostHome, rel), filepath.Join(configRoot, rel)) {
 			break
 		}
+	}
+}
+
+func hasLocalOAuthToken(configRoot string) bool {
+	for _, rel := range oauthTokenRelPaths {
+		info, err := os.Lstat(filepath.Join(configRoot, rel))
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func removeSymlinkIfPresent(path string) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		_ = os.Remove(path)
 	}
 }
 

@@ -41,15 +41,13 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
-	// BotID binds the spawn to a local bot. Callers never choose it: the bot
-	// service sets it for a bot's home session, and Spawn derives it from a
-	// bot-owned parent session for everything a bot starts.
-	BotID domain.BotID
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
 	// other parent session is automation, and everything else is user.
 	CreatedBy domain.SessionCreator
+	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here.
+	MovedHere bool
 	// TrackerProvider is the issue-tracker provider hint from the CLI's
 	// --tracker-provider flag (defaults to "github"). It is used as a fallback
 	// when the project's SCM origin cannot be classified by the configured
@@ -74,6 +72,14 @@ type SpawnConfig struct {
 	// EffortOverride preserves the distinction between an omitted task override
 	// and an explicit empty value meaning provider default.
 	EffortOverride bool
+	// ModelFromSettings marks an AgentConfig model (and effort) the daemon took
+	// from a saved Settings default, not from the request. One the agent
+	// refuses is dropped so the session starts on the agent's own default.
+	ModelFromSettings bool
+	// EffortFromSettings marks an AgentConfig effort the daemon took from a
+	// saved Settings default. One the model refuses is dropped; a refused
+	// effort the request named still fails.
+	EffortFromSettings bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool

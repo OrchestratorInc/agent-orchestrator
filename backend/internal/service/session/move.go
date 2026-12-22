@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -21,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
@@ -83,6 +85,9 @@ type MoveExport struct {
 	HandoffNote string
 	Changes     int
 	Submodules  []string
+	// Artifacts counts the artifact files the move leaves on this computer;
+	// nil when they cannot be read.
+	Artifacts *domain.ArtifactTotals
 }
 
 // MoveImportInput starts a session AO Cloud pushed, on this machine.
@@ -146,7 +151,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
-	out := MoveExport{Changes: len(c.Changes), Submodules: c.Submodules}
+	out := MoveExport{Changes: len(c.Changes), Submodules: c.Submodules, Artifacts: s.artifactTotals(ctx, rec)}
 
 	// Everything that can fail without pushing runs first, so a failed export
 	// leaves origin and the local branch as they were.
@@ -194,6 +199,23 @@ type MovePreview struct {
 	// Withheld lists the secret environment files that stay on this computer.
 	Withheld   []string
 	Transcript MoveTranscriptInfo
+	// Artifacts counts the artifact files that stay on this computer; nil when
+	// they cannot be read.
+	Artifacts *domain.ArtifactTotals
+}
+
+// artifactTotals counts a session's artifact files, which no move carries.
+func (s *Service) artifactTotals(ctx context.Context, rec domain.SessionRecord) *domain.ArtifactTotals {
+	files, err := sessionartifacts.ListAll(ctx, cmp.Or(rec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, rec.ID)))
+	if err != nil {
+		s.moveLog().WarnContext(ctx, "move: count the session's artifacts", "session", rec.ID, "err", err)
+		return nil
+	}
+	totals := &domain.ArtifactTotals{Files: len(files)}
+	for _, file := range files {
+		totals.Bytes += file.Size
+	}
+	return totals
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation.
@@ -237,7 +259,8 @@ type cloudTranscripts interface {
 
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
-// and any refusal, before the agent stops.
+// and any refusal, before the agent stops. It contacts origin once, with a
+// dry-run push, to check that this machine may push the branch.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
@@ -255,7 +278,10 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project)}, nil
+	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
+		return MovePreview{}, s.moveAPIError(ctx, err)
+	}
+	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}, nil
 }
 
 // moveSource loads a session that can move to AO Cloud and its project.
@@ -378,7 +404,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	}
 	cfg := ports.SpawnConfig{
 		ProjectID: in.ProjectID, IssueID: m.IssueID, ClientRequestID: in.MoveID, ClientRequestHash: hash,
-		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt,
+		Kind: domain.KindWorker, Harness: m.Harness, Branch: m.Branch, Prompt: prompt, MovedHere: true,
 		AgentConfig:     domain.AgentConfig{Model: m.Model, Effort: m.Effort, Permissions: m.Permissions},
 		EffortOverride:  m.Effort != "",
 		RequestedMode:   m.Mode,

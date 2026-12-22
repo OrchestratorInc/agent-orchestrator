@@ -27,6 +27,11 @@ linters:
     - makezero # append to a non-zero-len make() slice
     - gocheckcompilerdirectives # malformed //go: directives
     - reassign # reassigning package-level vars from other pkgs
+    - asasalint # []any passed as a single variadic ...any argument
+    - bidichk # invisible bidirectional unicode in source
+    - durationcheck # duration multiplied by duration
+    - gochecksumtype # non-exhaustive switches over //sumtype:decl interfaces
+    - nilnesserr # returning a different, nil error after an err check
     # --- dead code / boilerplate (the "nuke" linters) ---
     - unparam # unused function params / always-same returns
     - unconvert # unnecessary type conversions
@@ -182,7 +187,7 @@ linters:
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
       # preallocation, and upgrade-response bodies that don't need closing).
       - path: _test\.go
-        linters: [errcheck, dupl, gosec, unparam, gocritic, prealloc, bodyclose, forbidigo]
+        linters: [errcheck, dupl, gosec, unparam, gocritic, prealloc, bodyclose, forbidigo, durationcheck]
       # This package is the sole implementation boundary for raw os/exec
       # command construction. Production exceptions must use a documented
       # nolint at the call site.

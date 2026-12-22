@@ -81,7 +81,7 @@ export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncert
  */
 export type ChatSteerOutcome =
 	| { status: "accepted" }
-	| { status: "not-accepted"; reason: string };
+	| { status: "not-accepted"; reason: string; /** The daemon's refusal code, when it gave one. */ code?: string };
 
 /** Durable inline-edit acceptance; uncertainty remains a rejected promise. */
 export type ChatEditOutcome = ChatSteerOutcome;
@@ -604,7 +604,7 @@ export interface MediaRef {
 	bytes: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
 	path: string;
-	/** A photo's size in pixels, when the daemon could read it; holds its box while it loads. */
+	/** A photo's or video's size in pixels, when the daemon could read it; holds its box while it loads. */
 	width?: number;
 	height?: number;
 }
@@ -658,6 +658,10 @@ export interface OrchestratorMessageDetail {
 	wakeKey?: string;
 	notificationId?: string;
 }
+
+/** What a tell or digest says, as the chat draws it. */
+export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
+	message.kind === "digest" ? (message.items ?? []).join("\n\n") : [message.text, message.detail].filter(Boolean).join("\n\n");
 
 export interface SystemEventDetail {
 	event?:

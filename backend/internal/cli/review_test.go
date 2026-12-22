@@ -958,7 +958,9 @@ func TestReviewPostGitHubForwardsReview(t *testing.T) {
 	const review = `{"event":"COMMENT","body":"summary","comments":[{"path":"main.go","line":2,"body":"check this"}]}`
 	input := `{"endpoint":"repos/o/r/pulls/1/reviews","review":` + review + `}`
 	out, _, err := executeCLI(t, Deps{In: strings.NewReader(input)}, "review", "post-github")
-	want := "api\n--method\nPOST\nrepos/o/r/pulls/1/reviews\n--input\n-\n--jq\n.id\n" + review
+	// The body gains AO's reviewer marker so the worker's feedback relay skips it.
+	posted := `{"body":"summary\n\n\u003c!-- ao-review-run: --\u003e","comments":[{"path":"main.go","line":2,"body":"check this"}],"event":"COMMENT"}`
+	want := "api\n--method\nPOST\nrepos/o/r/pulls/1/reviews\n--input\n-\n--jq\n.id\n" + posted
 	if err != nil || out != want {
 		t.Fatalf("got %q, %v; want %q", out, err, want)
 	}

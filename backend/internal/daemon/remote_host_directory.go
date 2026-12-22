@@ -52,13 +52,14 @@ func runRemoteHostAddressPublisher(ctx context.Context, bridge *controllers.Brid
 		}
 	}
 	publish()
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(30*time.Second + 13*time.Second)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(30 * time.Second)
 			publish()
 		case <-bridge.ListingNudges():
 			// A device just linked the machine: ask again now, even at an
