@@ -1075,7 +1075,8 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		}
 	}
 	var links []linkToClose
-	if opts.deleteArtifacts && !c.onCloud() {
+	closesLinks := opts.deleteArtifacts && !c.onCloud()
+	if closesLinks {
 		var err error
 		if links, err = c.linksToClose(ctx, id); err != nil {
 			return err
@@ -1099,6 +1100,17 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		if !confirmed {
 			_, err := fmt.Fprintln(out, "aborted")
 			return err
+		}
+		if closesLinks {
+			shown := links
+			if links, err = c.linksToClose(ctx, id); err != nil {
+				return err
+			}
+			if added := linksNotIn(links, shown); len(added) > 0 {
+				if _, err := fmt.Fprintf(out, "Published since you were asked, so these links stop opening too:%s\n", listLinks(added)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	params := url.Values{}

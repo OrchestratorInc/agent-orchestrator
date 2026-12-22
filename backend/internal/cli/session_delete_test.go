@@ -184,7 +184,7 @@ func TestSessionDelete_DeleteArtifactsOptsInToDeletingThem(t *testing.T) {
 	if !strings.Contains(out, "Permanently delete session demo-old, its history and its artifact files?") {
 		t.Fatalf("prompt does not warn the artifacts go too:\n%s", out)
 	}
-	want := []string{"GET /api/v1/sessions/demo-old", "GET /api/v1/sessions/demo-old/share-links", "DELETE /api/v1/sessions/demo-old"}
+	want := []string{"GET /api/v1/sessions/demo-old", "GET /api/v1/sessions/demo-old/share-links", "GET /api/v1/sessions/demo-old/share-links", "DELETE /api/v1/sessions/demo-old"}
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
 	}
@@ -231,10 +231,63 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 			t.Fatalf("dry run = %v, want its verdict", err)
 		}
 		_, errOut, err := executeCLI(t, (&fakeClock{}).deps(), "session", "delete", "w1", "--delete-artifacts", "-y")
-		if err != nil || errOut != "" || !deleted(daemon) || cloud.shares["s-page"]["revokedAt"] == nil || len(daemon.records) != 1 {
-			t.Fatalf("err = %v, stderr = %q, records = %v", err, errOut, daemon.records)
+		if err != nil || errOut != "" || !deleted(daemon) || cloud.shares["s-page"]["revokedAt"] == nil || len(daemon.records) != 2 {
+			t.Fatalf("err = %v, stderr = %q, records = %v; want the link closed, its record left and no warning", err, errOut, daemon.records)
 		}
 	})
+
+	t.Run("with an agent token and a link that will not close", func(t *testing.T) {
+		f, _, _ := setup(t)
+		t.Setenv(agentTokenEnv, access.TokenPrefix+"ff")
+		inner := f.extra
+		f.extra = func(w http.ResponseWriter, r *http.Request, path string, body map[string]any) bool {
+			if r.Method == http.MethodDelete && path == sharesPath+"s-page" {
+				w.WriteHeader(http.StatusBadGateway)
+				return true
+			}
+			return inner(w, r, path, body)
+		}
+		if _, err := runShare(t, "artifact", "unshare", "w1", "s-page"); !refusedByGrant(err) {
+			t.Fatalf("unshare with a token = %v, want it refused", err)
+		}
+		_, err := runShare(t, "session", "delete", "w1", "-y", "--delete-artifacts")
+		if err == nil {
+			t.Fatal("a link that still opens was not reported")
+		}
+		wantOutput(t, err.Error(), "Close them without AO_TOKEN with:", "ao artifact unshare w1 s-page")
+	})
+
+	for name, owned := range map[string]bool{"published while asking": true, "another account's link published while asking": false} {
+		t.Run(name, func(t *testing.T) {
+			f, cloud, daemon := setup(t)
+			if owned {
+				cloud.shares["s-new"] = link("s-new")
+			}
+			deps := (&fakeClock{}).deps()
+			deps.In = readerFunc(func(p []byte) (int, error) {
+				daemon.mu.Lock()
+				defer daemon.mu.Unlock()
+				daemon.records[sessionartifacts.ArtifactRecordKey(f.url, "w1", "a2")] = json.RawMessage(`{"shareId":"s-new","url":"https://share.example/v/s-new"}`)
+				return copy(p, "yes\n"), nil
+			})
+			out, _, err := executeCLI(t, deps, "session", "delete", "w1", "--delete-artifacts")
+			if (err == nil) != owned || deleted(daemon) != owned {
+				t.Fatalf("err = %v, deleted = %v; want deleted = %v", err, deleted(daemon), owned)
+			}
+			if !owned {
+				wantOutput(t, err.Error(), "session w1 was not deleted", "https://share.example/v/s-new")
+				return
+			}
+			_, after, _ := strings.Cut(out, "Type yes to confirm: ")
+			told, _, _ := strings.Cut(after, "session w1 deleted")
+			if !strings.Contains(told, "s-new") || strings.Contains(told, "s-page") {
+				t.Fatalf("before deleting it said %q, want only the new link", told)
+			}
+			if cloud.shares["s-page"]["revokedAt"] == nil || cloud.shares["s-new"]["revokedAt"] == nil {
+				t.Fatalf("shares = %v, want both closed", cloud.shares)
+			}
+		})
+	}
 
 	t.Run("with an agent token and nothing published", func(t *testing.T) {
 		f, _, daemon := setup(t)
@@ -419,6 +472,10 @@ func TestSessionDelete_DeleteArtifactsOnAnotherMachine(t *testing.T) {
 		})
 	}
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func shareLinksPath(t *testing.T) string {
 	t.Helper()

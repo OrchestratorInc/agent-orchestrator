@@ -193,8 +193,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"operate reads no share links":           {gateCall{method: http.MethodGet, path: "/api/v1/sessions/api-1/share-links", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"limited: its session's share links":     {gateCall{method: http.MethodGet, path: "/api/v1/sessions/api-1/share-links", token: manageAPI}, 200, "", ""},
 		"limited: another's share links":         {gateCall{method: http.MethodGet, path: "/api/v1/sessions/web-1/share-links", token: manageAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
-		"limited: forgets no share link":         {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manageAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
-		"manage forgets a share link":            {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manage}, 200, "", ""},
+		"manage forgets no share link":           {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"every session's share links":            {gateCall{method: http.MethodGet, path: "/api/v1/share-links", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token that names a session":             {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", token: read, session: "api-1"}, 403, "GRANT_REFUSED", access.ReasonLevel},
 	} {

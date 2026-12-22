@@ -52,6 +52,12 @@ func listLinks(links []linkToClose) string {
 	return b.String()
 }
 
+func linksNotIn(links, shown []linkToClose) []linkToClose {
+	return slices.DeleteFunc(slices.Clone(links), func(link linkToClose) bool {
+		return slices.ContainsFunc(shown, func(s linkToClose) bool { return s.record.ShareID == link.record.ShareID })
+	})
+}
+
 func deleteBlocked(session string, reason error, hint string, links []linkToClose) error {
 	return exitError{code: exitRefused, err: hintedError{
 		fmt.Errorf("session %s was not deleted: %w%s", session, reason, listLinks(links)), hint,
@@ -169,7 +175,8 @@ func (c *commandContext) closeLinks(ctx context.Context, session string, links [
 			err = c.retryLink(ctx, func() error {
 				return c.recordsJSON(ctx, link.scope, http.MethodDelete, "share-links/"+url.PathEscape(link.record.ShareID), nil, nil)
 			})
-			if err != nil {
+			var refused apiResponseError
+			if err != nil && (!errors.As(err, &refused) || refused.ErrorBody.Code != "GRANT_REFUSED") {
 				_, _ = fmt.Fprintf(c.deps.Err, "warning: %s no longer opens, but the record of its closed link could not be removed: %v\n", link.path, err)
 			}
 			continue
@@ -188,6 +195,8 @@ func (c *commandContext) closeLinks(ctx context.Context, session string, links [
 	where := ""
 	if c.fromSession != "" {
 		where = " outside this agent session"
+	} else if os.Getenv(agentTokenEnv) != "" {
+		where = " without " + agentTokenEnv
 	}
 	return closed, live, fmt.Errorf("session %s was deleted, but these published links still open: %w%s\nClose them%s with:%s", session, lastErr, listLinks(live), where, commands.String())
 }
