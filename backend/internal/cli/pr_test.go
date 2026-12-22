@@ -56,6 +56,8 @@ func TestPRAdminMergeRequiresConfirmedAccess(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.Method + " " + r.URL.Path {
+				case cliInvokedRequest:
+					w.WriteHeader(http.StatusNoContent)
 				case "GET /api/v1/prs/42/merge-access":
 					if r.URL.Query().Get("prUrl") != prMergeTestURL {
 						t.Errorf("unexpected access query: %s", r.URL.RawQuery)
