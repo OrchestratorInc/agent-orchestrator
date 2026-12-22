@@ -164,6 +164,7 @@ import { sessionWasSharedWithYou } from "../lib/shared-session-memory";
 import {
 	refetchCloudProjectsForUnknownSessions,
 	refreshCloudSessionLifecycle,
+	markSessionArchived,
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
 	useRemoteSessionProjectKind,
@@ -949,9 +950,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				});
 			}
 		},
-		onSettled: async (_data, _error, id) => {
+		onSettled: async (_data, error, id) => {
+			const archived = apiErrorCode(error) === "SESSION_TERMINATED";
+			if (archived) await markSessionArchived(queryClient, id, hostId);
 			await Promise.all([
-				refreshWorkspaces(),
+				!archived && refreshWorkspaces(),
 				queryClient.invalidateQueries({ queryKey: conversationQueryKey(id, hostId) }),
 			]);
 		},
