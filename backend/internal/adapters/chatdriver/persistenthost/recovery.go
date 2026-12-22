@@ -80,7 +80,7 @@ func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActiv
 	if len(owners) > 0 {
 		return false, hostInUseError(cfg.SessionID, owners)
 	}
-	if err := terminateChatHost(d.PID); err != nil {
+	if err := terminateChatHost(d.PID); err != nil && processalive.Alive(d.PID) {
 		return false, errors.Errorf("%w: stop unresponsive chat host %s: %w", ErrOwnershipInconclusive, cfg.SessionID, err)
 	}
 	if !waitHostExit(ctx, d.PID) {
@@ -154,7 +154,7 @@ func (cfg Config) ownSessionID() string {
 // reconcileSharedHosts recovers unresponsive shared hosts whose durable
 // session owners are all absent from keep. A host an active session names is
 // preserved, and a responsive host is left to its own lifecycle.
-func reconcileSharedHosts(ctx context.Context, dataDir, poolDataDir string, keep map[string]struct{}) []error {
+func reconcileSharedHosts(ctx context.Context, poolDataDir string, keep map[string]struct{}) []error {
 	entries, err := os.ReadDir(filepath.Join(poolDataDir, "chat-hosts"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

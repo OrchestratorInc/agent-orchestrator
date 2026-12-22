@@ -542,7 +542,7 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 		}
 	}
 	for _, root := range []string{"codex-servers", "claude-servers"} {
-		errs = append(errs, reconcileSharedHosts(ctx, dataDir, filepath.Join(dataDir, root), keep)...)
+		errs = append(errs, reconcileSharedHosts(ctx, filepath.Join(dataDir, root), keep)...)
 	}
 	return errors.Join(errs...)
 }
