@@ -707,12 +707,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CodexModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
-		ACPEfforts: map[string]modelcatalog.ACPModelEffortsListFunc{
-			"opencode": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
-				return opencodeacp.DiscoverConfigOptionsWithModelEfforts(listCtx, request, log)
+		ACPModelEffortProbes: map[string]modelcatalog.ACPModelEffortProbeFunc{
+			"opencode": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodeacp.ProbeModelConfigOptions(probeCtx, request, log)
 			},
-			"opencode-v2": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
-				return opencodev2acp.DiscoverConfigOptionsWithModelEfforts(listCtx, request, log)
+			"opencode-v2": func(probeCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodev2acp.ProbeModelConfigOptions(probeCtx, request, log)
 			},
 		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{

@@ -436,8 +436,7 @@ func DiscoverConfigOptionsForHarness(
 		Harness: harness,
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	options, _, err := driver.discoverConfigOptions(ctx, workingDir, nil, false)
-	return options, err
+	return driver.discoverConfigOptions(ctx, workingDir, nil)
 }
 
 // ProbeSessionCleanup removes a discovery probe session that the agent could
@@ -459,26 +458,25 @@ func DiscoverConfigOptionsWithoutHistory(
 	driver := New(Config{
 		Launch: func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	options, _, err := driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback}, false)
-	return options, err
+	return driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback})
 }
 
-// DiscoverConfigOptionsWithModelEfforts is DiscoverConfigOptionsWithoutHistory
-// plus the effort option each advertised model carries. An ACP session
-// advertises reasoning levels for its selected model only, so the probe
-// switches the disposable session through the remaining models — a local
-// config change that spends no tokens — and records each one's levels.
-func DiscoverConfigOptionsWithModelEfforts(
+// ProbeModelConfigOptions opens a short-lived ACP session, selects one
+// advertised model over session/set_config_option, and returns the
+// configuration catalog that model exposes. It sends no prompt. The caller's
+// context bounds the probe; cleanup follows the same session/delete contract
+// as DiscoverConfigOptionsWithoutHistory.
+func ProbeModelConfigOptions(
 	ctx context.Context,
 	launch Launch,
-	workingDir string,
+	workingDir, model string,
 	fallback ProbeSessionCleanup,
 	log *slog.Logger,
-) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
+) ([]ports.ChatConfigOption, error) {
 	driver := New(Config{
 		Launch: func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	return driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback}, true)
+	return driver.probeModelConfigOptions(ctx, workingDir, model, &probeCleanup{fallback: fallback})
 }
 
 // probeDeleteTimeout bounds the ACP session/delete of a discovery probe.
@@ -499,7 +497,6 @@ func (c *probeCleanup) remove(
 	if sessionID == "" {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
 	if init.AgentCapabilities.SessionCapabilities.Delete != nil {
 		deleteCtx, cancel := context.WithTimeout(ctx, probeDeleteTimeout)
 		_, err := conv.conn.UnstableDeleteSession(deleteCtx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
@@ -519,22 +516,36 @@ func (c *probeCleanup) remove(
 	}
 }
 
-func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup, probeModelEfforts bool) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
+func modelConfigOption(options []ports.ChatConfigOption) *ports.ChatConfigOption {
+	for index := range options {
+		option := &options[index]
+		if option.Type == ports.ChatConfigOptionSelect && (option.Category == "model" || option.ID == "model") {
+			return option
+		}
+	}
+	return nil
+}
+
+func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil, errors.New("a model is required to probe its efforts")
+	}
 	if !filepath.IsAbs(workingDir) {
-		return nil, nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
 	}
 	cfg := LaunchConfig{WorkspacePath: workingDir}
 	launch, err := d.cfg.Launch(ctx, cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	proc, err := d.spawn(launch, workingDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	conv, init, _, err := d.initialize(ctx, cfg, proc)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() { _ = conv.Close() }()
 
@@ -545,7 +556,75 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 		McpServers: []acpsdk.McpServer{},
 	})
 	if err != nil {
-		return nil, nil, normalizeACPError("ACP session/new", err)
+		return nil, normalizeACPError("ACP session/new", err)
+	}
+	if cleanup != nil {
+		defer cleanup.remove(context.WithoutCancel(ctx), conv, init, string(resp.SessionId), d.log)
+	}
+	options := normalizeConfigOptions(resp.ConfigOptions)
+	modelOption := modelConfigOption(options)
+	if modelOption == nil {
+		return nil, errors.New("ACP session does not advertise a model option")
+	}
+	if strings.TrimSpace(modelOption.Current.Select) == model {
+		return options, nil
+	}
+	if !choiceOffered(modelOption.Choices, model) {
+		return nil, errors.Errorf("ACP session does not offer model %q", model)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	switched, err := conv.conn.SetSessionConfigOption(openCtx, acpsdk.SetSessionConfigOptionRequest{
+		ValueId: &acpsdk.SetSessionConfigOptionValueId{
+			SessionId: acpsdk.SessionId(resp.SessionId),
+			ConfigId:  acpsdk.SessionConfigId(modelOption.ID),
+			Value:     acpsdk.SessionConfigValueId(model),
+		},
+	})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, normalizeACPError("ACP session/set_config_option", err)
+	}
+	if len(switched.ConfigOptions) == 0 {
+		return nil, errors.New("ACP session/set_config_option returned no config options")
+	}
+	selected := normalizeConfigOptions(switched.ConfigOptions)
+	if echoed := modelConfigOption(selected); echoed != nil && strings.TrimSpace(echoed.Current.Select) != model {
+		return nil, errors.Errorf("ACP session selected model %q, want %q", echoed.Current.Select, model)
+	}
+	return selected, nil
+}
+
+func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
+	if !filepath.IsAbs(workingDir) {
+		return nil, errors.Errorf("workspace path must be absolute, got %q", workingDir)
+	}
+	cfg := LaunchConfig{WorkspacePath: workingDir}
+	launch, err := d.cfg.Launch(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	proc, err := d.spawn(launch, workingDir)
+	if err != nil {
+		return nil, err
+	}
+	conv, init, _, err := d.initialize(ctx, cfg, proc)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conv.Close() }()
+
+	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
+	defer cancel()
+	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
+		Cwd:        workingDir,
+		McpServers: []acpsdk.McpServer{},
+	})
+	if err != nil {
+		return nil, normalizeACPError("ACP session/new", err)
 	}
 	var options []ports.ChatConfigOption
 	if d.cfg.Harness != domain.HarnessHermes {
@@ -554,87 +633,10 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 		// Hermes lists its model catalog only in the legacy response field.
 		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
 	}
-	var effortsByModel map[string]ports.ChatConfigOption
-	var probeErr error
-	if probeModelEfforts {
-		effortsByModel, probeErr = probeEffortsByModel(openCtx, conv, string(resp.SessionId), options)
-	}
 	if cleanup != nil {
 		cleanup.remove(ctx, conv, init, string(resp.SessionId), d.log)
 	}
-	if probeErr != nil {
-		return nil, nil, probeErr
-	}
-	return options, effortsByModel, nil
-}
-
-// probeEffortsByModel switches the disposable probe session through every
-// advertised model and records the effort option each model carries. A model
-// whose switch fails is skipped rather than failing the whole discovery.
-func probeEffortsByModel(ctx context.Context, conv *conversation, sessionID string, options []ports.ChatConfigOption) (map[string]ports.ChatConfigOption, error) {
-	var modelOption *ports.ChatConfigOption
-	for i := range options {
-		if options[i].ID == "model" || options[i].Category == "model" {
-			modelOption = &options[i]
-			break
-		}
-	}
-	if modelOption == nil {
-		return nil, nil
-	}
-	byModel := map[string]ports.ChatConfigOption{}
-	record := func(model string, opts []ports.ChatConfigOption) {
-		for _, option := range opts {
-			if option.Category == "thought_level" || option.ID == "effort" {
-				byModel[model] = option
-				return
-			}
-		}
-	}
-	selected := strings.TrimSpace(modelOption.Current.Select)
-	if selected != "" {
-		record(selected, options)
-	}
-	for _, choice := range modelOption.Choices {
-		value := strings.TrimSpace(choice.Value)
-		if value == "" || value == selected {
-			continue
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		resp, err := conv.conn.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{
-			ValueId: &acpsdk.SetSessionConfigOptionValueId{
-				SessionId: acpsdk.SessionId(sessionID), ConfigId: acpsdk.SessionConfigId(modelOption.ID),
-				Value: acpsdk.SessionConfigValueId(value),
-			},
-		})
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
-			switch {
-			case isACPMethodNotFound(err):
-				// The agent cannot switch models at all; keep what was probed.
-				if len(byModel) == 0 {
-					return nil, nil
-				}
-				return byModel, nil
-			case agentAnsweredRequest(err):
-				continue
-			default:
-				return nil, err
-			}
-		}
-		record(value, normalizeConfigOptions(resp.ConfigOptions))
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(byModel) == 0 {
-		return nil, nil
-	}
-	return byModel, nil
+	return options, nil
 }
 
 // sessionModes drops a legacy session-mode list whose catalog the binding

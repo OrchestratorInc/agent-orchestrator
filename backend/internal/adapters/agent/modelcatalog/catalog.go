@@ -301,11 +301,11 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 
 // Discoverer implements the model-discovery port for production daemon wiring.
 type Discoverer struct {
-	CodexModels       CodexModelListFunc
-	ACPOptions        map[string]ACPOptionListFunc
-	ACPEfforts        map[string]ACPModelEffortsListFunc
-	ClaudeModels      ClaudeModelListFunc
-	ClaudeFingerprint ClaudeFingerprintFunc
+	CodexModels          CodexModelListFunc
+	ACPOptions           map[string]ACPOptionListFunc
+	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
+	ClaudeModels         ClaudeModelListFunc
+	ClaudeFingerprint    ClaudeFingerprintFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -318,10 +318,10 @@ type CodexModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) 
 // the value a session accepts is exactly the value the catalog advertised.
 type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
-// ACPModelEffortsListFunc additionally returns the effort option each
-// advertised model carries, probed by switching a disposable ACP session
-// through the catalog. Keyed by harness id like ACPOptionListFunc.
-type ACPModelEffortsListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error)
+// ACPModelEffortProbeFunc selects one advertised model in a short-lived ACP
+// session and returns the configuration catalog that model exposes. Keyed by
+// harness id like ACPOptionListFunc.
+type ACPModelEffortProbeFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
 // ClaudeModelListFunc obtains the Claude model IDs the configured provider
 // actually serves, in that provider's own ID format. It returns an error
@@ -340,6 +340,33 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 		markConfiguredProviders(ctx, &catalog, request)
 	}
 	return catalog, err
+}
+
+// ProbeModelEfforts probes the reasoning levels of one advertised model. It is
+// separate from catalog discovery so a probe timeout or refusal leaves the
+// model list untouched.
+func (d Discoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	model := strings.TrimSpace(request.Model)
+	if model == "" {
+		return ports.AgentModelEfforts{}, errors.New("a model is required to probe its efforts")
+	}
+	probe := d.ACPModelEffortProbes[request.AgentID]
+	if probe == nil || request.CredentialType != "" {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe is unavailable", request.AgentID)
+	}
+	request.Model = model
+	options, err := probe(ctx, request)
+	if err != nil {
+		return ports.AgentModelEfforts{}, errors.Errorf("%s ACP model effort probe: %w", request.AgentID, err)
+	}
+	efforts, defaultEffort := []string{}, ""
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
+		if efforts == nil {
+			efforts = []string{}
+		}
+	}
+	return ports.AgentModelEfforts{Efforts: efforts, DefaultEffort: defaultEffort}, nil
 }
 
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
@@ -365,16 +392,10 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		// The CLI and native provider cache include models ACP rejects. Only
 		// session/new's choices are valid for the sessions this picker starts.
 		list := d.ACPOptions[request.AgentID]
-		if list == nil && d.ACPEfforts[request.AgentID] == nil {
+		if list == nil {
 			return Base(request.AgentID), errors.Errorf("%s ACP model discovery is unavailable", request.AgentID)
 		}
-		var catalog ports.AgentModelCatalog
-		var err error
-		if effortsList := d.ACPEfforts[request.AgentID]; effortsList != nil {
-			catalog, err = discoverACPOptionCatalogWithEfforts(ctx, request, effortsList)
-		} else {
-			catalog, err = discoverACPOptionCatalog(ctx, request, list)
-		}
+		catalog, err := discoverACPOptionCatalog(ctx, request, list)
 		if err != nil {
 			return catalog, err
 		}
@@ -842,8 +863,16 @@ func compareVersions(a, b []int) int {
 	return 0
 }
 
-// acpEffortLevels reads one advertised effort option's levels, dropping the
-// "default" choice and duplicates, plus its current level when offered.
+func acpEffortOption(options []ports.ChatConfigOption) (ports.ChatConfigOption, bool) {
+	for _, option := range options {
+		if option.Type == ports.ChatConfigOptionSelect &&
+			(option.Category == "thought_level" || option.ID == "effort") {
+			return option, true
+		}
+	}
+	return ports.ChatConfigOption{}, false
+}
+
 func acpEffortLevels(option ports.ChatConfigOption) ([]string, string) {
 	var efforts []string
 	for _, choice := range option.Choices {
@@ -865,32 +894,8 @@ func discoverACPOptionCatalog(
 	request ports.AgentModelDiscoveryRequest,
 	list ACPOptionListFunc,
 ) (ports.AgentModelCatalog, error) {
-	return discoverACPOptionCatalogInternal(ctx, request, list, nil)
-}
-
-func discoverACPOptionCatalogWithEfforts(
-	ctx context.Context,
-	request ports.AgentModelDiscoveryRequest,
-	list ACPModelEffortsListFunc,
-) (ports.AgentModelCatalog, error) {
-	return discoverACPOptionCatalogInternal(ctx, request, nil, list)
-}
-
-func discoverACPOptionCatalogInternal(
-	ctx context.Context,
-	request ports.AgentModelDiscoveryRequest,
-	list ACPOptionListFunc,
-	effortsList ACPModelEffortsListFunc,
-) (ports.AgentModelCatalog, error) {
 	base := Base(request.AgentID)
-	var options []ports.ChatConfigOption
-	var effortsByModel map[string]ports.ChatConfigOption
-	var err error
-	if effortsList != nil {
-		options, effortsByModel, err = effortsList(ctx, request)
-	} else {
-		options, err = list(ctx, request)
-	}
+	options, err := list(ctx, request)
 	if err != nil {
 		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
@@ -924,35 +929,22 @@ func discoverACPOptionCatalogInternal(
 			})
 		}
 	}
+	// ACP advertises effort levels for the selected model only, so they stay on it.
+	var efforts []string
+	var defaultEffort string
+	if option, ok := acpEffortOption(options); ok {
+		efforts, defaultEffort = acpEffortLevels(option)
+	}
 	// OpenCode reports the selected model explicitly. Choice names are display
 	// labels, even when they say "Default" or end in " (default)".
 	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
 	// Only drivers that send Effort may expose levels: Docker Agent rejects any
 	// effort and Hermes drops it, and the composer auto-sends a fallback level.
-	if openCode {
-		if len(effortsByModel) > 0 {
-			for index := range models {
-				if option, ok := effortsByModel[models[index].ID]; ok {
-					models[index].Efforts, models[index].DefaultEffort = acpEffortLevels(option)
-				}
-			}
-		} else if selected != "" {
-			// ACP advertises effort levels for the selected model only, so they stay on it.
-			for _, option := range options {
-				if option.Type != ports.ChatConfigOptionSelect ||
-					(option.Category != "thought_level" && option.ID != "effort") {
-					continue
-				}
-				efforts, defaultEffort := acpEffortLevels(option)
-				for index := range models {
-					if models[index].ID == selected {
-						models[index].Efforts = efforts
-						models[index].DefaultEffort = defaultEffort
-					}
-				}
-				// A session advertises one effort option for the selected model; a second
-				// one would describe another model or repeat the same choices.
-				break
+	if openCode && selected != "" && len(efforts) > 0 {
+		for index := range models {
+			if models[index].ID == selected {
+				models[index].Efforts = efforts
+				models[index].DefaultEffort = defaultEffort
 			}
 		}
 	}
@@ -1129,8 +1121,8 @@ var catalogSchemaVersions = map[string]string{
 	"crush":       "path-labels-v1",
 	"kilocode":    "path-labels-v1",
 	"mimo-code":   "path-labels-v1",
-	"opencode":    "acp-model-options-v3",
-	"opencode-v2": "acp-model-options-v3",
+	"opencode":    "acp-model-options-v2",
+	"opencode-v2": "acp-model-options-v2",
 	"agy":         "gemini-dir-v1",
 	// Catalogs cached before Muse discovery used `muse acp` hold the old
 	// hardcoded list.

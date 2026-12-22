@@ -603,6 +603,11 @@ func (c *lanFakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projec
 	return c.Models(ctx, agentID, projectID, true)
 }
 
+func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string, string) (ports.AgentModelEfforts, error) {
+	c.calls++
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
+}
+
 // TestLANListenerServesCodexModelRoutesFromRealRouter pins the actual bug: the
 // LAN control block used to list the whole /api/v1/agents/codex prefix, so the
 // model routes mobile calls answered 404 even though the router mounts them.
@@ -628,6 +633,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/agents/codex/models?projectId=project%20one"},
 		{http.MethodPost, "/api/v1/agents/codex/models/refresh"},
+		{http.MethodGet, "/api/v1/agents/codex/models/efforts?model=gpt-5"},
 		{http.MethodPost, "/api/v1/agents/codex/probe"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
@@ -642,7 +648,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 			t.Fatalf("%s %s: got %d (%s) want 200 — LAN block must not swallow Codex model routes", tc.method, tc.path, resp.StatusCode, body)
 		}
 	}
-	if catalog.calls != 3 {
+	if catalog.calls != 4 {
 		t.Fatalf("catalog calls = %d, want 3 — requests never reached the real handler", catalog.calls)
 	}
 

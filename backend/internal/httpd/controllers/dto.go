@@ -2567,6 +2567,17 @@ type AgentModelsRefreshQuery struct {
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
 
+// AgentModelEffortsQuery selects one advertised model whose reasoning levels
+// to probe. The probe is independent from model discovery and never changes
+// the saved model list.
+type AgentModelEffortsQuery struct {
+	Model     string `query:"model" required:"true" description:"Model ID from the agent's catalog whose advertised reasoning levels to probe."`
+	ProjectID string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: effort probes are device-local."`
+}
+
+// AgentModelEffortsResponse is the reasoning levels one selected model advertised.
+type AgentModelEffortsResponse = ports.AgentModelEfforts
+
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.
 type ListUsageSessionsQuery struct {

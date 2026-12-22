@@ -1202,6 +1202,47 @@ func TestACPOptionCatalogKeepsTheSelectedModelsEfforts(t *testing.T) {
 	}
 }
 
+func TestProbeModelEffortsReadsTheSelectedNonDefaultModelsLevels(t *testing.T) {
+	var probed string
+	discoverer := Discoverer{ACPModelEffortProbes: map[string]ACPModelEffortProbeFunc{
+		"opencode-v2": func(_ context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			probed = request.Model
+			return []ports.ChatConfigOption{
+				{
+					ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "opencode-go/deepseek-v4.1-flash"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1"},
+						{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"},
+					},
+				},
+				{
+					ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+					Current: ports.ChatConfigOptionValue{Select: "high"},
+					Choices: []ports.ChatConfigOptionChoice{
+						{Value: "default", Name: "Default"},
+						{Value: "low", Name: "Low"},
+						{Value: "high", Name: "High"},
+						{Value: "max", Name: "Max"},
+					},
+				},
+			}, nil
+		},
+	}}
+	got, err := discoverer.ProbeModelEfforts(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "opencode-v2", Model: "opencode-go/deepseek-v4.1-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected non-default model", probed)
+	}
+	if !reflect.DeepEqual(got.Efforts, []string{"low", "high", "max"}) || got.DefaultEffort != "high" {
+		t.Fatalf("efforts = %v, default = %q; want [low high max] and high", got.Efforts, got.DefaultEffort)
+	}
+}
+
 // Only harnesses whose ACP driver sends Effort may advertise levels. Docker
 // Agent rejects any effort and Hermes, Cline and Devin drop it, so a picker
 // there would offer a choice the launch refuses or ignores.
@@ -1311,52 +1352,6 @@ func TestACPOptionCatalogReadsOnlyTheFirstEffortOption(t *testing.T) {
 	}
 	if model := got.Models[0]; !reflect.DeepEqual(model.Efforts, []string{"low", "high"}) || model.DefaultEffort != "high" {
 		t.Fatalf("efforts = %v, default = %q; want [low high] and high", model.Efforts, model.DefaultEffort)
-	}
-}
-
-// A probed catalog carries each model's own levels, so a model that is not
-// the ACP session's selected one still offers its effort choices in task setup.
-func TestACPOptionCatalogWithEffortsAttachesLevelsPerModel(t *testing.T) {
-	effortOption := func(current string, levels ...string) ports.ChatConfigOption {
-		option := ports.ChatConfigOption{
-			ID: "effort", Name: "Effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
-			Current: ports.ChatConfigOptionValue{Select: current},
-			Choices: []ports.ChatConfigOptionChoice{{Value: "default", Name: "Default"}},
-		}
-		for _, level := range levels {
-			option.Choices = append(option.Choices, ports.ChatConfigOptionChoice{Value: level})
-		}
-		return option
-	}
-	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, map[string]ports.ChatConfigOption, error) {
-		return []ports.ChatConfigOption{
-			{
-				ID: "model", Name: "Model", Category: "model", Type: ports.ChatConfigOptionSelect,
-				Current: ports.ChatConfigOptionValue{Select: "opencode-go/muse-ember-1.1"},
-				Choices: []ports.ChatConfigOptionChoice{
-					{Value: "opencode-go/muse-ember-1.1", Name: "Muse Ember 1.1", Group: "opencode-go"},
-					{Value: "opencode-go/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Group: "opencode-go"},
-					{Value: "opencode/nemotron-3.5-super-vl-free", Name: "Nemotron 3.5 Super VL Free", Group: "opencode"},
-				},
-			},
-			effortOption("default", "minimal", "max"),
-		}, map[string]ports.ChatConfigOption{
-			"opencode-go/muse-ember-1.1":          effortOption("default", "minimal", "low", "medium", "high", "xhigh", "max"),
-			"opencode-go/deepseek-v4.1-flash":     effortOption("high", "low", "high"),
-			"opencode/nemotron-3.5-super-vl-free": effortOption("default"),
-		}, nil
-	}
-	got, err := discoverACPOptionCatalogWithEfforts(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "opencode-v2"}, list)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "opencode-go/muse-ember-1.1", Label: "Muse Ember 1.1", Provider: "opencode-go", IsDefault: true, Efforts: []string{"minimal", "low", "medium", "high", "xhigh", "max"}},
-		{ID: "opencode-go/deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash", Provider: "opencode-go", Efforts: []string{"low", "high"}, DefaultEffort: "high"},
-		{ID: "opencode/nemotron-3.5-super-vl-free", Label: "Nemotron 3.5 Super VL Free", Provider: "opencode"},
-	}
-	if !reflect.DeepEqual(got.Models, want) {
-		t.Fatalf("models = %#v, want %#v", got.Models, want)
 	}
 }
 

@@ -6175,7 +6175,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6184,6 +6184,55 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}
 	if agent.promptParams.Prompt != nil {
 		t.Fatalf("discovery sent a prompt: %#v", agent.promptParams)
+	}
+}
+
+func TestProbeModelConfigOptionsSelectsTheRequestedModel(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "opencode-go/muse-ember-1.1", "opencode-go/muse-ember-1.1", "opencode-go/deepseek-v4.1-flash"),
+			selectConfigOption("effort", "Effort", "thought_level", "default", "default", "minimal", "max"),
+		},
+		setConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "opencode-go/deepseek-v4.1-flash", "opencode-go/muse-ember-1.1", "opencode-go/deepseek-v4.1-flash"),
+			selectConfigOption("effort", "Effort", "thought_level", "high", "default", "low", "high", "max"),
+		},
+	}
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil },
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	var fallback []string
+	got, err := driver.probeModelConfigOptions(context.Background(), t.TempDir(), "opencode-go/deepseek-v4.1-flash", &probeCleanup{
+		fallback: func(_ context.Context, sessionID string) error {
+			fallback = append(fallback, sessionID)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fallback) != 1 || fallback[0] != "claude-session-1" {
+		t.Fatalf("probe cleanup = %v, want the selected-model probe session removed", fallback)
+	}
+	agent.mu.Lock()
+	selected := agent.options["model"]
+	agent.mu.Unlock()
+	if selected != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("set config model = %q, want the requested model", selected)
+	}
+	var effort *ports.ChatConfigOption
+	for index := range got {
+		if got[index].Category == "thought_level" || got[index].ID == "effort" {
+			effort = &got[index]
+		}
+	}
+	if effort == nil || len(effort.Choices) != 4 || effort.Choices[2].Value != "high" {
+		t.Fatalf("probed options = %#v, want the selected model's effort choices", got)
+	}
+	if agent.promptParams.Prompt != nil {
+		t.Fatalf("effort probe sent a prompt: %#v", agent.promptParams)
 	}
 }
 
@@ -6204,12 +6253,12 @@ func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	var fallback []string
-	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
 		fallback: func(_ context.Context, sessionID string) error {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	}, false)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6237,12 +6286,12 @@ func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	var fallback []string
-	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
 		fallback: func(_ context.Context, sessionID string) error {
 			fallback = append(fallback, sessionID)
 			return errors.New("cleanup failed")
 		},
-	}, false)
+	})
 	if err != nil {
 		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
 	}
@@ -6280,7 +6329,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8831,7 +8880,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, _, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, false)
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

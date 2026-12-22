@@ -69,6 +69,7 @@ import {
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
+	agentModelEffortsQueryOptions,
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
 	modelCatalogAuthIssue,
@@ -1232,12 +1233,43 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudEffortsUnknown = isCloudProject &&
 		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
+	// A cloud project's Chat-capable harnesses come from the control plane, as a
+	// local project's come from the daemon.
+	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
+	const requiresTuiFallback =
+		selectedAgent !== "" &&
+		settings?.defaultSessionMode === "chat" &&
+		!(chatHarnesses ?? []).includes(selectedAgent);
+	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
+	const effortNeedsChatLaunch = !isCloudProject &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
+	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
+		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
+	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
+	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
+	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
+		selectedCatalogModel !== undefined && !selectedCatalogModel.isDefault &&
+		selectedCatalogModel.efforts === undefined
+		? selectedModel
+		: "";
+	const modelEffortsQuery = useQuery({
+		...agentModelEffortsQueryOptions(selectedAgent, modelScope, effortProbeModel, hostId),
+		enabled: effortProbeModel !== "",
+	});
+	const effortCatalogModels = useMemo(() => {
+		const efforts = modelEffortsQuery.data;
+		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
+		return catalogModels.map((item) => item.id === effortProbeModel && item.efforts === undefined
+			? { ...item, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort }
+			: item);
+	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
 	const resetEffortForModel = useCallback(
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
 	);
 	const { selected: effortModel } = useModelTuning({
-		models: cloudEffortsUnknown ? undefined : catalogModels,
+		models: cloudEffortsUnknown ? undefined : effortCatalogModels,
 		model: selectedModel,
 		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
@@ -1266,14 +1298,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		config: isCloudProject ? undefined : projectQuery.data?.config,
 		catalog: localCatalog,
 	});
-	// A cloud project's Chat-capable harnesses come from the control plane, as a
-	// local project's come from the daemon.
-	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
-	const requiresTuiFallback =
-		selectedAgent !== "" &&
-		settings?.defaultSessionMode === "chat" &&
-		!(chatHarnesses ?? []).includes(selectedAgent);
-	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
@@ -1304,11 +1328,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const effortNeedsChatLaunch = !isCloudProject &&
-		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
-	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
-		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
-	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
 	const requestedEffort = listsModelVariants(selectedAgent) || effortBlockedForLaunch
 		? undefined
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
@@ -1818,7 +1837,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The project's off-catalog pin is listed here too, so /new can re-select it, but
 	// it is never the default and stays out of the catalog the automatic picks read.
 	const chatModels = useMemo<ChatModel[]>(() => [
-		...catalogModels.map((item) => ({
+		...effortCatalogModels.map((item) => ({
 			id: item.id,
 			displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 			default: Boolean(item.isDefault),
@@ -1828,10 +1847,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
 		})),
-		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
+		...(unlistedProjectModel !== "" && !effortCatalogModels.some((item) => item.id === unlistedProjectModel)
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
-	], [catalogModels, catalogUsesModes, effortBlockedForLaunch, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	], [effortBlockedForLaunch, effortCatalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
 		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,

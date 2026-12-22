@@ -27,6 +27,9 @@ import (
 
 var (
 	modelCatalogLoadTimeout = 30 * time.Second
+	// modelEffortProbeTimeout bounds one selected-model effort probe. The probe
+	// is separate from model discovery, so a timeout never affects the model list.
+	modelEffortProbeTimeout = 15 * time.Second
 	// Retained for compatibility with focused tests that construct an obviously
 	// old timestamp; production freshness is calendar-day based below.
 	modelCatalogTrustWindow = 6 * time.Hour
@@ -377,6 +380,53 @@ func (s *Service) Models(ctx context.Context, agentID, scope string, refresh boo
 		return catalog, err
 	}
 	return s.gateModels(ctx, agentID, s.withModelUsage(ctx, agentID, catalog)), nil
+}
+
+// ProbeModelEfforts probes the reasoning levels one advertised model accepts.
+// It reads the model list only for discovery inputs, never overwrites the
+// cached catalog, and is bounded by its own timeout so a probe failure or
+// timeout leaves the discovered model list intact.
+func (s *Service) ProbeModelEfforts(ctx context.Context, agentID, scope, model string) (ports.AgentModelEfforts, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.AgentModelEfforts{}, err
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return ports.AgentModelEfforts{}, apierr.Invalid("MODEL_REQUIRED", "model is required", nil)
+	}
+	item, ok := s.agent(agentID)
+	if !ok {
+		return ports.AgentModelEfforts{}, apierr.NotFound("AGENT_NOT_FOUND", "Unknown agent adapter")
+	}
+	prober, ok := s.discoverer.(ports.AgentModelEffortProber)
+	if !ok {
+		return ports.AgentModelEfforts{}, apierr.NotImplemented("MODEL_EFFORT_PROBE_UNAVAILABLE", "Model effort probing is unavailable")
+	}
+	var binary string
+	if resolver, ok := item.Agent.(ports.AgentBinaryResolver); ok {
+		lock := s.resolverMu[agentID]
+		lock.Lock()
+		resolved, err := resolver.ResolveBinary(ctx)
+		lock.Unlock()
+		if err == nil {
+			binary = resolved
+		}
+	}
+	request, err := s.modelDiscoveryRequest(ctx, agentID, scope, binary)
+	if err != nil {
+		return ports.AgentModelEfforts{}, err
+	}
+	request.Model = model
+	probeCtx, cancel := context.WithTimeout(ctx, modelEffortProbeTimeout)
+	defer cancel()
+	efforts, err := prober.ProbeModelEfforts(probeCtx, request)
+	if err != nil {
+		return ports.AgentModelEfforts{}, apierr.InternalCause("MODEL_EFFORT_PROBE_FAILED", "Could not read the model's reasoning levels", err)
+	}
+	if efforts.Efforts == nil {
+		efforts.Efforts = []string{}
+	}
+	return efforts, nil
 }
 
 // ModelCatalog returns the persisted catalog without session-history enrichment.

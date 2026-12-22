@@ -3259,3 +3259,65 @@ func TestModelsAppliesModelGateWithoutCachingItsResult(t *testing.T) {
 		t.Fatalf("revalidation cached the gated catalog: %s", stored.CatalogJSON)
 	}
 }
+
+type effortProbingModelDiscoverer struct {
+	*fakeModelDiscoverer
+	probeCalls  atomic.Int32
+	probedModel string
+	probeErr    error
+}
+
+func (d *effortProbingModelDiscoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	d.probeCalls.Add(1)
+	d.probedModel = request.Model
+	if d.probeErr != nil {
+		return ports.AgentModelEfforts{}, d.probeErr
+	}
+	<-ctx.Done()
+	return ports.AgentModelEfforts{}, ctx.Err()
+}
+
+func TestModelEffortProbeTimeoutPreservesTheDiscoveredModelList(t *testing.T) {
+	previous := modelEffortProbeTimeout
+	modelEffortProbeTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { modelEffortProbeTimeout = previous })
+
+	base := successfulModelDiscoverer()
+	base.catalog = ports.AgentModelCatalog{
+		SelectionMode: ports.ModelSelectionCatalog,
+		Models: []ports.AgentModelInfo{
+			{ID: "opencode-go/muse-ember-1.1", Label: "Muse Ember 1.1", Provider: "opencode-go", IsDefault: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+			{ID: "opencode-go/deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash", Provider: "opencode-go"},
+		},
+		AllowCustom: false,
+		Source:      "acp",
+	}
+	discoverer := &effortProbingModelDiscoverer{fakeModelDiscoverer: base}
+	svc := newService([]agentregistry.HarnessAgent{
+		harnessAgent("opencode-v2", "OpenCode 2", nil),
+	}, &fakeModelCache{}, discoverer)
+
+	before, err := svc.Models(context.Background(), "opencode-v2", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.probeCalls.Load() != 0 {
+		t.Fatal("model discovery probed efforts")
+	}
+	if _, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "", "opencode-go/deepseek-v4.1-flash"); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("effort probe error = %v, want context deadline exceeded", err)
+	}
+	if discoverer.probedModel != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected model", discoverer.probedModel)
+	}
+	if discoverer.discoverCalls.Load() != 1 {
+		t.Fatalf("discoveries = %d, want the effort lookup not to rediscover", discoverer.discoverCalls.Load())
+	}
+	after, err := svc.Models(context.Background(), "opencode-v2", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Models, before.Models) || len(after.Models) != 2 {
+		t.Fatalf("models after probe timeout = %#v, want preserved %#v", after.Models, before.Models)
+	}
+}
