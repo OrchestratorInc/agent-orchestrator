@@ -225,6 +225,8 @@ func TestReviewRestoreCommand(t *testing.T) {
 				t.Fatalf("resume session id missing from options: %q", options)
 			}
 			for _, pair := range [][2]string{
+				{"-c", `shell_environment_policy.set.AO_PORT="3103"`},
+				{"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`},
 				{"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`},
 				{"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`},
 				{"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`},
