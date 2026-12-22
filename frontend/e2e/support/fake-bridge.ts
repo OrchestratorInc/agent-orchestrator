@@ -610,6 +610,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					closeStream: () => undefined,
 					onStreamEvent: unsubscribe,
 					agentBrowserUrl: async () => "",
+					desktopEndpoint: async () => null,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { __aoFakeUpdates: { setStatus: (status: UpdateStatus) => void } }).__aoFakeUpdates = {
@@ -1720,6 +1721,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					closeStream: () => undefined,
 					onStreamEvent: unsubscribe,
 					agentBrowserUrl: async () => "",
+					desktopEndpoint: async () => null,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { ao: unknown }).ao = ao;

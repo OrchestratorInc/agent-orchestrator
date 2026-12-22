@@ -1252,7 +1252,7 @@ const api = {
 		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
 			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		signOut: (account?: string) => ipcRenderer.invoke("cloud:signOut", account) as Promise<boolean | undefined>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
@@ -1362,6 +1362,9 @@ const api = {
 		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
 		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
 			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
+		/** Loopback HTTP/WS endpoints for a cloud session's isolated virtual desktop. */
+		desktopEndpoint: (baseUrl: string, orgId: string, sessionId: string) =>
+			ipcRenderer.invoke("cloudCp:desktopEndpoint", baseUrl, orgId, sessionId) as Promise<{ httpUrl: string; wsUrl: string } | null>,
 		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
 			const channel = `cloudCp:stream:${streamId}`;
 			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);

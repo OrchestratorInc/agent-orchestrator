@@ -1091,6 +1091,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: selectableModels
 			.filter((item) => item.lastUsedAt)
 			.sort((a, b) => Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? ""))[0]?.id ?? "";
+	// The model Cloud starts a session on when nobody named one. It is left for Cloud to apply.
+	const cloudNewSessionDefault = isCloudProject ? cloudCatalog?.newSessionDefault : undefined;
+	const cloudStartOption = cloudNewSessionDefault && !catalogUsesModes
+		? selectableModels.find((item) => item.id === cloudNewSessionDefault.model)?.id ?? "" : "";
 	// With nothing remembered, run, or configured, Claude Code opens on the newest Opus.
 	// A Cloud task opens on the model Cloud's catalog marks as its default, as its Chat
 	// does, rather than on whichever Opus row sorts first.
@@ -1141,6 +1145,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(rememberedModelIsValid ? rememberedModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
+		cloudStartOption ||
 		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		endpointDefaultOption ||
@@ -1169,7 +1174,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const daemonSeesProjectModel = daemonProjectValue("model") !== "" || daemonProjectValue("mode") !== "";
 	const daemonSeesProjectEffort = daemonProjectValue("effort") !== "";
 	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
-	const requestedModel = modelFromSettings ? undefined : isCloudProject
+	const cloudStartShown = cloudStartOption !== "" && !modelTouched && selectedModel === cloudStartOption &&
+		!rememberedModelIsValid && !projectModelIsValid && !orchestratorModelIsValid;
+	const requestedModel = modelFromSettings || cloudStartShown ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1246,7 +1253,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
-	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
+	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
+		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
+	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
 	const defaultEffortSupported =
 		!effortModel ||
 		effortModel.efforts === undefined ||
@@ -1310,6 +1319,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// only with the model: the daemon applies a saved effort only to a request
 		// that names no model, so beside a sent model it is sent too.
 		: !effortTouched && settingsEffortApplies && modelFromSettings && !daemonSeesProjectEffort
+		? undefined
+		: cloudStartShown && !effortTouched && !defaultEffortForSelectedAgent
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined

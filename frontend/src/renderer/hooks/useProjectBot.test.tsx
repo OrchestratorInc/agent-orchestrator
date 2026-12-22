@@ -2,9 +2,10 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAddNewOrchestratorRepos, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
+import { cloudMeQueryKey } from "../lib/cloud-offering";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "./useProjectBot";
 
-const { postMock, getMock, deleteMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
+const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
@@ -14,12 +15,12 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
 const cloud = vi.hoisted(() => ({
 	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
-	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn() },
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn(), createOrchestrator: vi.fn(), me: vi.fn() },
 }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
 vi.mock("./useCloudGitHubAppRepositories", () => ({
@@ -50,44 +51,64 @@ describe("useCreateOrchestratorProject", () => {
 	});
 });
 
-describe("useStartNewOrchestratorChat", () => {
+describe("useCreateCloudOrchestrator", () => {
+	const input = { name: "Nova", color: "violet", objective: "Keep my PR review queue clear", objectiveTemplate: "pr-reviewer" };
+	const me = (features: string[]) => ({ organizations: [{ id: "org-1", offering: { providers: ["nodeops"], features } }] });
 	beforeEach(() => {
-		postMock.mockReset();
-		getMock.mockReset();
+		cloud.client.me.mockReset();
+		cloud.client.createOrchestrator.mockReset().mockResolvedValue({ project: { id: "nova" } });
 	});
 
-	it("tries again when a session read fails to reach the daemon, and waits until the session is provisioned", async () => {
-		postMock.mockResolvedValue({ data: { state: "ready", session: { id: "s1" } } });
-		getMock
-			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
-			.mockResolvedValueOnce({ data: { session: { id: "s1", provisionState: "provisioning" } } })
-			.mockResolvedValue({ data: { session: { id: "s1", provisionState: "ready" } } });
-		const { result } = renderHook(() => useStartNewOrchestratorChat(), { wrapper });
-		await act(() => result.current("nova"));
-		expect(getMock).toHaveBeenCalledTimes(3);
+	it("sends the picked objective's template when the control plane takes it by the time of the create", async () => {
+		cloud.client.me.mockResolvedValue(me([]));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenLastCalledWith("org-1", { name: "Nova", color: "violet", objective: input.objective });
+		cloud.client.me.mockResolvedValue(me(["orchestrator.objectives"]));
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenLastCalledWith("org-1", input);
+	});
+
+	it("does not settle for an offering read that started before the create", async () => {
+		const queryClient = new QueryClient();
+		void queryClient.fetchQuery({ queryKey: [...cloudMeQueryKey, undefined, undefined], queryFn: () => new Promise((resolve) => setTimeout(() => resolve(me([])), 20)) });
+		cloud.client.me.mockResolvedValue(me(["orchestrator.objectives"]));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenCalledWith("org-1", input);
+	});
+
+	it("fails rather than drop the template when the offering cannot be read", async () => {
+		cloud.client.me.mockRejectedValue(new Error("offline"));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => expect(result.current.mutateAsync(input)).rejects.toThrow("offline"));
+		expect(cloud.client.createOrchestrator).not.toHaveBeenCalled();
+	});
+
+	it("does not read the offering without a template", async () => {
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), { wrapper });
+		await act(() => result.current.mutateAsync({ name: "Nova", color: "violet", objective: "Mine" }));
+		expect(cloud.client.me).not.toHaveBeenCalled();
+		expect(cloud.client.createOrchestrator).toHaveBeenCalledWith("org-1", { name: "Nova", color: "violet", objective: "Mine" });
 	});
 });
 
-it("makes, fills and starts a new orchestrator on the self-hosted machine given, never here", async () => {
+it("makes and fills a new orchestrator on the self-hosted machine given, never here", async () => {
 	postMock.mockReset();
 	getMock.mockReset();
-	hostPost.mockImplementation(async (path: string) =>
-		path.endsWith("ensure-chat") ? { data: { state: "ready", session: { id: "s1" } } } : { data: { project: { id: "nova" } } });
-	hostGet.mockResolvedValue({ data: { session: { id: "s1", provisionState: "ready" } } });
+	hostPost.mockResolvedValue({ data: { project: { id: "nova" } } });
 	const { result } = renderHook(() => ({
 		create: useCreateOrchestratorProject("box"),
 		addRepos: useAddNewOrchestratorRepos(undefined, "box"),
-		start: useStartNewOrchestratorChat("box"),
 	}), { wrapper });
 	await act(async () => {
 		const id = await result.current.create.mutateAsync({ name: "Nova", color: "violet" });
 		await result.current.addRepos(id, false, ["/srv/api"]);
-		await result.current.start(id);
 	});
-	expect(hostPost.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects", "/api/v1/projects/{id}/repos", "/api/v1/projects/{id}/orchestrator/ensure-chat"]);
-	expect(hostGet).toHaveBeenCalledTimes(1);
+	expect(hostPost.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects", "/api/v1/projects/{id}/repos"]);
 	expect(postMock).not.toHaveBeenCalled();
-	// This app still reads its own settings here; the new chat's session is read only there.
 	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
 });
 
@@ -133,6 +154,41 @@ it("takes out only the Cloud repositories an earlier try added", async () => {
 	cloud.client.addProjectRepository.mockImplementation(async () => void attached.push(repository("1", "web")));
 	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
 	await expect(result.current("nova", true, ["https://github.com/acme/web", "https://github.com/acme/gone"])).rejects.toThrow("acme/gone");
+	cloud.client.removeProjectRepository.mockResolvedValue({ repositories: [repository("9", "docs")] });
 	await result.current("nova", true, []);
 	expect(cloud.client.removeProjectRepository.mock.calls).toEqual([["org-1", "nova", "web"]]);
+});
+
+it("adds a new Cloud orchestrator's main repository first, then the rest side by side", async () => {
+	cloud.grants = ["a", "b", "c"].map((name) => ({ htmlUrl: `https://github.com/acme/${name}`, githubRepositoryId: name }));
+	cloud.client.listProjectRepositories.mockResolvedValue({ repositories: [] });
+	const pending = new Map<string, () => void>();
+	cloud.client.addProjectRepository.mockImplementation((_org: string, _project: string, id: string) => new Promise<void>((resolve) => pending.set(id, resolve)));
+	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
+	const added = result.current("p1", true, ["a", "b", "c"].map((name) => `https://github.com/acme/${name}`));
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["a"]));
+	pending.get("a")!();
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["a", "b", "c"]));
+	pending.get("b")!();
+	pending.get("c")!();
+	await added;
+});
+
+it("adds one at a time again once a retry removes the Cloud orchestrator's only repository", async () => {
+	cloud.grants = ["a", "b", "c"].map((name) => ({ htmlUrl: `https://github.com/acme/${name}`, githubRepositoryId: name }));
+	const url = (name: string) => `https://github.com/acme/${name}`;
+	cloud.client.listProjectRepositories.mockResolvedValueOnce({ repositories: [] });
+	cloud.client.addProjectRepository.mockReset().mockResolvedValue({});
+	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
+	await result.current("nova", true, [url("a")]);
+	cloud.client.listProjectRepositories.mockResolvedValue({ repositories: [{ githubRepositoryId: "a", name: "a", url: url("a") }] });
+	cloud.client.removeProjectRepository.mockReset().mockResolvedValue({ repositories: [] });
+	const pending = new Map<string, () => void>();
+	cloud.client.addProjectRepository.mockImplementation((_org: string, _project: string, id: string) => new Promise<void>((resolve) => pending.set(id, resolve)));
+	const added = result.current("nova", true, [url("b"), url("c")]);
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b"]));
+	pending.get("b")!();
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b", "c"]));
+	pending.get("c")!();
+	await added;
 });
