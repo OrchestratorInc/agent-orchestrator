@@ -109,6 +109,15 @@ it("leaves the language out when recognition is automatic", async () => {
 	expect(Socket.instances[0].url).not.toContain("language=");
 	await dictationClient.cancel();
 });
+it("leaves a saved language out when the selected engine detects it automatically", async () => {
+	localStorage.setItem("ao.dictation.language", "fr");
+	mocks.get.mockResolvedValue({
+		data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
+	});
+	await dictationClient.start();
+	expect(Socket.instances[0].url).not.toContain("language=");
+	await dictationClient.cancel();
+});
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];
 	const off = dictationClient.onEvent((event) => events.push(event));
