@@ -1,0 +1,133 @@
+package session
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+)
+
+// OrchestratorGreetingMessagePrefix starts the client message id of the note
+// that asks a new orchestrator for its first message. The chat hides the note,
+// so the orchestrator's own greeting is the first thing the user sees.
+const OrchestratorGreetingMessagePrefix = "orchestrator-greeting:"
+
+// orchestratorGreetingBudget bounds the background send of the greeting note:
+// it waits for the new session's agent to come up.
+const orchestratorGreetingBudget = 5 * time.Minute
+
+// orchestratorGreetingRetry is how often the greeting tries again while the new
+// chat is still starting: a chat starts after its session returns, and a send
+// before its agent is up finds no chat to deliver to.
+const orchestratorGreetingRetry = 500 * time.Millisecond
+
+// clientMessageSender is the manager's send with an idempotency key, so a
+// retried greeting never asks twice.
+type clientMessageSender interface {
+	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
+}
+
+// wantsOrchestratorGreeting reports whether the orchestrator about to start is
+// the first one of a project made in the New orchestrator pop-up: its identity
+// is set up and no orchestrator ever ran in the project. Only that one greets.
+// A start that failed never ran, so the Retry after it still greets.
+func (s *Service) wantsOrchestratorGreeting(ctx context.Context, projectID domain.ProjectID, project domain.ProjectRecord) bool {
+	identity := project.Config.Identity
+	if identity == nil || !identity.SetUp {
+		return false
+	}
+	before, err := s.List(ctx, ListFilter{ProjectID: projectID, OrchestratorOnly: true})
+	if err != nil {
+		return false
+	}
+	for _, sess := range before {
+		if sess.ProvisionState.WithDefault() != domain.SessionProvisionFailed {
+			return false
+		}
+	}
+	return true
+}
+
+// SetOrchestratorMode supplies the current interface mode for V2-only startup messages.
+func (s *Service) SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode) {
+	s.orchestratorMode = mode
+}
+
+// greetReturningOrchestrator covers explicit restores and resumes as well as
+// EnsureChat bringing back an ended conversation.
+func (s *Service) greetReturningOrchestrator(ctx context.Context, sess domain.Session) {
+	if sess.Kind != domain.KindOrchestrator || sess.Mode != domain.SessionModeChat {
+		return
+	}
+	project, ok, err := s.store.GetProject(ctx, string(sess.ProjectID))
+	if err == nil && ok {
+		s.greetOrchestrator(ctx, project, sess, false)
+	}
+}
+
+// greetOrchestrator sends one hidden note per start. Retries share its id,
+// while a restored conversation must not deduplicate a later start.
+func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, first bool) {
+	if sess.Mode != domain.SessionModeChat || project.Config.Identity == nil || !project.Config.Identity.SetUp || project.Config.Paused {
+		return
+	}
+	if s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return
+	}
+	id := sess.ID
+	text := orchestratorStartupSummary(project)
+	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
+	if first {
+		text = orchestratorGreetingPrompt(project)
+	} else {
+		clientMessageID += ":" + uuid.NewString()
+	}
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		send := func() error {
+			if sender, ok := s.manager.(clientMessageSender); ok {
+				return sender.SendWithClientMessageID(bg, id, text, clientMessageID)
+			}
+			return s.manager.Send(bg, id, text, nil)
+		}
+		err := send()
+		for errors.Is(err, chatsvc.ErrNoController) {
+			select {
+			case <-bg.Done():
+				err = bg.Err()
+			case <-time.After(orchestratorGreetingRetry):
+				err = send()
+			}
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("session: greet new orchestrator", "projectID", project.ID, "sessionID", id, "error", err)
+		}
+	}()
+}
+
+func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
+	in := orchestratorv2.GreetingInput{Name: strings.TrimSpace(project.DisplayName)}
+	if identity := project.Config.Identity; identity != nil {
+		if n := strings.TrimSpace(identity.Name); n != "" {
+			in.Name = n
+		}
+		in.Objective = identity.Objective
+		in.NeedsRules = identity.ObjectiveRules == ""
+		in.Ready = identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
+		in.Watching = identity.PRWatch
+	}
+	return orchestratorv2.Greeting(in)
+}
+
+// orchestratorStartupSummary has the orchestrator tell the user what they will get from it. It reads its schedule and
+// watched PRs first so it says only what is true, but it never explains how it works: that is its own business.
+func orchestratorStartupSummary(project domain.ProjectRecord) string {
+	return orchestratorv2.StartupSummary(project.ID)
+}

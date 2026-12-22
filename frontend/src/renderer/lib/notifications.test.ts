@@ -928,6 +928,15 @@ describe("createNotificationsTransport", () => {
 		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
 	});
 
+	it.each(["turn_finished", "orchestrator_message"] as const)("marks %s watched when the person is already reading that chat", (type) => {
+		setWindowState({ focused: true, visible: true });
+		createNotificationsTransport(queryClient(), () => "mer-1").connect();
+
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ type, title: "checkout-flow replied" }));
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
+	});
+
 	it.each(["ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(
 		"leaves the %s notification unwatched for the focused active session",
 		(type) => {

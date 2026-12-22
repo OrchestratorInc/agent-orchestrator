@@ -2,6 +2,7 @@ package domain
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -12,9 +13,10 @@ type SessionTransfer struct {
 	TransferID string                `json:"transferId"`
 	Source     SessionTransferSource `json:"source"`
 	// RepoKey identifies the repository; the destination project must match it.
-	RepoKey string `json:"repoKey"`
-	Branch  string `json:"branch"`
-	HeadSHA string `json:"headSha"`
+	RepoKey        string `json:"repoKey"`
+	CurrentRepoKey string `json:"currentRepoKey,omitempty"`
+	Branch         string `json:"branch"`
+	HeadSHA        string `json:"headSha"`
 	// PreservedRef names the uncommitted work in the bundle; empty when there was none.
 	PreservedRef string `json:"preservedRef,omitempty"`
 	// Archive is the one file the move carries; nil when origin has all the
@@ -42,6 +44,8 @@ type SessionTransfer struct {
 	IssueID         IssueID         `json:"issueId,omitempty"`
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty"`
 	PullRequests    []string        `json:"pullRequests,omitempty"`
+	// Artifacts counts the artifact files the move leaves on the source.
+	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
 }
 
 // SessionTransferSource names the session a transfer came from.
@@ -85,6 +89,21 @@ type SessionMovedTo struct {
 
 // Pending reports a move that was prepared but not yet finished.
 func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
+
+// CurrentRepoKey returns key under its repository's current name when renames records a rename, or "".
+func CurrentRepoKey(key string, renames []RepositoryRename) string {
+	for _, r := range renames {
+		if key == r.Host+"/"+r.OldName {
+			return r.Host + "/" + r.Name
+		}
+	}
+	return ""
+}
+
+// RepoKeysMatch reports whether a and b share a non-empty repository key.
+func RepoKeysMatch(a, b []string) bool {
+	return slices.ContainsFunc(a, func(key string) bool { return key != "" && slices.Contains(b, key) })
+}
 
 // TransferRepoKey names the repository a move must find on the other
 // computer: RepositoryKey, or the remote without credentials when it names no
