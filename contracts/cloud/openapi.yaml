@@ -7631,9 +7631,11 @@ paths:
       description: >-
         Steer a message whose turn is still queued into the session's running
         turn, instead of leaving it to run as a turn of its own. The text
-        steered is the queued message's own; a steer carries text alone, so a
-        message with files (or with no text) is refused and runs as its own
-        turn. Allowed for whoever may stop the
+        steered is the queued message's own. Its files are placed in the
+        agent's workspace and named to it when offering.features lists
+        queued-steer-attachments; without that, or for a session whose
+        connected worker predates it, a message with files is refused and
+        runs as its own turn with them. Allowed for whoever may stop the
         queued turn (see deleteQueuedMessage) and, like a steer, only with the
         composer lease. Answers chat.turn_steer_requested naming the queued
         turn (payload.queuedTurnId). The message leaves the queue only once
@@ -7682,8 +7684,9 @@ paths:
             TURN_NOT_QUEUED: the agent started on the message, or it ended.
             TURN_NOT_STEERABLE: no running turn can take guidance (nothing is
             running, or its agent cannot steer); the message stays queued.
-            STEER_CONTENT_UNSUPPORTED: the message has files or no text,
-            which a steer cannot carry; it stays queued. STEER_IN_PROGRESS: a
+            STEER_CONTENT_UNSUPPORTED: the message has files the session's
+            worker cannot bring into a running turn; it stays queued and runs
+            next with them. STEER_IN_PROGRESS: a
             steer of this message is already in flight.
             COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the
             composer.
@@ -13442,7 +13445,8 @@ components:
             edited (editQueuedMessage), queued-delete when a queued message can
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
-            turn (steerQueuedMessage), turn-retry when a failed turn can be
+            turn (steerQueuedMessage), queued-steer-attachments when such a
+            steer brings the message's files, turn-retry when a failed turn can be
             sent again (retryTurn), message-rerun when an answered message
             can be edited and run again on a new conversation branch and the
             branches switched (rerunEditedMessage, getChatBranches,
@@ -18036,7 +18040,11 @@ components:
       type: object
       additionalProperties: false
       required: [text]
-      description: Guidance for the running turn. SendMessageInput with the mentions a message may carry.
+      description: >-
+        Guidance for the running turn. SendMessageInput with the mentions a
+        message may carry. It takes no files: guidance with files is sent as a
+        message (sendMessage), which queues behind the running turn, and then
+        steered in with steerQueuedMessage.
       properties:
         text:
           type: string
@@ -23659,6 +23667,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -23751,6 +23771,18 @@ components:
               format: uuid
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -23806,6 +23838,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:

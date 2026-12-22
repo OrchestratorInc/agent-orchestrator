@@ -5441,6 +5441,7 @@
 	"chat.automation.screenshots_many": "{{count}} эталонных скриншотов",
 	"chat.automation.screenshots_other": "{{count}} эталонного скриншота",
 	"chat.automation.steered": "Скорректировано",
+	"chat.steerFilesUnsupported": "Не удалось скорректировать: агент этого сеанса не принимает файлы во время выполнения хода. Сообщение остаётся в очереди и будет выполнено следующим вместе с файлами.",
 	"chat.automation.reviewComments_one": "<strong>{{count}} комментарий ревью</strong> в <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_few": "<strong>{{count}} комментария ревью</strong> в <pr>#{{number}}</pr>",
 	"chat.automation.reviewComments_many": "<strong>{{count}} комментариев ревью</strong> в <pr>#{{number}}</pr>",
