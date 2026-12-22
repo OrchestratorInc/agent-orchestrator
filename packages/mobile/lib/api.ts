@@ -1333,6 +1333,8 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
+	/** Cloud starts a session on the default row itself when none is sent. */
+	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {

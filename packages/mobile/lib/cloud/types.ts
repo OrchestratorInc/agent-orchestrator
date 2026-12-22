@@ -61,7 +61,7 @@ export type CloudMe = {
 
 // ---- Projects ---------------------------------------------------------------
 
-export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; reasoningEffort?: string } };
+export type CloudRoleConfig = { agent?: string; agentConfig?: { model?: string; effort?: string; reasoningEffort?: string } };
 
 export type CloudProjectConfig = {
 	worker?: CloudRoleConfig;
@@ -504,6 +504,7 @@ export type CloudChatModels = {
 	source?: string;
 	cliVersion?: string;
 	accountListed?: boolean;
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 };
 
 // ---- Terminal ---------------------------------------------------------------
