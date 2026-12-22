@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { aoBridge } from "../lib/bridge";
@@ -71,7 +71,7 @@ vi.mock("../lib/session-view-chunk", () => ({
 vi.mock("./CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 beforeEach(() => usePilotLayoutStore.setState({ layout: initialLayout(PILOT_PROJECT, "p1") }));
 afterEach(() => {
-	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-groups." + PILOT_PROJECT); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
+	localStorage.removeItem("ao.pilot.project"); localStorage.removeItem("ao.pilot.agent-collapsed"); localStorage.removeItem(PILOT_LAYOUT_STORAGE_KEY);
 	cleanup(); vi.restoreAllMocks(); navigate.mockReset();
 });
 
@@ -129,29 +129,46 @@ it("keeps other creators' plans read-only without desktop enrollment", async () 
 	expect(screen.queryByLabelText("Edit T-1")).toBeNull();
 });
 
-it("groups agents from either machine without mixing identical session IDs", async () => {
-	mount(true);
-	fireEvent.click(await screen.findByRole("button", { name: "Add group" }));
-	fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Build team" } });
-	fireEvent.click(screen.getByRole("button", { name: "Save group" }));
-	const groupSelect = screen.getByLabelText("Move Remote chat to group") as HTMLSelectElement;
-	const id = groupSelect.options[1].value;
-	fireEvent.change(groupSelect, { target: { value: id } });
-	expect((screen.getByLabelText("Move Local chat to group") as HTMLSelectElement).value).toBe("");
-	const group = screen.getByRole("button", { name: "Build team, 1 agent" });
-	fireEvent.click(group);
+it("groups every shared project's agents by project and role, and keeps the collapsed state", async () => {
+	vi.spyOn(aoBridge.remotes, "taskTree").mockResolvedValue({ actor: "pc-worker", progress: group.progress, tasks: [group] });
+	const other = (hostId?: string) => ({ id: "aoq-other", name: "Other project", hostId,
+		sessions: [{ id: "o1", title: "Other worker", kind: "worker", provider: "codex" }] }) as WorkspaceSummary;
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+		<PilotWorkspace remoteId="paired" connected composing sidebarOpen onRetry={vi.fn()}
+			local={[{ id: PILOT_PROJECT, sessions: [{ id: "p-orch", title: "Lead", kind: "orchestrator", provider: "claude-code" }, { id: "w1", title: "Local chat", kind: "worker", provider: "codex" }] } as WorkspaceSummary, other()]}
+			remote={[{ id: PILOT_PROJECT, hostId: "paired", sessions: [{ id: "w1", title: "Remote chat", kind: "worker", provider: "codex" }] } as WorkspaceSummary]}>
+			<div />
+		</PilotWorkspace>
+	</TooltipProvider></QueryClientProvider>);
+	// Agents of a project that is not selected show too, and each project lists its roles.
+	expect(await screen.findByText("Other worker")).toBeTruthy();
+	const shared = within(screen.getByRole("region", { name: "Shared tasks" }));
+	expect(shared.getByRole("group", { name: "Shared tasks Orchestrator" })).toBeTruthy();
+	expect(shared.getByRole("group", { name: "Shared tasks Worker" })).toBeTruthy();
+	expect(shared.getByText("Remote chat")).toBeTruthy();
+	expect(shared.getByText("Local chat")).toBeTruthy();
+	expect(within(screen.getByRole("region", { name: "Other project" })).getByRole("group", { name: "Other project Worker" })).toBeTruthy();
+	// Collapse a role group, then a project group. AO saves both on the device.
+	fireEvent.click(shared.getByRole("button", { name: "Worker, 2 agents" }));
 	expect(screen.queryByText("Remote chat")).toBeNull();
-	expect(screen.getByText("Local chat")).toBeTruthy();
-	const layout = JSON.parse(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)!);
-	expect(layout.groups[0].collapsed).toBe(true);
-	fireEvent.click(screen.getByRole("button", { name: "Remove Build team" }));
-	expect(screen.getByText("Remote chat")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "Other project, 1 agent" }));
+	expect(screen.queryByText("Other worker")).toBeNull();
+	expect(JSON.parse(localStorage.getItem("ao.pilot.agent-collapsed")!).sort()).toEqual([PILOT_PROJECT + "/worker", "aoq-other"]);
+	cleanup();
+});
+
+it("removes the data of the old manual agent groups", async () => {
+	localStorage.setItem("ao.pilot.agent-groups." + PILOT_PROJECT, "{}");
+	mount(true);
+	await screen.findByText("Local chat");
+	expect(localStorage.getItem("ao.pilot.agent-groups." + PILOT_PROJECT)).toBeNull();
+	expect(screen.queryByRole("button", { name: "Add group" })).toBeNull();
 });
 
 it("lists orchestrator sessions in the agent list with an Orchestrator label", async () => {
 	mount(true, undefined, "pc-worker", [group], [{ id: "proj-orchestrator-1", title: "Project orchestrator", kind: "orchestrator", provider: "claude-code" }]);
 	expect(await screen.findByText("Project orchestrator")).toBeTruthy();
-	expect(screen.getByText(/Claude · Orchestrator/)).toBeTruthy();
+	expect(screen.getByRole("group", { name: "Shared tasks Orchestrator" })).toBeTruthy();
 	expect(screen.queryByText(/Local chat.*Orchestrator/)).toBeNull();
 });
 

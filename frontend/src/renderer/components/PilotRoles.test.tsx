@@ -7,6 +7,9 @@ import { PILOT_PROJECT, type QueueRoles } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import type { WorkspaceSession } from "../types/workspace";
 import { PilotAgentGroups } from "./PilotAgentGroups";
+
+const list = (...entries: { session: WorkspaceSession; host?: string }[]) =>
+	<PilotAgentGroups projects={[{ id: PILOT_PROJECT, name: "Shared tasks", entries }]} activeProject={PILOT_PROJECT} select={vi.fn()} />;
 import { applyRoleChoice, PilotRolePicker, PilotRoleRequests, queueRoleOf } from "./PilotRoles";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -41,7 +44,7 @@ it("shows each agent's role and lets the Principal change it from the agent menu
 	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles);
 	const changeRole = vi.spyOn(aoBridge.remotes, "changeRole").mockResolvedValue({ ok: true });
 	const unknown = { session: session("ao-5", "Carol") };
-	wrap(<PilotAgentGroups project={PILOT_PROJECT} entries={[alice, bob, unknown]} select={vi.fn()} />);
+	wrap(list(alice, bob, unknown));
 	expect(await screen.findByText(/Planner/)).toBeTruthy();
 	expect(screen.getByText(/Requested Orchestrator/)).toBeTruthy();
 	await userEvent.click(screen.getByRole("button", { name: "Agent menu for Bob" }));
@@ -56,7 +59,7 @@ it("shows each agent's role and lets the Principal change it from the agent menu
 it("shows the error when the home refuses a role change", async () => {
 	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue(roles);
 	vi.spyOn(aoBridge.remotes, "changeRole").mockResolvedValue({ code: "TASK_FORBIDDEN", error: "Only the Principal can set a role" });
-	wrap(<PilotAgentGroups project={PILOT_PROJECT} entries={[alice]} select={vi.fn()} />);
+	wrap(list(alice));
 	await userEvent.click(await screen.findByRole("button", { name: "Agent menu for Alice" }));
 	await userEvent.click(await screen.findByRole("menuitemradio", { name: "Worker" }));
 	expect((await screen.findByRole("alert")).textContent).toBe("Only the Principal can set a role");
@@ -64,7 +67,7 @@ it("shows the error when the home refuses a role change", async () => {
 
 it("hides the role menu from an agent identity", async () => {
 	vi.spyOn(aoBridge.remotes, "queueRoles").mockResolvedValue({ ...roles, actor: "codex-a" });
-	wrap(<><PilotAgentGroups project={PILOT_PROJECT} entries={[alice]} select={vi.fn()} /><PilotRoleRequests project={PILOT_PROJECT} entries={[alice]} /></>);
+	wrap(<>{list(alice)}<PilotRoleRequests project={PILOT_PROJECT} entries={[alice]} /></>);
 	expect(await screen.findByText(/Planner/)).toBeTruthy();
 	expect(screen.queryByRole("button", { name: "Agent menu for Alice" })).toBeNull();
 	expect(screen.queryByRole("region", { name: "Role requests" })).toBeNull();

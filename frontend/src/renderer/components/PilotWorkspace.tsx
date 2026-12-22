@@ -16,7 +16,6 @@ import type { ThemePreference } from "../lib/theme";
 import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 import { PilotAgentGroups } from "./PilotAgentGroups";
-import { PilotRoleRequests } from "./PilotRoles";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -301,8 +300,12 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		reveal({ kind: "tasks", project: id });
 	};
 	const online = Boolean(connected && closet);
-	const sessions = [pc, closet].flatMap(w => w ? sortedSessions(w.sessions).filter(s => !s.isTerminated)
-		.map(s => ({ session: s, host: w.hostId })) : []);
+	// The agents of every shared project on both machines, not only the selected project.
+	const agentProjects = [...projects].map(([id, name]) => {
+		const { pc: here, closet: there } = hostOf(id);
+		return { id, name, entries: [here, there].flatMap(w => w ? sortedSessions(w.sessions).filter(s => !s.isTerminated)
+			.map(s => ({ session: s, host: w.hostId })) : []) };
+	});
 	const machinesOf = (id: string) => {
 		const hosts = hostOf(id);
 		return { remoteId, project: id, pc: !!hosts.pc, online: Boolean(connected && hosts.closet) };
@@ -331,9 +334,8 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					{dialog && <ProjectDialog remoteId={remoteId} connected={connected} close={() => setDialog(undefined)} select={choose}
 						existing={dialog === "link" ? { id: project, name: projects.get(project)!, pc: !!pc, remote: !!closet } : undefined} />}
 					<div><small>Agents</small><button disabled={!pc && !online} onClick={() => newAgent()} aria-label="Start a new agent"><MessageSquarePlus width={17} /></button></div>
-					<PilotRoleRequests project={project} entries={sessions} />
-					<PilotAgentGroups key={project} project={project} entries={sessions} activeId={activeId} activeHost={activeHost}
-						select={({ session, host }) => reveal({ kind: "chat", project, session: session.id, host })} />
+					<PilotAgentGroups projects={agentProjects} activeProject={project} activeId={activeId} activeHost={activeHost}
+						select={(id, { session, host }) => reveal({ kind: "chat", project: id, session: session.id, host })} />
 					<SidebarUsageSummary hosts={[{ hostId: remoteId, label: "the-closet", status: connected ? "connected" : "offline" }]} />
 					<footer><span><Laptop width={15} />PC <small>Local</small></span>
 						<span><Server width={15} />the-closet {connected ? <small className="pilot-green">Online</small> : <button onClick={onRetry}>Retry</button>}</span>

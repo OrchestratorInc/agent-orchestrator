@@ -33,12 +33,15 @@ The main area is a set of panes. Each pane has a row of tabs and shows one tab a
 
 The role on a Chat tab comes from the task queue. If the queue has no role for the agent, AO shows the session kind: Worker or Orchestrator.
 
-## Group agents
+## Agent list
 
-Select **Add group** under Agents and enter a name. Use the list beside an agent to move it into a group.
-A group can contain agents from both machines. Select its name to show or hide the agents.
-Use the pencil to rename the group or the trash button to remove it. Removing a group moves its agents to Ungrouped.
-AO saves the groups for each project on this device.
+The agent list shows the agents of all shared projects on PC and on the-closet. It does not depend on the project that you selected. It includes orchestrator sessions.
+
+The list has two levels. The first level is the project. The second level is the role: Planner, Orchestrator, Chief, Worker, Thread, then Other. A role group shows only if it has agents. The role comes from the task queue. If the queue has no role for the agent, AO uses the session kind.
+
+Select the name of a project or of a role to show or hide its agents. AO saves this state on this device. Select an agent to show its Chat tab, as described in [Panes](#panes-and-tabs).
+
+AO does not support manual agent groups. AO deletes the group data that an earlier version saved on this device.
 
 ## Plan a task
 
@@ -145,7 +148,7 @@ Click an existing conversation in the sidebar to return to the same native sessi
 
 ## Agent roles
 
-Each agent in a shared project has one queue role: **Worker**, **Planner** or **Orchestrator**. New agents and agents that existed before roles are workers. The role shows after the provider in the agent list.
+Each agent in a shared project has one queue role: **Worker**, **Planner** or **Orchestrator**. New agents and agents that existed before roles are workers. The agent list puts the agent in the group of its role.
 
 | Role | Queue permissions |
 | --- | --- |
