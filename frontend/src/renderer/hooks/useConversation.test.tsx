@@ -1,5 +1,5 @@
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -1887,10 +1887,14 @@ describe("controller recovery", () => {
 		const client = new QueryClient();
 		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
 		const session = { id: "ao-1", status: "merged", isTerminated: false };
-		client.setQueryData(workspaceQueryKey, [{ sessions: [session] }]);
+		const stale = [{ sessions: [session] }];
+		client.setQueryData(workspaceQueryKey, stale);
 		client.setQueryData(["session", session.id], session);
 		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
-		const { result } = renderHook(() => useConversationCommands(session.id), {
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
+			return useConversationCommands(session.id);
+		}, {
 			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 		});
 		await act(async () => {

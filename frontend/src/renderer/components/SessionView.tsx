@@ -951,9 +951,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		},
 		onSettled: async (_data, error, id) => {
-			if (apiErrorCode(error) === "SESSION_TERMINATED") markSessionArchived(queryClient, id, hostId);
+			const archived = apiErrorCode(error) === "SESSION_TERMINATED";
+			if (archived) markSessionArchived(queryClient, id, hostId);
 			await Promise.all([
-				refreshWorkspaces(),
+				!archived && refreshWorkspaces(),
 				queryClient.invalidateQueries({ queryKey: conversationQueryKey(id, hostId) }),
 			]);
 		},
