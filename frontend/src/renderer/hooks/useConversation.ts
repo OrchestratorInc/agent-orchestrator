@@ -2815,10 +2815,10 @@ export function useConversationCommands(
 			invalidate();
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
-		onError: (error) => {
+		onError: async (error) => {
 			invalidate();
 			if (sessionId && apiErrorCode(error) === "SESSION_TERMINATED") {
-				markSessionArchived(queryClient, sessionId, hostId);
+				await markSessionArchived(queryClient, sessionId, hostId);
 				return;
 			}
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });

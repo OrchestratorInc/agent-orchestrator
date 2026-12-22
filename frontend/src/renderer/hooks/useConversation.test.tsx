@@ -1890,6 +1890,8 @@ describe("controller recovery", () => {
 		const stale = [{ sessions: [session] }];
 		client.setQueryData(workspaceQueryKey, stale);
 		client.setQueryData(["session", session.id], session);
+		const pending = deferred<typeof session>();
+		const read = client.fetchQuery({ queryKey: ["session", session.id], queryFn: () => pending.promise, staleTime: 0 }).catch(() => undefined);
 		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
 		const { result } = renderHook(() => {
 			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
@@ -1900,6 +1902,8 @@ describe("controller recovery", () => {
 		await act(async () => {
 			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
 		});
+		pending.resolve(session);
+		await read;
 		const archived = { ...session, isTerminated: true };
 		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
 		expect(client.getQueryData(["session", session.id])).toEqual(archived);

@@ -204,7 +204,11 @@ export const workspaceQueryKeyForHost = (hostId?: string) => hostId ? remoteWork
 export const remoteProjectsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "projects"] as const;
 export const remoteSessionsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "sessions"] as const;
 
-export function markSessionArchived(queryClient: QueryClient, sessionId: string, hostId?: string) {
+export async function markSessionArchived(queryClient: QueryClient, sessionId: string, hostId?: string) {
+	await Promise.all([
+		queryClient.cancelQueries({ queryKey: workspaceQueryKeyForHost(hostId), exact: true }),
+		!hostId && queryClient.cancelQueries({ queryKey: ["session", sessionId], exact: true }),
+	]);
 	const archive = (session: WorkspaceSession): WorkspaceSession =>
 		session.id === sessionId && !session.cloud && !session.isTerminated ? { ...session, isTerminated: true } : session;
 	queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId), (workspaces) =>
