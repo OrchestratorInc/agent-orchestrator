@@ -5545,6 +5545,7 @@ describe("post-paint snapshot deferral", () => {
 		await act(async () => { await sendDesktopAnnotationToChat(sessionId, { text: "[Cloud Desktop region]" }); });
 		expect(composerWireText(field)).toContain("look at this");
 		expect(readChatSessionDraft(sessionId).composer.text).toContain("look at this");
+		await act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
 	});
 
 	it("defers snapshot publication past paint and coalesces rapid keystrokes", async () => {
