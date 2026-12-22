@@ -1,6 +1,10 @@
-package orchestratorshell
+package orchestratorshell_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
+)
 
 func TestAllowed(t *testing.T) {
 	// Outside every temp folder, which is writable too.
@@ -71,7 +75,7 @@ func TestAllowed(t *testing.T) {
 		"cp -RL /repo/shots " + artifacts + "/shots",
 	}
 	for _, command := range allowed {
-		if ok, reason := Allowed(command, artifacts); !ok {
+		if ok, reason := localshell.Orchestrator.Allowed(command, artifacts); !ok {
 			t.Errorf("Allowed(%q) = false (%s), want true", command, reason)
 		}
 	}
@@ -204,7 +208,7 @@ func TestAllowed(t *testing.T) {
 		"cp -R /repo/shots " + artifacts + "/shots",
 	}
 	for _, command := range refused {
-		if ok, _ := Allowed(command, artifacts); ok {
+		if ok, _ := localshell.Orchestrator.Allowed(command, artifacts); ok {
 			t.Errorf("Allowed(%q) = true, want false", command)
 		}
 	}

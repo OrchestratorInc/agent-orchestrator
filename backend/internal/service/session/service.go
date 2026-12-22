@@ -2551,6 +2551,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
+	case errors.Is(err, ports.ErrWalledUnsupported):
+		return apierr.Conflict("WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
 		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
@@ -2660,6 +2662,10 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_USAGE_LIMITED",
 			"The agent's account reached its usage limit. Move the session to another account, or resume it after the limit resets.", nil)
 	case errors.Is(err, ports.ErrChatResumeFailed):
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apierr.Conflict("CHAT_RESUME_FAILED",
+				"The agent timed out while resuming. Your Orchestrator history is still available.", nil)
+		}
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):

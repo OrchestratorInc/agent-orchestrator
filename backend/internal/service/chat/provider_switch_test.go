@@ -1641,6 +1641,62 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	}
 }
 
+func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	running, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["long task"] == domain.TurnStateRunning
+	})
+	_, err = h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first follow-up", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "pick-claude", QueueWhenBusy: true}
+	message := ports.ChatUserMessage{Text: "over to Claude", Origin: domain.MessageOriginHuman, ClientMessageID: "for-claude"}
+	turn, switched, err := switchAndSend(ctx, h, testSession, request, message)
+	if err != nil || switched || turn.State != domain.TurnStateQueued {
+		t.Fatalf("queued switch = %+v, switched %v, err %v", turn, switched, err)
+	}
+	request.Model = "claude-target-model"
+	request.IdempotencyKey = "latest-pick"
+	if _, err := h.svc.SwitchProviderReport(ctx, testSession, request); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
+		if err := h.ctrl.BeginIdleProviderSwitchHandoff(ctx, ""); !errors.Is(err, chatsvc.ErrTurnRunning) {
+			t.Fatalf("direct switch during cleanup = %v, want ErrTurnRunning", err)
+		}
+		if got := claude.sentTexts(); len(got) != 0 {
+			t.Fatalf("Claude received %q during the previous turn's cleanup", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(claude.sentTexts()) > 0 })
+	active, err := h.svc.Controller(testSession)
+	if err != nil || active.Settings().Model != request.Model {
+		t.Fatalf("expected queued messages to follow the latest composer model %q, err %v", request.Model, err)
+	}
+	if got := claude.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "first follow-up") || strings.Index(got[0], "first follow-up") >= strings.Index(got[0], message.Text) {
+		t.Fatalf("Claude received %q, want both waiting messages in order", got)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("Codex received %q, want only the original task", got)
+	}
+}
+
 // A Codex child that outlives its parent holds the switch off, and its completion
 // releases nothing: the switch has to be asked for again then, or the message sent
 // to the other agent waits for the next message.
