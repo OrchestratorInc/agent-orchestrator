@@ -1141,7 +1141,8 @@ export const SessionInspector = memo(function SessionInspector({
 					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
 						<CloudDesktopPanel
 							baseUrl={cloudBaseUrl}
-							detectedRunning={cloudDesktopOn}
+							detectedRunning={cloudDesktopOn && session.isTerminated !== true}
+							ended={session.isTerminated === true}
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
 							orgId={session.cloud.orgId}

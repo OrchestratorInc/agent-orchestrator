@@ -38,7 +38,7 @@ type DesktopPongMessage = {
 	ts?: number;
 };
 
-type DesktopStatus = "loading" | "idle" | "starting" | "connecting" | "connected" | "unavailable" | "error";
+type DesktopStatus = "loading" | "idle" | "starting" | "connecting" | "connected" | "unavailable" | "error" | "ended";
 
 type HudCorner = "top-right" | "top-left" | "bottom-right" | "bottom-left";
 
@@ -55,13 +55,28 @@ export type CloudDesktopPanelProps = {
 	sessionId: string;
 	isActive: boolean;
 	detectedRunning?: boolean;
+	ended?: boolean;
 };
 
 const FRAME_HEADER_BYTES = 20;
 /** A stream hidden this long (tab not shown, or window minimized) is closed. */
 export const HIDDEN_DISCONNECT_MS = 60_000;
-/** An unavailable desktop the app sees running is retried at most this often. */
-export const AUTO_RETRY_MS = 15_000;
+export const RETRY_BASE_MS = 1_000;
+export const RETRY_MAX_MS = 60_000;
+/** A stream with no message (frame, state or pong) for this long is dead. */
+export const DEAD_LINK_MS = 10_000;
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
+
+/** Whether a failed desktop request can succeed later on its own. */
+export function desktopFailureRetryable(status: number, code?: string): boolean {
+	if (status === 409) return code !== "SESSION_PAUSED";
+	return status === 429 || status >= 500;
+}
+
+function retryAfterMs(res: Response): number {
+	const seconds = Number(res.headers?.get?.("retry-after"));
+	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
 const MIN_SELECTION_PX = 8;
 const SPARKLINE_POINTS = 24;
 const HUD_CORNER_ORDER: HudCorner[] = ["top-right", "top-left", "bottom-left", "bottom-right"];
@@ -149,7 +164,7 @@ async function cropCanvasRegion(
 	}
 }
 
-export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning }: CloudDesktopPanelProps) {
+export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning, ended = false }: CloudDesktopPanelProps) {
 	const { t } = useTranslation();
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -171,10 +186,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	isActiveRef.current = shown;
 	// Keys and buttons the person has down in the desktop, lifted whenever
 	// they might otherwise stay down there.
-	const pressedKeysRef = useRef(new Set<string>());
+	const pressedKeysRef = useRef(new Map<string, string>());
 	const pressedButtonsRef = useRef(new Set<number>());
 	const closedWhileHiddenRef = useRef(false);
-	const lastAutoConnectRef = useRef(0);
+	const retryRef = useRef({ attempt: 0, notBefore: 0 });
+	const [retryToken, setRetryToken] = useState(0);
+	const retrySeqRef = useRef(0);
+	const lastMessageAtRef = useRef(0);
 	const [canStart, setCanStart] = useState(true);
 
 	const [status, setStatus] = useState<DesktopStatus>("loading");
@@ -236,7 +254,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	}, []);
 
 	const releaseHeldInput = useCallback(() => {
-		for (const key of pressedKeysRef.current) sendMessage({ type: "key", key, down: false });
+		for (const key of pressedKeysRef.current.values()) sendMessage({ type: "key", key, down: false });
 		for (const button of pressedButtonsRef.current) sendMessage({ type: "pointer", kind: "up_here", button });
 		pressedKeysRef.current.clear();
 		pressedButtonsRef.current.clear();
@@ -281,6 +299,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
+			lastMessageAtRef.current = Date.now();
 			setStatus("connected");
 			ws.send(JSON.stringify({ type: "visibility", hidden: !isActiveRef.current }));
 			ws.send(JSON.stringify({ type: "ping", ts: performance.now() }));
@@ -288,6 +307,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 		ws.onmessage = (event) => {
 			if (wsRef.current !== ws) return;
+			lastMessageAtRef.current = Date.now();
+			retryRef.current = { attempt: 0, notBefore: 0 };
 			if (typeof event.data === "string") {
 				try {
 					const msg = JSON.parse(event.data) as DesktopStateMessage | DesktopPongMessage | { type: "error"; message?: string };
@@ -359,6 +380,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			if (wsRef.current !== ws) return;
 			wsRef.current = null;
 			setHolding(false);
+			setRetryToken(++retrySeqRef.current);
 			setStatus((prev) => (prev === "idle" ? prev : "unavailable"));
 		};
 	}, [closeSocket, sendMessage, t]);
@@ -367,6 +389,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		const opId = ++opIdRef.current;
 		setStatus("loading");
 		setErrorText(null);
+		setRetryToken(0);
 		try {
 			const endpoint = await aoBridge.cloudCp.desktopEndpoint(baseUrl, orgId, sessionId);
 			if (opIdRef.current !== opId) return;
@@ -385,12 +408,17 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				// isn't connected yet (CLOUD_DESKTOP_UNAVAILABLE).
 				const code = await controlPlaneErrorCode(res);
 				if (opIdRef.current !== opId) return;
+				retryRef.current.notBefore = Date.now() + retryAfterMs(res);
+				setRetryToken(desktopFailureRetryable(res.status, code) ? ++retrySeqRef.current : 0);
 				setStatus("unavailable");
 				setErrorText(code === "SESSION_PAUSED" ? t("cloudDesktop.error.paused") : t("cloudDesktop.error.notConnected"));
 				return;
 			}
 			if (!res.ok) {
-				setStatus("error");
+				const retry = desktopFailureRetryable(res.status);
+				retryRef.current.notBefore = Date.now() + retryAfterMs(res);
+				setRetryToken(retry ? ++retrySeqRef.current : 0);
+				setStatus(retry ? "unavailable" : "error");
 				setErrorText(t("cloudDesktop.error.statusFailed", { status: res.status }));
 				return;
 			}
@@ -404,7 +432,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			}
 		} catch (error) {
 			if (opIdRef.current !== opId) return;
-			setStatus("error");
+			setRetryToken(++retrySeqRef.current);
+			setStatus("unavailable");
 			setErrorText(t("cloudDesktop.error.unreachable"));
 		}
 	}, [baseUrl, connectStream, orgId, sessionId, t]);
@@ -467,6 +496,14 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	}, [sessionId]);
 
 	useEffect(() => {
+		if (ended) {
+			opIdRef.current += 1;
+			releaseHeldInput();
+			closeSocket();
+			setHolding(false);
+			setStatus("ended");
+			return;
+		}
 		void probeDesktop();
 		return () => {
 			opIdRef.current += 1;
@@ -474,7 +511,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			releaseHeldInput();
 			closeSocket();
 		};
-	}, [closeSocket, probeDesktop, releaseHeldInput]);
+	}, [closeSocket, ended, probeDesktop, releaseHeldInput]);
 
 	useEffect(() => {
 		const onVisibilityChange = () => setDocumentVisible(document.visibilityState !== "hidden");
@@ -497,26 +534,29 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	}, [holding]);
 
 	useEffect(() => {
-		if (!detectedRunning) return;
-		if (status === "idle") {
-			lastAutoConnectRef.current = Date.now();
-			if (wsUrlRef.current) {
-				connectStream(wsUrlRef.current);
-			} else {
-				void probeDesktop();
-			}
-			return;
+		if (ended || !detectedRunning || status !== "idle") return;
+		if (wsUrlRef.current) {
+			connectStream(wsUrlRef.current);
+		} else {
+			void probeDesktop();
 		}
-		// A desktop that dropped (a deploy, a network blip) or wasn't reachable
-		// when the tab opened comes back without a Retry click, at a bounded pace.
-		if (status !== "unavailable" || !shown) return;
-		const wait = Math.max(0, lastAutoConnectRef.current + AUTO_RETRY_MS - Date.now());
+	}, [connectStream, detectedRunning, ended, probeDesktop, status]);
+
+	useEffect(() => {
+		if (detectedRunning) retryRef.current.attempt = 0;
+	}, [detectedRunning]);
+
+	useEffect(() => {
+		if (ended || !shown || status !== "unavailable" || retryToken === 0) return;
+		const retry = retryRef.current;
+		const backoff = Math.min(RETRY_BASE_MS * 2 ** retry.attempt, RETRY_MAX_MS);
+		const wait = Math.max(backoff, retry.notBefore - Date.now());
 		const timer = window.setTimeout(() => {
-			lastAutoConnectRef.current = Date.now();
+			retry.attempt += 1;
 			void probeDesktop();
 		}, wait);
 		return () => window.clearTimeout(timer);
-	}, [connectStream, detectedRunning, probeDesktop, shown, status]);
+	}, [ended, probeDesktop, retryToken, shown, status]);
 
 	useEffect(() => {
 		sendMessage({ type: "visibility", hidden: !shown });
@@ -537,7 +577,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (shown) {
 			if (closedWhileHiddenRef.current) {
 				closedWhileHiddenRef.current = false;
-				void probeDesktop();
+				if (!ended) void probeDesktop();
 			}
 			return;
 		}
@@ -550,12 +590,22 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			setStatus("loading");
 		}, HIDDEN_DISCONNECT_MS);
 		return () => window.clearTimeout(timer);
-	}, [closeSocket, probeDesktop, shown, status]);
+	}, [closeSocket, ended, probeDesktop, shown, status]);
 
 	// Sample FPS and send RTT ping once per second while connected.
 	useEffect(() => {
 		if (status !== "connected") return;
 		const timer = window.setInterval(() => {
+			if (Date.now() - lastMessageAtRef.current > DEAD_LINK_MS) {
+				pressedKeysRef.current.clear();
+				pressedButtonsRef.current.clear();
+				closeSocket();
+				setHolding(false);
+				setRetryToken(++retrySeqRef.current);
+				setErrorText(t("cloudDesktop.error.interrupted"));
+				setStatus("unavailable");
+				return;
+			}
 			const currentFps = framesThisSecRef.current;
 			framesThisSecRef.current = 0;
 			setFps(currentFps);
@@ -563,7 +613,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			sendMessage({ type: "ping", ts: performance.now() });
 		}, 1000);
 		return () => window.clearInterval(timer);
-	}, [sendMessage, status]);
+	}, [closeSocket, sendMessage, status, t]);
 
 	// Keep Lock pointer switch synced with browser Pointer Lock state.
 	useEffect(() => {
@@ -674,6 +724,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		canvasRef.current?.focus();
 		if (lockPointer && !isPointerLocked()) {
 			canvasRef.current?.requestPointerLock?.();
+		} else {
+			event.currentTarget.setPointerCapture?.(event.pointerId);
 		}
 		pressedButtonsRef.current.add(event.button + 1);
 		if (isPointerLocked()) {
@@ -719,6 +771,11 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		sendMessage({ type: "pointer", kind: "up", button: event.button + 1, ...toDesktopCoords(event) });
 	};
 
+	const handleLostPointer = () => {
+		for (const button of pressedButtonsRef.current) sendMessage({ type: "pointer", kind: "up_here", button });
+		pressedButtonsRef.current.clear();
+	};
+
 	const handleWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
 		if (selecting || !holding) return;
 		event.preventDefault();
@@ -742,15 +799,27 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
-		pressedKeysRef.current.add(event.key);
+		const code = event.code || event.key;
+		if (event.repeat || pressedKeysRef.current.has(code)) return;
+		pressedKeysRef.current.set(code, event.key);
 		sendMessage({ type: "key", key: event.key, down: true });
 	};
 
 	const handleKeyUp = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
 		if (selecting || !holding) return;
 		event.preventDefault();
-		pressedKeysRef.current.delete(event.key);
-		sendMessage({ type: "key", key: event.key, down: false });
+		const pressed = pressedKeysRef.current;
+		const code = event.code || event.key;
+		const key = pressed.get(code) ?? event.key;
+		pressed.delete(code);
+		sendMessage({ type: "key", key, down: false });
+		// macOS swallows the key-up of any key pressed while Cmd is held.
+		if (key !== "Meta") return;
+		for (const [heldCode, heldKey] of pressed) {
+			if (MODIFIER_KEYS.has(heldKey)) continue;
+			pressed.delete(heldCode);
+			sendMessage({ type: "key", key: heldKey, down: false });
+		}
 	};
 
 	const toggleSelectMode = () => {
@@ -826,7 +895,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	};
 
-	const statusLabel = holding
+	const statusLabel = status === "ended"
+		? t("cloudDesktop.status.ended")
+		: holding
 		? t("cloudDesktop.status.controlling")
 		: owner === "person"
 			? t("cloudDesktop.status.otherViewer")
@@ -851,7 +922,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background" data-testid="cloud-desktop-panel">
-			<div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+			<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-3 py-2" data-testid="cloud-desktop-header">
 				<Monitor aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="text-xs font-medium text-foreground">{t("cloudDesktop.title")}</span>
 				<span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground" data-testid="cloud-desktop-status">
@@ -867,9 +938,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 						{attachFeedback}
 					</span>
 				) : null}
-				<div className="flex-1" />
 				{status === "connected" ? (
-					<>
+					<div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2" data-testid="cloud-desktop-toolbar">
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button aria-label={t("cloudDesktop.refreshFrame")} onClick={() => sendMessage({ type: "refresh" })} size="icon-sm" type="button" variant="ghost">
@@ -911,7 +981,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 							<Hand aria-hidden="true" className="size-icon-sm" />
 							{holding ? t("cloudDesktop.giveBack") : t("cloudDesktop.takeControl")}
 						</Button>
-					</>
+					</div>
 				) : null}
 			</div>
 
@@ -943,6 +1013,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 								onKeyUp={handleKeyUp}
 								onPointerDown={handlePointerDown}
 								onPointerMove={handlePointerMove}
+								onLostPointerCapture={handleLostPointer}
+								onPointerCancel={handleLostPointer}
 								onPointerUp={handlePointerUp}
 								onWheel={handleWheel}
 								ref={bindCanvasRef}
@@ -1086,6 +1158,11 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 					<div className="flex flex-col items-center gap-2 text-center">
 						<LoaderCircle aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 						<p className="text-xs text-muted-foreground">{statusLabel}</p>
+					</div>
+				) : status === "ended" ? (
+					<div className="flex max-w-xs flex-col items-center gap-3 text-center" data-testid="cloud-desktop-ended">
+						<Monitor aria-hidden="true" className="size-icon-lg text-muted-foreground" />
+						<p className="text-xs text-muted-foreground">{t("cloudDesktop.error.sessionEnded")}</p>
 					</div>
 				) : (
 					<div className="flex max-w-xs flex-col items-center gap-3 text-center">

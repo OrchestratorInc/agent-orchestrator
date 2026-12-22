@@ -10,7 +10,7 @@ vi.mock("./cloud-auth", () => ({
 	getCloudAccessToken: () => mockToken(),
 }));
 
-import { createCloudDesktopProxy } from "./cloud-desktop-proxy";
+import { createCloudDesktopProxy, rendererOriginOf } from "./cloud-desktop-proxy";
 
 describe("createCloudDesktopProxy", () => {
 	let cpServer: ReturnType<typeof createServer>;
@@ -190,6 +190,30 @@ describe("createCloudDesktopProxy", () => {
 			expect(await opens(renderer)).toBe(true);
 			expect(await opens("https://evil.example")).toBe(false);
 			expect(await opens()).toBe(false);
+		} finally {
+			await proxy.close();
+		}
+	});
+	it("admits the packaged app, whose app://renderer origin URL.origin reports as null", async () => {
+		expect(new URL("app://renderer/index.html").origin).toBe("null");
+		expect(rendererOriginOf("app://renderer/index.html")).toBe("app://renderer");
+		expect(rendererOriginOf("http://localhost:5173/")).toBe("http://localhost:5173");
+
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, { rendererOrigin: rendererOriginOf("app://renderer/index.html") });
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			const res = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: "app://renderer" } });
+			expect(res.status).toBe(200);
+			expect(res.headers.get("access-control-allow-origin")).toBe("app://renderer");
+			const opened = await new Promise<boolean>((resolve) => {
+				const ws = new WebSocket(endpoint!.wsUrl, { origin: "app://renderer" });
+				ws.once("open", () => {
+					ws.close();
+					resolve(true);
+				});
+				ws.once("error", () => resolve(false));
+			});
+			expect(opened).toBe(true);
 		} finally {
 			await proxy.close();
 		}

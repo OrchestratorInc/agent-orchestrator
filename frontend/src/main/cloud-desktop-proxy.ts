@@ -92,6 +92,12 @@ function pipeSocket(from: WebSocket, to: WebSocket): void {
 	});
 }
 
+/** The Origin a page loaded from url sends; URL.origin is "null" for a custom scheme such as app://renderer. */
+export function rendererOriginOf(url: string): string {
+	const parsed = new URL(url);
+	return `${parsed.protocol}//${parsed.host}`;
+}
+
 /**
  * Loopback HTTP + WebSocket proxy fronting AO Cloud sessions' virtual desktops.
  * Keeps the user's Cloud bearer token in the main process and binds each

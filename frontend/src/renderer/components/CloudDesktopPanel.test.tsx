@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
 import { TooltipProvider } from "./ui/tooltip";
-import { CloudDesktopPanel, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS } from "./CloudDesktopPanel";
+import { CloudDesktopPanel, DEAD_LINK_MS, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS, RETRY_MAX_MS } from "./CloudDesktopPanel";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 
 class FakeWebSocket {
@@ -498,6 +498,12 @@ describe("CloudDesktopPanel", () => {
 			await waitFor(() => expect(screen.getByTestId("cloud-desktop-control-btn")).toHaveTextContent("Give back"));
 			return ws;
 		};
+		const advance = async (ms: number) => {
+			await act(async () => {});
+			await act(async () => {
+				vi.advanceTimersByTime(ms);
+			});
+		};
 		let visibility: DocumentVisibilityState = "visible";
 		const setVisibility = (next: DocumentVisibilityState) => {
 			visibility = next;
@@ -574,6 +580,7 @@ describe("CloudDesktopPanel", () => {
 		});
 
 		it("reconnects an unavailable desktop the app sees running without a Retry click", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
 			vi.stubGlobal("fetch", vi.fn()
 				.mockResolvedValueOnce(cpError(409, "CLOUD_DESKTOP_UNAVAILABLE", "The session's cloud desktop is not connected."))
 				.mockResolvedValue(running()));
@@ -583,6 +590,8 @@ describe("CloudDesktopPanel", () => {
 				</TooltipProvider>,
 			);
 
+			await screen.findByText("This sandbox’s cloud desktop isn’t connected yet.");
+			await advance(1_000);
 			await waitFor(() => expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument());
 			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
@@ -629,6 +638,128 @@ describe("CloudDesktopPanel", () => {
 
 			ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }) });
 			expect(await screen.findByTestId("cloud-desktop-screenshot-btn")).toBeInTheDocument();
+		});
+
+		it("releases the key it pressed, ignores auto-repeat, and lifts keys whose key-up Cmd swallowed", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-key-map");
+			const canvas = screen.getByTestId("cloud-desktop-canvas");
+			const keys = () => sentMessages(ws).filter((m) => m.type === "key");
+
+			fireEvent.keyDown(canvas, { code: "Digit1", key: "&" });
+			fireEvent.keyDown(canvas, { code: "Digit1", key: "&", repeat: true });
+			fireEvent.keyUp(canvas, { code: "Digit1", key: "1" });
+			expect(keys()).toEqual([
+				{ type: "key", key: "&", down: true },
+				{ type: "key", key: "&", down: false },
+			]);
+
+			ws.sent = [];
+			fireEvent.keyDown(canvas, { code: "MetaLeft", key: "Meta" });
+			fireEvent.keyDown(canvas, { code: "KeyC", key: "c" });
+			fireEvent.keyUp(canvas, { code: "MetaLeft", key: "Meta" });
+			expect(keys()).toEqual([
+				{ type: "key", key: "Meta", down: true },
+				{ type: "key", key: "c", down: true },
+				{ type: "key", key: "Meta", down: false },
+				{ type: "key", key: "c", down: false },
+			]);
+			fireEvent.keyDown(canvas, { code: "KeyC", key: "c" });
+			expect(keys().at(-1)).toEqual({ type: "key", key: "c", down: true });
+		});
+
+		it("captures the pointer while a button is held and lifts it when capture is lost outside", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			const ws = await holdControl("ses-drag");
+			const canvas = screen.getByTestId("cloud-desktop-canvas");
+			const capture = vi.fn();
+			Object.assign(canvas, { setPointerCapture: capture });
+
+			fireEvent.pointerDown(canvas, { button: 0, clientX: 5, clientY: 5, pointerId: 7 });
+			expect(capture).toHaveBeenCalledWith(7);
+			fireEvent(canvas, new Event("lostpointercapture", { bubbles: true }));
+
+			expect(sentMessages(ws).filter((m) => m.type === "pointer" && m.kind === "up_here")).toEqual([{ type: "pointer", kind: "up_here", button: 1 }]);
+			fireEvent(canvas, new Event("lostpointercapture", { bubbles: true }));
+			expect(sentMessages(ws).filter((m) => m.type === "pointer" && m.kind === "up_here")).toHaveLength(1);
+		});
+
+		it("wraps the toolbar onto its own line instead of cutting off Take control", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			renderPanel("ses-narrow");
+			await screen.findByTestId("cloud-desktop-canvas");
+
+			const header = screen.getByTestId("cloud-desktop-header");
+			const toolbar = screen.getByTestId("cloud-desktop-toolbar");
+			expect(header).toHaveClass("flex-wrap");
+			expect(toolbar).toHaveClass("ml-auto", "flex-wrap", "min-w-0");
+			expect(toolbar).toContainElement(screen.getByTestId("cloud-desktop-control-btn"));
+			expect(screen.getByTestId("cloud-desktop-control-btn")).toHaveClass("shrink-0", "whitespace-nowrap");
+		});
+
+		it("retries failures that can pass with backoff and leaves ones that can't to a Retry click", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const fetchMock = vi.fn()
+				.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+				.mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers({ "Retry-After": "5" }), json: async () => ({}) })
+				.mockResolvedValue(running());
+			vi.stubGlobal("fetch", fetchMock);
+			renderPanel("ses-backoff");
+
+			await screen.findByText("Couldn’t check the cloud desktop (503).");
+			await advance(1_000);
+			await screen.findByText("Couldn’t check the cloud desktop (429).");
+			await advance(2_000);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			await advance(3_000);
+			await screen.findByTestId("cloud-desktop-canvas");
+			cleanup();
+
+			for (const status of [401, 403, 404]) {
+				const refused = vi.fn().mockResolvedValue({ ok: false, status, json: async () => ({}) });
+				vi.stubGlobal("fetch", refused);
+				renderPanel(`ses-refused-${status}`);
+				await screen.findByText(`Couldn’t check the cloud desktop (${status}).`);
+				await advance(RETRY_MAX_MS * 2);
+				expect(refused).toHaveBeenCalledTimes(1);
+				cleanup();
+			}
+		});
+
+		it("drops a silent stream instead of showing it Live and Controlling, then reconnects", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(running()));
+			await holdControl("ses-dead-link");
+			expect(screen.getByTestId("cloud-desktop-status")).toHaveTextContent("Controlling");
+
+			await advance(DEAD_LINK_MS + 1_000);
+
+			expect(screen.queryByTestId("cloud-desktop-canvas")).not.toBeInTheDocument();
+			expect(screen.getByTestId("cloud-desktop-status")).not.toHaveTextContent("Controlling");
+			expect(FakeWebSocket.instances[0]!.readyState).toBe(3);
+			await advance(1_000);
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+		});
+
+		it("stops probing and closes the stream once the session ends", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const fetchMock = vi.fn().mockResolvedValue(running());
+			vi.stubGlobal("fetch", fetchMock);
+			const panel = (ended: boolean) => (
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={!ended} ended={ended} isActive orgId="org-1" sessionId="ses-ended" />
+				</TooltipProvider>
+			);
+			const { rerender } = render(panel(false));
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+
+			rerender(panel(true));
+			expect(await screen.findByTestId("cloud-desktop-ended")).toBeInTheDocument();
+			expect(FakeWebSocket.instances[0]!.readyState).toBe(3);
+			const probes = fetchMock.mock.calls.length;
+			await advance(RETRY_MAX_MS * 2);
+			expect(fetchMock).toHaveBeenCalledTimes(probes);
+			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
 
 		it("disables Start for someone the control plane says can't start the desktop", async () => {
