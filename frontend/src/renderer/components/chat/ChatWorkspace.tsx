@@ -167,6 +167,7 @@ import {
 	CompactionMarker,
 	LiveWorkingMarkOverride,
 	ReportChatSetUp,
+	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
 	OrchestratorV2Marker,
@@ -344,8 +345,6 @@ import {
 const NO_SKILLS: ChatSkill[] = [];
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
-/** How long a chat that is up but silent stays behind a new orchestrator's loader. */
-const STALLED_SETUP_MS = 30_000;
 
 /**
  * What a surface's onSend resolves to when the message went somewhere other

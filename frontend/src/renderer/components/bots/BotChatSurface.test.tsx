@@ -131,10 +131,11 @@ describe("BotChatSurface", () => {
 		expect(readBotSetup("p1")?.starting).toBe(false);
 	});
 
-	it("drops the loader for a reply, but not for the note that asks for it", () => {
-		state.last = { fromUser: true };
+	it("keeps the loader until the chat reports, whatever the last-message poll read", () => {
+		state.last = { fromUser: false };
 		show(made);
 		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(true);
 	});
 
 	it("does not cover a start that failed", () => {

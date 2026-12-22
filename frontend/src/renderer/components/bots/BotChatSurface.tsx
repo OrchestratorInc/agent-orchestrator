@@ -107,15 +107,10 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
 		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
-	// Not the user's side of the last message: in Cloud the note asking for the hello can read as one.
-	const replied = lastMessage.data?.fromUser === false;
-	const settingUp = Boolean(setupRecord?.starting) && greetsItself && !readOnly && !replied && !startFailed;
+	const settingUp = Boolean(setupRecord?.starting) && greetsItself && !readOnly && !startFailed;
 	const finishSettingUp = useCallback(() => {
 		if (setupRecord?.starting) setSetupRecord({ ...setupRecord, starting: false });
 	}, [setupRecord, setSetupRecord]);
-	useEffect(() => {
-		if (replied) finishSettingUp();
-	}, [replied, finishSettingUp]);
 	// Reading its chat counts as using it, so it is not idle-paused under the reader.
 	useCloudSessionPresence(home?.cloud?.orgId, home?.cloud ? home.id : undefined, Boolean(home?.cloud));
 	const splitRef = useRef<HTMLDivElement | null>(null);
