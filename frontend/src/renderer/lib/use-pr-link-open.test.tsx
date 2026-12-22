@@ -18,12 +18,12 @@ const prFact = (url: string) => ({ url, number: Number(url.split("/").pop()), st
 const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
 	({ id, workspaceId: "proj", prs: prUrls.map(prFact), ...extra }) as unknown as WorkspaceSession;
 
-function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = []) {
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = [], panelSessions?: WorkspaceSession[]) {
 	const client = new QueryClient();
 	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
+	return renderHook(() => usePullRequestLinkOpen(current, undefined, panelSessions), { wrapper }).result.current;
 }
 
 const prTabs = (key: string) => renderHook(() => usePRTabs(key)).result.current;
@@ -79,6 +79,20 @@ describe("usePullRequestLinkOpen", () => {
 		expect(open?.("https://github.com/org/repo/pull/99")).toBe(false);
 		expect(prTabs("s1").sidebar).toBeUndefined();
 		expect(useUiStore.getState().inspectorSessions).toEqual({});
+	});
+
+	it("opens a worker's PR in a bot chat's own sidebar, without leaving the chat", () => {
+		const bot = session("bot", []);
+		const worker = session("w1", [other]);
+		const open = renderOpen(bot, [bot, worker, session("s2", [own])], [], [], [worker]);
+		expect(open?.(other)).toBe(true);
+		expect(prTabs("bot")).toMatchObject({ sidebar: { url: other } });
+		expect(useUiStore.getState().inspectorSessions.bot).toMatchObject({ view: `pr:${other}`, isOpen: true });
+		expect(prTabs("w1").sidebar).toBeUndefined();
+		expect(navigateToSession).not.toHaveBeenCalled();
+		// A PR of a session that is not the bot's still opens in that session.
+		expect(open?.(own)).toBe(true);
+		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
 	it("offers nothing for a Cloud chat", () => {

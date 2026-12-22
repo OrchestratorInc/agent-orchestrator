@@ -259,6 +259,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange,
 	standaloneAgent = false,
 	summaryTab,
+	prSessions,
 	cloudDesktopOffered = false,
 }: {
 	/** The control plane offers Cloud Desktop (offering.features cloud-desktop): the Desktop tab shows, and polls, only then. */
@@ -267,6 +268,8 @@ export const SessionInspector = memo(function SessionInspector({
 	orchestrator?: boolean;
 	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
 	summaryTab?: { label: string; icon: ReactNode; lead: ReactNode };
+	/** A bot's page: its sessions, whose PRs can open in this rail's PR tabs too. */
+	prSessions?: readonly WorkspaceSession[];
 	session?: WorkspaceSession;
 	/** The session is a Cloud standalone agent's, alone in its own project. */
 	standaloneAgent?: boolean;
@@ -526,6 +529,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
 	const sidebarPRsEnabled = session !== undefined;
+	const keptPROwnersRef = useRef(new Map<string, string>());
 	const sidebarScmSummary = useSessionScmSummary(
 		sidebarPRsEnabled ? session.id : undefined,
 		sidebarPRsEnabled,
@@ -539,10 +543,26 @@ export const SessionInspector = memo(function SessionInspector({
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
 	// session fact's URL; the list may hold the SCM summary's spelling of the same
 	// PR, so match by canonical identity.
-	const sidebarPRFor = (target: InspectorView | undefined) => {
+	// A PR one of `prSessions` owns is read from that session, and stays with it while it lists the PR.
+	const sidebarPROwnerFor = (target: InspectorView | undefined) => {
 		const url = prSidebarUrl(target);
-		return url === undefined ? undefined : sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+		if (url === undefined) return undefined;
+		const own = sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+		if (own && session) return { pr: own, session };
+		const ownerKey = `${uiKey}\n${url}`;
+		const keptId = keptPROwnersRef.current.get(ownerKey);
+		const owners = prSessions ?? [];
+		const kept = keptId === undefined ? undefined : owners.find((owner) => owner.id === keptId);
+		for (const owner of kept ? [kept, ...owners] : owners) {
+			const pr = sessionPRDisplaySummaries(owner).find((candidate) => Boolean(candidate.url) && samePRUrl(candidate.url, url));
+			if (pr) {
+				keptPROwnersRef.current.set(ownerKey, owner.id);
+				return { pr, session: owner };
+			}
+		}
+		return undefined;
 	};
+	const sidebarPRFor = (target: InspectorView | undefined) => sidebarPROwnerFor(target)?.pr;
 	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
 	// The launcher's Pull request opens the next listed PR without a tab, or the first.
 	const launcherPR = sidebarPRs.find((pr) => !storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), pr.url))) ?? sidebarPRs[0];
@@ -649,7 +669,8 @@ export const SessionInspector = memo(function SessionInspector({
 		return target !== "pr" && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
 	};
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
-	const activePR = sidebarPRFor(view);
+	const activePROwner = sidebarPROwnerFor(view);
+	const activePR = activePROwner?.pr;
 	// Canvas on screen has been seen, however it got there. The tab is only
 	// shown once a reading has frames, so a pending or failed load keeps the badge.
 	useEffect(() => {
@@ -1213,15 +1234,15 @@ export const SessionInspector = memo(function SessionInspector({
 				onTabDragStart={startSidebarTabDrag}
 				onViewChange={setView}
 				prView={
-					session && activePR ? (
+					session && activePR && activePROwner ? (
 						<PRTabPane
 							// The inspector reports this view's surface; the pane's own would count it twice.
 							active={false}
 							hostId={hostId}
-							key={`${sessionUiKey(session.id, hostId)}:${activePR.url}`}
+							key={`${sessionUiKey(session.id, hostId)}:${activePROwner.session.id}:${activePR.url}`}
 							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
 							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
-							session={session}
+							session={activePROwner.session}
 							url={activePR.url}
 							variant="sidebar"
 						/>
