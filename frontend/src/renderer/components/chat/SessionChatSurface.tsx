@@ -334,7 +334,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		snapshot?.controller?.state === "busy" || commands.busy || acceptedLocalWorkPending;
 	const hasRunningTurn = Boolean(snapshot?.turns.some((turn) => turn.state === "running"));
 	const queuedTurnCount = snapshot?.turns.filter((turn) => turn.state === "queued").length ?? 0;
-	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const [sentSwitch, setSentSwitch] = useState<{
@@ -349,8 +348,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
 	// typed on coming back could otherwise go to an agent no longer meant.
 	useEffect(() => {
-		if (!chatInFront) setChosenSwitch(undefined);
-	}, [chatInFront]);
+		if (!chatInFront && !queuedTurnCount) setChosenSwitch(undefined);
+	}, [chatInFront, queuedTurnCount]);
 	// After a daemon restart the daemon reattaches surviving Chats on its own, and
 	// that reattach emits no change event. The session's recovery check settling
 	// on "ready" is the signal to refresh the controller state this view shows.
@@ -369,11 +368,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
-	// Where the queue leaves the chat: the agent the last message waiting on a switch was sent to.
-	const queueEndHarness = useMemo(
-		() => snapshot?.turns.findLast((turn) => turn.state === "queued" && turn.switchTo)?.switchTo,
-		[snapshot?.turns],
-	);
 	const providerSwitchMarker = useMemo(
 		() => snapshot?.items.findLast((item) => item.kind === "activity" && item.detail?.event === "provider_switch"),
 		[snapshot?.items],
@@ -507,12 +501,23 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const switchWaitsForAgent = agentBusy && !queueHeldByFailure;
 	const switchBlocked = providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
 	// A new pick for the same agent keeps the permission mode picked for it.
-	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
+	const choosePendingSwitch = useLatestCallback((next: PendingAgentSwitch | undefined) => {
 		if (switchAwaitingSnapshot) return;
-		setChosenSwitch((current) => next && current?.approvalMode && current.harness === next.harness && !next.approvalMode
-			? { ...next, approvalMode: current.approvalMode }
-			: next);
-	}, [switchAwaitingSnapshot]);
+		const pick = next && chosenSwitch?.approvalMode && chosenSwitch.harness === next.harness && !next.approvalMode
+			? { ...next, approvalMode: chosenSwitch.approvalMode }
+			: next;
+		setChosenSwitch(pick);
+		if (!queuedTurnCount || !currentHarness) return;
+		void providerSwitch.mutateAsync({
+			targetHarness: pick?.harness ?? currentHarness,
+			model: pick?.model,
+			effort: pick && switchEffort(pick),
+			fastMode: pick?.fastMode,
+			permissionMode: pick?.approvalMode,
+			autoCompactWindow: pick?.autoCompactWindow,
+			queueWhenBusy: true,
+		}).catch(() => setChosenSwitch((current) => current === pick ? chosenSwitch : current));
+	});
 	// While the agent runs in a mode it needed (Pi only bypassed), a switch away goes back
 	// to the chat's own, which its switch marker keeps.
 	const chatPermissionMode = useMemo(() => {
@@ -767,19 +772,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
 	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
 	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
-		if (!pendingSwitch) {
-			if (!currentHarness || !queueEndHarness || queueEndHarness === currentHarness) return sendWhenReady(message);
-			// A message queued ahead takes the chat to another agent. This one was written for the
-			// agent the composer shows, so it carries the switch back for when its turn comes.
-			const settings = snapshot?.settings;
-			const back = { targetHarness: currentHarness, model: settings?.model, effort: settings?.reasoningEffort, fastMode: settings?.fastMode, queueWhenBusy: true };
-			return sendWhenReady({ ...message, providerSwitch: back }).catch((error: unknown) => {
-				if (!(error instanceof ProviderSwitchFailed)) throw error;
-				// Nothing was sent, so the draft stays editable, as for any refused switch.
-				setSendSwitchError(error.reason);
-				throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
-			});
-		}
+		if (!pendingSwitch) return sendWhenReady(message);
 		// The bar shows the mode the agent will start in only once its modes are known
 		// (Pi runs only with permissions bypassed); nothing goes before then.
 		// A check that failed says why, instead of asking to wait for one that is not coming.

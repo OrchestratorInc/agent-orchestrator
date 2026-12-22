@@ -110,7 +110,7 @@ func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
 	if err != nil || next.TurnID != "switch" || next.ProviderSwitchJSON != `{"targetHarness":"codex"}` {
 		t.Fatalf("next queued = %+v, %v, want the message waiting on its switch", next, err)
 	}
-	if err := s.ClearQueuedTurnProviderSwitch(ctx, conversation, "switch"); err != nil {
+	if err := s.ReleaseQueuedComposerSwitch(ctx, conversation, next.ProviderSwitchJSON); err != nil {
 		t.Fatal(err)
 	}
 	released, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(2*time.Minute))

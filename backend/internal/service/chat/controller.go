@@ -105,7 +105,8 @@ type Store interface {
 	RecordRateLimits(ctx context.Context, conversationID string, limits domain.ConversationRateLimits) error
 
 	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
-	ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error
+	SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error)
+	ReleaseQueuedComposerSwitch(ctx context.Context, conversationID, pick string) error
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error)
 	MarkQueuedBatchStarted(ctx context.Context, conversationID string, turnIDs []string, now time.Time) error
@@ -2788,7 +2789,7 @@ func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) 
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
-		if err := c.store.ClearQueuedTurnProviderSwitch(ctx, c.conversation.ID, turnID); err != nil {
+		if err := c.store.ReleaseQueuedComposerSwitch(ctx, c.conversation.ID, next.ProviderSwitchJSON); err != nil {
 			return err
 		}
 	}

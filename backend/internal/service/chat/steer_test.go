@@ -959,24 +959,6 @@ func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
 	}
 }
 
-func TestPromoteQueuedTurnKeepsAnotherAgentsMessageQueued(t *testing.T) {
-	h, provider := steerHarness(t)
-	ctx := context.Background()
-	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-		Text: "for Codex", Origin: domain.MessageOriginHuman, QueuedProviderSwitch: `{"targetHarness":"codex"}`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrSteerUnsupported) {
-		t.Fatalf("promotion error = %v, want ErrSteerUnsupported", err)
-	}
-	next, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
-	if err != nil || next.TurnID != queued.ID || len(provider.steers()) != 0 {
-		t.Fatalf("queue head = %q, err %v, steers %v, want message still queued for Codex", next.TurnID, err, provider.steers())
-	}
-}
-
 // Only human-originated queue items are eligible for mid-turn guidance. The
 // service must enforce that boundary even when a caller bypasses the frontend,
 // without consuming or reordering the automation item.

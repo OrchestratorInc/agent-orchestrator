@@ -2457,6 +2457,7 @@ async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: s
 export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
+		scope: { id: JSON.stringify(["provider-switch", hostId, sessionId]) },
 		mutationFn: async (request: Omit<components["schemas"]["ProviderSwitchRequest"], "idempotencyKey">) => {
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/provider-switch", {
 				params: { path: { sessionId } },
@@ -2468,7 +2469,10 @@ export function useProviderSwitchCommand(sessionId: string, hostId?: string) {
 			}
 			return data;
 		},
-		onSuccess: () => {
+		onSuccess: (_, request) => {
+			if (request.queueWhenBusy && !request.message) {
+				return queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+			}
 			markAgentSwitched(sessionId);
 			return refreshAfterProviderSwitch(queryClient, sessionId, hostId);
 		},

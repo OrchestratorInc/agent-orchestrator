@@ -22,7 +22,6 @@ import type { ConversationContentSummary, ConversationMessage } from "../../type
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
 import { ChatImageDialog } from "./ChatImage";
-import { agentLabel } from "../../lib/agent-options";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
@@ -31,7 +30,6 @@ import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from 
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
 export type QueuedMessage = {
-	switchTo?: string;
 	resetContext?: boolean;
 	turnId: string;
 	message: ConversationMessage;
@@ -144,7 +142,6 @@ function sortableRowStyle({
 
 function QueuedMessageRowContent({
 	message,
-	switchTo,
 	showPersistentSteer,
 	enterSteers = false,
 	showHoverSteer = false,
@@ -166,7 +163,6 @@ function QueuedMessageRowContent({
 	attachmentSource,
 }: {
 	message: ConversationMessage;
-	switchTo?: string;
 	attachmentSource?: QueuedAttachmentSource;
 	showPersistentSteer?: boolean;
 	/** Cmd/Ctrl+Enter in the empty composer steers this row; the button shows the key. */
@@ -290,9 +286,6 @@ function QueuedMessageRowContent({
 					<span className="shrink-0 text-xs leading-relaxed text-muted-foreground">{referenceCount}</span>
 				) : null}
 			</div>
-			{switchTo ? (
-				<span className="max-w-40 truncate text-xs text-muted-foreground">{agentLabel(switchTo)}</span>
-			) : null}
 			<div className="queue-dock-actions flex shrink-0 items-center gap-0.5 whitespace-nowrap">
 				{showHoverSteerButton ? (
 					<Button
@@ -393,7 +386,6 @@ function QueuedMessageRowContent({
 function SortableQueuedMessageRow({
 	turnId,
 	message,
-	switchTo,
 	hiddenFromView,
 	showPersistentSteer,
 	enterSteers,
@@ -418,7 +410,6 @@ function SortableQueuedMessageRow({
 }: {
 	turnId: string;
 	message: ConversationMessage;
-	switchTo?: string;
 	attachmentSource?: QueuedAttachmentSource;
 	hiddenFromView?: boolean;
 	showPersistentSteer?: boolean;
@@ -483,7 +474,6 @@ function SortableQueuedMessageRow({
 				dragHandleRef={setActivatorNodeRef}
 				enterSteers={enterSteers}
 				message={message}
-				switchTo={switchTo}
 				onBeginQueuedEdit={onBeginQueuedEdit}
 				canEditMessage={canEditMessage}
 				onCancelQueuedTurn={onCancelQueuedTurn}
@@ -690,7 +680,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (next.resetContext || next.switchTo) {
+		if (next.resetContext) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -840,7 +830,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
-								{displayMessages.map(({ turnId, message, pending, resetContext, switchTo }, index) => {
+								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;
 									// A steering row keeps its Delete: deleting it withdraws the steer.
@@ -855,7 +845,6 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											key={message.clientMessageId ?? turnId}
 											turnId={turnId}
 											message={message}
-											switchTo={switchTo}
 											// Folded, the dock keeps the next message to send in view.
 											hiddenFromView={!isOpen && index !== 0}
 											// Every row's Steer, and the next row's key hint, stay put while a
@@ -864,7 +853,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											enterSteers={Boolean(canSteer && isNextQueuedTurn)}
 											busy={busy}
 											steady={busy && !rowBusy}
-											dragSnapshot={resetContext || switchTo ? undefined : dragSnapshot}
+											dragSnapshot={resetContext ? undefined : dragSnapshot}
 											error={errors[turnId] ?? steerErrors?.[turnId]}
 											status={deleting ? "Deleting…" : steering ? "Steering into the running turn…" : undefined}
 											isReordering={isReordering}
@@ -872,7 +861,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering || resetContext || switchTo ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, enterSteers: false } : null)}
+											{...(steering || resetContext ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}

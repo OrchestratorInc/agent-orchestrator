@@ -1568,6 +1568,26 @@ WHERE id = sqlc.arg(id)
   AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued';
 
+-- name: SetQueuedComposerSwitch :execrows
+UPDATE conversation_turns
+SET provider_switch_json = sqlc.arg(provider_switch_json)
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND state = 'queued' AND promotion_started_at IS NULL
+  AND CASE WHEN json_valid(provider_switch_json)
+           THEN coalesce(json_extract(provider_switch_json, '$.resetContext'), 0) = 0
+           ELSE provider_switch_json = '' END
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages m
+      WHERE m.turn_id = conversation_turns.id AND m.role = 'user' AND m.origin = 'human'
+  );
+
+-- name: ReleaseQueuedComposerSwitch :exec
+UPDATE conversation_turns
+SET provider_switch_json = ''
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND state = 'queued'
+  AND provider_switch_json = sqlc.arg(provider_switch_json);
+
 -- Claim one selected queue item before contacting the provider. execrows is the
 -- compare-and-set result: zero means the turn is absent, settled, or already being
 -- promoted, and the provider must not be called.

@@ -152,7 +152,7 @@ describe("ChatComposer steering", () => {
 
 	it("keeps steering available for the running agent while another agent is picked", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
-		const handoff = { ...queuedMessage("queued-2", "new task"), switchTo: "codex" };
+		const handoff = queuedMessage("queued-2", "new task");
 		const queuedComposer = (messages: QueuedMessage[]) => (
 			<ChatComposer
 				onSend={vi.fn()}
@@ -165,10 +165,8 @@ describe("ChatComposer steering", () => {
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 		rerender(queuedComposer([handoff]));
-		expect(screen.getByText("Codex")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
-		expect(onPromoteQueuedTurn).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-2"));
 	});
 
 	it("waits to steer a queued message when Cmd/Ctrl+Enter is pressed while it is still pending confirmation", async () => {

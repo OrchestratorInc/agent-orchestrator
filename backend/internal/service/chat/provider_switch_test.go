@@ -1652,7 +1652,7 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["long task"] == domain.TurnStateRunning
 	})
-	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued for Codex", Origin: domain.MessageOriginHuman})
+	_, err = h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first follow-up", Origin: domain.MessageOriginHuman})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1661,6 +1661,11 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	turn, switched, err := switchAndSend(ctx, h, testSession, request, message)
 	if err != nil || switched || turn.State != domain.TurnStateQueued {
 		t.Fatalf("queued switch = %+v, switched %v, err %v", turn, switched, err)
+	}
+	request.Model = "claude-target-model"
+	request.IdempotencyKey = "latest-pick"
+	if _, err := h.svc.SwitchProviderReport(ctx, testSession, request); err != nil {
+		t.Fatal(err)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -1680,11 +1685,12 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(claude.sentTexts()) > 0 })
-	if stopped, err := h.st.TurnByID(ctx, queued.ID); err != nil || stopped.State != domain.TurnStateInterrupted {
-		t.Fatalf("original agent's queued turn = %v, err %v, want interrupted", stopped.State, err)
+	active, err := h.svc.Controller(testSession)
+	if err != nil || active.Settings().Model != request.Model {
+		t.Fatalf("expected queued messages to follow the latest composer model %q, err %v", request.Model, err)
 	}
-	if got := claude.sentTexts(); len(got) != 1 || !strings.Contains(got[0], message.Text) {
-		t.Fatalf("Claude received %q, want the switch message once", got)
+	if got := claude.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "first follow-up") || strings.Index(got[0], "first follow-up") >= strings.Index(got[0], message.Text) {
+		t.Fatalf("Claude received %q, want both waiting messages in order", got)
 	}
 	if got := h.conv.sentTexts(); len(got) != 1 {
 		t.Fatalf("Codex received %q, want only the original task", got)

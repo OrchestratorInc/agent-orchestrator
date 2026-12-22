@@ -459,23 +459,21 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 		const next = snapshot.turns.flatMap((queuedTurn) => {
 			if (queuedTurn.state !== "queued" || queuedTurn.id === excludeTurnId) return [];
 			const message = messagesByTurn.get(queuedTurn.id);
-			const switchTo = queuedTurn.switchTo !== snapshot.harness ? queuedTurn.switchTo : undefined;
-			return message ? [{ turnId: queuedTurn.id, message, switchTo, ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
+			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
 		});
 		const current = previous.current;
 		if (
 			current.length === next.length &&
 			current.every(
 				(entry, index) =>
-					entry.turnId === next[index]?.turnId && entry.resetContext === next[index]?.resetContext &&
-					entry.switchTo === next[index]?.switchTo && sameContent(entry.message, next[index]?.message),
+					entry.turnId === next[index]?.turnId && entry.resetContext === next[index]?.resetContext && sameContent(entry.message, next[index]?.message),
 			)
 		) {
 			return current;
 		}
 		previous.current = next;
 		return next;
-	}, [excludeTurnId, snapshot.harness, snapshot.items, snapshot.turns]);
+	}, [excludeTurnId, snapshot.items, snapshot.turns]);
 }
 
 /** A request to open find in chat; see ChatWorkspaceProps.findRequest. */
@@ -1541,7 +1539,6 @@ function ChatWorkspaceContent({
 			.map((echo) => ({
 				turnId: echo.turnId ?? `local:${echo.clientMessageId}`,
 				pending: true,
-				switchTo: echo.switchTo !== snapshot.harness ? echo.switchTo : undefined,
 				...(echo.resetContext ? { resetContext: true } : {}),
 				message: {
 					kind: "message",
@@ -1560,7 +1557,7 @@ function ChatWorkspaceContent({
 					createdAt: echo.createdAt,
 				},
 			})),
-		[backgroundWakeQueuedTurnIds, localEchos, snapshot.harness, snapshot.items, snapshot.latestSequence],
+		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
 	// A host that records steers keeps a message being steered in the queue (see steeringQueuedTurnIds).
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
