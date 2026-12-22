@@ -130,6 +130,41 @@ func TestV2OrchestratorResumesWithPermissionsBypassed(t *testing.T) {
 	}
 }
 
+func TestV2GlobalOrchestratorStartRefusesBypassBeyondCallerCeiling(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	now := time.Now()
+	parent, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now, ParentSessionID: parent.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+		Drivers:                      fakeRegistry{driver: fakeDriver{conv: newFakeConversation(), caps: orchestratorPermissionCaps}},
+		Log:                          slog.New(slog.DiscardHandler),
+		NewID:                        uuid.NewString,
+		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: created.ID, Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+	}); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("global V2 orchestrator start from auto ceiling = %v, want permission refusal", err)
+	}
+}
+
 func TestOrchestratorPermissionsStayTheUsersOutsideV2(t *testing.T) {
 	ctx := context.Background()
 	svc, id, resumed, stopped := resumeWithSavedAuto(t, domain.KindOrchestrator, false)

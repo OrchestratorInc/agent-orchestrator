@@ -97,6 +97,23 @@ func TestSpawn_GlobalOrchestratorCallerCannotRaiseApprovalMode(t *testing.T) {
 	}
 }
 
+func TestSpawn_GlobalV2OrchestratorRejectsBypassBeyondCallerCeiling(t *testing.T) {
+	m, st, _ := v2SpawnManager(t, domain.OrchestratorModeV2)
+	m.chat = permissionModesLauncher{modes: map[domain.AgentHarness][]ports.PermissionMode{
+		domain.HarnessClaudeCode: {ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
+	}}
+	st.sessions["mer-worker"] = domain.SessionRecord{
+		ID: "mer-worker", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
+	}
+	_, _, _, err := m.Spawn(caller.With(ctx, "mer-worker"), ports.SpawnConfig{
+		Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+	})
+	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+		t.Fatalf("global V2 orchestrator spawn from auto worker = %v, want permission ceiling refusal", err)
+	}
+}
+
 func TestSpawn_V2WorkerTakesAStricterAppDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
