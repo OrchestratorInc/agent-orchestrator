@@ -175,6 +175,24 @@ func TestShareLinksWrites(t *testing.T) {
 	}
 }
 
+func TestShareLinksSessionRecordsLeaveOutOtherSessions(t *testing.T) {
+	links := NewShareLinks(t.TempDir(), "https://cp.test")
+	own := []string{ShareRecordKey("https://cp.test", "sess-1", "old.html"), ArtifactRecordKey("https://cp.test", "sess-1", "art-1")}
+	others := []string{ShareRecordKey("https://cp.test", "sess-10", "sess-1"), ShareRecordKey("https://cp.test", "host:h/sess-1", "a.html")}
+	for _, key := range append(own, others...) {
+		if err := links.Set(key, ShareRecord{ShareID: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, _, err := links.SessionRecords("sess-1")
+	if err != nil || len(records) != 2 || records[own[0]].ShareID == "" || records[own[1]].ShareID == "" {
+		t.Fatalf("records = %v, %v, want only sess-1's", records, err)
+	}
+	if all, _, _ := links.Records(); len(all) != 4 {
+		t.Fatalf("reading one session's records changed the rest: %v", all)
+	}
+}
+
 func TestShareLinksKeepAFileTheyCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, ShareLinksFile), 0o700); err != nil {

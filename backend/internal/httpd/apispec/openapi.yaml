@@ -19906,6 +19906,34 @@ paths:
       summary: Send a message to a running session's agent
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/share-links:
+    get:
+      operationId: listSessionShareLinkRecords
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLinksResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List which share link each of one session's artifact files was published
+        to
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/stop-turn:
     post:
       operationId: stopSessionTurn

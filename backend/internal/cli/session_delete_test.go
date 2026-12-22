@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -33,7 +34,7 @@ func deleteCommandServer(t *testing.T) (*httptest.Server, func() []string) {
 			_, _ = io.WriteString(w, `{"session":`+sessionJSON("demo-old", "demo", "worker", "terminated", true)+`}`)
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/sessions/demo-old":
 			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-old"}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/share-links":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-old/share-links":
 			_, _ = io.WriteString(w, `{"records":{},"generation":1}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-gone":
 			w.WriteHeader(http.StatusNotFound)
@@ -183,7 +184,7 @@ func TestSessionDelete_DeleteArtifactsOptsInToDeletingThem(t *testing.T) {
 	if !strings.Contains(out, "Permanently delete session demo-old, its history and its artifact files?") {
 		t.Fatalf("prompt does not warn the artifacts go too:\n%s", out)
 	}
-	want := []string{"GET /api/v1/sessions/demo-old", "GET /api/v1/share-links", "DELETE /api/v1/sessions/demo-old"}
+	want := []string{"GET /api/v1/sessions/demo-old", "GET /api/v1/sessions/demo-old/share-links", "DELETE /api/v1/sessions/demo-old"}
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
 	}
@@ -218,6 +219,29 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 		}
 		if len(f.find(http.MethodDelete, sharesPath+"s-other")) != 0 {
 			t.Fatal("closed another session's link")
+		}
+	})
+
+	t.Run("with an agent token", func(t *testing.T) {
+		_, cloud, daemon := setup(t)
+		t.Setenv(agentTokenEnv, access.TokenPrefix+"ff")
+		_, _, err := executeCLI(t, (&fakeClock{}).deps(), "session", "delete", "w1", "--delete-artifacts", "-y", "--dry-run")
+		var dry dryRunResult
+		if !errors.As(err, &dry) || !dry.allowed || deleted(daemon) {
+			t.Fatalf("dry run = %v, want its verdict", err)
+		}
+		_, errOut, err := executeCLI(t, (&fakeClock{}).deps(), "session", "delete", "w1", "--delete-artifacts", "-y")
+		if err != nil || errOut != "" || !deleted(daemon) || cloud.shares["s-page"]["revokedAt"] == nil || len(daemon.records) != 1 {
+			t.Fatalf("err = %v, stderr = %q, records = %v", err, errOut, daemon.records)
+		}
+	})
+
+	t.Run("with an agent token and nothing published", func(t *testing.T) {
+		f, _, daemon := setup(t)
+		delete(daemon.records, sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1"))
+		t.Setenv(agentTokenEnv, access.TokenPrefix+"ff")
+		if _, err := runShare(t, "session", "delete", "w1", "--delete-artifacts", "-y"); err != nil || !deleted(daemon) {
+			t.Fatalf("err = %v, want the session deleted", err)
 		}
 	})
 

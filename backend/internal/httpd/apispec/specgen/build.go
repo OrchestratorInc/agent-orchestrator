@@ -5263,6 +5263,12 @@ func sessionOperations() []operation {
 			resps:   []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/share-links", id: "listSessionShareLinkRecords", tag: "sessions",
+			summary:    "List which share link each of one session's artifact files was published to",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ShareLinksResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/share-links", id: "setShareLinkRecord", tag: "sessions",
 			summary: "Record the share link one artifact file was published to",
 			reqBody: controllers.SetShareLinkRequest{},

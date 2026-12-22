@@ -164,6 +164,16 @@ func (l *ShareLinks) Records() (map[string]ShareRecord, uint64, error) {
 	return maps.Clone(l.records), l.writes, nil
 }
 
+// SessionRecords is Records for one session's files only.
+func (l *ShareLinks) SessionRecords(id domain.SessionID) (map[string]ShareRecord, uint64, error) {
+	records, generation, err := l.Records()
+	maps.DeleteFunc(records, func(key string, _ ShareRecord) bool {
+		parts, ok := parseRecordKey(key)
+		return !ok || parts[1] != string(id)
+	})
+	return records, generation, err
+}
+
 // Set records that the file at key was published to record's link.
 func (l *ShareLinks) Set(key string, record ShareRecord) error {
 	return l.Replace(key, "", record)

@@ -105,6 +105,8 @@ var catalog = []Action{
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
+	onSession("session.share-links", LevelManage, http.MethodGet, "/share-links"),
+	everyProject("share-link.forget", LevelManage, http.MethodDelete, "/api/v1/share-links/{shareId}"),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),

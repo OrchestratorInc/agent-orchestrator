@@ -93,8 +93,15 @@ func (c *commandContext) linksToClose(ctx context.Context, session string) ([]li
 
 func (c *commandContext) recordedLinks(ctx context.Context, session string) ([]linkToClose, error) {
 	scope := shareScope{session: session, recordSession: session}
-	records, err := c.shareRecords(ctx, scope)
-	if errors.Is(err, errDaemonUnavailable) {
+	var records shareRecords
+	err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/share-links", &records)
+	if cloudStatus(err) == http.StatusNotFound {
+		records, err = c.shareRecords(ctx, scope)
+	}
+	if refusedByGrant(err) && c.dryRun {
+		return nil, nil
+	}
+	if errors.Is(err, errDaemonUnavailable) || refusedByGrant(err) {
 		return nil, err
 	}
 	if err != nil {
@@ -140,7 +147,7 @@ func linksRecordedHere() bool {
 
 func (c *commandContext) retryLink(ctx context.Context, do func() error) error {
 	err := do()
-	for attempt := 1; err != nil && ctx.Err() == nil && attempt < closeLinkAttempts; attempt++ {
+	for attempt := 1; err != nil && !refusedByGrant(err) && ctx.Err() == nil && attempt < closeLinkAttempts; attempt++ {
 		c.deps.Sleep(time.Second)
 		err = do()
 	}

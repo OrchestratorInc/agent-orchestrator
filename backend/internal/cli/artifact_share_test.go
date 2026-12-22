@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -59,7 +60,28 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 			"uploads": uploads,
 		}}
 	}
+	if r.Header.Get("Authorization") != "" && strings.Contains(req.path, "share-links") {
+		pattern := "/api/v1/" + req.path
+		if strings.HasPrefix(req.path, "sessions/") {
+			pattern = "/api/v1/sessions/{sessionId}/share-links"
+		} else if r.Method == http.MethodDelete {
+			pattern = "/api/v1/share-links/{shareId}"
+		}
+		if _, ok := access.ActionForRoute(r.Method, pattern); !ok {
+			w.WriteHeader(http.StatusForbidden)
+			write(map[string]any{"code": "GRANT_REFUSED", "message": "the action catalog has no entry for " + pattern})
+			return
+		}
+	}
 	switch {
+	case r.Method == http.MethodGet && req.path == "sessions/w1/share-links":
+		records := map[string]json.RawMessage{}
+		for key, record := range d.records {
+			if strings.Contains(key, `"w1"`) {
+				records[key] = record
+			}
+		}
+		write(map[string]any{"records": records, "generation": 1})
 	case req.path == "access/check":
 		write(map[string]any{"action": "session.get", "level": "read", "allowed": true})
 	case r.Method == http.MethodDelete && req.path == "sessions/w1":

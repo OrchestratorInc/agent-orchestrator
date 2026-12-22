@@ -67,6 +67,9 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/sessions/{sessionId}", ok)
 	r.Delete("/api/v1/sessions/{sessionId}", ok)
+	r.Get("/api/v1/sessions/{sessionId}/share-links", ok)
+	r.Get("/api/v1/share-links", ok)
+	r.Delete("/api/v1/share-links/{shareId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", ok)
 	r.Get("/api/v1/projects", ok)
@@ -141,6 +144,7 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 	read := f.token("reader", access.LevelRead)
 	operateAPI := f.token("api-bot", access.LevelOperate, "api")
 	manage := f.token("admin", access.LevelManage)
+	manageAPI := f.token("api-admin", access.LevelManage, "api")
 	operateA := f.token("a-bot", access.LevelOperate, "A")
 	spawn := func(project string) string { return `{"projectId":"` + project + `","prompt":"hi"}` }
 
@@ -186,6 +190,12 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"worker elsewhere":                       {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("web"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"read starts no worker":                  {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("api"), token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"a session's own hook":                   {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/activity", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
+		"operate reads no share links":           {gateCall{method: http.MethodGet, path: "/api/v1/sessions/api-1/share-links", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonLevel},
+		"limited: its session's share links":     {gateCall{method: http.MethodGet, path: "/api/v1/sessions/api-1/share-links", token: manageAPI}, 200, "", ""},
+		"limited: another's share links":         {gateCall{method: http.MethodGet, path: "/api/v1/sessions/web-1/share-links", token: manageAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"limited: forgets no share link":         {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manageAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"manage forgets a share link":            {gateCall{method: http.MethodDelete, path: "/api/v1/share-links/s-1", token: manage}, 200, "", ""},
+		"every session's share links":            {gateCall{method: http.MethodGet, path: "/api/v1/share-links", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token that names a session":             {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", token: read, session: "api-1"}, 403, "GRANT_REFUSED", access.ReasonLevel},
 	} {
 		status, code, reason := f.do(tc.call)
