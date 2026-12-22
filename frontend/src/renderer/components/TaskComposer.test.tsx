@@ -4489,6 +4489,20 @@ describe("TaskComposer AO default model", () => {
 		await waitFor(() => expect(model).toHaveTextContent("Sonnet 5.6"));
 	});
 
+	it("starts on the model last run before picks were remembered, though its use loads after the list", async () => {
+		const HAIKU = { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", efforts: [] };
+		daemon({ models: [SONNET, OPUS, HAIKU] });
+		const read = h.get.getMockImplementation()!;
+		h.get.mockImplementation(async (path: string, init?: { params?: { query?: { catalogOnly?: boolean } } }) => {
+			const answer = await read(path, init);
+			if (!path.includes("/models") || init?.params?.query?.catalogOnly) return answer;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			return { data: { ...answer.data, models: [SONNET, OPUS, { ...HAIKU, lastUsedAt: "2026-12-20T10:00:00Z" }] } };
+		});
+		const { model } = await open();
+		await waitFor(() => expect(model).toHaveTextContent("Haiku 5.5"));
+	});
+
 	it("follows a new default after sessions that only ran on the old one", async () => {
 		daemon();
 		const first = await open();

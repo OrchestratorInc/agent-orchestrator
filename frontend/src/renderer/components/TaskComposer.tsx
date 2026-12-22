@@ -1098,7 +1098,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		agent: selectedAgent,
 		scope: isCloudProject ? "cloud" : hostId ?? "",
 		models: selectableModels,
-		ready: isCloudProject ? cloudCatalog !== undefined && cloudSessions !== undefined : localCatalog !== undefined,
+		ready: isCloudProject ? cloudCatalog !== undefined && cloudSessions !== undefined : localModelCatalogQuery.isSuccess && !localModelCatalogQuery.isFetching,
 		lastRun: lastUsedOption,
 		agentDefault: isCloudProject
 			? cloudCatalog && cloudDefaultModel(cloudCatalog.models, selectableModels)?.id
