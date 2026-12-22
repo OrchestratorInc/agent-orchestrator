@@ -51,9 +51,9 @@ func listLinks(links []linkToClose) string {
 	return b.String()
 }
 
-func deleteBlocked(session, reason, hint string, links []linkToClose) error {
+func deleteBlocked(session string, reason error, hint string, links []linkToClose) error {
 	return exitError{code: exitRefused, err: hintedError{
-		fmt.Errorf("session %s was not deleted: %s%s", session, reason, listLinks(links)), hint,
+		fmt.Errorf("session %s was not deleted: %w%s", session, reason, listLinks(links)), hint,
 	}}
 }
 
@@ -72,7 +72,7 @@ func (c *commandContext) linksToClose(ctx context.Context, session string) ([]li
 		if errors.Is(err, errDaemonUnavailable) || cloudStatus(err) >= http.StatusInternalServerError {
 			hint = "try again once Orchestrator Cloud can be reached, " + keepFilesInstead
 		}
-		return nil, deleteBlocked(session, "its published links can't be closed: "+err.Error(), hint, links)
+		return nil, deleteBlocked(session, fmt.Errorf("its published links can't be closed: %w", err), hint, links)
 	}
 	var live, foreign []linkToClose
 	for _, link := range links {
@@ -86,7 +86,7 @@ func (c *commandContext) linksToClose(ctx context.Context, session string) ([]li
 		}
 	}
 	if len(foreign) > 0 {
-		return nil, deleteBlocked(session, "these published links are not from the Orchestrator account you are signed in with, so they can't be closed:", signInToCloseLink, foreign)
+		return nil, deleteBlocked(session, errors.New("these published links are not from the Orchestrator account you are signed in with, so they can't be closed"), signInToCloseLink, foreign)
 	}
 	return live, nil
 }
@@ -98,7 +98,7 @@ func (c *commandContext) recordedLinks(ctx context.Context, session string) ([]l
 		return nil, err
 	}
 	if err != nil {
-		return nil, deleteBlocked(session, "its published links can't be checked: "+err.Error(), "update Orchestrator there and try again, "+keepFilesInstead, nil)
+		return nil, deleteBlocked(session, fmt.Errorf("its published links can't be checked: %w", err), "update Orchestrator there and try again, "+keepFilesInstead, nil)
 	}
 	shares := records.ofSession(session)
 	if len(shares) > 0 {
@@ -121,7 +121,7 @@ func (c *commandContext) recordedLinks(ctx context.Context, session string) ([]l
 		return links, nil
 	}
 	if err != nil {
-		return nil, deleteBlocked(session, "the links published from this computer can't be checked: "+err.Error(), "start Orchestrator on this computer and try again, "+keepFilesInstead, nil)
+		return nil, deleteBlocked(session, fmt.Errorf("the links published from this computer can't be checked: %w", err), "start Orchestrator on this computer and try again, "+keepFilesInstead, nil)
 	}
 	for _, share := range records.ofSession(local.recordSession) {
 		links = append(links, linkToClose{share, local})

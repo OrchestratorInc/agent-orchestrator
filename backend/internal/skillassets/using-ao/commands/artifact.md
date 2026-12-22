@@ -129,8 +129,10 @@ ao artifact share proof/index.html
 - `unshare` unpublishes the link: it stops opening at once. It takes the link's
   `shareId` in place of the path, also once the session is deleted.
 - `ao session delete <id> --delete-artifacts` unpublishes the session's links
-  too. It exits 5 and deletes nothing when it can't close one: tell the user to
-  sign in as the account that published it, or delete without the flag.
+  too. Exit 5 means nothing was deleted because a link can't be closed: tell the
+  user to sign in as the account that published it, or delete without the flag.
+  Exit 1 naming links that still open means the session is gone: give the user
+  the `unshare` commands it prints.
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.
 
