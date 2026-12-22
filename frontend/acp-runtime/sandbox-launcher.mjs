@@ -124,7 +124,7 @@ await SandboxManager.initialize({
 		requireHostMatch: true,
 	},
 	filesystem: {
-		denyRead: ["/Users", "/Volumes", "/Library/Keychains", "/private/tmp", "/private/var/folders", box.state],
+		denyRead: ["/Users", "/Volumes", "/Library/Keychains", "/Library/Application Support", "/opt/homebrew/var", "/usr/local/var", "/private/var/log", "/private/tmp", "/private/var/folders", box.state],
 		allowRead: [box.worktree, box.git.common, box.git.borrowed, config, inner, dirname(realpathSync(fileURLToPath(import.meta.url))), ...toolDirs],
 		allowWrite: [box.worktree, inner, ...box.git.write],
 		denyWrite: box.git.deny,

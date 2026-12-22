@@ -13,7 +13,7 @@ const source = fileURLToPath(new URL("../acp-runtime", import.meta.url));
 const modules = fileURLToPath(new URL("../resources/acp-runtime/node_modules", import.meta.url));
 
 // CI has no macOS lane for this file: run it on a Mac after `npm run build:acp-runtime`.
-it.skipIf(process.platform !== "darwin" || !existsSync(modules))("keeps localhost out of the wall", async () => {
+it.skipIf(process.platform !== "darwin" || !existsSync(modules))("keeps localhost and system data out of the wall", async () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "wall-")));
 	let reached = 0;
 	const server = createServer((socket) => {
@@ -33,6 +33,7 @@ it.skipIf(process.platform !== "darwin" || !existsSync(modules))("keeps localhos
 			echo ok > inside && cat inside
 			(exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null && echo "connected"
 			curl -s -m 5 --noproxy "" http://127.0.0.1:${port}/ >/dev/null
+			for dir in "/Library/Application Support" /private/var/log; do ls "$dir" >/dev/null 2>&1 && echo "read $dir"; done
 			exit 0`;
 		const { stdout } = await promisify(execFile)(process.execPath, [join(runtime, "sandbox-launcher.mjs"), JSON.stringify(box), "/bin/bash", "-c", script], {
 			env: { ...process.env, GH_TOKEN: "unused", ANTHROPIC_BASE_URL: "" },
