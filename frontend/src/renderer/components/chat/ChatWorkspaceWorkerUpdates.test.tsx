@@ -1625,6 +1625,13 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.getByText("Shipped.").closest(".chat-bubble")).not.toBeNull();
 	});
 
+	it("keeps the original reply style when the only switches cancel each other", () => {
+		const back: ConversationActivity = { ...marker, id: "back", sequence: 11, detail: { event: "orchestrator.v1" } };
+		renderBotChat([...items().slice(0, 3), back]);
+		expect(screen.queryByRole("separator", { name: /^Switched/ })).toBeNull();
+		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
+	});
+
 	it("names the bot, and keeps the bubbles of a bot's chat below the line", () => {
 		renderBotChat(items());
 		const line = screen.getByRole("separator", { name: "Switched to Juno" });
