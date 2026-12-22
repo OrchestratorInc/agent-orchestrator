@@ -297,7 +297,9 @@ func TestOpenRejectsAModelThatIsNoLongerSelected(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
 	installedModel(t, s, "phonon-2.5")
-	if _, err := s.Open(context.Background(), "", "handy-computer/whisper-small-gguf"); err == nil || !strings.Contains(err.Error(), "changed") {
+	_, err := s.Open(context.Background(), "", "handy-computer/whisper-small-gguf")
+	var changed EngineChangedError
+	if !errors.As(err, &changed) || changed.Code() != "dictation_engine_changed" {
 		t.Fatalf("got %v", err)
 	}
 	if s.worker != nil {

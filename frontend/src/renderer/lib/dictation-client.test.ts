@@ -132,6 +132,25 @@ it("does not open a stream when the engine changes while the microphone is check
 	await expect(dictationClient.start()).rejects.toThrow(appI18n.t("dictation.engineChanged"));
 	expect(Socket.instances).toHaveLength(0);
 });
+it("presents an engine-change error from the stream in the app language", async () => {
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await Socket.instances[0].emit({ type: "error", message: "the selected dictation model changed", code: "dictation_engine_changed" });
+	expect(events.at(-1)).toEqual({
+		type: "error",
+		message: appI18n.t("dictation.engineChanged"),
+		code: "dictation_engine_changed",
+	});
+	off();
+});
+it("reports a failed status recheck as a load failure", async () => {
+	mocks.get
+		.mockResolvedValueOnce({ data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true }] } })
+		.mockResolvedValueOnce({ error: { message: "offline" } });
+	await expect(dictationClient.start()).rejects.toThrow(appI18n.t("dictation.loadFailed"));
+	expect(Socket.instances).toHaveLength(0);
+});
 it("flushes audio before stop and releases microphone once after final text", async () => {
 	const events: DictationEvent[] = [];
 	const off = dictationClient.onEvent((event) => events.push(event));

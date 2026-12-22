@@ -81,7 +81,8 @@ export const dictationClient = {
 		// stream when it is still the engine whose language capability was read.
 		const latest = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
-		if (!latest.data || latest.data.selected !== data.selected)
+		if (!latest.data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", appI18n.t("dictation.loadFailed"));
+		if (latest.data.selected !== data.selected)
 			throw new AoError("DICTATION_ENGINE_CHANGED", appI18n.t("dictation.engineChanged"));
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
@@ -211,7 +212,11 @@ export const dictationClient = {
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
-				emit(event);
+				emit(
+					event.type === "error" && event.code === "dictation_engine_changed"
+						? { ...event, message: appI18n.t("dictation.engineChanged") }
+						: event,
+				);
 			} catch {
 				fail("Invalid response from the local speech engine.");
 			}

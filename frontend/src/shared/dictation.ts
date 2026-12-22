@@ -13,7 +13,7 @@ export type DictationEvent =
 	/** Listening stopped; the final wording follows as "end". */
 	| { type: "finishing" }
 	| { type: "end"; text: string }
-	| { type: "error"; message: string }
+	| { type: "error"; message: string; code?: string }
 	/** Another surface started dictating; this one's run ends with what it has. */
 	| { type: "superseded" }
 	| { type: "exit" };

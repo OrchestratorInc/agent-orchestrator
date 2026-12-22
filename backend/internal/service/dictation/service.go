@@ -84,6 +84,8 @@ type Event struct {
 	Type    string `json:"type"`
 	Text    string `json:"text"`
 	Message string `json:"message,omitempty"`
+	// Code identifies a failure the client can present in its own language.
+	Code string `json:"code,omitempty"`
 }
 type modelSpec struct {
 	id, name, repo, directory                          string
@@ -136,6 +138,14 @@ func (e InvalidError) Error() string { return string(e) }
 type ConflictError string
 
 func (e ConflictError) Error() string { return string(e) }
+
+// EngineChangedError indicates the caller checked a model that is no longer selected.
+type EngineChangedError struct{}
+
+func (EngineChangedError) Error() string { return "the selected dictation model changed" }
+
+// Code lets the client show a translated message for this refusal.
+func (EngineChangedError) Code() string { return "dictation_engine_changed" }
 
 type tailBuffer struct {
 	mu  sync.Mutex
@@ -577,7 +587,7 @@ func (s *Service) Open(ctx context.Context, language, model string) (*Session, e
 		return nil, ConflictError("dictation is busy")
 	}
 	if model != "" && model != s.selected {
-		return nil, ConflictError("the selected dictation model changed")
+		return nil, EngineChangedError{}
 	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
