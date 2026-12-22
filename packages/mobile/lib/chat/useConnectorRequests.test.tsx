@@ -1,0 +1,137 @@
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const { api, rootApi, browser } = vi.hoisted(() => ({
+	api: {
+		listConnectorProposals: vi.fn(),
+		approveConnectorProposal: vi.fn(),
+		declineConnectorProposal: vi.fn(),
+		getConnector: vi.fn(),
+		startConnectorSignIn: vi.fn(),
+		finishConnectorSignIn: vi.fn(),
+		exitSessionAgent: vi.fn(),
+	},
+	rootApi: { resumeSessionAgent: vi.fn() },
+	browser: { openBrowserAsync: vi.fn() },
+}));
+vi.mock("./api", () => api);
+vi.mock("../api", () => rootApi);
+vi.mock("expo-web-browser", () => browser);
+// The card is only a type here; keep its native imports out of the test.
+vi.mock("./ConnectorRequestCard", () => ({}));
+
+import type { ServerConfig } from "../config";
+import type { ConnectorProposal, ConnectorSummary } from "./api";
+import type { ConversationSnapshot } from "./types";
+import { resetConnectorStepsForTest, useConnectorRequests, type ConnectorRequests } from "./useConnectorRequests";
+
+const cfg = { host: "ao.test", port: 3011 } as unknown as ServerConfig;
+const proposal = (over: Partial<ConnectorProposal> = {}): ConnectorProposal => ({
+	id: "p1", sessionId: "s1", key: "stripe", name: "stripe", transport: "http", url: "https://mcp.stripe.com",
+	args: [], envKeys: [], headerKeys: [], auth: "none", projectId: "ao", state: "pending", createdAt: "2026-12-18T00:00:00Z", ...over,
+});
+const connector = (over: Partial<ConnectorSummary> = {}): ConnectorSummary => ({
+	id: "c1", key: "stripe", name: "stripe", transport: "http", auth: "none", signedIn: false, status: "connected", ...over,
+});
+const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
+	items: [{ kind: "activity", id: "a", sequence: 1, revision: 1, activityKind: "mcp_tool", status: "running", summary: "", detail: { toolName: "connector_propose" }, createdAt: "" }],
+	...over,
+} as unknown as ConversationSnapshot);
+
+let renderer: ReactTestRenderer | undefined;
+let latest: ConnectorRequests;
+const send = vi.fn(async () => {});
+
+function Harness(props: { snapshot: ConversationSnapshot; agentBusy?: boolean }) {
+	latest = useConnectorRequests({ config: cfg, hostId: "h1", sessionId: "s1", snapshot: props.snapshot, active: true, agentBusy: props.agentBusy ?? false, send });
+	return null;
+}
+
+async function mount(snap = snapshot()) {
+	await act(async () => { renderer = create(createElement(Harness, { snapshot: snap })); });
+	await act(async () => {});
+}
+
+beforeEach(() => {
+	resetConnectorStepsForTest();
+	api.listConnectorProposals.mockResolvedValue([proposal()]);
+	api.declineConnectorProposal.mockResolvedValue(undefined);
+	api.exitSessionAgent.mockResolvedValue(undefined);
+	rootApi.resumeSessionAgent.mockResolvedValue(undefined);
+	browser.openBrowserAsync.mockResolvedValue({ type: "dismiss" });
+});
+afterEach(() => {
+	if (renderer) act(() => renderer!.unmount());
+	renderer = undefined;
+	vi.clearAllMocks();
+});
+
+it("reads nothing until the agent asks", async () => {
+	await mount(snapshot({ items: [] }));
+	expect(api.listConnectorProposals).not.toHaveBeenCalled();
+	expect(latest.model).toBeNull();
+});
+
+it("shows the open request, then the restart offer after a plain approval", async () => {
+	await mount();
+	expect(latest.model).toMatchObject({ kind: "request", view: { key: "stripe" } });
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, ""));
+	expect(api.approveConnectorProposal).toHaveBeenCalledWith(cfg, "p1", { projectId: "", values: {} });
+	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false });
+});
+
+it("signs an OAuth connector in through the browser and finishes from a pasted address", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector({ auth: "oauth", status: "needs_signin" }));
+	api.startConnectorSignIn.mockResolvedValue({ authorizationUrl: "https://notion.test/auth", connector: connector({ auth: "oauth" }) });
+	api.getConnector.mockResolvedValue(connector({ auth: "oauth", signedIn: false }));
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	expect(browser.openBrowserAsync).toHaveBeenCalledWith("https://notion.test/auth");
+	expect(latest.model).toEqual({ kind: "signIn", name: "stripe" });
+	api.finishConnectorSignIn.mockResolvedValue(connector({ auth: "oauth", signedIn: true }));
+	await act(async () => latest.actions.finishSignIn("http://127.0.0.1:3011/oauth/mcp/callback?code=x"));
+	expect(api.finishConnectorSignIn).toHaveBeenCalledWith(cfg, "c1", "http://127.0.0.1:3011/oauth/mcp/callback?code=x");
+	expect(latest.model).toMatchObject({ kind: "ready" });
+});
+
+it("restarts the agent before it tells it to continue", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	const order: string[] = [];
+	api.exitSessionAgent.mockImplementation(async () => { order.push("exit"); });
+	rootApi.resumeSessionAgent.mockImplementation(async () => { order.push("resume"); });
+	send.mockImplementation(async () => { order.push("send"); });
+	await act(async () => latest.actions.restart());
+	expect(order).toEqual(["exit", "resume", "send"]);
+	expect(send).toHaveBeenCalledWith("The stripe connector is ready. Continue.");
+	expect(latest.model).toBeNull();
+});
+
+it("drops the offer once the session already runs the connector", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot({ mcpServers: [{ name: "stripe", status: "ready" }] }) })); });
+	expect(latest.model).toBeNull();
+});
+
+it("declines, and a dismissed request comes back on restore", async () => {
+	await mount();
+	act(() => latest.dismiss());
+	expect(latest.dismissed).toBe(true);
+	act(() => latest.restore());
+	expect(latest.dismissed).toBe(false);
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.decline());
+	expect(api.declineConnectorProposal).toHaveBeenCalledWith(cfg, "p1");
+	expect(latest.model).toBeNull();
+});

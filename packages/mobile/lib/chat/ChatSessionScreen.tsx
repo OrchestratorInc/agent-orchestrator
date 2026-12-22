@@ -33,6 +33,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
+import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
 import { useComposerMachineState } from "./useComposerMachineState";
@@ -657,10 +658,23 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// button still leaves the session, and the card's ✕ still returns the
 	// composer, so nothing becomes unreachable.
 	const cardShowing = Boolean(request && !requestDismissed);
+	const connectors = useConnectorRequests({
+		config,
+		hostId: currentHostId,
+		sessionId: session.id,
+		snapshot: conversation.snapshot,
+		active: chatFocused && foreground,
+		agentBusy,
+		send: (text) => send(text),
+	});
+	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
+	const connectorModel = connectorShowing ? connectors.model : null;
+	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss]);
+	const connectorRestore = useMemo(() => connectors.dismissed ? { title: "Connector request", onRestore: connectors.restore } : undefined, [connectors.dismissed, connectors.restore]);
 	useLayoutEffect(() => {
-		composerIsCard.current = cardShowing;
+		composerIsCard.current = cardShowing || connectorShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
-	}, [cardShowing, navigation]);
+	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
 	useLayoutEffect(() => {
@@ -1455,6 +1469,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onShowRequest={setJumpToSequence}
 					onDismissRequest={() => setDismissedRequest(request?.sequence)}
 					onRestoreRequest={restoreRequest}
+					connector={connector}
+					connectorRestore={connectorRestore}
 					skills={conversation.skills}
 					filePaths={filePaths}
 					filePathsTruncated={filePathsTruncated}
