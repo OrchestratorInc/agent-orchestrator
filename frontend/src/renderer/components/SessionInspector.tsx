@@ -894,15 +894,19 @@ export const SessionInspector = memo(function SessionInspector({
 		};
 	};
 	const buildBrowserTab = (id: InspectorView, tab: BrowserViewModel["tabs"][number]): InspectorTab => {
-		const label = browserTabLabel(tab.title, tab.url);
+		const isActiveBrowserTab = tab.id === activeBrowserTabId;
+		const pendingUrl = tab.pendingUrl ?? (isActiveBrowserTab ? browserView?.navState.pendingUrl : undefined);
+		const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+		const label = browserTabLabel(tab.title, tabUrl);
+		const tabLoading = Boolean(tab.isLoading) || (isActiveBrowserTab && Boolean(browserView?.navState.isLoading));
 		const muted = tab.muted === true;
 		const showMute = tab.remote === undefined && (muted || tab.audible === true);
 		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
 		return {
-			badge: browserUnseen && tab.id === activeBrowserTabId,
+			badge: browserUnseen && isActiveBrowserTab,
 			closable: true,
 			displayLabel: label.title,
-			icon: <BrowserTabIcon favicon={tab.favicon} />,
+			icon: <BrowserTabIcon favicon={tab.favicon} isLoading={tabLoading} />,
 			id,
 			label: label.title,
 			trailingAction: showMute ? (

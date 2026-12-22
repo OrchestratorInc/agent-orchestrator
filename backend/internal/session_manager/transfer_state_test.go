@@ -65,11 +65,12 @@ func (s *moveStore) SessionMovedTo(_ context.Context, id domain.SessionID) (doma
 
 type moveWorkspace struct {
 	*fakeWorkspace
-	bundle   func(path string) error
-	head     string
-	released []string
-	apply    func(ports.WorkspaceInfo)
-	check    func()
+	bundle     func(path string) error
+	head       string
+	released   []string
+	apply      func(ports.WorkspaceInfo)
+	check      func()
+	checkedOut string
 }
 
 func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo, _ string) error {
@@ -79,11 +80,14 @@ func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo
 	return nil
 }
 
-func (w *moveWorkspace) CheckTransfer(context.Context, ports.WorkspaceInfo) error {
+func (w *moveWorkspace) CheckTransfer(_ context.Context, info ports.WorkspaceInfo) (string, error) {
 	if w.check != nil {
 		w.check()
 	}
-	return nil
+	if w.checkedOut != "" {
+		return w.checkedOut, nil
+	}
+	return info.Branch, nil
 }
 func (w *moveWorkspace) BundleTransfer(_ context.Context, _ ports.WorkspaceInfo, _, _, bundlePath string) (string, bool, bool, error) {
 	return strings.Repeat("a", 40), true, true, w.bundle(bundlePath)
@@ -574,6 +578,28 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 	}
 }
 
+func TestPrepareTransferCarriesTheCheckedOutBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	m.agents = fakeAgents{}
+	ws.checkedOut = "main"
+	if _, err := m.PrepareTransfer(ctx, "mer-1", "trdefault", toB, false); !errors.Is(err, ErrTransferDefaultBranch) {
+		t.Fatalf("prepare on the default branch = %v, want ErrTransferDefaultBranch", err)
+	}
+	ws.checkedOut = "ao/mer-1/fix-login"
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trtopic00", toB, false)
+	if err != nil || tr.Branch != "ao/mer-1/fix-login" {
+		t.Fatalf("prepare = branch %q, %v; want the checked-out branch", tr.Branch, err)
+	}
+	done := toB
+	done.SessionID = "web-3"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trtopic00", done); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.sessions["mer-1"].Metadata.Branch; got != "ao/mer-1/fix-login" || !slices.Equal(ws.released, []string{"ao/mer-1/fix-login"}) {
+		t.Fatalf("source branch %q, released %v; want the moved branch", got, ws.released)
+	}
+}
+
 // An orchestrator moves without its branch: it starts on the destination's own
 // orchestrator branch, and only when that project has no live orchestrator.
 func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
@@ -582,6 +608,7 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	rec := store.sessions["mer-1"]
 	rec.Kind = domain.KindOrchestrator
 	store.sessions["mer-1"] = rec
+	ws.checkedOut = "main"
 	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
 	if err != nil {
 		t.Fatal(err)
