@@ -22,6 +22,7 @@ import {
 	repositoryOwner,
 } from "../../lib/cloud-folder-upload";
 import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
+import { suffixedName } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
@@ -60,10 +61,13 @@ export function cloudRepoAccount(urls: readonly string[]): string | undefined {
 	return undefined;
 }
 
+const MAX_GITHUB_REPOSITORY_NAME_LENGTH = 100;
+
 type FolderStep =
 	| { kind: "checking"; path: string }
 	| { kind: "notGranted"; path: string; fullName: string; info: LocalFolderInfo }
-	| { kind: "review"; path: string; info: LocalFolderInfo; name: string; owner: string }
+	/** `created`: already uploaded as this repository, and only adding it is left. */
+	| { kind: "review"; path: string; info: LocalFolderInfo; name: string; owner: string; created?: string }
 	| { kind: "uploading"; path: string };
 
 /**
@@ -95,7 +99,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const [connectedHere, setConnectedHere] = useState(false);
 	const [authorizeStarted, setAuthorizeStarted] = useState(false);
 	const connectGitHub = (fromAuthorizeCard = false) => {
-		setAuthorizeStarted(fromAuthorizeCard);
+		// While one runs, connect does nothing: that attempt stays whose it was.
+		if (!github.busy) setAuthorizeStarted(fromAuthorizeCard);
 		return github.connect();
 	};
 
@@ -139,7 +144,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const freeRepositoryName = (path: string) => {
 		const name = gitHubRepositoryNameFromFolder(folderLabel(path));
 		let free = name;
-		for (let n = 2; createdNames.current.has(free.toLowerCase()); n += 1) free = `${name}-${n}`;
+		for (let n = 2; createdNames.current.has(free.toLowerCase()); n += 1) free = suffixedName(name, n, MAX_GITHUB_REPOSITORY_NAME_LENGTH);
 		return free;
 	};
 
@@ -179,7 +184,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		}
 	};
 
-	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
+	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string, uploaded?: string) => {
 		setError(undefined);
 		setInstallationNeeded(false);
 		setConnectedHere(false);
@@ -189,16 +194,20 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 			return;
 		}
 		setStep({ kind: "uploading", path });
+		let url = uploaded;
 		try {
-			const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
-			await pushFolderToCreatedRepository(path, created);
+			if (!url) {
+				const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
+				await pushFolderToCreatedRepository(path, created);
+				url = createdRepositoryUrl(created);
+			}
 			// The new repository joins the granted ones before it is picked, so it is listed by its full name and can be saved.
 			const repos = (await github.repositories.refetch())?.data ?? github.repositories.data ?? [];
 			createdNames.current.add(name.trim().toLowerCase());
-			await finish([createdRepositoryUrl(created)], repos);
+			await finish([url], repos);
 		} catch (err) {
 			// Back on the review with the name and owner as they were typed, to fix and try again.
-			setStep({ kind: "review", path, info, name, owner });
+			setStep({ kind: "review", path, info, name, owner, created: url });
 			setInstallationNeeded(err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible"));
 			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
 		}
@@ -271,7 +280,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 				<div className="grid grid-cols-2 items-end gap-2 px-1">
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.owner")}
-						<Select value={owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2}>
+						<Select value={owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2 || Boolean(step.created)}>
 							<SelectTrigger aria-label={t("bots.repoSetup.owner")}><SelectValue placeholder={t("bots.repoSetup.ownerPlaceholder")} /></SelectTrigger>
 							<SelectContent>
 								{ownerChoices.map((owner) => <SelectItem key={owner} value={owner}>{owner}</SelectItem>)}
@@ -280,7 +289,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 					</label>
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.name")}
-						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} />
+						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} disabled={Boolean(step.created)} />
 					</label>
 				</div>
 				{/* A failed upload says why under the fields it asks to change. */}
@@ -306,8 +315,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, owner)}>
-						{t("projectBots.cloudRepos.createAndUpload")}
+					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, owner, step.created)}>
+						{step.created ? t("createProject.retry") : t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>
 			</div>
@@ -325,10 +334,15 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const authorization = github.authorizationRequired || (authorizeStarted && (github.busy || github.error)) ? (
 		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
 			{github.authorizationRequired ? (
-				<CloudGitHubConnectCard
-					connection={{ ...github, connect: () => connectGitHub(true) }}
-					disabled={false}
-				/>
+				<div className="flex items-center gap-3 px-3 py-1">
+					<p className="min-w-0 flex-1 text-xs text-muted-foreground">
+						{github.busy ? t("createProject.githubAuthorizeInBrowser") : t("createProject.authorizeGitHubHint", { accounts: github.authorizationAccounts })}
+					</p>
+					<Button type="button" variant="secondary" size="sm" disabled={github.busy} onClick={() => void connectGitHub(true)}>
+						<GitHubIcon className="size-icon-sm" />
+						{github.busy ? t("createProject.githubWaiting") : t("createProject.authorizeGitHub")}
+					</Button>
+				</div>
 			) : null}
 			<CloudGitHubConnectionStatus connection={github} cardShown={github.authorizationRequired} />
 		</div>
@@ -339,6 +353,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		account,
 		/** Asks to authorize GitHub again, while a connected account's authorization has ended. */
 		authorization,
+		/** An account's authorization has ended: `authorization` stands in for picking repositories until it is back. */
+		needsAuthorization: github.authorizationRequired,
 		connected: github.appConnected,
 		connecting: github.busy,
 		connect: () => void connectGitHub(),
@@ -356,13 +372,15 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
  * has one, only that account's can join (every repo of an orchestrator comes
  * through one GitHub App installation).
  */
-export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, authorization, onAdd, onGiveAccess }: {
+export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, authorization, needsAuthorization, onAdd, onGiveAccess }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	granted: readonly CloudRepoChoice[];
 	existing: readonly string[];
 	account?: string;
 	authorization?: ReactNode;
+	/** Shows only `authorization`, with nothing to pick, until GitHub is authorized again. */
+	needsAuthorization?: boolean;
 	onAdd: (urls: string[]) => Promise<unknown>;
 	onGiveAccess: () => void;
 }) {
@@ -403,6 +421,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 					<DialogDescription>{t("projectBots.cloudRepos.pickHint")}</DialogDescription>
 				</DialogHeader>
 				{authorization}
+				{needsAuthorization ? null : <>
 				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-icon-sm -translate-y-1/2 text-muted-foreground" />
 					<Input className="pl-8" value={query} placeholder={t("projectBots.cloudRepos.search")} aria-label={t("projectBots.cloudRepos.search")} onChange={(event) => setQuery(event.target.value)} />
@@ -447,6 +466,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 						{t("projectBots.cloudRepos.add")}
 					</Button>
 				</DialogFooter>
+				</>}
 			</DialogContent>
 		</Dialog>
 	);
@@ -486,7 +506,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				<DropdownMenuContent align="start">
 					<DropdownMenuItem onSelect={() => setPickerOpen(true)}>
 						<GitHubIcon className="size-icon-sm" />
-						{t("projectBots.cloudRepos.addRepositories")}
+						{sources.needsAuthorization ? t("createProject.authorizeGitHub") : t("projectBots.cloudRepos.addRepositories")}
 					</DropdownMenuItem>
 					<DropdownMenuItem onSelect={sources.openFolder}>
 						<FolderOpen aria-hidden="true" />
@@ -501,6 +521,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				existing={existing}
 				account={sources.account}
 				authorization={sources.authorization}
+				needsAuthorization={sources.needsAuthorization}
 				onAdd={(urls) => saveRepos([...existing, ...urls])}
 				onGiveAccess={sources.connect}
 			/>

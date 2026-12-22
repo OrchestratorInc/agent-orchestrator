@@ -510,7 +510,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		scrolls = draft.cloudPicked.length > LONG_LIST;
 		adds = (
 			<>
-				{sources.connected ? (
+				{sources.needsAuthorization ? sources.authorization : sources.connected ? (
 					<RepoMultiPicker
 						trigger={<AddRow icon={<Plus className="size-icon-sm" />} label={t("projectBots.cloudRepos.addRepositories")} disabled={busy || sources.busy} />}
 						repos={sources.granted}
@@ -709,7 +709,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							{rows}
 						</div>
 					</div>
-					{cloud && sources.authorization && !busy ? <div className="mt-2">{sources.authorization}</div> : null}
+					{cloud && sources.authorization && !sources.needsAuthorization && !busy ? <div className="mt-2">{sources.authorization}</div> : null}
 					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}

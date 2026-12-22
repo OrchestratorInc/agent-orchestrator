@@ -285,10 +285,24 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
+	// An earlier try may have added repos that are no longer picked: the next one takes those out first.
+	const triedBefore = useRef(false);
 	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
+		const retrying = triedBefore.current;
+		triedBefore.current = true;
 		// Every repo is tried, so one that fails leaves the others in; a retry adds only the rest.
 		const failures: RepoAddFailure[] = [];
 		if (!cloud) {
+			const daemon = clientForSessionHost(hostId);
+			if (retrying) {
+				const { data, error } = await daemon.GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
+				if (error) throw error;
+				for (const repo of data.repos ?? []) {
+					if (repo.origin !== "added" || paths.includes(repo.sourcePath ?? "")) continue;
+					const { error: removeError } = await daemon.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name: repo.name } } });
+					if (removeError) throw removeError;
+				}
+			}
 			for (const path of paths) {
 				await addProjectFolder(projectId, path, hostId).catch((error: unknown) => failures.push({ repo: path, error }));
 			}
@@ -296,11 +310,14 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 			throwRepoFailures(failures, paths.length);
 			return;
 		}
-		if (!paths.length) return;
+		if (!paths.length && !retrying) return;
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];
 		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		for (const repo of retrying ? attached : []) {
+			if (!paths.some((url) => sameRepository(repo.url, url))) await client.removeProjectRepository(cloudOrgId, projectId, repo.name);
+		}
 		for (const url of paths) {
 			try {
 				const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));

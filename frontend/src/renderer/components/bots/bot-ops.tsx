@@ -256,17 +256,24 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			}
 			const client = clientForSessionHost(hostId);
 			const current = repos.data ?? [];
+			// Repos the daemon matched to a wanted folder under another spelling of its path: they stay.
+			const kept = new Set<string>();
 			const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.relativePath;
 			try {
 				for (const path of paths) {
 					if (current.some((repo) => sourceOf(repo) === path)) continue;
 					tried += 1;
-					await addProjectFolder(projectId, path, hostId).catch((error: unknown) => failures.push({ repo: path, error }));
+					try {
+						const already = await addProjectFolder(projectId, path, hostId);
+						if (already) kept.add(already);
+					} catch (error) {
+						failures.push({ repo: path, error });
+					}
 				}
 				throwRepoFailures(failures, tried);
 				// Only repos added to the project can leave it; a scanned one is its folder's own.
 				for (const repo of current) {
-					if (paths.includes(sourceOf(repo)) || repo.origin !== "added") continue;
+					if (paths.includes(sourceOf(repo)) || kept.has(repo.name) || repo.origin !== "added") continue;
 					const { error } = await client.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name: repo.name } } });
 					if (error) throw error;
 				}

@@ -4,16 +4,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAddNewOrchestratorRepos, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
 
-const { postMock, getMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
+const { postMock, getMock, deleteMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
 	apiErrorCode: (error?: { code?: string }) => error?.code,
+	apiErrorDetails: (error?: { details?: object }) => error?.details,
 	apiErrorMessage: (error?: { message?: string }, fallback = "Request failed") => error?.message ?? fallback,
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock }),
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -96,6 +97,18 @@ it("adds folders that share a name, and the rest when one is refused, then names
 	const all = [{ name: "api", path: "/a/api" }, { name: "api-2", path: "/b/api" }, { name: "web", path: "/src/web" }];
 	expect(joined).toEqual(all);
 	// The retry without it finds them all there.
+	getMock.mockReset().mockResolvedValue({ data: { repos: joined.map((repo) => ({ name: repo.name, sourcePath: repo.path, origin: "added" })) } });
 	await result.current("nova", false, ["/a/api", "/b/api", "/src/web"]);
 	expect(joined).toEqual(all);
+});
+
+it("takes out what an earlier try added once it is no longer picked, before Add later finishes", async () => {
+	postMock.mockReset().mockImplementation(async (_route: string, { body }: { body: { path: string } }) =>
+		body.path === "/src/bad" ? { error: { code: "REPO_PATH_MISSING", message: "Gone." } } : { data: {} });
+	getMock.mockReset().mockResolvedValue({ data: { repos: [{ name: "web", sourcePath: "/src/web", origin: "added" }] } });
+	deleteMock.mockReset().mockResolvedValue({});
+	const { result } = renderHook(() => useAddNewOrchestratorRepos(undefined), { wrapper });
+	await expect(result.current("nova", false, ["/src/bad", "/src/web"])).rejects.toThrow("/src/bad: Gone.");
+	await result.current("nova", false, []);
+	expect(deleteMock.mock.calls.map(([, { params }]) => params.path)).toEqual([{ id: "nova", name: "web" }]);
 });

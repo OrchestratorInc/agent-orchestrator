@@ -79,6 +79,7 @@ vi.mock("../bots/CloudRepoSources", () => ({
 		progress: undefined,
 		asking: false,
 		authorization: state.authorizationRequired ? <button type="button">Authorize GitHub</button> : null,
+		needsAuthorization: state.authorizationRequired,
 		element: null,
 	}),
 }));
@@ -374,7 +375,7 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/a/api", "/b/api"]);
 	});
 
-	it("asks to authorize GitHub again beside Add repositories, only for Cloud", async () => {
+	it("asks to authorize GitHub in place of Add repositories, only for Cloud", async () => {
 		state.features = ["orchestrators"];
 		state.authorizationRequired = true;
 		await start();
@@ -382,7 +383,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
-		expect(screen.getByRole("button", { name: "Add repositories" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Add repositories" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
 	});
 

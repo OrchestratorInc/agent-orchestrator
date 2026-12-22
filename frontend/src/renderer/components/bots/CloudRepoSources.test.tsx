@@ -87,6 +87,17 @@ describe("useCloudRepoSources", () => {
 		expect(createGitHubRepository.mock.calls.map(([, input]) => input.name)).toEqual(["notes", "notes-2"]);
 	});
 
+	it("retries only the save when an uploaded folder can't be added, never creating its repository twice", async () => {
+		createGitHubRepository.mockResolvedValue({ repository: { fullName: "acme/test" } });
+		onRepos.mockRejectedValueOnce(new Error("Couldn't add it."));
+		await uploadFolder();
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add it.");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
+		expect(createGitHubRepository).toHaveBeenCalledTimes(1);
+		expect(onRepos).toHaveBeenLastCalledWith(["https://github.com/acme/test"]);
+	});
+
 	it("goes on to the next folder when one is left with Back, and does nothing when Finder is cancelled", async () => {
 		chosen = ["/code/one", "/code/two"];
 		render(<Sources />);
@@ -161,9 +172,9 @@ describe("a connection whose GitHub authorization ended", () => {
 		repositories = [{ fullName: "personal/notes", isPrivate: true }];
 	});
 
-	it("asks to authorize GitHub again even while another account's repositories are listed", async () => {
+	it("asks to authorize GitHub again", async () => {
 		render(<Sources />);
-		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+		await userEvent.click(screen.getByRole("button", { name: "Authorize GitHub" }));
 		expect(connect).toHaveBeenCalledTimes(1);
 	});
 
@@ -178,28 +189,28 @@ describe("a connection whose GitHub authorization ended", () => {
 
 	it("keeps the reason when the sync after GitHub's approval fails, once the authorization is back", async () => {
 		const { rerender } = render(<Sources />);
-		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+		await userEvent.click(screen.getByRole("button", { name: "Authorize GitHub" }));
 		authorizationRequired = false;
 		connectError = "Failed to load repositories.";
 		rerender(<Sources />);
-		expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 		expect(screen.getByText(connectError)).toBeInTheDocument();
 	});
 
 	it("asks for nothing while every authorization holds", () => {
 		authorizationRequired = false;
 		render(<Sources />);
-		expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
 	});
 
 	it("asks in the picker that adds repositories to an orchestrator that exists", async () => {
 		const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
 		render(<CloudRepoAddRow bot={bot} saveRepos={vi.fn()} cloudOrgId="org-1" trigger={<button type="button">Repo</button>} />);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: "Add repositories" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Authorize GitHub" }));
 		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByText("personal/notes")).toBeInTheDocument();
-		await userEvent.click(within(dialog).getByRole("button", { name: "Connect repository" }));
+		expect(within(dialog).queryByText("personal/notes")).toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Authorize GitHub" }));
 		expect(connect).toHaveBeenCalledTimes(1);
 	});
 });

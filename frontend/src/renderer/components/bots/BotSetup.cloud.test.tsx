@@ -105,11 +105,11 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(card()).toBeInTheDocument();
 	});
 
-	it("asks to authorize GitHub again under the question, beside the repositories still listed", () => {
-		sources.current = connected({ authorization: <button type="button">Authorize GitHub</button> });
+	it("asks to authorize GitHub in place of Add repositories", () => {
+		sources.current = connected({ needsAuthorization: true, authorization: <button type="button">Authorize GitHub</button> });
 		render(<Harness />);
-		expect(within(card()).getByRole("button", { name: "Add repositories" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Authorize GitHub" }).parentElement).toHaveClass("max-w-[35rem]");
+		expect(within(card()).queryByRole("button", { name: "Add repositories" })).toBeNull();
+		expect(within(card()).getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
 	});
 
 	it("keeps an error under the question, at its width", () => {

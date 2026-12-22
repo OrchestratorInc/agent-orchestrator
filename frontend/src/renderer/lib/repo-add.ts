@@ -1,11 +1,19 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { checkRepo, type RepoCheck } from "../hooks/useRepoSetup";
-import { apiErrorCode, apiErrorMessage } from "./api-client";
+import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
 
 export type RepoAddFailure = { repo: string; error: unknown };
 
 const MAX_NAME_ATTEMPTS = 50;
+/** The daemon's limit on a repo's name. */
+const MAX_REPO_NAME_LENGTH = 64;
+
+/** `name-2` and so on, shortened to stay within a name limit. */
+export function suffixedName(name: string, n: number, limit: number): string {
+	const suffix = `-${n}`;
+	return `${name.slice(0, limit - suffix.length)}${suffix}`;
+}
 
 function repoLabel(repo: string) {
 	return repo.replace(/^https:\/\/github\.com\//i, "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
@@ -33,16 +41,23 @@ export async function checkRepos(paths: readonly string[], hostId?: string): Pro
 	};
 }
 
-/** Adds a folder to a project. One named like another of its repos joins as name-2, and one already in it counts as added. */
-export async function addProjectFolder(projectId: string, path: string, hostId?: string): Promise<void> {
+/**
+ * Adds a folder to a project. One named like another of its repos joins as name-2. One the daemon finds already in it
+ * counts as added, and resolves to the name it is there under.
+ */
+export async function addProjectFolder(projectId: string, path: string, hostId?: string): Promise<string | undefined> {
 	const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 	for (let attempt = 1; ; attempt += 1) {
 		const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/repos", {
 			params: { path: { id: projectId } },
-			body: attempt === 1 ? { path } : { path, name: `${base}-${attempt}` },
+			body: attempt === 1 ? { path } : { path, name: suffixedName(base, attempt, MAX_REPO_NAME_LENGTH) },
 		});
 		const code = error ? apiErrorCode(error) : undefined;
-		if (!error || code === "PROJECT_REPO_ALREADY_ADDED") return;
+		if (!error) return undefined;
+		if (code === "PROJECT_REPO_ALREADY_ADDED") {
+			const name = apiErrorDetails(error)?.name;
+			return typeof name === "string" ? name : undefined;
+		}
 		if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_NAME_ATTEMPTS) throw error;
 	}
 }

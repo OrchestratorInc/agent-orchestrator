@@ -611,7 +611,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 	let footerStart: ReactNode;
 	let footerEnd: ReactNode;
 	// Until GitHub is connected there is nothing to pick from: the question shows only its ways forward.
-	const nothingToPick = Boolean(sources) && !sources?.connected && picked.length === 0 && !sources?.progress;
+	const nothingToPick = Boolean(sources) && (!sources?.connected || sources.needsAuthorization) && picked.length === 0 && !sources?.progress;
 	// A real choice next to Continue, so a filled secondary button rather than a muted one that reads as disabled.
 	const later = (onClick: () => void) => (
 		<Button variant="secondary" size="sm" disabled={busy} onClick={onClick}>
@@ -622,7 +622,8 @@ function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 		const all = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		// A cloud orchestrator picks from a dropdown, so only the picked repos are rows, under it.
 		const shown = sources ? picked.map((path) => all.find((repo) => repo.path === path) ?? { path, name: nameOf(path), lastUsed: false }) : all;
-		if (sources?.connected) {
+		if (sources?.needsAuthorization) picker = sources.authorization;
+		else if (sources?.connected) {
 			picker = (
 				<RepoMultiPicker
 					trigger={
@@ -657,10 +658,12 @@ function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 					<FolderOpen aria-hidden="true" />
 					{t("bots.repos.openFolder")}
 				</Button>
-				<Button variant={sources.connected ? "quiet" : "secondary"} size="sm" className={sources.connected ? "text-muted-foreground" : undefined} disabled={busy || sources.connecting} onClick={sources.connect}>
-					<GitHubIcon className="size-icon-sm" />
-					{sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub")}
-				</Button>
+				{sources.needsAuthorization ? null : (
+					<Button variant={sources.connected ? "quiet" : "secondary"} size="sm" className={sources.connected ? "text-muted-foreground" : undefined} disabled={busy || sources.connecting} onClick={sources.connect}>
+						<GitHubIcon className="size-icon-sm" />
+						{sources.connected ? t("projectBots.cloudRepos.giveAccessMore") : t("projectBots.cloudRepos.connectGitHub")}
+					</Button>
+				)}
 			</>
 		) : (
 			<>
@@ -725,7 +728,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 					footerEnd={footerEnd}
 				/>
 			) : null}
-			{sources && !sources.asking && sources.authorization ? <div className="mt-2 w-full max-w-[35rem]">{sources.authorization}</div> : null}
+			{sources && !sources.asking && !sources.needsAuthorization && sources.authorization ? <div className="mt-2 w-full max-w-[35rem]">{sources.authorization}</div> : null}
 			{sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null}
 			</div>
 			{cloning.status}
