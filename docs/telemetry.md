@@ -1912,11 +1912,14 @@ Properties on `mobile.messages.sent`:
 
 - `mode` is the composer it was sent from: `chat` or `tui` (the terminal's,
   whether the message went to the agent or was typed into the terminal).
-- `outcome` is `succeeded` (the machine or Orchestrator Cloud has it, or the
-  terminal took it) or `failed` (no connection, refused, or the chat was left
+- `outcome` is `succeeded` (the machine or Orchestrator Cloud confirmed it, or
+  it was typed into the terminal over an open connection, which confirms
+  nothing back) or `failed` (no connection, refused, or the chat was left
   before it went). `failed` also covers a message whose answer was lost, which
-  may have arrived. A failed message that is retried counts again, so count
-  delivered messages with `outcome = succeeded`.
+  may have arrived. A failed message that is retried counts again, so filter on
+  `outcome = succeeded` to count each message once. That counts successful
+  sends, not every message that arrived: it leaves out one that arrived after
+  its answer was lost and was not retried.
 
 The text is never sent. The event has its own name so the phone's per-name cap
 (5 a minute, 200 a UTC day) never drops a `mobile.app.feature_used` for it; a
