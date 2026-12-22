@@ -48,7 +48,7 @@ type Provider interface {
 type Store interface {
 	ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
 	SetPRWatchSeen(ctx context.Context, id, seen string) error
-	MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error)
+	MatchPRWatch(ctx context.Context, id, outcome, seen string, at time.Time) (bool, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 }
 
@@ -422,7 +422,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 	if pr.Read != ports.WatchedPRFound {
 		f.seen.Misses++
 		if (pr.Read == ports.WatchedPRNotFound && !before.Looked) || f.seen.Misses >= maxMisses {
-			return w.d.Store.MatchPRWatch(ctx, f.ID, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
+			return w.match(ctx, f, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
 		}
 		return false, w.save(ctx, f, before)
 	}
@@ -436,7 +436,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 		if pr.Merged {
 			outcome = "It was merged."
 		}
-		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+		return w.match(ctx, f, outcome, now)
 	}
 	// A head with no checks may get its first one in a moment, so CI counts as finished only once it stayed without any.
 	f.seen.NoChecks, f.seen.NoChecksAt = "", time.Time{}
@@ -449,14 +449,15 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 			if before.ReportedCI == ciResult(pr) {
 				return false, w.save(ctx, f, before)
 			}
-			return w.reportCI(ctx, f, pr, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
+			f.seen.ReportedCI = ciResult(pr)
+			return w.match(ctx, f, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
 		}
 	}
 	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
 		if f.MatchEvent == domain.PRWatchCIFinished {
-			return w.reportCI(ctx, f, pr, outcome, now)
+			f.seen.ReportedCI = ciResult(pr)
 		}
-		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+		return w.match(ctx, f, outcome, now)
 	}
 	if !before.Looked {
 		f.seen.Head = pr.HeadSHA
@@ -476,17 +477,12 @@ func ciResult(pr ports.WatchedPR) string {
 	return pr.HeadSHA + ":" + pr.CI
 }
 
-func (w *Watcher) reportCI(ctx context.Context, f watch, pr ports.WatchedPR, outcome string, now time.Time) (bool, error) {
-	matched, err := w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
-	if err != nil || !matched {
-		return matched, err
+func (w *Watcher) match(ctx context.Context, f watch, outcome string, now time.Time) (bool, error) {
+	text, err := json.Marshal(f.seen)
+	if err != nil {
+		return false, errors.Errorf("encode PR watch %s: %w", f.ID, err)
 	}
-	before := f.seen
-	f.seen.ReportedCI = ciResult(pr)
-	if err := w.save(ctx, f, before); err != nil {
-		w.d.Logger.Warn("pr watch: remember reported CI", "followUpID", f.ID, "err", err)
-	}
-	return true, nil
+	return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, string(text), now)
 }
 
 // happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.

@@ -934,26 +934,33 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 // as the deadline passes. Each attempt resumes the stopped agent: a failed wake
 // has already cleared the hibernation marker.
 func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
-	wake := s.wakeCallback()
-	if wake == nil {
-		return ErrNoController
-	}
 	for attempt := 1; ; attempt++ {
-		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
-		err := wake(wakeCtx, id)
-		timedOut := wakeTimedOut(wakeCtx, err)
-		cancel()
+		timedOut, err := s.tryWake(ctx, id)
 		if !timedOut {
 			return err
-		}
-		if s.HasLiveChatController(id) {
-			return nil
 		}
 		if attempt == chatWakeAttempts || s.stoppedForUpdate(id) {
 			return errors.Errorf("%w: tried %d times, %s each: %w", ErrChatWakeTimedOut, attempt, chatWakeLimit, err)
 		}
 		s.log.Warn("chat wake timed out; trying again", "session", id, "attempt", attempt, "err", err)
 	}
+}
+
+func (s *Service) tryWake(ctx context.Context, id domain.SessionID) (timedOut bool, err error) {
+	wake := s.wakeCallback()
+	if wake == nil {
+		return false, ErrNoController
+	}
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
+	defer cancel()
+	err = wake(wakeCtx, id)
+	if !wakeTimedOut(wakeCtx, err) {
+		return false, err
+	}
+	if s.HasLiveChatController(id) {
+		return false, nil
+	}
+	return true, err
 }
 
 // wakeTimedOut reports whether a failed wake attempt ran out of time. A

@@ -41,19 +41,26 @@ func (s *Service) stoppedForPrompt(id domain.SessionID) bool {
 
 // wakeStopped wakes id. The user did not ask for a prompt restart, so its failed start is retried before anyone sees it.
 func (s *Service) wakeStopped(ctx context.Context, id domain.SessionID) error {
-	err := s.wakeWithRetry(ctx, id)
-	for _, delay := range promptWakeRetryDelays {
-		if err == nil || !s.stoppedForPrompt(id) || !promptWakeRetryable(err) {
+	if !s.stoppedForPrompt(id) {
+		return s.wakeWithRetry(ctx, id)
+	}
+	for attempt := 1; ; attempt++ {
+		timedOut, err := s.tryWake(ctx, id)
+		if err == nil {
+			return nil
+		}
+		if timedOut {
+			err = errors.Errorf("%w: tried %d times, %s each: %w", ErrChatWakeTimedOut, attempt, chatWakeLimit, err)
+		}
+		if attempt > len(promptWakeRetryDelays) || !promptWakeRetryable(err) || !s.stoppedForPrompt(id) || s.stoppedForUpdate(id) {
 			return err
 		}
-		s.log.Warn("chat did not start on its new prompt; trying again", "session", id, "err", err)
-		time.Sleep(delay)
+		s.log.Warn("chat did not start on its new prompt; trying again", "session", id, "attempt", attempt, "err", err)
+		time.Sleep(promptWakeRetryDelays[attempt-1])
 		if !s.stoppedForPrompt(id) {
 			return err
 		}
-		err = s.wakeWithRetry(ctx, id)
 	}
-	return err
 }
 
 func promptWakeRetryable(err error) bool {

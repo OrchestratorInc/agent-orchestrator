@@ -391,7 +391,7 @@ func TestPRWatchWakesOnceAndIsHeldWhilePaused(t *testing.T) {
 		f.settle(h)
 		f.setPaused(paused)
 		f.tick(h)
-		if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "The user's review was requested again.", f.now); err != nil || !ok {
+		if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "The user's review was requested again.", watch.PRSeen, f.now); err != nil || !ok {
 			t.Fatalf("match = %v, %v", ok, err)
 		}
 		f.now = f.now.Add(time.Minute)
@@ -560,7 +560,7 @@ func TestPRWatchLimitsCountWatchesThatFiredButAreNotDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	// It matched while the orchestrator could not be woken, so it is due but still open.
-	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", f.now); err != nil || !ok {
+	if ok, err := f.store.MatchPRWatch(f.ctx, watch.ID, "It was merged.", watch.PRSeen, f.now); err != nil || !ok {
 		t.Fatalf("match = %v, %v", ok, err)
 	}
 	var api *apierr.Error

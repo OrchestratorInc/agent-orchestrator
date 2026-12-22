@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -180,8 +181,10 @@ func TestAppUpdateRestartsOrchestratorsOneAtATime(t *testing.T) {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- mgr.RefreshOrchestratorPromptsAfterStart(context.Background()) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { done <- mgr.RefreshOrchestratorPromptsAfterStart(ctx) }()
 	first := <-restarter.waking
+	cancel() // the slot is held even when the caller stops waiting
 	// A turn that ends now must wait for the first restart too.
 	other := domain.SessionID("mer-orchestrator")
 	if first == other {
@@ -198,7 +201,7 @@ func TestAppUpdateRestartsOrchestratorsOneAtATime(t *testing.T) {
 		t.Fatalf("second restart = %s, want %s", got, other)
 	}
 	restarter.finish <- struct{}{}
-	if err := <-done; err != nil {
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)

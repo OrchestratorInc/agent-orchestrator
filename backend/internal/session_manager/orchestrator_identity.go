@@ -346,16 +346,15 @@ func (m *Manager) holdUpdateRestart(ctx context.Context) (func(), error) {
 	}
 }
 
-func (m *Manager) waitForPromptRestart(ctx context.Context, id domain.SessionID) {
+// waitForPromptRestart outlives the caller's deadline: the next restart may begin only once this start has settled.
+func (m *Manager) waitForPromptRestart(id domain.SessionID) {
 	waiter, ok := m.chat.(interface {
 		WaitForWake(ctx context.Context, id domain.SessionID) error
 	})
 	if !ok {
 		return
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, versionMoveWakeTimeout)
-	defer cancel()
-	if err := waiter.WaitForWake(waitCtx, id); err != nil {
+	if err := waiter.WaitForWake(m.versionContext(), id); err != nil {
 		m.logger.Warn("wait for an orchestrator to start on its updated prompt", "session", id, "error", err)
 	}
 }
@@ -425,7 +424,7 @@ func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.Sessi
 		m.clearPromptRetry(id)
 		m.logger.Info("orchestrator restarted with its updated prompt", "session", id, "projectID", rec.ProjectID)
 		if afterUpdate {
-			m.waitForPromptRestart(ctx, id)
+			m.waitForPromptRestart(id)
 		}
 		return nil
 	}

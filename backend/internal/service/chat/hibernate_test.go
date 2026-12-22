@@ -1038,8 +1038,17 @@ func promptRestartHarness(t *testing.T, attempt func(n int32) error) (*harness, 
 func TestSendDuringPromptRestartIsDeliveredAfterAFailedStart(t *testing.T) {
 	restore := chatsvc.SetPromptWakeRetryDelaysForTest(10*time.Millisecond, 10*time.Millisecond)
 	t.Cleanup(restore)
-	for name, failures := range map[string]int32{"starts on the second try": 1, "never starts": 100} {
+	exited := errors.New("the agent process exited")
+	for name, tc := range map[string]struct {
+		failures int32
+		err      error
+	}{
+		"starts on the second try": {1, exited},
+		"never starts":             {100, exited},
+		"always times out":         {100, context.DeadlineExceeded},
+	} {
 		t.Run(name, func(t *testing.T) {
+			failures := tc.failures
 			release := make(chan struct{})
 			started := make(chan struct{}, 200)
 			h, svc, resumed, attempts := promptRestartHarness(t, func(n int32) error {
@@ -1048,7 +1057,7 @@ func TestSendDuringPromptRestartIsDeliveredAfterAFailedStart(t *testing.T) {
 					<-release
 				}
 				if n <= failures {
-					return errors.New("the agent process exited")
+					return tc.err
 				}
 				return nil
 			})
