@@ -51,9 +51,10 @@ func (s *scriptedBrowserCapabilities) Issue(id domain.SessionID) (string, string
 
 func TestSpawnEnvProjectVarsCannotOverrideInternal(t *testing.T) {
 	env := spawnEnv("mer-1", "mer", "issue-9", "/data", map[string]string{
-		"FOO":        "bar",
-		EnvSessionID: "hacked", // a project must not override AO-internal vars
-		EnvProjectID: "hacked",
+		"FOO":          "bar",
+		EnvSessionID:   "hacked", // a project must not override AO-internal vars
+		EnvProjectID:   "hacked",
+		EnvArtifactDir: "/hacked",
 	})
 	if env["FOO"] != "bar" {
 		t.Fatalf("FOO = %q, want bar", env["FOO"])
@@ -63,6 +64,9 @@ func TestSpawnEnvProjectVarsCannotOverrideInternal(t *testing.T) {
 	}
 	if env[EnvProjectID] != "mer" {
 		t.Fatalf("AO_PROJECT_ID = %q, want mer (internal wins)", env[EnvProjectID])
+	}
+	if want := filepath.Join("/data", "artifacts", "mer-1"); env[EnvArtifactDir] != want {
+		t.Fatalf("AO_ARTIFACT_DIR = %q, want %q (internal wins)", env[EnvArtifactDir], want)
 	}
 }
 

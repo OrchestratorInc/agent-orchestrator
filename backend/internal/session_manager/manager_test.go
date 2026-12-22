@@ -8164,15 +8164,14 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "$AO_SESSION_ID"))
 	if !strings.Contains(sp, "Run `ao artifact add <path>`") {
 		t.Fatal("artifact guidance does not say how to register a deliverable")
 	}
 	if !strings.Contains(sp, "## Session Artifacts") {
 		t.Fatalf("system prompt missing artifacts section:\n%s", sp)
 	}
-	if !strings.Contains(sp, wantDir) {
-		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
+	if !strings.Contains(sp, "`AO_ARTIFACT_DIR`") || strings.Contains(sp, "mer-7") {
+		t.Fatalf("system prompt must name the artifact dir by its variable, not by session:\n%s", sp)
 	}
 	for _, want := range []string{
 		"Create a deliverable only when the user asks for a durable output or needs one to make a decision",
@@ -8286,9 +8285,8 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
 		}
-		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "$AO_SESSION_ID"))
 		for _, want := range []string{
-			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
+			"## Session Artifacts", "`AO_ARTIFACT_DIR`", "Run `ao artifact add <path>`",
 			"needs to review it to make a decision",
 			"When files outside a PR or MR are the only deliverables, spawn the worker with `--output artifact`",
 			"For a PR or MR plus a separate file, have the ordinary worker register the file separately",
