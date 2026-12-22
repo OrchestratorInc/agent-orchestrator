@@ -1,4 +1,3 @@
-import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Copy, Plus, Trash2 } from "@/components/app-icons";
@@ -40,7 +39,7 @@ export function ProjectScriptsSettings({ projectId, onSaveState, asOrchestrator 
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new AoError("PROJECT_SCRIPTS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
+			if (data?.status !== "ok") throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 			return data.project as Project;
 		},
 	});
@@ -57,7 +56,7 @@ export function ProjectScriptsSettings({ projectId, onSaveState, asOrchestrator 
 		};
 		const current = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
 		if (current.error) throw apiErrorException(current.error);
-		if (current.data?.status !== "ok" || !current.data.project) throw new AoError("PROJECT_SCRIPTS_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
+		if (current.data?.status !== "ok" || !current.data.project) throw new Error(t(asOrchestrator ? "settings.orchestrator.degraded" : "settings.project.degraded"));
 		const latest = current.data.project as Project;
 		const { error } = await apiClient.PUT("/api/v1/projects/{id}", {
 			params: { path: { id: project.id } },
