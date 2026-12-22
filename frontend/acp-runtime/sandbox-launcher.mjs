@@ -19,14 +19,7 @@ const box = JSON.parse(boxJSON);
 const home = userInfo().homedir;
 const env = { ...process.env };
 const model = new URL(env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").hostname;
-const repo = (() => {
-	try {
-		const origin = execFileSync("git", ["config", "--file", join(box.git.common, "config"), "--get", "remote.origin.url"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-		return /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(origin)?.[1].toLowerCase();
-	} catch {
-		return undefined;
-	}
-})();
+const repo = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(box.origin)?.[1].toLowerCase();
 
 function savedClaudeLogin() {
 	const dir = env.CLAUDE_SECURESTORAGE_CONFIG_DIR || env.CLAUDE_CONFIG_DIR;

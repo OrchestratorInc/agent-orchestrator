@@ -76,6 +76,10 @@ func repoState(path string) string {
 // reads from. The box cannot write it.
 func Borrowed(root string) string { return filepath.Join(State(root), "borrowed") }
 
+// Origin returns the file naming the GitHub remote the box may reach. The box
+// cannot write it, unlike Repo's own settings, which git in Repo rewrites.
+func Origin(root string) string { return filepath.Join(State(root), "origin") }
+
 // Check reports why this computer cannot run a boxed session.
 func Check(ctx context.Context) error {
 	_, err := launcher(ctx)
@@ -115,8 +119,12 @@ func Wrap(ctx context.Context, dir string, argv []string) ([]string, error) {
 	if state, err = filepath.EvalSymlinks(state); err != nil {
 		return nil, errors.Errorf("resolve sandbox state: %w", err)
 	}
+	origin, err := os.ReadFile(Origin(root))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.Errorf("read sandbox origin: %w", err)
+	}
 	spec, err := json.Marshal(map[string]any{
-		"state": state, "worktree": git.worktree, "denyPorts": config.Load().DenyPorts(),
+		"state": state, "worktree": git.worktree, "denyPorts": config.Load().DenyPorts(), "origin": strings.TrimSpace(string(origin)),
 		"git": map[string]any{"common": git.common, "borrowed": git.borrowed, "write": git.write, "deny": git.deny},
 	})
 	if err != nil {

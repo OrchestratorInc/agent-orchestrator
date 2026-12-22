@@ -53,6 +53,10 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 		t.Fatalf("the project's git secrets reached the wall: %v\n%s", err, settings)
 	}
 
+	if origin, err := os.ReadFile(box.Origin(box.Root(info.Path))); err != nil || string(origin) != gitOutput(t, git, project, "remote", "get-url", "origin") {
+		t.Fatalf("recorded origin = %q (%v)", origin, err)
+	}
+
 	writeFile(t, info.Path, "agent.txt", "work\n")
 	runGit(t, git, info.Path, "add", "agent.txt")
 	runGit(t, git, info.Path, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "-m", "agent work")
@@ -75,10 +79,13 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	if after := refs(); after != before {
 		t.Fatalf("project refs changed:\n%s\nwant:\n%s", after, before)
 	}
+	if _, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "proj-4", Branch: "ao/fix-login-4/root", BaseBranch: "main", Walled: true}); err != nil {
+		t.Fatal(err)
+	}
 	for _, next := range []struct {
 		session, want string
 		walled        bool
-	}{{"proj-2", "ao/fix-login-3/root", true}, {"proj-3", "ao/fix-login-4/root", false}} {
+	}{{"proj-2", "ao/fix-login-3/root", true}, {"proj-3", "ao/fix-login-5/root", false}} {
 		other, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: domain.SessionID(next.session), Branch: "ao/" + next.session + "/root", BaseBranch: "main", Walled: next.walled})
 		if err != nil {
 			t.Fatal(err)

@@ -85,6 +85,13 @@ func (w *Workspace) openWalledRepo(ctx context.Context, source, root string, cfg
 		return "", errors.New("gitworktree: walled repository has no branch to start from")
 	}
 
+	claim := walledBranchPrefix + cfg.Branch
+	if _, err := git(source, "update-ref", claim, fmt.Sprintf("%s%s/0", walledPinPrefix, cfg.SessionID), ""); err != nil {
+		if claimed, _ := w.refExists(ctx, source, claim); !claimed {
+			return "", err
+		}
+	}
+
 	staged := repo + ".new"
 	if err := os.RemoveAll(staged); err != nil {
 		return "", errors.Errorf("gitworktree: clear walled repository: %w", err)
@@ -105,8 +112,14 @@ func (w *Workspace) openWalledRepo(ctx context.Context, source, root string, cfg
 		if !walledSettings.MatchString(key) {
 			continue
 		}
-		if _, err := git(staged, "config", "--add", key, urlLogin.ReplaceAllString(value, "$1")); err != nil {
+		value = urlLogin.ReplaceAllString(value, "$1")
+		if _, err := git(staged, "config", "--add", key, value); err != nil {
 			return "", err
+		}
+		if key == "remote.origin.url" {
+			if err := writeWalledFile(box.Origin(root), []byte(value)); err != nil {
+				return "", errors.Errorf("gitworktree: record walled origin: %w", err)
+			}
 		}
 	}
 	exclude, err := os.ReadFile(filepath.Join(common, "info", "exclude"))
