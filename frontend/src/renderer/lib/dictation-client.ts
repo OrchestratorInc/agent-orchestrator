@@ -54,7 +54,7 @@ export const dictationClient = {
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
-		const sharedLanguage = await migrateDictationLanguage(data, async (next) => {
+		const { language: sharedLanguage } = await migrateDictationLanguage(data, async (next) => {
 			const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next, ifUnset: true } });
 			return saved.error ? undefined : saved.data;
 		});

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
 import { dictationClient } from "./dictation-client";
-import { resetDictationLanguageCache } from "./dictation-preferences";
+import type { DictationStatus } from "./dictation-install";
+import { migrateDictationLanguage, resetDictationLanguageCache } from "./dictation-preferences";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -109,22 +110,48 @@ it("carries a forced language to the local stream and to native dictation", asyn
 
 it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {
 	localStorage.setItem("ao.dictation.language", "it-IT");
-	mocks.get.mockResolvedValue({
-		data: {
-			selected: "handy-computer/whisper-small-gguf",
-			language: "",
-			models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true, languages: ["en", "it"] }],
-		},
+	const unconfigured: DictationStatus = {
+		arch: "arm64",
+		compute: "CPU",
+		error: "",
+		installing: "",
+		language: "",
+		loaded: false,
+		models: [{
+			id: "handy-computer/whisper-small-gguf",
+			name: "Whisper Small",
+			available: true,
+			downloadBytes: 269751136,
+			installed: true,
+			languageControl: true,
+			languages: ["en", "it"],
+		}],
+		platform: "darwin",
+		platformReason: "",
+		preparing: false,
+		progressDone: 0,
+		progressTotal: 0,
+		recording: false,
+		selected: "handy-computer/whisper-small-gguf",
+		stage: "",
+		supported: true,
+	};
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	mocks.get.mockResolvedValue({ data: unconfigured });
+	let resolvePost!: (response: { data: DictationStatus }) => void;
+	mocks.post.mockReturnValue(new Promise<{ data: DictationStatus }>((resolve) => {
+		resolvePost = resolve;
+	}));
+	const starting = dictationClient.start();
+	await vi.waitFor(() => {
+		expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT", ifUnset: true } });
 	});
-	mocks.post.mockResolvedValue({
-		data: {
-			selected: "handy-computer/whisper-small-gguf",
-			language: "it-IT",
-			models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true, languages: ["en", "it"] }],
-		},
-	});
-	await dictationClient.start();
-	expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT", ifUnset: true } });
+	const save = vi.fn();
+	const joining = migrateDictationLanguage(unconfigured, save);
+	resolvePost({ data: confirmed });
+	await expect(joining).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(save).not.toHaveBeenCalled();
+	await starting;
 	expect(Socket.instances[0].url).toContain("language=it-IT");
 	expect(localStorage.getItem("ao.dictation.language")).toBeNull();
 	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");

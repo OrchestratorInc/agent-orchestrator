@@ -1,5 +1,6 @@
 /** Dictation preferences that belong to this install rather than to a model. */
 import { appI18n } from "../i18n";
+import type { DictationStatus } from "./dictation-install";
 
 const keys = {
 	streaming: "ao.dictation.streaming",
@@ -49,7 +50,9 @@ export function setDictationMode(mode: DictationMode) {
 }
 
 let syncedLanguage: string | null | undefined;
-let migrationInFlight: Promise<string | null> | undefined;
+type LanguageMigration = { language: string | null; confirmed?: DictationStatus };
+
+let migrationInFlight: Promise<LanguageMigration> | undefined;
 
 function normalizeStoredLanguage(value: string | null | undefined): string | null {
 	const trimmed = value?.trim();
@@ -79,11 +82,11 @@ export function syncDictationLanguageFromStatus(status: { language?: string | nu
 }
 
 export async function migrateDictationLanguage(
-	status: { language?: string | null; languageConfigured?: boolean } | undefined,
-	save: (language: string) => Promise<{ language?: string | null; languageConfigured?: boolean } | undefined>,
-): Promise<string | null> {
-	if (!status || typeof status.language !== "string") {
-		return normalizeStoredLanguage(read(keys.language));
+	status: DictationStatus,
+	save: (language: string) => Promise<DictationStatus | undefined>,
+): Promise<LanguageMigration> {
+	if (typeof status.language !== "string") {
+		return { language: normalizeStoredLanguage(read(keys.language)) };
 	}
 	const remote = normalizeStoredLanguage(status.language);
 	const migrated = read(keys.languageMigrated) === "1";
@@ -92,24 +95,24 @@ export async function migrateDictationLanguage(
 		write(keys.languageMigrated, "1");
 		write(keys.language, null);
 		syncedLanguage = remote;
-		return remote;
+		return { language: remote };
 	}
 	if (!migrationInFlight) {
 		migrationInFlight = save(legacy)
 			.then((updated) => {
 				if (!updated || typeof updated.language !== "string") {
 					syncedLanguage = legacy;
-					return legacy;
+					return { language: legacy };
 				}
 				const saved = normalizeStoredLanguage(updated.language);
 				write(keys.languageMigrated, "1");
 				write(keys.language, null);
 				syncedLanguage = saved;
-				return saved;
+				return { language: saved, confirmed: updated };
 			})
 			.catch(() => {
 				syncedLanguage = legacy;
-				return legacy;
+				return { language: legacy };
 			})
 			.finally(() => {
 				migrationInFlight = undefined;
