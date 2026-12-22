@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
 import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -68,7 +68,11 @@ function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefine
 	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
 }
 
-function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessView?: "local" | "cloud") {
+function useSettingsLayer(
+	settingsModal: SettingsModal | null,
+	defaultHarnessView?: "local" | "cloud",
+	closeCoveredProject?: (goHome: () => void) => void,
+) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
@@ -230,54 +234,61 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			setPendingProjectSection(null);
 		}
 	}, [pendingProjectSection, projectSaveState]);
-	const closeWhenSavedRef = useRef(false);
+	const closeWhenSavedRef = useRef<(() => void) | null>(null);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
 		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
 
-	const closeSettingsDialog = () => {
+	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
+		const finish = () => {
+			if (!afterClose) return closeSettings();
+			useUiStore.getState().leaveSettings();
+			afterClose();
+		};
 		if (isProjectSettings) {
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
 			if (projectSaveState.unsaveable) {
-				closeSettings();
+				finish();
 				return;
 			}
 			if (projectSaveState.dirty) {
 				const form = document.getElementById("project-settings-form") as HTMLFormElement | null;
 				if (form) {
-					closeWhenSavedRef.current = true;
+					closeWhenSavedRef.current = finish;
 					form.requestSubmit();
 					return;
 				}
+				if (afterClose) return;
 			}
 			if (projectSaveState.phase === "pending" || projectSaveState.phase === "saving") {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 		}
-		closeSettings();
+		finish();
 	};
 	useEffect(() => {
-		if (!closeWhenSavedRef.current) return;
+		const finish = closeWhenSavedRef.current;
+		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
-			closeWhenSavedRef.current = false;
-		} else if (projectSaveState.unsaveable && !projectSaveState.requestPending) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
-		} else if (!projectSaveState.dirty && !projectSaveState.requestPending &&
-			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle")) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
+			closeWhenSavedRef.current = null;
+			return;
 		}
-	}, [closeSettings, projectSaveState]);
+		if (projectSaveState.requestPending) return;
+		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
+			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
+			closeWhenSavedRef.current = null;
+			finish();
+		}
+	}, [projectSaveState]);
 	// Re-resolves the requested page as the gates settle: the org's offering
 	// loads after the dialog opens, so a deep link to Upgrade or Coder lands on
 	// it once the offering allows it.
@@ -410,7 +421,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSaveState,
 		activeProjectSection,
 		remoteHostId,
-		close: closeSettingsDialog,
+		close: () => closeSettingsDialog(),
+		closeForHome: (goHome: () => void) => {
+			if (!closeCoveredProject) return closeSettingsDialog(goHome);
+			flushSync(closeSettings);
+			closeCoveredProject(goHome);
+		},
 		title: activeLabel,
 		isBodyReady,
 		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
@@ -574,7 +590,7 @@ function ActiveSettingsBridge({
 	// A request for a remote host's agents is never about Cloud ones.
 	const cloudContext = globalModal?.hostId === undefined
 		&& (globalModal?.returnTo !== undefined ? projectLayer.isCloudProject : routedProjectIsCloud);
-	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
+	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined, projectModal ? projectLayer.closeForHome : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;
 	const activeRef = useRef(active);
