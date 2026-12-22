@@ -135,6 +135,7 @@ import {
 	Quote as LucideQuote,
 	Regex as LucideRegex,
 	RotateCcw as LucideRotateCcw,
+	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
 	Split as LucideSplit,
@@ -426,6 +427,7 @@ export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
+export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
 export const ScrollText = fromEditorial(editorialIcons.ScrollText, "scroll-text");
 export const Search = fromEditorial(editorialIcons.Search, "search");
 export const SelectMultiple = fromMyna(MynaSelectMultiple, "select-multiple");

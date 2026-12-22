@@ -91,7 +91,7 @@ function buildPage({ backend, sessionId, path, versionOf, html, entry }: {
 			// A page missing a file it could not fetch just now (cut off, offline) is
 			// shown but not kept as whole: with no manifest the next open builds it again.
 			if (!build.incomplete) {
-				const manifest: PageManifest = { v: 1, html: result.html, files };
+				const manifest: PageManifest = { v: 2, html: result.html, files };
 				new File(partial, PAGE_MANIFEST).writeSync(JSON.stringify(manifest));
 			}
 			// Renamed into place once whole: an interrupted build never leaves a page
