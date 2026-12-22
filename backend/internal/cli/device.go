@@ -274,9 +274,9 @@ func deviceSessionID() (string, error) {
 	return id, nil
 }
 
-// requireDeviceMaking refuses --own and --model on a daemon from before it could
-// make devices: that one ignores them and opens any free device. A platform
-// that does not run here is left for the daemon to explain.
+// requireDeviceMaking refuses --own and --model unless the daemon says it can
+// make a device. One from before it could ignores them, and would open any
+// free device or a connected phone.
 func (c *commandContext) requireDeviceMaking(ctx context.Context, platform string) error {
 	if _, err := deviceSessionID(); err != nil {
 		return err
@@ -285,7 +285,7 @@ func (c *commandContext) requireDeviceMaking(ctx context.Context, platform strin
 	if err := c.getJSON(ctx, "devices", &status); err != nil {
 		return err
 	}
-	old := false
+	var reasons []string
 	for _, p := range status.Platforms {
 		if platform != "" && p.Platform != platform {
 			continue
@@ -293,12 +293,12 @@ func (c *commandContext) requireDeviceMaking(ctx context.Context, platform strin
 		if p.CanCreate {
 			return nil
 		}
-		old = old || p.Available
+		if p.Available {
+			return errors.New("the running Orchestrator cannot make devices for a session yet. Update Orchestrator, or open one without --own and --model")
+		}
+		reasons = append(reasons, p.Platform+": "+p.Reason)
 	}
-	if old {
-		return errors.New("the running Orchestrator cannot make devices for a session yet. Update Orchestrator, or open one without --own and --model")
-	}
-	return nil
+	return errors.New("no device can be made on this machine. " + strings.Join(reasons, " "))
 }
 
 // sessionDeviceCall posts to this session's device route with its capability.
