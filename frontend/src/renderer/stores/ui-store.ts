@@ -61,6 +61,7 @@ export type GlobalSettingsSection =
 	| "teams"
 	| "notifications"
 	| "apiKeys"
+	| "secrets"
 	| "billing"
 	| "remoteHosts"
 	| "coder"
@@ -75,7 +76,7 @@ export type GlobalSettingsSection =
 	| "help";
 
 /** Project settings pages. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "scripts" | "repositories" | "instructions" | "sharing";
+export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "scripts" | "repositories" | "instructions" | "sharing";
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */
@@ -112,7 +113,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}`;
 
 export function isBrowserInspectorView(view: InspectorView | undefined | null): boolean {
 	return view === "browser" || Boolean(view?.startsWith("browser:"));
@@ -354,6 +355,7 @@ export type UiState = {
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
 	newChatSending: boolean;
+	startingStandaloneTitle?: string;
 	settingsModal: SettingsModal | null;
 	accountLogin: string | null;
 	themePreference: ThemePreference;
@@ -373,10 +375,9 @@ export type UiState = {
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
 	pointerCursor: boolean;
+	legacySidebar: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
-	leftSidebarV2: boolean;
 	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
 	notificationsRevamp: boolean;
 	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
@@ -508,8 +509,8 @@ export type UiState = {
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
+	setLegacySidebar: (enabled: boolean) => boolean;
 	setPRView: (enabled: boolean) => void;
-	setLeftSidebarV2: (enabled: boolean) => void;
 	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
@@ -611,7 +612,7 @@ export type UiState = {
 	/** Remembers how the session's Artifacts view was left. */
 	setArtifactsView: (sessionId: string, view: RememberedArtifactsView) => void;
 	setCommandPaletteOpen: (open: boolean) => void;
-	setNewChatSending: (sending: boolean) => void;
+	setNewChatSending: (sending: boolean, startingStandaloneTitle?: string) => void;
 	setProjectRestarting: (projectId: string, restarting: boolean, hostId?: string) => void;
 	setProjectProvisioning: (projectId: string, provisioning: boolean, hostId?: string) => void;
 	setAutoStartOrchestrator: (projectId: string, autoStart: boolean) => void;
@@ -655,8 +656,8 @@ const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
 const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
+const legacySidebarStorageKey = "ao.legacySidebar";
 const prViewStorageKey = "ao.prView";
-export const leftSidebarV2StorageKey = "ao.leftSidebarV2";
 export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
@@ -898,8 +899,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	dictation: getLocalStorage()?.getItem(dictationStorageKey) !== "false",
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
+	legacySidebar: getLocalStorage()?.getItem(legacySidebarStorageKey) === "true",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
 	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -1076,18 +1077,20 @@ export const useUiStore = create<UiState>((set, get) => ({
 		applyPointerCursor(pointerCursor);
 		set({ pointerCursor });
 	},
+	setLegacySidebar: (legacySidebar) => {
+		set({ legacySidebar });
+		try {
+			const storage = getLocalStorage();
+			if (!storage) return false;
+			storage.setItem(legacySidebarStorageKey, String(legacySidebar));
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	setPRView: (prView) => {
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
 		set({ prView });
-	},
-	setLeftSidebarV2: (leftSidebarV2) => {
-		// Best effort: a full or blocked store must not stop the switch itself.
-		try {
-			getLocalStorage()?.setItem(leftSidebarV2StorageKey, String(leftSidebarV2));
-		} catch {
-			// The choice still applies for this run.
-		}
-		set({ leftSidebarV2 });
 	},
 	setNotificationsRevamp: (notificationsRevamp) => {
 		try {
@@ -1675,7 +1678,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, artifactsView: view } } };
 		}),
 	setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
-	setNewChatSending: (newChatSending) => set({ newChatSending }),
+	setNewChatSending: (newChatSending, startingStandaloneTitle) => set({ newChatSending, startingStandaloneTitle }),
 	setProjectRestarting: (projectId, restarting, hostId) =>
 		set((state) => {
 			const restartingProjectIds = new Set(state.restartingProjectIds);

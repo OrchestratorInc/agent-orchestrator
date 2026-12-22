@@ -376,7 +376,7 @@ describe("jump to latest", () => {
 		// Floating above what sits over the list's end, so it never moves the
 		// composer or the conversation, and fading rather than popping.
 		// It steps aside while the composer is open; only the jump re-renders for it.
-		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}");
+		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} rise={keyboardOffset === undefined ? undefined : composerGrowth} onPress={jumpToLatest} /> : null}");
 		// `bottomInset` holds the composer open; the jump shows only while it is
 		// closed, so it drops by the controls row the closed pill does not draw,
 		// rather than floating that far above the pill.
@@ -385,7 +385,7 @@ describe("jump to latest", () => {
 			expect(screen).toContain("onExpandedChange={composerOpen.set}");
 			expect(screen).toContain("composerDeficit={composerDeficit}\n");
 		}
-		expect(source).toContain("bottom: Math.max(0, bottom - (drop ? drop.value : 0))");
+		expect(source).toContain("bottom: Math.max(0, bottom - (drop ? drop.value : 0) + (rise ? rise.value : 0))");
 		// Faded as one picture: per-draw fading left the Compose button's shadow
 		// and icon layer behind as an empty box while the list scrolled.
 		expect(source).toContain("exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing");

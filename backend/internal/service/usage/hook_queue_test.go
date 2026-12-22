@@ -31,7 +31,15 @@ func (r *blockingHookRecorder) FinalizeSession(context.Context, domain.SessionID
 	return nil
 }
 
-func (r *blockingHookRecorder) ReactivateSession(context.Context, domain.SessionID, string) error {
+func (r *blockingHookRecorder) ReactivateSession(ctx context.Context, _ domain.SessionID, _ string) error {
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	r.mu.Lock()
+	r.events = append(r.events, "reactivate")
+	r.mu.Unlock()
 	return nil
 }
 
@@ -48,15 +56,23 @@ func TestHookQueueReturnsWhileRecorderIsBusyAndKeepsOrder(t *testing.T) {
 	queue := NewHookQueue(recorder, nil)
 	go queue.Run(ctx)
 
-	want := []string{"session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop"}
+	want := []string{"session-start", "reactivate", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop"}
+	callCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
 	start := time.Now()
 	for _, event := range want {
-		if err := queue.RecordHook(ctx, "s-1", HookSignal{Event: event}); err != nil {
-			t.Fatalf("RecordHook(%s): %v", event, err)
+		var err error
+		if event == "reactivate" {
+			err = queue.ReactivateSession(callCtx, "s-1", "launch-1")
+		} else {
+			err = queue.RecordHook(callCtx, "s-1", HookSignal{Event: event})
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", event, err)
 		}
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("RecordHook waited %s for a busy recorder", elapsed)
+		t.Fatalf("queueing waited %s for a busy recorder", elapsed)
 	}
 
 	close(recorder.release)
