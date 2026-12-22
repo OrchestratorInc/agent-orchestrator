@@ -7526,7 +7526,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
-									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
+									reserveWorkingRow={turn === groups.at(-1)}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
 										? loginLines?.get(turn.turnId)
@@ -8479,9 +8479,8 @@ const TurnGroup = memo(function TurnGroup({
 		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			{body}
-			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
-				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
-			) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md">&nbsp;</div> : null}
+			{/* A bubbles chat keeps the working row's line under its last turn, so the row coming and going moves nothing above it. */}
+			{reserveWorkingRow && bubbleReplies && !workingRow ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the
