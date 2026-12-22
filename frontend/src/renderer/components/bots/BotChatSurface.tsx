@@ -13,6 +13,7 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
 import { useBotInspector } from "./BotInspector";
@@ -111,6 +112,15 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const finishSettingUp = useCallback(() => {
 		if (setupRecord?.starting) setSetupRecord({ ...setupRecord, starting: false });
 	}, [setupRecord, setSetupRecord]);
+	// The chat is not drawn while its history is read, and that read may never answer.
+	const [historyWaitedOut, setHistoryWaitedOut] = useState(false);
+	const awaitingHistory = settingUp && historyHold !== "none";
+	useEffect(() => {
+		if (!awaitingHistory) return;
+		const timer = window.setTimeout(() => setHistoryWaitedOut(true), STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [awaitingHistory]);
+	const covered = settingUp && !historyWaitedOut;
 	// Reading its chat counts as using it, so it is not idle-paused under the reader.
 	useCloudSessionPresence(home?.cloud?.orgId, home?.cloud ? home.id : undefined, Boolean(home?.cloud));
 	const splitRef = useRef<HTMLDivElement | null>(null);
@@ -143,9 +153,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 						}
 					/>
 					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
-						<div className="h-full min-h-0" inert={settingUp}>
+						<div className="h-full min-h-0" inert={covered}>
 							{!homeSessionId ? (
-								settingUp ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
+								covered ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 							) : (setupActive && !setupRecord) || setupUnknown ? (
 								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 							) : home && historyHold !== "none" ? (
@@ -201,7 +211,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 								<BotNotice>{t("orchestratorView.loading")}</BotNotice>
 							)}
 						</div>
-						{settingUp ? (
+						{covered ? (
 							<div className="absolute inset-0 z-chrome bg-background">
 								<BotSettingUp bot={bot} />
 							</div>

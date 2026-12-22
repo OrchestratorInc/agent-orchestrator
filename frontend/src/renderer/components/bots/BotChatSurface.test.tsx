@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
@@ -45,6 +45,7 @@ vi.mock("./BotSetup", () => ({
 	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
+import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { BotChatSurface } from "./BotChatSurface";
 
 const orchestrator: BotView = { id: "p1", name: "Web", color: "teal", homeSessionId: "home-1", repos: [], orchestrator: true };
@@ -136,6 +137,19 @@ describe("BotChatSurface", () => {
 		show(made);
 		expect(screen.getByRole("status")).toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(true);
+	});
+
+	it("releases the loader when the history read never answers", () => {
+		vi.useFakeTimers();
+		state.hold = "loading";
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
+		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(true);
+		vi.useRealTimers();
 	});
 
 	it("does not cover a start that failed", () => {
