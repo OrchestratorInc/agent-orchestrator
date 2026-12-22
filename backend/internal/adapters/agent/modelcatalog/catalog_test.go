@@ -2015,3 +2015,177 @@ func TestResourcePathModelNamedDefaultIsNotTheDefaultMarker(t *testing.T) {
 		t.Fatalf("model = %+v, want the path as its label and not the default", got)
 	}
 }
+
+func writeFakeModelCLI(t *testing.T, name, stdout, stderr string, exitCode int) string {
+	t.Helper()
+	dir := t.TempDir()
+	var stdoutPath, stderrPath string
+	if stdout != "" {
+		stdoutPath = filepath.Join(dir, "stdout.txt")
+		if err := os.WriteFile(stdoutPath, []byte(stdout), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stderr != "" {
+		stderrPath = filepath.Join(dir, "stderr.txt")
+		if err := os.WriteFile(stderrPath, []byte(stderr), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		binary := filepath.Join(dir, name+".cmd")
+		var b strings.Builder
+		b.WriteString("@echo off\r\n")
+		if stdoutPath != "" {
+			fmt.Fprintf(&b, "type \"%s\"\r\n", stdoutPath)
+		}
+		if stderrPath != "" {
+			fmt.Fprintf(&b, "type \"%s\" 1>&2\r\n", stderrPath)
+		}
+		fmt.Fprintf(&b, "exit /b %d\r\n", exitCode)
+		if err := os.WriteFile(binary, []byte(b.String()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return binary
+	}
+	binary := filepath.Join(dir, name)
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n")
+	if stdoutPath != "" {
+		fmt.Fprintf(&b, "cat %q\n", stdoutPath)
+	}
+	if stderrPath != "" {
+		fmt.Fprintf(&b, "cat %q >&2\n", stderrPath)
+	}
+	fmt.Fprintf(&b, "exit %d\n", exitCode)
+	if err := os.WriteFile(binary, []byte(b.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binary
+}
+
+func TestDiscoverCommandCatalogIgnoresStderrWarnings(t *testing.T) {
+	t.Parallel()
+	binary := writeFakeModelCLI(
+		t,
+		"fake-omp",
+		`{"models":[{"provider":"deepseek","id":"deepseek-v4-flash","selector":"deepseek/deepseek-v4-flash","name":"DeepSeek V4.1 Flash"}]}`,
+		"Warning: qoder model discovery failed (unavailable): missing token\n",
+		0,
+	)
+	home := t.TempDir()
+	catalog, err := discoverCommandCatalog(context.Background(), "omp", binary, t.TempDir(), map[string]string{"HOME": home, "USERPROFILE": home}, false)
+	if err != nil {
+		t.Fatalf("discoverCommandCatalog() error = %v", err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ID != "deepseek/deepseek-v4-flash" || catalog.Models[0].Provider != "deepseek" {
+		t.Fatalf("models = %#v, want deepseek/deepseek-v4-flash with provider deepseek", catalog.Models)
+	}
+}
+
+func TestDiscoverCommandCatalogPreservesStderrOnFailure(t *testing.T) {
+	t.Parallel()
+	binary := writeFakeModelCLI(
+		t,
+		"fake-omp-fail",
+		`{"partial":true}`,
+		"Error: provider configuration is invalid\n",
+		1,
+	)
+	_, err := discoverCommandCatalog(context.Background(), "omp", binary, t.TempDir(), nil, false)
+	if err == nil {
+		t.Fatal("discoverCommandCatalog() error = nil, want failure")
+	}
+	if !strings.Contains(err.Error(), "Error: provider configuration is invalid") {
+		t.Fatalf("error = %q, want preserved stderr diagnostic", err.Error())
+	}
+}
+
+func TestDiscoverCommandCatalogRetriesEmptyStdoutDespiteStderrWarning(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "seen")
+	stderrPath := filepath.Join(dir, "stderr.txt")
+	if err := os.WriteFile(stderrPath, []byte("Warning: initializing cache\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var binary string
+	if runtime.GOOS == "windows" {
+		binary = filepath.Join(dir, "fake-opencode2.cmd")
+		script := fmt.Sprintf(
+			"@echo off\r\nif not exist \"%s\" (\r\n  type nul > \"%s\"\r\n  type \"%s\" 1>&2\r\n  exit /b 0\r\n)\r\necho anthropic/claude-opus-5-5\r\n",
+			marker, marker, stderrPath,
+		)
+		if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		binary = filepath.Join(dir, "fake-opencode2")
+		script := fmt.Sprintf(
+			"#!/bin/sh\nif [ ! -f %q ]; then : > %q; cat %q >&2; exit 0; fi\nprintf 'anthropic/claude-opus-5-5\\n'\n",
+			marker, marker, stderrPath,
+		)
+		if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home := t.TempDir()
+	env := map[string]string{"HOME": home, "USERPROFILE": home, "XDG_CACHE_HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir()}
+	catalog, err := discoverCommandCatalog(context.Background(), "opencode-v2", binary, t.TempDir(), env, false)
+	if err != nil {
+		t.Fatalf("discoverCommandCatalog() error = %v", err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ID != "anthropic/claude-opus-5-5" {
+		t.Fatalf("models = %#v, want anthropic/claude-opus-5-5", catalog.Models)
+	}
+}
+
+func TestDiscoverFXCatalogIgnoresStderrWarnings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	statusPath := filepath.Join(dir, "status.json")
+	modelsPath := filepath.Join(dir, "models.json")
+	stderrPath := filepath.Join(dir, "stderr.txt")
+	if err := os.WriteFile(statusPath, []byte(`{"connected_providers":["codex"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(modelsPath, []byte(`{"ids":["shared-model"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stderrPath, []byte("Warning: slow provider\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var binary string
+	if runtime.GOOS == "windows" {
+		binary = filepath.Join(dir, "fake-fx.cmd")
+		script := fmt.Sprintf(
+			"@echo off\r\ntype \"%s\" 1>&2\r\nif \"%%~1\"==\"status\" (\r\n  type \"%s\"\r\n  exit /b 0\r\n)\r\ntype \"%s\"\r\n",
+			stderrPath, statusPath, modelsPath,
+		)
+		if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		binary = filepath.Join(dir, "fake-fx")
+		script := fmt.Sprintf(
+			"#!/bin/sh\ncat %q >&2\nif [ \"$1\" = \"status\" ]; then cat %q; else cat %q; fi\n",
+			stderrPath, statusPath, modelsPath,
+		)
+		if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home := t.TempDir()
+	catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
+		AgentID: "fx", Binary: binary, Env: map[string]string{"HOME": home, "USERPROFILE": home},
+	})
+	if err != nil {
+		t.Fatalf("Discover() error = %v", err)
+	}
+	if !reflect.DeepEqual(catalog.ConfiguredProviders, []string{"codex"}) {
+		t.Fatalf("configured providers = %#v, want [codex]", catalog.ConfiguredProviders)
+	}
+	if len(catalog.Models) != 3 {
+		t.Fatalf("models = %#v, want 3 connection-qualified models", catalog.Models)
+	}
+}

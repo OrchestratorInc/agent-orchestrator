@@ -339,7 +339,7 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
 	if request.AgentID == "fx" && request.CredentialType == "" {
 		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
-			return modelCommand(ctx, binary, args, dir, env).CombinedOutput()
+			return modelCommand(ctx, binary, args, dir, env).Output()
 		})
 	}
 	if request.AgentID == "claude-code" {
@@ -607,15 +607,15 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+	output, stderr, err := runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	if err == nil && spec.retryEmpty && len(bytes.TrimSpace(output)) == 0 {
 		cancel()
 		runCtx, cancel = context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
-		output, err = spec.command(runCtx, binary, workingDir, env).CombinedOutput()
+		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
 	if err != nil {
-		return base, modelDiscoveryError(runCtx, agentID, err, output)
+		return base, modelDiscoveryError(runCtx, agentID, err, combineCommandOutput(output, stderr))
 	}
 	models, err := spec.parser(output)
 	if err != nil {
@@ -667,7 +667,7 @@ func markCodewhaleResolvedDefault(ctx context.Context, binary, workingDir string
 	}
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).CombinedOutput()
+	output, err := modelCommand(runCtx, binary, []string{"model", "resolve"}, workingDir, env).Output()
 	if err != nil {
 		return models
 	}
@@ -939,6 +939,28 @@ func modelCommand(ctx context.Context, binary string, args []string, workingDir 
 	}
 	cmd.Env = mergedEnvironment(os.Environ(), env)
 	return cmd
+}
+
+func runModelCommand(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), err
+}
+
+func combineCommandOutput(stdout, stderr []byte) []byte {
+	if len(stdout) == 0 {
+		return stderr
+	}
+	if len(stderr) == 0 {
+		return stdout
+	}
+	combined := make([]byte, 0, len(stdout)+1+len(stderr))
+	combined = append(combined, stdout...)
+	combined = append(combined, '\n')
+	combined = append(combined, stderr...)
+	return combined
 }
 
 func mergedEnvironment(base []string, overrides map[string]string) []string {
@@ -1679,7 +1701,7 @@ func openInterpreterProviderModels(ctx context.Context, binary, workingDir strin
 			continue
 		}
 		runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).CombinedOutput()
+		output, err := modelCommand(runCtx, binary, []string{"debug", "models", "-c", "model_provider=" + strconv.Quote(provider.ID)}, workingDir, env).Output()
 		cancel()
 		if err != nil {
 			continue
