@@ -56,7 +56,7 @@ describe("composer top row", () => {
 	it("puts the tab at the right, 16px in, and wraps it above background work when narrow", () => {
 		expect(rule(".chat-composer-top-row")).toMatch(/flex-wrap: wrap-reverse;[\s\S]*margin: 0 1rem;/);
 		expect(rule(".chat-composer-handoff")).toMatch(/margin-left: auto;/);
-		expect(rule(".chat-composer-top-row > .chat-composer-tasks")).toMatch(/min-width: 0;/);
+		expect(rule(".chat-composer-top-row:has(> .chat-composer-handoff) > .chat-composer-tasks")).toMatch(/min-width: 0;/);
 		expect(css).toContain(".chat-composer-top-row:not(:has(> .chat-composer-handoff)) {\n\tdisplay: contents;");
 	});
 });

@@ -4490,7 +4490,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	display: contents;
 }
 
-.chat-composer-top-row > .chat-composer-tasks {
+.chat-composer-top-row:has(> .chat-composer-handoff) > .chat-composer-tasks {
 	flex: 1 1 8rem;
 	min-width: 0;
 	margin: 0;
@@ -9542,7 +9542,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row {
 	margin-inline: var(--composer-float-inset);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row > .chat-composer-tasks {
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-top-row:has(> .chat-composer-handoff) > .chat-composer-tasks {
 	margin-inline: 0;
 }
 
