@@ -1167,8 +1167,9 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
 	now := c.now().UTC()
+	scannedFolders := map[string]struct{}{}
 	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
+		if err := c.reconcileBinding(ctx, binding, now, scannedFolders); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1454,7 +1455,7 @@ func codexParserAttribution(raw string) (string, string, bool) {
 	return state.Codex.NativeSessionID, state.Codex.DirectParentID, true
 }
 
-func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
+func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time, scannedFolders map[string]struct{}) error {
 	session, ok, err := c.store.GetSession(ctx, binding.SessionID)
 	if err != nil || !ok {
 		return err
@@ -1527,8 +1528,13 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
-			return err
+		// One scan covers all of a session's bindings; a finishing one still scans, as it may get no later pass.
+		folder := string(session.ID) + "\x00" + filepath.Dir(path)
+		if _, scanned := scannedFolders[folder]; !scanned || targetState == domain.UsageBindingFinalizing {
+			if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+				return err
+			}
+			scannedFolders[folder] = struct{}{}
 		}
 	case domain.HarnessCodex:
 		if err := c.registerDiscoveredCodexChildren(ctx, binding, now); err != nil {

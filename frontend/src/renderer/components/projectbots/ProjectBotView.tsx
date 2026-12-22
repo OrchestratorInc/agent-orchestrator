@@ -1,14 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
-import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
+import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useCloudWorkspacesLoading, useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
-import { BotChatSurface, BotNotice } from "../bots/BotChatSurface";
+import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { Button } from "../ui/button";
@@ -52,17 +51,6 @@ function useMarkOrchestratorSetUp(bot: OrchestratorIdentityView | undefined, pro
 		marked.current = key;
 		mutate({ setUp: true });
 	}, [needed, key, mutate]);
-}
-
-function ensureChatNotice(result: EnsureChatResult | undefined, t: TFunction): { text: string; alert: boolean } {
-	switch (result?.state) {
-		case "waiting":
-			return { text: t("projectBots.chat.waiting"), alert: false };
-		case "failed":
-			return { text: result.reason || t("projectBots.chat.failed"), alert: true };
-		default:
-			return { text: t("projectBots.chat.switching"), alert: false };
-	}
 }
 
 /**
@@ -128,15 +116,19 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}
 	if (offline) return <BotNotice alert>{t("projectBots.hostOffline", { host: host?.label ?? hostId ?? "" })}</BotNotice>;
 
-	const notice = ensureChatNotice(ensure.data, t);
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const noHome = guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
+	) : ensure.data?.state === "failed" ? (
+		<BotNotice alert action={retry}>{ensure.data.reason || t("projectBots.chat.failed")}</BotNotice>
+	) : ensure.data?.state === "waiting" ? (
+		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (
-		<BotNotice alert={notice.alert} action={ensure.data?.state === "failed" ? retry : undefined}>{notice.text}</BotNotice>
+		<BotSettingUp bot={bot} />
 	);
+	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
 			<ProjectOrchestrator
@@ -146,6 +138,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				hostLabel={host?.label}
 				homeId={homeId}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
@@ -153,13 +146,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
 	hostLabel?: string;
 	homeId: string;
 	noHome: React.ReactNode;
+	noHomeFailed: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -180,6 +174,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 					</span>
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
