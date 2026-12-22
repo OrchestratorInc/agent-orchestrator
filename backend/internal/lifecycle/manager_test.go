@@ -4150,6 +4150,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 		use   func(*domain.SessionRecord)
 		holds bool
 	}{
+		"manual desktop merge":     {use: func(r *domain.SessionRecord) { r.Metadata.EngagedAt = mergedAt }},
 		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
 		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
 		"waiting for an answer": {use: func(r *domain.SessionRecord) {
@@ -4186,6 +4187,30 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
 			}
 		})
+	}
+}
+
+func TestMergeArchiveWaitsForOverlappingDesktopMerges(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	rec := exited("mer-1")
+	rec.Kind, rec.TerminateOnPRMerge = domain.KindWorker, true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: time.Now()}}
+	first, second := m.HoldMergeArchive(rec.ID), m.HoldMergeArchive(rec.ID)
+	first()
+	if err := m.ApplyPRObservation(context.Background(), rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatal("observer archived during a desktop merge")
+	}
+	second()
+	m.ArchiveMergedWorkers(context.Background(), []domain.SessionRecord{rec})
+	if terminator.calls != 1 {
+		t.Fatal("archive remained blocked after both merges returned")
 	}
 }
 
