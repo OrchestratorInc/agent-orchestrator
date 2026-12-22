@@ -14,16 +14,19 @@ import {
 	CalendarClock,
 	CheckCheck,
 	CircleAlert,
+	CloudFilled,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestArrow,
 	GitPullRequestClosed,
 	LoaderCircle,
+	LogOut,
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
 	RotateCcw,
 	Trash2,
+	UserPlus,
 	X,
 } from "@/components/app-icons";
 import { createPortal } from "react-dom";
@@ -100,7 +103,7 @@ import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
 import { dismissNotificationToasts, isNotificationToastKey, notificationToastKey, sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
-type SessionMeta = { projectId: string; projectName: string; sessionName: string };
+type SessionMeta = { projectId: string; projectName: string; sessionName: string; fromCloud: boolean };
 
 type NotificationCenterProps = {
 	className?: string;
@@ -322,12 +325,12 @@ function NotificationWorkspaceState({
 		const map = new Map<string, SessionMeta>();
 		for (const workspace of workspaceQuery.data ?? []) {
 			for (const session of workspace.sessions) {
-				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title });
+				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title, fromCloud: Boolean(session.cloudOrigin) });
 			}
 		}
 		for (const workspace of remoteWorkspaces.data) {
 			for (const session of workspace.sessions) {
-				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title });
+				map.set(sessionUiKey(session.id, workspace.hostId), { projectId: workspace.id, projectName: workspace.name, sessionName: session.title, fromCloud: Boolean(session.cloudOrigin) });
 			}
 		}
 		return map;
@@ -1178,7 +1181,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 
 	const content = (
 		<>
-				<div className={revamp ? "flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1" : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
+				<div className={revamp ? cn("flex min-h-9 shrink-0 items-center justify-between gap-3 pt-1", dock ? "pl-1.5" : "pl-3.5 pr-1") : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
@@ -1193,7 +1196,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 							loading={clearingAll} loadingLabel={t("settings.harness.working")}
 							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
-							size="sm"
+							size={dock ? "xs" : "sm"}
 							type="button"
 							variant="quiet"
 						>
@@ -1276,7 +1279,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
 						ref={attachList}
-						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade p-1 [--edge-fade-size:var(--space-4)]")}
+						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade [--edge-fade-size:var(--space-4)]", revamp && (dock ? "sidebar-notifications-list py-1" : "p-1"))}
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1340,6 +1343,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 									restoreDisabled={restoringSessionId !== undefined}
 									hostLabel={label}
 									local={hostId === LOCAL_HOST}
+									fromCloud={notification.type === "orchestrator_message" && meta?.fromCloud}
 									projectName={revamp && meta?.projectId === STANDALONE_WORKSPACE_ID ? undefined : meta?.projectName}
 									sessionName={meta?.sessionName}
 									sessionsReady={sessionReady}
@@ -1467,7 +1471,7 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 }
 
 const NOTIFICATION_ROW_CLASS =
-	"group/session-row group/nav-row relative flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring";
+	"notification-row group/session-row group/nav-row relative flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring";
 
 function NotificationTitle({ children, title, highlighted, details }: {
 	children: ReactNode;
@@ -1597,6 +1601,7 @@ const NotificationItem = memo(function NotificationItem({
 	onClear,
 	hostLabel,
 	local,
+	fromCloud,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1615,6 +1620,7 @@ const NotificationItem = memo(function NotificationItem({
 	hostLabel?: string;
 	/** This machine's notification (a remote host's opens carry no join keys). */
 	local?: boolean;
+	fromCloud?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1625,7 +1631,7 @@ const NotificationItem = memo(function NotificationItem({
 	terminated: boolean;
 }) {
 	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
+	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
 	const title = notificationTitle(notification, sessionName);
@@ -1658,7 +1664,7 @@ const NotificationItem = memo(function NotificationItem({
 				<div
 					className={cn(
 						"relative flex size-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
+						fromCloud ? "text-muted-foreground" : notificationIconClass(notification.type),
 					)}
 				>
 					<Icon className="size-icon-sm" aria-hidden="true" />
@@ -1821,6 +1827,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	onClear,
 	hostLabel,
 	local,
+	fromCloud,
 	projectName,
 	clearing,
 	clearDisabled,
@@ -1839,6 +1846,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	hostLabel?: string;
 	/** This machine's notification (a remote host's opens carry no join keys). */
 	local?: boolean;
+	fromCloud?: boolean;
 	projectName?: string;
 	clearing: boolean;
 	clearDisabled: boolean;
@@ -1849,7 +1857,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 	terminated: boolean;
 }) {
 	const { t } = useTranslation();
-	const Icon = notificationIcon(notification.type);
+	const Icon = fromCloud ? CloudFilled : notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
 	const copy = notificationCopy(notification, sessionName);
@@ -1883,7 +1891,7 @@ const LegacyNotificationItem = memo(function LegacyNotificationItem({
 				<div
 					className={cn(
 						"flex h-5 shrink-0 items-center justify-center",
-						notificationIconClass(notification.type),
+						fromCloud ? "text-muted-foreground" : notificationIconClass(notification.type),
 					)}
 				>
 					<Icon className="size-icon-md" aria-hidden="true" />
@@ -2274,6 +2282,10 @@ function notificationIcon(type: string) {
 		case "automation_run_failed":
 		case "automation_run_skipped":
 			return CalendarClock;
+		case "share_left":
+			return LogOut;
+		case "share_reinvited":
+			return UserPlus;
 		default:
 			return Bell;
 	}

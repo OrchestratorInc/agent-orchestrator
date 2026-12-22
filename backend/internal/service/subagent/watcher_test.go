@@ -264,6 +264,22 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	}
 }
 
+// The user does not see a V2 orchestrator's subagents, so their approvals go to the parent.
+func TestWatcherTellsTheParentOfAnApprovalTheUserCannotSee(t *testing.T) {
+	f := newFake()
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
+	f.pending = []domain.PendingInteraction{{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run gh issue create"}}
+	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	w := New(Deps{Store: f, Chat: f, Sessions: f, Reports: f, Now: func() time.Time { return f.now },
+		Hidden: func(_ context.Context, rec domain.SessionRecord) (bool, error) { return rec.ID == "sub", nil }})
+	f.event(w, "sub")
+	f.pass(w, time.Second)
+	got := f.filed["subagent:ask:a1"]
+	if got.State != domain.ReportNeedsInput || !strings.Contains(got.Note, "Run gh issue create") || !strings.Contains(got.Note, "pending_respond") {
+		t.Fatalf("filed = %+v, want the parent told how to answer the approval", f.filed)
+	}
+}
+
 func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	f := newFake()
 	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)

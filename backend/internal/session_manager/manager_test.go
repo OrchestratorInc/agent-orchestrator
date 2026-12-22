@@ -77,6 +77,7 @@ type fakeStore struct {
 	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
+	renames                            []domain.RepositoryRename
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
@@ -427,6 +428,10 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func (f *fakeStore) ListRepositoryRenames(context.Context) ([]domain.RepositoryRename, error) {
+	return f.renames, nil
+}
+
 func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID) (bool, error) {
 	if f.deletePrepErr != nil {
 		return false, f.deletePrepErr
@@ -438,6 +443,14 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	delete(f.sessions, id)
 	delete(f.worktrees, id)
 	return true, nil
+}
+
+func (f *fakeStore) ClearTaskPreparationChat(_ context.Context, id domain.SessionID) error {
+	if rec, ok := f.sessions[id]; ok && rec.IsTaskPreparation {
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "", ""
+		f.sessions[id] = rec
+	}
+	return nil
 }
 
 func (f *fakeStore) UpdateBrowserCapabilityVerifier(_ context.Context, id domain.SessionID, expected domain.SessionControllerOwner, verifier string) (bool, error) {
@@ -1806,6 +1819,7 @@ func newManager() (*Manager, *fakeStore, *fakeRuntime, *fakeWorkspace) {
 	// returns argv ["launch"] which is not a real binary on PATH.
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+	m.taskNamingDelay = 0
 	return m, st, rt, ws
 }
 func testRoleAgents() domain.ProjectConfig {

@@ -42,6 +42,8 @@ export type BrowserNavState = {
   viewId: string;
   instanceId?: number;
   url: string;
+  /** Destination URL of an in-flight navigation before the document commits. */
+  pendingUrl?: string;
   title: string;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -54,8 +56,10 @@ export type BrowserNavState = {
 export type BrowserTabState = {
   id: string;
   url: string;
+  pendingUrl?: string;
   title: string;
   active: boolean;
+  isLoading?: boolean;
   favicon?: string;
   // Whether this tab's page is currently muted (person's choice) and whether
   // it is playing sound right now. The tab strip shows a mute toggle on a tab
@@ -474,8 +478,8 @@ export type BrowserEntry = {
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
-  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
-  focusEmulated?: boolean;
+  // Current debugger attachment's focus enable, pending or acknowledged.
+  focusEmulation?: symbol;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -503,8 +507,12 @@ export type BrowserEntry = {
   // first response arrives, getURL() still returns the previous page, so the
   // switch reloads this URL instead of dropping the page the user asked for.
   // Compared by identity: an older, aborted load of the same URL must not clear
-  // a newer one.
-  pendingNavigation?: { url: string };
+  // a newer one. `adopted` marks an Electron-owned popup guest whose navigation
+  // is not driven by loadEntry and is cleared by webContents lifecycle events.
+  pendingNavigation?: { url: string; adopted?: boolean };
+  // Main-frame navigation started inside the page (clicking a link, script
+  // location change, reload) before the document commits or finishes loading.
+  navigatingUrl?: string;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
