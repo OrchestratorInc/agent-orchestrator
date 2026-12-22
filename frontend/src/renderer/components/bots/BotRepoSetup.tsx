@@ -13,6 +13,7 @@ import {
 } from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
+import { checkRepos, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
@@ -37,37 +38,62 @@ const SECRETS_SHOWN = 8;
 type Visibility = "private" | "public";
 
 /**
- * Adding one folder to a bot that already exists (side panel, composer tray):
- * a ready folder is saved at once; one that isn't gets a setup card
- * (`element`) and is saved once it's set up. `saveRepos` saves the bot's
- * whole repo list, by folder. An aborted `signal` stops the add up to the save.
+ * Adding folders to a bot that already exists (side panel, composer tray):
+ * ready ones are saved at once; each one that isn't gets a setup card
+ * (`element`) and is saved once it's set up. One that can't join is reported
+ * and leaves the others in. `saveRepos` saves the bot's whole repo list, by
+ * folder. An aborted `signal` stops the add up to the save.
  */
 export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Promise<unknown>): {
 	add: (path: string, signal?: AbortSignal) => Promise<void>;
+	addFolders: (paths: string[]) => Promise<void>;
 	settingUp: boolean;
 	element: ReactNode;
 } {
+	const { t } = useTranslation();
 	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
+	const repos = useRef(bot.repos);
+	repos.current = bot.repos;
+	const save = (paths: string[]) => saveRepos([...repos.current.map((repo) => repo.path), ...paths]);
 	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
 		const check = await checkBotRepo(path, hostId);
 		if (signal?.aborted) return;
-		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
+		if (check.ready) await save([path]);
 		else setToSetUp([{ path, check }]);
+	};
+	const addFolders = async (paths: string[]) => {
+		setToSetUp(undefined);
+		const fresh = [...new Set(paths)].filter((path) => !repos.current.some((repo) => repo.path === path));
+		const { checks, failures } = await checkRepos(fresh, hostId);
+		const ready = checks.filter((item) => item.check.ready);
+		const pending = checks.filter((item) => !item.check.ready);
+		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
+		if (pending.length) setToSetUp(pending);
+		const refused = failures.length ? repoFailuresText(failures, t("bots.repos.addFailed")) : "";
+		if (saved && refused) throw new AoError("PROJECT_REPOS_NOT_ADDED", `${apiErrorMessage(saved.error, t("bots.repos.addFailed"))}\n${refused}`);
+		if (saved) throw saved.error;
+		throwRepoFailures(failures, fresh.length, t("bots.repos.addFailed"));
 	};
 	const element = toSetUp ? (
 		<BotRepoSetupQueue
+			key={toSetUp.map((item) => item.path).join("\n")}
 			items={toSetUp}
 			onReady={() => {
-				const [item] = toSetUp;
 				setToSetUp(undefined);
-				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(() => undefined);
+				void save(toSetUp.map((item) => item.path)).catch(() => undefined);
 			}}
-			onPickOther={() => setToSetUp(undefined)}
+			onPickOther={(path, setUp) => {
+				const done = setUp.map((repo) => repo.path);
+				const rest = toSetUp.filter((item) => item.path !== path && !done.includes(item.path));
+				setToSetUp(rest.length ? rest : undefined);
+				if (done.length) void save(done).catch(() => undefined);
+			}}
 		/>
 	) : null;
-	return { add, settingUp: Boolean(toSetUp), element };
+	return { add, addFolders, settingUp: Boolean(toSetUp), element };
 }
 
 /**

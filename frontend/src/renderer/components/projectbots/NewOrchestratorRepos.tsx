@@ -1,6 +1,6 @@
-import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Search, XIcon } from "@/components/app-icons";
+import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Plus, Search } from "@/components/app-icons";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
@@ -16,6 +16,8 @@ import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folde
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
+import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useCloudSession } from "../../lib/cloud-session";
@@ -25,11 +27,11 @@ import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
 import { cloudRepoAccount, useCloudRepoSources } from "../bots/CloudRepoSources";
+import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { ProjectIcon } from "../ProjectIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
-import { SearchablePicker } from "../SearchablePicker";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
@@ -87,7 +89,7 @@ function RepoRow({ tile, name, detail, busy, warning, checked, onToggle }: {
 			{busy ? <RepoSlot><LoaderCircle className="size-icon-sm animate-spin text-success motion-reduce:animate-none" /></RepoSlot> : tile}
 			<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				<span className="shrink-0 font-medium text-foreground">{name}</span>
-				<span className={cn("min-w-0 truncate", warning ? "text-error" : "text-muted-foreground", busy && "chat-working-shimmer")} role={busy ? "status" : undefined}>
+				<span title={warning} className={cn("min-w-0 truncate", warning ? "text-error" : "text-muted-foreground", busy && "chat-working-shimmer")} role={busy ? "status" : undefined}>
 					{warning ?? detail}
 				</span>
 			</span>
@@ -101,10 +103,10 @@ function RepoRow({ tile, name, detail, busy, warning, checked, onToggle }: {
 	);
 }
 
-/** An action at the end of the list, drawn as a row: a bare muted icon and what it does. */
-function AddRow({ icon, label, disabled, onClick }: { icon: ReactNode; label: string; disabled?: boolean; onClick: () => void }) {
+/** An action above the list, drawn as a row: a bare muted icon and what it does. */
+function AddRow({ icon, label, ...props }: { icon: ReactNode; label: string } & ComponentProps<typeof Pressable>) {
 	return (
-		<Pressable disabled={disabled} onClick={onClick} className={cn(REPO_ROW_CLASS, "text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:opacity-50")}>
+		<Pressable {...props} className={cn(REPO_ROW_CLASS, "text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:opacity-50")}>
 			<RepoSlot>{icon}</RepoSlot>
 			<span>{label}</span>
 		</Pressable>
@@ -166,7 +168,8 @@ const LONG_LIST = 6;
  * where its agents work as a toggle on top. On this computer it offers the
  * local projects, a link to clone and a local folder, or the same on the
  * self-hosted machine picked under the toggle; in Cloud, after signing
- * in, the repositories its GitHub App grants and a folder to upload. Links
+ * in, the repositories its GitHub App grants and folders to upload. The ways
+ * to add stay on top, with the repos listed under them. Links
  * clone, in their rows, when Continue is pressed; then `onCreate` makes it.
  */
 export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, made, error, onBack, onClose, onCreate }: {
@@ -281,17 +284,27 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		setUrl("");
 		setUrlError(undefined);
 	};
-	const addFolder = (path: string) => {
-		addLocal({ key: path, name: baseName(path), path });
-		checkFolder(path);
+	const addFolders = (paths: string[]) => {
+		// The folder dialog doesn't hold the window: these are the picks as they are once it closes.
+		if (machine.current !== hostId || !paths.length) return;
+		const now = latest.current;
+		const known = now.added ?? [];
+		const picked = now.localPicked ?? localPicked;
+		const fresh = [...new Set(paths)];
+		update({
+			added: [...known, ...fresh.filter((path) => ![...known.map((item) => item.key), ...candidates.map((item) => item.path)].includes(path)).map((path) => ({ key: path, name: baseName(path), path }))],
+			localPicked: [...picked, ...fresh.filter((path) => !picked.includes(path))],
+		});
+		setAdding(false);
+		setQuery("");
+		fresh.forEach(checkFolder);
 	};
 	const openLocalFolder = async () => {
 		if (hostId) {
 			setBrowsing("repo");
 			return;
 		}
-		const path = await aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") });
-		if (path) addFolder(path);
+		addFolders(await aoBridge.app.chooseDirectories(t("orchestratorView.chooseRepoFolder")));
 	};
 	// Folders belong to one machine: another machine starts from its own projects, with nothing picked or typed for the last one.
 	const pickMachine = (value: string) => {
@@ -312,8 +325,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		enabled: cloud && cloudOrchestrators,
 		existing: draft.cloudPicked,
 		progressInRow: true,
-		onRepo: (repoUrl) => {
-			if (!latest.current.cloudPicked.includes(repoUrl)) update({ cloudPicked: [...latest.current.cloudPicked, repoUrl] });
+		onRepos: (urls) => {
+			const picked = latest.current.cloudPicked;
+			update({ cloudPicked: [...picked, ...urls.filter((repoUrl) => !picked.some((item) => sameRepository(item, repoUrl)))] });
 		},
 	});
 	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
@@ -388,8 +402,12 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (path && !picked.some((repo) => repo.path === path)) picked.push({ path, name: row.name });
 			}
 			// A folder joins only once it's a Git repo on a remote: those that aren't are set up first.
-			const checks = await Promise.all(picked.map(async (repo) => ({ path: repo.path, check: await checkRepo(repo.path, hostId), hostId })));
-			pending = checks.filter((item) => !item.check.ready);
+			const { checks, failures } = await checkRepos(picked.map((repo) => repo.path), hostId);
+			if (failures.length) {
+				setStepError(repoFailuresText(failures, t("bots.repos.addFailed")));
+				return;
+			}
+			pending = checks.filter((item) => !item.check.ready).map((item) => ({ ...item, hostId }));
 		} catch (err) {
 			setStepError(apiErrorMessage(err, t("bots.repos.cloneFailed")));
 			return;
@@ -460,6 +478,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	let rows: ReactNode;
 	let adds: ReactNode = null;
 	let long = false;
+	let scrolls = false;
 	if (cloud) {
 		const progress = sources.progress;
 		rows = (
@@ -481,7 +500,20 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					);
 				})}
 				{progress ? <RepoRow tile={null} name={progress.folder} detail={progress.text} busy /> : null}
-				{sources.connected ? null : (
+			</>
+		);
+		scrolls = draft.cloudPicked.length > LONG_LIST;
+		adds = (
+			<>
+				{sources.connected ? (
+					<RepoMultiPicker
+						trigger={<AddRow icon={<Plus className="size-icon-sm" />} label={t("projectBots.cloudRepos.addRepositories")} disabled={busy || sources.busy} />}
+						repos={sources.granted}
+						picked={draft.cloudPicked}
+						account={cloudAccount}
+						onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
+					/>
+				) : (
 					<div className={REPO_ROW_CLASS}>
 						<RepoSlot><GitHubIcon className="size-icon-sm" /></RepoSlot>
 						<span className="flex-1 font-medium text-foreground">{t("report.github")}</span>
@@ -490,39 +522,16 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						</Button>
 					</div>
 				)}
-			</>
-		);
-		// While Continue works on the picks they stay as they are: the add panels wait until it settles.
-		adds = adding && sources.connected && !busy ? (
-			<div className="flex items-center gap-1 px-1 py-1">
-				<SearchablePicker
-					ariaLabel={t("cloudRepos.selectAdditional")}
-					placeholder={t("createProject.searchRepositories")}
-					searchPlaceholder={t("createProject.searchRepositories")}
-					value=""
-					defaultOpen
-					className="min-w-0 flex-1"
-					options={sources.granted.filter((repo) => !draft.cloudPicked.includes(repo.url)).map((repo) => ({ value: repo.url, label: repo.fullName, private: repo.isPrivate }))}
-					onChange={(repoUrl) => {
-						if (!repoUrl) return;
-						update({ cloudPicked: [...draft.cloudPicked, repoUrl] });
-						setAdding(false);
-					}}
-				/>
-				<Button variant="quiet" size="icon" aria-label={t("createProject.cancel")} onClick={() => setAdding(false)}>
-					<XIcon aria-hidden="true" className="size-icon-md" />
-				</Button>
-			</div>
-		) : (
-			<>
-				{sources.connected ? <AddRow icon={<Search className="size-icon-sm" />} label={t("createProject.searchRepositories")} disabled={busy || sources.busy} onClick={() => setAdding(true)} /> : null}
 				{folderRow(sources.openFolder, busy || sources.busy)}
 			</>
 		);
 	} else {
 		long = localRows.length > LONG_LIST;
+		scrolls = long;
 		const needle = query.trim().toLowerCase();
-		const shown = long && needle ? localRows.filter((row) => row.name.toLowerCase().includes(needle)) : localRows;
+		// The ones added here come first, right under the ways to add, so a long list doesn't hide one that can't join.
+		const listed = [...localRows.filter((row) => added.some((item) => item.key === row.key)), ...localRows.filter((row) => !added.some((item) => item.key === row.key))];
+		const shown = long && needle ? listed.filter((row) => row.name.toLowerCase().includes(needle)) : listed;
 		rows = (
 			<>
 				{shown.map((row) => {
@@ -544,6 +553,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				{shown.length === 0 && needle ? <p className="px-3 py-4 text-sm text-muted-foreground">{t("projectBots.create.noReposMatch", { query: query.trim() })}</p> : null}
 			</>
 		);
+		// While Continue works on the picks they stay as they are: the add panel waits until it settles.
 		adds = adding && !busy ? (
 			<div className="flex flex-col" data-repo-add-panel="">
 				<div className={cn(REPO_ROW_CLASS, "bg-interactive-hover py-0 pr-1")}>
@@ -674,6 +684,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			) : (
 				<>
 					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col">
+						<div className={cn(long && !adding ? "grid grid-cols-2" : "flex flex-col", "mb-1")}>
+							{adds}
+						</div>
 						{long ? (
 							<div className="mb-1 flex h-9 items-center gap-2 rounded-lg bg-interactive-hover px-3">
 								<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
@@ -687,11 +700,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 								<span className="shrink-0 text-xs text-muted-foreground">{t("projectBots.create.reposSelected", { count: pickedLocalRows.length })}</span>
 							</div>
 						) : null}
-						<div className={cn("flex flex-col", long && (adding ? "max-h-31 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
+						<div className={cn("flex flex-col", scrolls && (adding ? "max-h-31 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
 							{rows}
-						</div>
-						<div className={cn(long && !adding ? "mt-1 grid grid-cols-2" : "flex flex-col", long && adding && "mt-1")}>
-							{adds}
 						</div>
 					</div>
 					{cloud && sources.authorization && !busy ? <div className="mt-2">{sources.authorization}</div> : null}
@@ -709,11 +719,15 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 					onChoose={(path) => {
 						setBrowsing(undefined);
 						if (browsing === "clone") setCloneParent(path);
-						else addFolder(path);
+						else addFolders([path]);
 					}}
+					onChooseMany={browsing === "repo" ? (paths) => {
+						setBrowsing(undefined);
+						addFolders(paths);
+					} : undefined}
 				/>
 			) : null}
-			{shownError ? <p role="alert" className="mt-3 text-sm text-error">{shownError}</p> : null}
+			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
 		</OnboardingDialog>
 	);
 }

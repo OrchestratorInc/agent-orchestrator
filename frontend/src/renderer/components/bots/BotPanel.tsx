@@ -130,6 +130,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
+							onAddFolders={adding.addFolders}
 							trigger={addTrigger}
 						/>
 					)}

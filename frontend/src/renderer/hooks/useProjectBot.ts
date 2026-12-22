@@ -2,11 +2,11 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import { apiErrorCode } from "../lib/api-client";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
+import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
@@ -286,13 +286,14 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 	const { client } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
 	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
-		// A retry after some joined adds only the rest: one already in the project is not an error.
+		// Every repo is tried, so one that fails leaves the others in; a retry adds only the rest.
+		const failures: RepoAddFailure[] = [];
 		if (!cloud) {
 			for (const path of paths) {
-				const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
-				if (error && apiErrorCode(error) !== "PROJECT_REPO_ALREADY_ADDED") throw error;
+				await addProjectFolder(projectId, path, hostId).catch((error: unknown) => failures.push({ repo: path, error }));
 			}
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+			throwRepoFailures(failures, paths.length);
 			return;
 		}
 		if (!paths.length) return;
@@ -301,11 +302,16 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		const grants = (await granted.refetch()).data ?? [];
 		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
 		for (const url of paths) {
-			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-			if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
-			if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
-			await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+			try {
+				const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+				if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+				if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
+				await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+			} catch (error) {
+				failures.push({ repo: url, error });
+			}
 		}
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		throwRepoFailures(failures, paths.length);
 	};
 }

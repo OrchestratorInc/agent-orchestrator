@@ -58,9 +58,12 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(within(card()).queryByText("acme/api")).toBeNull();
 		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
 
-		const picker = within(card()).getByRole("combobox", { name: "Select a repository" });
+		const picker = within(card()).getByRole("button", { name: "Add repositories" });
 		await user.click(picker);
-		await user.click(await screen.findByRole("option", { name: /acme\/api/ }));
+		await user.click(await screen.findByRole("option", { name: "acme/api" }));
+		// The dropdown stays open for the next one.
+		await user.click(screen.getByRole("option", { name: "acme/web" }));
+		await user.keyboard("{Escape}");
 
 		const row = within(card()).getByRole("button", { name: /acme\/api/, pressed: true });
 		// The picked repo sits below the dropdown, which stays where it was.
@@ -68,7 +71,7 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(within(card()).getByRole("button", { name: "Give access to more" })).toBeInTheDocument();
 
 		await user.click(within(card()).getByRole("button", { name: "Continue" }));
-		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api"]);
+		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api", "https://github.com/acme/web"]);
 	});
 
 	it("shows only the ways forward until GitHub is connected", () => {
@@ -77,7 +80,7 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(within(card()).queryByRole("combobox")).toBeNull();
 		expect(within(card()).queryByText("Pick one or more.")).toBeNull();
 		expect(within(card()).queryByRole("button", { name: "Continue" })).toBeNull();
-		expect(within(card()).getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Add a local folder" })).toBeInTheDocument();
 		expect(within(card()).getByRole("button", { name: "Connect GitHub" })).toBeInTheDocument();
 		expect(within(card()).getByRole("button", { name: "Add later" })).toBeInTheDocument();
 	});
@@ -105,7 +108,7 @@ describe("BotSetup for a cloud orchestrator", () => {
 	it("asks to authorize GitHub again under the question, beside the repositories still listed", () => {
 		sources.current = connected({ authorization: <button type="button">Authorize GitHub</button> });
 		render(<Harness />);
-		expect(within(card()).getByRole("combobox", { name: "Select a repository" })).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Add repositories" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Authorize GitHub" }).parentElement).toHaveClass("max-w-[35rem]");
 	});
 

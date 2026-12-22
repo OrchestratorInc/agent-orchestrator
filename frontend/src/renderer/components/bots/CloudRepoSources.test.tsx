@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { FolderPushError } from "../../lib/cloud-folder-upload";
 import { CloudRepoAddRow, useCloudRepoSources } from "./CloudRepoSources";
 import type { BotView } from "./bot-ops";
 
@@ -15,10 +16,12 @@ let authorizationRequired = false;
 let repositories: { fullName: string; isPrivate: boolean }[] = [];
 
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { createGitHubRepository } }) }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory: async () => "/code/test" } } }));
+let chosen: string[] = [];
+let folders: Record<string, { remote: string; refusal?: Error }> = {};
+vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectories: async () => chosen } } }));
 vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/cloud-folder-upload")>()),
-	describeLocalFolder: async () => ({ remote: "" }),
+	describeLocalFolder: async (path: string) => folders[path] ?? { remote: "" },
 	pushFolderToCreatedRepository: vi.fn(),
 }));
 vi.mock("../CloudProjectSetup", () => ({
@@ -32,8 +35,9 @@ vi.mock("../CloudProjectSetup", () => ({
 	),
 }));
 
-function Sources() {
-	const sources = useCloudRepoSources({ cloudOrgId: "org-1", enabled: true, existing: [], onRepo: vi.fn() });
+const onRepos = vi.fn();
+function Sources({ existing = [] }: { existing?: string[] }) {
+	const sources = useCloudRepoSources({ cloudOrgId: "org-1", enabled: true, existing, onRepos });
 	return (
 		<>
 			<button type="button" onClick={sources.openFolder}>Open folder</button>
@@ -56,6 +60,45 @@ describe("useCloudRepoSources", () => {
 		connecting = false;
 		authorizationRequired = false;
 		repositories = [];
+		chosen = ["/code/test"];
+		folders = {};
+	});
+
+	it("adds the folders already on GitHub together, says which can't be uploaded, and asks about the rest one at a time", async () => {
+		repositories = [{ fullName: "acme/api", isPrivate: true }, { fullName: "acme/web", isPrivate: true }];
+		chosen = ["/code/api", "/code/web", "/code/api-again", "/code/huge", "/a/notes", "/b/notes"];
+		folders = {
+			"/code/api": { remote: "git@github.com:acme/api.git" },
+			"/code/web": { remote: "https://github.com/acme/web" },
+			"/code/api-again": { remote: "https://github.com/acme/api.git" },
+			"/code/huge": { remote: "", refusal: new FolderPushError("folder_too_large", "huge is too large to upload.") },
+		};
+		createGitHubRepository.mockImplementation(async (_org: string, { name }: { name: string }) => ({ repository: { fullName: `acme/${name}` } }));
+		render(<Sources existing={["https://github.com/acme/web"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		expect(await screen.findByText("Review before uploading notes")).toBeInTheDocument();
+		// web is already there and api was picked twice.
+		expect(onRepos.mock.calls).toEqual([[["https://github.com/acme/api"]]]);
+		expect(screen.getByRole("alert")).toHaveTextContent("huge");
+		await userEvent.click(screen.getByRole("button", { name: "Create and upload" }));
+		await vi.waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("notes-2"));
+		await userEvent.click(screen.getByRole("button", { name: "Create and upload" }));
+		await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Create and upload" })).toBeNull());
+		expect(createGitHubRepository.mock.calls.map(([, input]) => input.name)).toEqual(["notes", "notes-2"]);
+	});
+
+	it("goes on to the next folder when one is left with Back, and does nothing when Finder is cancelled", async () => {
+		chosen = ["/code/one", "/code/two"];
+		render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		await screen.findByText("Review before uploading one");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await screen.findByText("Review before uploading two");
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		chosen = [];
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		expect(screen.queryByText(/Review before uploading/)).toBeNull();
+		expect(onRepos).not.toHaveBeenCalled();
 	});
 
 	it("offers to change the GitHub App's access when it cannot create the folder's repository, as V1 Cloud does", async () => {
@@ -153,7 +196,7 @@ describe("a connection whose GitHub authorization ended", () => {
 		const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
 		render(<CloudRepoAddRow bot={bot} saveRepos={vi.fn()} cloudOrgId="org-1" trigger={<button type="button">Repo</button>} />);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: "From GitHub" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add repositories" }));
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).getByText("personal/notes")).toBeInTheDocument();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Connect repository" }));

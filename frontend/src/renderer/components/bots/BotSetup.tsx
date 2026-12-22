@@ -1,4 +1,4 @@
-import { Check, ExternalLink, FolderOpen, GitFork, LoaderCircle, TriangleAlert } from "@/components/app-icons";
+import { Check, ChevronDown, ExternalLink, FolderOpen, GitFork, LoaderCircle, Plus, TriangleAlert } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
@@ -17,6 +17,8 @@ import {
 	setupSteps,
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
+import { sameRepository } from "../../lib/cloud-project-repos";
+import { checkRepos, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
@@ -25,15 +27,16 @@ import { BotWorkingBubble } from "../chat/BotWorkingBubble";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
+import { RepoMultiPicker } from "./RepoMultiPicker";
 import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
-import { SearchablePicker } from "../SearchablePicker";
 import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -345,7 +348,7 @@ function QuestionCard({ question, hint, color, choices, busy, error, picker, foo
 					);
 				})}
 			</ul>
-			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
+			{error ? <p role="alert" className="whitespace-pre-line px-3 pt-1 text-sm text-error">{error}</p> : null}
 			{footerStart || footerEnd ? (
 				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 					{footerStart}
@@ -436,26 +439,26 @@ export function BotSetup(props: {
  */
 function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
 	const ops = useBotOps();
-	// The question's own picker takes each repo a folder becomes.
-	const addRepoRef = useRef<(url: string) => void>(() => undefined);
+	// The question's own picker takes the repos folders become.
+	const addReposRef = useRef<(urls: string[]) => void>(() => undefined);
 	const sources = useCloudRepoSources({
 		cloudOrgId: ops.cloudOrgId,
 		enabled: true,
 		existing: props.bot.repos.map((repo) => repo.path),
-		onRepo: (url) => addRepoRef.current(url),
+		onRepos: (urls) => addReposRef.current(urls),
 		// A folder on its way in shows on its own row of the question, not in a card under it.
 		progressInRow: true,
 	});
-	return <BotSetupBody {...props} sources={sources} addRepoRef={addRepoRef} />;
+	return <BotSetupBody {...props} sources={sources} addReposRef={addReposRef} />;
 }
 
-function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
+function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
 	/** A cloud orchestrator's repo sources; absent for a local one. */
 	sources?: CloudRepoSources;
-	addRepoRef?: { current: (url: string) => void };
+	addReposRef?: { current: (urls: string[]) => void };
 }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
@@ -563,17 +566,14 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		}
 		setError(undefined);
 		setChecking(true);
-		let pending: BotRepoToSetUp[];
-		try {
-			const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
-			const checks = await Promise.all(fresh.map(async (path) => ({ path, check: await checkRepo(path, host?.id) })));
-			pending = checks.filter((item) => !item.check.ready);
-		} catch (err) {
-			setError(apiErrorMessage(err, t("bots.repos.addFailed")));
+		const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
+		const { checks, failures } = await checkRepos(fresh, host?.id);
+		setChecking(false);
+		if (failures.length) {
+			setError(repoFailuresText(failures, t("bots.repos.addFailed")));
 			return;
-		} finally {
-			setChecking(false);
 		}
+		const pending = checks.filter((item) => !item.check.ready);
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths, keptSetUp(paths));
 	};
@@ -588,7 +588,8 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
 		checkPicked(path);
 	};
-	if (addRepoRef) addRepoRef.current = addRepo;
+	const addRepos = (paths: string[]) => paths.forEach(addRepo);
+	if (addReposRef) addReposRef.current = addRepos;
 	const togglePicked = (path: string) => {
 		const on = !picked.includes(path);
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
@@ -602,7 +603,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 	};
 	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
 	const pickedBlocked = picked.some((path) => blockedOf(path));
-	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
+	const adding = useBotRepoAdding({ onAdd: addRepo, onAddFolders: addRepos, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
 	let choices: Choice[] = [];
@@ -623,17 +624,18 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 		const shown = sources ? picked.map((path) => all.find((repo) => repo.path === path) ?? { path, name: nameOf(path), lastUsed: false }) : all;
 		if (sources?.connected) {
 			picker = (
-				<SearchablePicker
-					ariaLabel={t("cloudRepos.selectAdditional")}
-					placeholder={t("cloudRepos.selectAdditional")}
-					searchPlaceholder={t("createProject.searchRepositories")}
-					value=""
-					disabled={busy}
-					className="w-full"
-					options={sources.granted.filter((repo) => !picked.includes(repo.url)).map((repo) => ({ value: repo.url, label: repo.fullName, private: repo.isPrivate }))}
-					onChange={(url) => {
-						if (url) togglePicked(url);
-					}}
+				<RepoMultiPicker
+					trigger={
+						<Pressable disabled={busy} className="flex h-control-form w-full items-center gap-2 rounded-(--radius-control) border border-border bg-(--color-bg-import-card) px-3 text-control text-muted-foreground transition-colors hover:border-foreground/30 disabled:opacity-50">
+							<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
+							<span className="min-w-0 flex-1 truncate">{t("projectBots.cloudRepos.addRepositories")}</span>
+							<ChevronDown aria-hidden="true" className="size-icon-sm shrink-0" />
+						</Pressable>
+					}
+					repos={sources.granted}
+					picked={picked}
+					account={cloudAccount}
+					onToggle={(url, on) => setPicked((current) => (on ? [...current, url] : current.filter((item) => !sameRepository(item, url))))}
 				/>
 			);
 		}
@@ -781,7 +783,7 @@ function CloneLinkCard({ initial, hostLabel, error, onBack, onContinue }: {
 					className="h-8"
 				/>
 			</div>
-			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
+			{error ? <p role="alert" className="whitespace-pre-line px-3 pt-1 text-sm text-error">{error}</p> : null}
 			<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
 				<span className="flex-1" />
 				<Button variant="quiet" size="sm" className="text-muted-foreground" onClick={onBack}>

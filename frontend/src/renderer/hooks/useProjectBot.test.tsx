@@ -8,8 +8,8 @@ const { postMock, getMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: v
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
-	apiErrorCode: () => undefined,
-	apiErrorMessage: (_error: unknown, fallback = "Request failed") => fallback,
+	apiErrorCode: (error?: { code?: string }) => error?.code,
+	apiErrorMessage: (error?: { message?: string }, fallback = "Request failed") => error?.message ?? fallback,
 }));
 
 vi.mock("../lib/host-clients", () => ({
@@ -79,4 +79,23 @@ it("makes, fills and starts a new orchestrator on the self-hosted machine given,
 	expect(postMock).not.toHaveBeenCalled();
 	// This app still reads its own settings here; the new chat's session is read only there.
 	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
+});
+
+it("adds folders that share a name, and the rest when one is refused, then names the refused one", async () => {
+	const joined: { name: string; path: string }[] = [];
+	postMock.mockReset().mockImplementation(async (_route: string, { body }: { body: { path: string; name?: string } }) => {
+		const name = body.name ?? body.path.split("/").pop()!;
+		if (body.path === "/src/fork") return { error: { code: "PROJECT_REPO_ORIGIN_TAKEN", message: "Same origin as api." } };
+		if (joined.some((repo) => repo.name === name)) return { error: { code: "PROJECT_REPO_NAME_TAKEN" } };
+		if (joined.some((repo) => repo.path === body.path)) return { error: { code: "PROJECT_REPO_ALREADY_ADDED" } };
+		joined.push({ name, path: body.path });
+		return { data: {} };
+	});
+	const { result } = renderHook(() => useAddNewOrchestratorRepos(undefined), { wrapper });
+	await expect(result.current("nova", false, ["/a/api", "/src/fork", "/b/api", "/src/web"])).rejects.toThrow("/src/fork: Same origin as api.");
+	const all = [{ name: "api", path: "/a/api" }, { name: "api-2", path: "/b/api" }, { name: "web", path: "/src/web" }];
+	expect(joined).toEqual(all);
+	// The retry without it finds them all there.
+	await result.current("nova", false, ["/a/api", "/b/api", "/src/web"]);
+	expect(joined).toEqual(all);
 });
