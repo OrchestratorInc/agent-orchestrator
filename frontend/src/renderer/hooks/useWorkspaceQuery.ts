@@ -203,6 +203,18 @@ export const remoteWorkspaceQueryKey = (hostId: string) => ["remote-workspaces",
 export const workspaceQueryKeyForHost = (hostId?: string) => hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey;
 export const remoteProjectsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "projects"] as const;
 export const remoteSessionsQueryKey = (hostId: string) => [...remoteWorkspaceQueryKey(hostId), "sessions"] as const;
+
+export function markSessionArchived(queryClient: QueryClient, sessionId: string, hostId?: string) {
+	const archive = (session: WorkspaceSession): WorkspaceSession =>
+		session.id === sessionId && !session.cloud && !session.isTerminated ? { ...session, isTerminated: true } : session;
+	queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId), (workspaces) =>
+		workspaces?.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map(archive) })),
+	);
+	if (!hostId) {
+		queryClient.setQueryData<WorkspaceSession>(["session", sessionId], (session) => session && archive(session));
+	}
+}
+
 const lastRemoteHealthRecheck = new Map<string, number>();
 
 function recheckRemoteHost(hostId: string, status?: number): void {

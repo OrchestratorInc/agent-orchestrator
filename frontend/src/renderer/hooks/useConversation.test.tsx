@@ -1883,6 +1883,24 @@ describe("controller recovery", () => {
 		});
 	});
 
+	it("switches stale merged chat records to archived when resume reports termination", async () => {
+		const client = new QueryClient();
+		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+		const session = { id: "ao-1", status: "merged", isTerminated: false };
+		client.setQueryData(workspaceQueryKey, [{ sessions: [session] }]);
+		client.setQueryData(["session", session.id], session);
+		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
+		const { result } = renderHook(() => useConversationCommands(session.id), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => {
+			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
+		});
+		const archived = { ...session, isTerminated: true };
+		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
+		expect(client.getQueryData(["session", session.id])).toEqual(archived);
+	});
+
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
 		postMock.mockResolvedValue({ data: {}, error: undefined, response: { status: 200 } });
 
