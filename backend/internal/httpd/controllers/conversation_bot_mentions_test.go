@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,5 +44,22 @@ func TestRefusedBotMentionSendsNothing(t *testing.T) {
 	}
 	if bots.delivered != 0 {
 		t.Fatal("a refused message was delivered")
+	}
+}
+
+type acceptingBots struct{ refusingBots }
+
+func (b *acceptingBots) Prepare(context.Context, domain.SessionID, string, []botmention.Mention) (botmention.Plan, error) {
+	return botmention.Plan{}, nil
+}
+
+func TestPickedBotsArePartOfTheMessageIdentity(t *testing.T) {
+	svc := &fakeConversationService{}
+	router := chi.NewRouter()
+	(&controllers.ConversationsController{Svc: svc, BotMentions: &acceptingBots{}}).Register(router)
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/sessions/ao-1/conversation/messages",
+		strings.NewReader(`{"text":"@Bo hi","clientMessageId":"m1","botMentions":[{"projectId":"web"},{"projectId":"docs"},{"projectId":"web"}]}`)))
+	if got := svc.sent.MentionedProjectIDs; !slices.Equal(got, []domain.ProjectID{"docs", "web"}) {
+		t.Fatalf("mentioned = %v", got)
 	}
 }

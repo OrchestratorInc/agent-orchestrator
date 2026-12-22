@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -10,6 +11,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 )
+
+func mentionedProjects(mentions []ConversationBotMentionRequest) []domain.ProjectID {
+	ids := make([]domain.ProjectID, len(mentions))
+	for i, mention := range mentions {
+		ids[i] = mention.ProjectID
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
 
 // BotMentioner shares an accepted message with the orchestrators it mentions.
 type BotMentioner interface {

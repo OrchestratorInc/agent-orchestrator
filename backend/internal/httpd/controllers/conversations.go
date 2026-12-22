@@ -1191,6 +1191,7 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		message.AgentNote = shared.OriginNote
+		message.MentionedProjectIDs = mentionedProjects(req.BotMentions)
 	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
