@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 )
@@ -16,9 +17,9 @@ func TestMigrationAllowsZCodeAndReversesTheCurrentSchema(t *testing.T) {
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('zc-project', '/tmp/zc-project', CURRENT_TIMESTAMP)`)
+	zcodeMustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('zc-project', '/tmp/zc-project', CURRENT_TIMESTAMP)`)
 	insert := `INSERT INTO sessions (id, project_id, num, harness, created_at, updated_at, activity_last_at) VALUES (?, 'zc-project', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-	mustExec(t, db, insert, "existing-omp", 1, "omp")
+	zcodeMustExec(t, db, insert, "existing-omp", 1, "omp")
 	upTo(t, db, 20261109174351470)
 	if _, err := db.Exec(insert, "zc-session", 2, "zcode"); err != nil {
 		t.Fatalf("insert zcode session after migration: %v", err)
@@ -27,7 +28,7 @@ func TestMigrationAllowsZCodeAndReversesTheCurrentSchema(t *testing.T) {
 		t.Fatal("unknown harness bypassed the CHECK constraint")
 	}
 	// Clear the new harness value before downgrading to the older contract.
-	mustExec(t, db, `UPDATE sessions SET harness = '' WHERE harness = 'zcode'`)
+	zcodeMustExec(t, db, `UPDATE sessions SET harness = '' WHERE harness = 'zcode'`)
 	downTo(t, db, 20261109072438921)
 	var after string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&after); err != nil || after != before {
@@ -57,10 +58,10 @@ func TestMigrationDownStripsZcodeBeforeAnyElement(t *testing.T) {
 	// Reshape the constraint into the repaired variant with zcode before
 	// command-code: move zcode off the fake anchor, then re-insert it ahead of
 	// command-code (both edits mirror what reconcileHarnessConstraint writes).
-	mustExec(t, db, `PRAGMA writable_schema = ON`)
-	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''zcode'', ''fake''))', '''command-code'', ''fake''))') WHERE type = 'table' AND name = 'sessions'`)
-	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''command-code'', ', '''zcode'', ''command-code'', ') WHERE type = 'table' AND name = 'sessions'`)
-	mustExec(t, db, `PRAGMA writable_schema = RESET`)
+	zcodeMustExec(t, db, `PRAGMA writable_schema = ON`)
+	zcodeMustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''zcode'', ''fake''))', '''command-code'', ''fake''))') WHERE type = 'table' AND name = 'sessions'`)
+	zcodeMustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''command-code'', ', '''zcode'', ''command-code'', ') WHERE type = 'table' AND name = 'sessions'`)
+	zcodeMustExec(t, db, `PRAGMA writable_schema = RESET`)
 	var reshaped string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&reshaped); err != nil {
 		t.Fatal(err)
@@ -82,5 +83,12 @@ func TestMigrationDownStripsZcodeBeforeAnyElement(t *testing.T) {
 	var integrity string
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
 		t.Fatalf("integrity after downgrade = %q, %v", integrity, err)
+	}
+}
+
+func zcodeMustExec(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatalf("exec %s: %v", query, err)
 	}
 }
