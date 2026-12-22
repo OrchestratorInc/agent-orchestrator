@@ -25,6 +25,8 @@ export type Pose = {
 	play?: number;
 	/** Thinking: a long, smooth drift on the wall clock instead of one move on repeat. */
 	think?: true;
+	hop?: 0 | 1 | 2;
+	spin?: 0 | 1 | 2 | 3;
 };
 export const rest: Pose = {};
 /** One full turn, as steps of `Pose.turn`, holding a beat on the side and back views. */
@@ -86,6 +88,8 @@ export type Targets = {
 	float: number;
 	/** Turned about the body's middle, in degrees, while it floats. */
 	roll: number;
+	bodyY: number;
+	spin: boolean;
 	l: Hand;
 	r: Hand;
 };
@@ -421,7 +425,7 @@ function float(seed: number, p: number, s: number, t: Targets) {
 export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { value: number }, now: number): Targets {
 	const t: Targets = {
 		sx: 1, sy: 1, lean: 0, yaw: 0, pitch: 0, gx: 0, gy: 0,
-		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, mouth: 0, tool: 0, float: 0, roll: 0,
+		open: figure.half ? 0.5 : 1, happy: 0, squint: 0, mouth: 0, tool: 0, float: 0, roll: 0, bodyY: 0, spin: false,
 		l: [15, 62, 0, 0], r: [85, 62, 0, 0],
 	};
 	figure.rest(t);
@@ -445,6 +449,14 @@ export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { va
 		t.gy = dy ?? 0;
 		if (t.open > 0.2) t.open = 1;
 	}
+	if (pose.hop === 0) Object.assign(t, { sy: 0.84, sx: 1.12, bodyY: 2 });
+	else if (pose.hop === 1) Object.assign(t, { sy: 1.08, sx: 0.94, bodyY: -16 });
+	else if (pose.hop === 2) Object.assign(t, { sy: 0.86, sx: 1.1 });
+	if (pose.spin !== undefined && turn === undefined) {
+		t.yaw = [0, Math.PI, 2 * Math.PI, 2 * Math.PI][pose.spin];
+		t.spin = true;
+		if (pose.spin === 1 || pose.spin === 2) kick(100 + pose.spin, (s) => (s.sy.v -= 1.4));
+	}
 	if (eyes === "blink") t.open = 0.06;
 	else if (eyes === "half") t.open = 0.5;
 	else if (eyes === "smile") t.happy = 1;
@@ -453,9 +465,9 @@ export function figureTargets(figure: Figure, pose: Pose, kick: Kick, buzz: { va
 }
 
 export type Spring = { x: number; v: number; t: number; k: number; c: number };
-type SpringKey = Exclude<keyof Targets, "l" | "r"> | `${"l" | "r"}${"x" | "y" | "z" | "a"}`;
+type SpringKey = Exclude<keyof Targets, "l" | "r" | "spin"> | `${"l" | "r"}${"x" | "y" | "z" | "a"}`;
 export type Springs = Record<SpringKey, Spring>;
-const SCALARS = ["sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "mouth", "tool", "float", "roll"] as const;
+const SCALARS = ["sx", "sy", "lean", "yaw", "pitch", "gx", "gy", "open", "happy", "squint", "mouth", "tool", "float", "roll", "bodyY"] as const;
 
 /** Stiffness and damping: the body and hands overshoot a little; eyes and blinks barely do. */
 export function createSprings(): Springs {
@@ -464,7 +476,7 @@ export function createSprings(): Springs {
 		sx: spring(1, 380, 12), sy: spring(1, 380, 12), lean: spring(0, 200, 12),
 		yaw: spring(0, 150, 13), pitch: spring(0, 260, 22), gx: spring(0, 420, 30), gy: spring(0, 420, 30),
 		open: spring(1, 1800, 75), happy: spring(0, 700, 40), squint: spring(0, 700, 40), mouth: spring(0, 900, 30),
-		tool: spring(0, 300, 14), float: spring(0, 200, 22), roll: spring(0, 200, 20),
+		tool: spring(0, 300, 14), float: spring(0, 200, 22), roll: spring(0, 200, 20), bodyY: spring(0, 520, 20),
 		lx: spring(15, 420, 19), ly: spring(62, 420, 19), lz: spring(0, 420, 19), la: spring(0, 300, 16),
 		rx: spring(85, 420, 19), ry: spring(62, 420, 19), rz: spring(0, 420, 19), ra: spring(0, 300, 16),
 	};
@@ -480,11 +492,13 @@ export function aimSprings(springs: Springs, targets: Targets, snap: boolean) {
 		springs[`${side}z`].t = z;
 		springs[`${side}a`].t = a;
 	}
-	// A turn takes the short way round: from the last step (330°) the next is a full turn, not back.
 	const yaw = springs.yaw;
-	const turns = 2 * Math.PI * Math.round(yaw.x / (2 * Math.PI));
-	yaw.x -= turns;
-	yaw.t += 2 * Math.PI * Math.round((yaw.x - yaw.t) / (2 * Math.PI));
+	if (!targets.spin || targets.yaw === 0) {
+		// A turn takes the short way round: from the last step (330°) the next is a full turn, not back.
+		const turns = 2 * Math.PI * Math.round(yaw.x / (2 * Math.PI));
+		yaw.x -= turns;
+		yaw.t += 2 * Math.PI * Math.round((yaw.x - yaw.t) / (2 * Math.PI));
+	}
 	if (!snap) return;
 	for (const key in springs) {
 		const s = springs[key as SpringKey];
@@ -601,7 +615,7 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	const feet = [-12, 12].map((x, i) => {
 		const [fx, fy] = at(x, 78, 4);
 		const swing = dangle * 2.2 * Math.sin((clock / 1000) * 4.2 + i * Math.PI);
-		return { x: f(fx - footWidth / 2 + Math.sign(x) * 2.5 * dangle), y: f(fy + bottom + 3 * dangle + swing), width: f(footWidth) };
+		return { x: f(fx - footWidth / 2 + Math.sign(x) * 2.5 * dangle), y: f(fy + bottom + 3 * dangle + swing + Math.min(0, s.bodyY.x)), width: f(footWidth) };
 	});
 	const open = clamp(s.open.x, 0.04, 1.2);
 	const happy = s.happy.x;
@@ -673,7 +687,7 @@ export function figureFrame(figure: Figure, s: Springs, buzz: number, clock: num
 	const [left, right] = cups.sort((a, b) => a - b);
 	return {
 		float: `rotate(${f(s.roll.x)} 50 ${MIDDLE})`,
-		body: `translate(50 ${MIDDLE}) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 ${-MIDDLE})`,
+		body: `translate(50 ${f(MIDDLE + s.bodyY.x)}) rotate(${f(s.lean.x)}) scale(${f(s.sx.x)} ${f(s.sy.x)}) translate(-50 ${-MIDDLE})`,
 		side: `M${outline.map(pt).join(" L")}Z`,
 		top,
 		cap: `M${cap.map(pt).join(" L")}Z`,

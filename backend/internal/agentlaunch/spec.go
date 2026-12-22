@@ -18,27 +18,6 @@ type Spec struct {
 	FallbackArgv  []string `json:"fallbackArgv,omitempty"`
 }
 
-// WriteTemp serialises spec to a temporary JSON file and returns its path.
-func WriteTemp(spec Spec) (string, error) {
-	file, err := os.CreateTemp(os.TempDir(), "ao-launch-*.json")
-	if err != nil {
-		return "", errors.Errorf("create launch spec: %w", err)
-	}
-	path := file.Name()
-	enc := json.NewEncoder(file)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(spec); err != nil {
-		_ = file.Close()
-		_ = os.Remove(path)
-		return "", errors.Errorf("write launch spec: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		_ = os.Remove(path)
-		return "", errors.Errorf("close launch spec: %w", err)
-	}
-	return path, nil
-}
-
 // ReadAndRemove reads and deletes the spec file at path, returning its contents.
 func ReadAndRemove(path string) (Spec, error) {
 	raw, err := os.ReadFile(path)

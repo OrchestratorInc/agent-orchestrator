@@ -8350,6 +8350,11 @@ export interface components {
             partSize: number;
             parts: components["schemas"]["ArtifactSnapshotPart"][];
         };
+        ArtifactTotals: {
+            /** Format: int64 */
+            bytes: number;
+            files: number;
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -10615,6 +10620,7 @@ export interface components {
         DelegateTaskResponse: {
             ok: boolean;
             orchestratorId?: string;
+            session?: components["schemas"]["ControllersSessionView"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {
@@ -10734,6 +10740,7 @@ export interface components {
             downloadBytes: number;
             id: string;
             installed: boolean;
+            languageControl: boolean;
             languages?: string[];
             license?: string;
             name: string;
@@ -10741,13 +10748,18 @@ export interface components {
         };
         DictationRequest: {
             /** @enum {string} */
-            action: "install" | "select" | "delete" | "cancel";
+            action: "install" | "select" | "delete" | "cancel" | "unload";
             model?: string;
         };
         DictationStatus: {
+            arch: string;
+            compute: string;
             error: string;
             installing: string;
+            loaded: boolean;
             models: components["schemas"]["DictationModel"][];
+            platform: string;
+            platformReason: string;
             preparing: boolean;
             /** Format: int64 */
             progressDone: number;
@@ -10756,6 +10768,7 @@ export interface components {
             recording: boolean;
             selected: string;
             stage: string;
+            supported: boolean;
         };
         DomainActivity: {
             /** Format: date-time */
@@ -11543,6 +11556,8 @@ export interface components {
             sourceLabel?: string;
         };
         MoveExportResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             changes: number;
             handoffNote: string;
             manifest: components["schemas"]["MoveManifest"];
@@ -11583,6 +11598,8 @@ export interface components {
             wip: boolean;
         };
         MovePreviewResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
@@ -11938,6 +11955,7 @@ export interface components {
         };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
+            currentRepoKey?: string;
             folderMissing: boolean;
             id: string;
             identity?: components["schemas"]["OrchestratorIdentityView"];
@@ -13130,8 +13148,10 @@ export interface components {
         };
         SessionTransfer: {
             archive?: components["schemas"]["DomainSessionTransferArchive"];
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             bundle?: boolean;
+            currentRepoKey?: string;
             displayName?: string;
             effort?: string;
             effortPinned?: boolean;
@@ -22811,7 +22831,10 @@ export interface operations {
     };
     streamDictation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection. */
+                language?: null | string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
