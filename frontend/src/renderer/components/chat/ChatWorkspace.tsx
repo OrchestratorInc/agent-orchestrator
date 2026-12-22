@@ -5659,16 +5659,26 @@ export function Timeline({
 	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
+	// A send whose echo already glided; its count must not leave a request for the reply's first line to glide to.
+	const echoedSend = useRef<string | undefined>(undefined);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
 		// A send shows as a new local echo or as a send the main transcript took; a Cloud chat's has no echo.
-		const sent = [...ids].some((id) => !previousEchoIds.current.has(id)) || composerSends !== previousComposerSends.current;
+		const echoed = localEchos.findLast((echo) => !previousEchoIds.current.has(echo.clientMessageId))?.clientMessageId;
+		const counted = composerSends !== previousComposerSends.current;
 		previousEchoIds.current = ids;
 		previousComposerSends.current = composerSends;
-		if (!sent) return;
+		const pending = echoedSend.current;
+		if (pending && !ids.has(pending) && !timelineItems.some((item) => item.kind === "message" && item.clientMessageId === pending)) echoedSend.current = undefined;
+		if (echoed) echoedSend.current = counted ? undefined : echoed;
+		else if (!counted) return;
+		else if (echoedSend.current) {
+			echoedSend.current = undefined;
+			return;
+		}
 		// The reader just sent: bring them to their prompt even if they had scrolled away.
 		requestGlideToEnd();
-	}, [composerSends, localEchos, requestGlideToEnd]);
+	}, [composerSends, localEchos, timelineItems, requestGlideToEnd]);
 	// The brief that started this chat reads as working from the moment it was
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
