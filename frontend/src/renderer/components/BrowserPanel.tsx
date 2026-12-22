@@ -2120,9 +2120,9 @@ function CloudSessionTabLocation({
 	signinsTarget: { orgId: string; projectId: string } | null;
 }) {
 	const { t } = useTranslation();
-	const { client, ready, baseUrl } = useCloudCp(onAgentTab && Boolean(signinsTarget));
+	const { client, ready, baseUrl, userId } = useCloudCp(onAgentTab && Boolean(signinsTarget));
 	const signins = useQuery({
-		queryKey: ["cloud-browser-signins", baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
+		queryKey: ["cloud-browser-signins", userId, baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
 		enabled: ready && onAgentTab && Boolean(signinsTarget),
 		retry: false,
 		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
