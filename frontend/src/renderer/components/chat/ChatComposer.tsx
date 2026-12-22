@@ -123,6 +123,7 @@ import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
 import { mentionSuggestions } from "./mentionSuggestions";
+import { botSuggestions, type ComposerBot } from "./botMentions";
 import { readDraftMentions, writeDraftMentions } from "../../lib/chat-draft-mentions";
 import {
 	attachmentPayload,
@@ -581,6 +582,7 @@ export const ChatComposer = memo(function ChatComposer({
 	parkUnsentSends = true,
 	freshSessionEnabled = false,
 	mentions: mentionSource,
+	bots,
 	references,
 }: {
 	freshSessionEnabled?: boolean;
@@ -609,6 +611,8 @@ export const ChatComposer = memo(function ChatComposer({
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
+	/** Other orchestrators the @ menu offers, in a V2 orchestrator chat. */
+	bots?: readonly ComposerBot[];
 	/** Sessions, pull requests and changed files in the `@` menu of a local session. */
 	references?: ComposerReferenceSource;
 	settings?: ReactNode;
@@ -1517,6 +1521,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// A queued message's edit carries its text and files only (the control plane's
 	// edit takes no mentions), so people and teams are not offered while editing one.
 	const mentionsOffered = Boolean(mentionSource) && !editingQueuedTurnId;
+	const offeredBots = editingQueuedTurnId ? undefined : bots;
 	const changedPaths = references?.changedPaths;
 	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
 	// Orchestrator's features in the `/` menu, each offered only where it works.
@@ -1583,6 +1588,7 @@ export const ChatComposer = memo(function ChatComposer({
 			);
 		}
 		// A bare `@` is the tree; typing more searches files, sessions and the rest at once.
+		const botRows = botSuggestions(offeredBots ?? [], currentTrigger.query, t("mention.section.orchestrators"));
 		if (currentTrigger.query === "") {
 			return mentionTree(
 				{
@@ -1590,6 +1596,7 @@ export const ChatComposer = memo(function ChatComposer({
 					sessions: references?.sessions ?? [],
 					pullRequests: references?.pullRequests ?? [],
 					artifacts: artifactCandidates,
+					bots: botRows,
 					people: mentionsOffered
 						? peopleRows(mentionSuggestions(mentionCandidates, "", mentionSelf, {
 							inSession: t("mention.section.inSession"),
@@ -1625,6 +1632,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (isPathQuery(currentTrigger.query)) return [...files, ...artifacts];
 		if (!mentionsOffered) {
 			return [
+				...botRows,
 				...(references
 					? withReferences(files, references, currentTrigger.query, {
 						files: t("mention.section.files"),
@@ -1645,7 +1653,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
 			...artifacts,
 		].slice(0, MAX_SUGGESTIONS);
-	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
+	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, offeredBots, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
@@ -3174,7 +3182,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const all = [...native, ...heldPayloads];
 			return all.length > 0 ? all : undefined;
 		};
-		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0);
+		const shouldSteer = Boolean(forceSteer && !sendResetContext && !savingQueuedEdit && contextReferences.length === 0 &&
+			!sendMentions?.some((mention) => mention.kind === "bot"));
 		// The bytes are still here: leave them for the sent message's tiles, which would
 		// otherwise draw empty until they read each file back from the daemon.
 		// A cloud file is kept under its reference, which its message's tile looks up.
@@ -4529,7 +4538,7 @@ export const ChatComposer = memo(function ChatComposer({
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}
-													{filePaths.length > 0 || references || mentionSource ? (
+													{filePaths.length > 0 || references || mentionSource || bots ? (
 														<ComposerMenuRow
 															icon={AtSign}
 															title="Mention"

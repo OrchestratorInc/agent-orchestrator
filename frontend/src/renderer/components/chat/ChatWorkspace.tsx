@@ -1,3 +1,4 @@
+import type { ComposerBot } from "./botMentions";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -619,6 +620,7 @@ export interface ChatWorkspaceProps {
 	composerMentions?: ComposerMentionSource;
 	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
 	composerReferences?: ComposerReferenceSource;
+	composerBots?: readonly ComposerBot[];
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
 	/**
@@ -1124,6 +1126,7 @@ function ChatWorkspaceContent({
 	onComposerInput,
 	composerMentions,
 	composerReferences,
+	composerBots,
 	sidePane,
 	focusMessage,
 	onFocusMessageDone,
@@ -3361,6 +3364,7 @@ function ChatWorkspaceContent({
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
 										references={composerReferences}
+										bots={composerBots}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}
 						messageByteLimit={messageByteLimit}
@@ -8228,6 +8232,10 @@ const TurnGroup = memo(function TurnGroup({
 		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
+	// A mentioned bot can answer after this turn's reply, and then reads below it.
+	const lateBotReplies = finalRun
+		? noticeRuns.filter((run) => runs.indexOf(run) > finalAssistantRunIndex && run.items[0]?.kind === "activity" && run.items[0].detail?.event === "bot_reply")
+		: [];
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
 	const onlyRead = workerUpdates && foldedRuns.length === 0 && !finalRun && (group.leadless || isWorkerLead(group.items[0]));
 	// What the live row names: the step the agent is on right now. Items the user acts
@@ -8552,11 +8560,12 @@ const TurnGroup = memo(function TurnGroup({
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run) || run.kind === "subagents") : workedRuns));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter((run) => !lateBotReplies.includes(run))));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	body.push(...renderWorkerRuns(lateBotReplies));
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
 		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];

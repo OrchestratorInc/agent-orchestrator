@@ -1,3 +1,4 @@
+import { BotReplyRow } from "./BotReplyRow";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -2887,6 +2888,13 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
+		<BotReplyRow
+			reply={activity.detail.botReply}
+			message={{ kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision, role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt }}
+			render={(message) => <AssistantMessage message={message} showCopy />}
+		/>
+	);
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>

@@ -42,9 +42,9 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 	return settled ? "background" : "up";
 }
 
-/** Orchestrator V2: a tell or digest the daemon recorded for the user, shown in place of the wake turn that produced it. */
+/** Orchestrator V2: a tell, digest or mentioned bot's answer the daemon recorded for the user; it shows even on a turn AO opened. */
 export const isOrchestratorMessage = (item: ConversationItem) =>
-	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
+	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
 
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 

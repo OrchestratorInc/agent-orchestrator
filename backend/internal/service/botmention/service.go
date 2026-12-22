@@ -1,0 +1,397 @@
+// Package botmention shares a chat message with the other orchestrators it
+// mentions and brings their answers back to that chat.
+package botmention
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+)
+
+// MaxMentions is how many orchestrators one message may mention.
+const MaxMentions = 5
+
+const (
+	recheck          = 2 * time.Second
+	idle             = time.Minute
+	deliveryGrace    = time.Minute
+	maxReplyInPrompt = 4000
+	deliveryIDPrefix = "bot-mention:"
+)
+
+// Store is what the service reads and records.
+type Store interface {
+	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
+	InsertBotMention(context.Context, domain.BotMention) (bool, error)
+	PendingBotMentions(context.Context) ([]domain.BotMention, error)
+	UnsharedBotReplies(context.Context, domain.ProjectID) ([]domain.BotMention, error)
+	SettleBotMention(context.Context, domain.BotMention, domain.BotMentionState, string) error
+	MarkBotMentionNeedsInputTold(context.Context, domain.BotMention) error
+	MarkBotReplyShared(context.Context, domain.BotMention) error
+	BotMentionTurn(context.Context, domain.SessionID, string) (string, bool, error)
+	TurnByID(context.Context, string) (domain.ConversationTurn, error)
+	WakeTurnReply(context.Context, string) (domain.TurnState, string, error)
+}
+
+// Chat delivers to an orchestrator's chat and shows its answer.
+type Chat interface {
+	RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, senderName string) error
+	RecordBotReply(ctx context.Context, id domain.SessionID, key string, reply domain.BotReply) error
+}
+
+// Deps configures a Service.
+type Deps struct {
+	Store  Store
+	Chat   Chat
+	Mode   func(context.Context) domain.OrchestratorMode
+	Logger *slog.Logger
+	Now    func() time.Time
+}
+
+// Service shares mentions and follows them until each is answered.
+type Service struct {
+	store Store
+	chat  Chat
+	mode  func(context.Context) domain.OrchestratorMode
+	log   *slog.Logger
+	now   func() time.Time
+	wake  chan struct{}
+}
+
+// New builds an idle Service.
+func New(d Deps) *Service {
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Service{store: d.Store, chat: d.Chat, mode: d.Mode, log: d.Logger, now: d.Now, wake: make(chan struct{}, 1)}
+}
+
+// Mention is an orchestrator picked in the composer.
+type Mention struct {
+	ProjectID domain.ProjectID
+	Name      string
+}
+
+// Plan is a checked set of mentions, ready to deliver once the message is accepted.
+type Plan struct {
+	// OriginNote tells the mentioning orchestrator its message was shared.
+	OriginNote string
+	mentions   []domain.BotMention
+}
+
+// Prepare refuses the whole message when any mentioned orchestrator cannot take it.
+func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMessageID string, mentions []Mention) (Plan, error) {
+	if s.mode(ctx).WithDefault() != domain.OrchestratorModeV2 {
+		return Plan{}, apierr.Invalid("BOT_MENTIONS_V2_ONLY", "Mentioning another orchestrator needs Orchestrator V2.", nil)
+	}
+	if clientMessageID == "" {
+		return Plan{}, apierr.Invalid("BOT_MENTION_NEEDS_MESSAGE_ID", "clientMessageId is required to mention an orchestrator", nil)
+	}
+	session, found, err := s.store.GetSession(ctx, origin)
+	if err != nil {
+		return Plan{}, errors.Errorf("read mentioning session: %w", err)
+	}
+	if !found || session.Kind != domain.KindOrchestrator {
+		return Plan{}, apierr.Invalid("BOT_MENTIONS_ORCHESTRATOR_ONLY", "Only an orchestrator chat can mention another orchestrator.", nil)
+	}
+	project, _, err := s.store.GetProject(ctx, string(session.ProjectID))
+	if err != nil {
+		return Plan{}, errors.Errorf("read mentioning project: %w", err)
+	}
+	seen := map[domain.ProjectID]bool{}
+	mentions = slices.DeleteFunc(slices.Clone(mentions), func(m Mention) bool {
+		again := seen[m.ProjectID]
+		seen[m.ProjectID] = true
+		return again
+	})
+	if len(mentions) > MaxMentions {
+		return Plan{}, apierr.Invalid("TOO_MANY_BOT_MENTIONS", fmt.Sprintf("Mention up to %d orchestrators in one message.", MaxMentions), nil)
+	}
+	plan := Plan{}
+	names := make([]string, 0, len(mentions))
+	for _, mention := range mentions {
+		if mention.ProjectID == session.ProjectID {
+			return Plan{}, apierr.Invalid("BOT_MENTION_SELF", "This chat already is the orchestrator you mentioned. Remove the mention and send again.", nil)
+		}
+		target, name, err := s.available(ctx, mention)
+		if err != nil {
+			return Plan{}, err
+		}
+		names = append(names, name)
+		plan.mentions = append(plan.mentions, domain.BotMention{
+			OriginSessionID: origin, OriginProjectID: session.ProjectID, ClientMessageID: clientMessageID,
+			OriginName: senderName(project.OrchestratorName()), TargetProjectID: mention.ProjectID,
+			TargetSessionID: target.ID, TargetName: name,
+		})
+	}
+	plan.OriginNote = "The user mentioned " + strings.Join(names, ", ") + " (their other orchestrators), so this message was also sent there. " +
+		"Their replies will appear in this chat. Do not do the same work unless the user also asked you to; if the message was only for them, just say you passed it on."
+	return plan, nil
+}
+
+func (s *Service) available(ctx context.Context, mention Mention) (domain.SessionRecord, string, error) {
+	project, found, err := s.store.GetProject(ctx, string(mention.ProjectID))
+	if err != nil {
+		return domain.SessionRecord{}, "", errors.Errorf("read mentioned project: %w", err)
+	}
+	if !found || !project.ArchivedAt.IsZero() {
+		return domain.SessionRecord{}, "", apierr.NotFound("BOT_REMOVED", fmt.Sprintf("%s was removed. Remove the mention and send again.", orElse(mention.Name, "That orchestrator")))
+	}
+	name := project.OrchestratorName()
+	if project.Config.Paused {
+		return domain.SessionRecord{}, "", apierr.Conflict("BOT_PAUSED", name+" is paused. Unpause it, or remove the mention and send again.", nil)
+	}
+	session, running, err := s.orchestrator(ctx, mention.ProjectID)
+	if err != nil {
+		return domain.SessionRecord{}, "", err
+	}
+	if !running || session.ProvisionState == domain.SessionProvisionFailed || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+		return domain.SessionRecord{}, "", apierr.Conflict("BOT_UNAVAILABLE", name+" is not available. Open its chat to start it, or remove the mention and send again.", nil)
+	}
+	return session, name, nil
+}
+
+func (s *Service) orchestrator(ctx context.Context, project domain.ProjectID) (domain.SessionRecord, bool, error) {
+	sessions, err := s.store.ListSessions(ctx, project)
+	if err != nil {
+		return domain.SessionRecord{}, false, errors.Errorf("list sessions of %s: %w", project, err)
+	}
+	var newest domain.SessionRecord
+	found := false
+	for _, session := range sessions {
+		if session.Kind == domain.KindOrchestrator && !session.IsTerminated && (!found || session.CreatedAt.After(newest.CreatedAt)) {
+			newest, found = session, true
+		}
+	}
+	return newest, found, nil
+}
+
+// Deliver sends an accepted message to each mentioned orchestrator once. A
+// delivery that fails is reported in the chat that mentioned it.
+func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
+	for _, mention := range plan.mentions {
+		mention.CreatedAt = s.now().UTC()
+		recorded, err := s.store.InsertBotMention(ctx, mention)
+		if err == nil && !recorded {
+			continue
+		}
+		if err == nil {
+			err = s.chat.RelaySharedChatTurn(ctx, mention.TargetSessionID, sharedText(mention, plan.mentions, text),
+				deliveryIDPrefix+mention.ClientMessageID, mention.OriginName)
+		}
+		if err != nil {
+			s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
+			if err := s.fail(ctx, mention, "Your message did not reach "+mention.TargetName+". Send it again."); err != nil {
+				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
+			}
+		}
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func sharedText(mention domain.BotMention, all []domain.BotMention, text string) string {
+	note := "The user wrote this in their chat with " + mention.OriginName + ", another of their orchestrators, and mentioned you. " +
+		"Your final reply to it is copied back into that chat, so make it stand on its own. File paths and links in it may belong to that orchestrator's repository. " +
+		"Do not pass it on to another orchestrator unless the user asked."
+	var others []string
+	for _, other := range all {
+		if other.TargetProjectID != mention.TargetProjectID {
+			others = append(others, other.TargetName)
+		}
+	}
+	if len(others) > 0 {
+		note += " It was also sent to " + strings.Join(others, ", ") + "."
+	}
+	return reportsvc.AppendNoteToUserMessage("[via "+mention.OriginName+"] "+text, note)
+}
+
+// Start follows pending mentions until ctx ends.
+func (s *Service) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			wait := idle
+			if s.RunPending(ctx) > 0 {
+				wait = recheck
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-s.wake:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+	}()
+	return done
+}
+
+// RunPending looks at every unanswered mention and returns how many there were.
+func (s *Service) RunPending(ctx context.Context) int {
+	pending, err := s.store.PendingBotMentions(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("bot mentions: list pending", "error", err)
+		}
+		return 1
+	}
+	for _, mention := range pending {
+		if err := s.check(ctx, mention); err != nil && ctx.Err() == nil {
+			s.log.Warn("bot mentions: check", "session", mention.TargetSessionID, "error", err)
+		}
+	}
+	return len(pending)
+}
+
+func (s *Service) check(ctx context.Context, m domain.BotMention) error {
+	project, found, err := s.store.GetProject(ctx, string(m.TargetProjectID))
+	if err != nil {
+		return err
+	}
+	if !found || !project.ArchivedAt.IsZero() {
+		return s.fail(ctx, m, m.TargetName+" was removed before it answered.")
+	}
+	session, running, err := s.orchestrator(ctx, m.TargetProjectID)
+	if err != nil {
+		return err
+	}
+	if !running {
+		session.ID = m.TargetSessionID
+	}
+	turnID, found, err := s.store.BotMentionTurn(ctx, session.ID, deliveryIDPrefix+m.ClientMessageID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		if s.now().Sub(m.CreatedAt) < deliveryGrace {
+			return nil
+		}
+		return s.fail(ctx, m, "Your message to "+m.TargetName+" is no longer in its chat, so it will not answer.")
+	}
+	state, text, err := s.store.WakeTurnReply(ctx, turnID)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case domain.TurnStateCompleted, domain.TurnStateRecovered:
+		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReplyAnswered,
+			orElse(text, m.TargetName+" finished without a written reply. Open its chat to see what it did."))
+	case domain.TurnStateFailed:
+		turn, err := s.store.TurnByID(ctx, turnID)
+		if err != nil {
+			return err
+		}
+		return s.fail(ctx, m, strings.TrimSpace(m.TargetName+" could not answer: its turn failed. "+turn.ErrorMessage))
+	case domain.TurnStateInterrupted, domain.TurnStateCancelled:
+		return s.fail(ctx, m, m.TargetName+" was stopped before it answered.")
+	}
+	if !running {
+		return s.fail(ctx, m, m.TargetName+" stopped running before it answered.")
+	}
+	if !m.NeedsInputTold && session.Activity.State.NeedsInput() {
+		if err := s.tell(ctx, m, domain.BotReplyNeedsInput, m.TargetName+" needs an answer from you in its chat before it can reply."); err != nil {
+			return err
+		}
+		return s.store.MarkBotMentionNeedsInputTold(ctx, m)
+	}
+	return nil
+}
+
+func (s *Service) fail(ctx context.Context, m domain.BotMention, text string) error {
+	return s.settle(ctx, m, domain.BotMentionFailed, domain.BotReplyFailed, text)
+}
+
+func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.BotMentionState, status domain.BotReplyStatus, text string) error {
+	if err := s.tell(ctx, m, status, text); err != nil {
+		return err
+	}
+	return s.store.SettleBotMention(ctx, m, state, text)
+}
+
+func (s *Service) tell(ctx context.Context, m domain.BotMention, status domain.BotReplyStatus, text string) error {
+	origin := m.OriginSessionID
+	current, running, err := s.orchestrator(ctx, m.OriginProjectID)
+	if err != nil {
+		return err
+	}
+	if running {
+		origin = current.ID
+	}
+	key := strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID), string(status)}, ":")
+	return s.chat.RecordBotReply(ctx, origin, key, domain.BotReply{
+		Name: m.TargetName, ProjectID: m.TargetProjectID, SessionID: m.TargetSessionID, Status: status, Text: text,
+	})
+}
+
+// UserMessage gives an orchestrator, with the user's next message, the replies
+// its chat has shown since. accepted marks them given.
+func (s *Service) UserMessage(ctx context.Context, orchestrator domain.SessionRecord) (string, func(noteSent bool)) {
+	replies, err := s.store.UnsharedBotReplies(ctx, orchestrator.ProjectID)
+	if err != nil {
+		s.log.Warn("bot mentions: list replies", "projectID", orchestrator.ProjectID, "error", err)
+	}
+	if len(replies) == 0 {
+		return "", func(bool) {}
+	}
+	note := "Replies from orchestrators the user mentioned, which this chat has shown since your last message:"
+	for _, reply := range replies {
+		note += "\n\n" + reply.TargetName + ": " + clip(reply.Reply, maxReplyInPrompt)
+	}
+	return note, func(noteSent bool) {
+		if !noteSent {
+			return
+		}
+		for _, reply := range replies {
+			if err := s.store.MarkBotReplyShared(context.WithoutCancel(ctx), reply); err != nil {
+				s.log.Warn("bot mentions: mark reply shared", "projectID", orchestrator.ProjectID, "error", err)
+			}
+		}
+	}
+}
+
+func clip(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	return string([]rune(text)[:limit]) + " [cut]"
+}
+
+func orElse(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func senderName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == ']' || r == '#' || r == '\n' {
+			return -1
+		}
+		return r
+	}, name)
+	if runes := []rune(name); len(runes) > 60 {
+		name = string(runes[:60])
+	}
+	return name
+}

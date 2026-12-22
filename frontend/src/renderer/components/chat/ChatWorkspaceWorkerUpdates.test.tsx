@@ -153,6 +153,15 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("spawned-agent")).toHaveTextContent(/^Audit usage$/);
 	});
 
+	it("draws a mentioned bot's later answer below the reply the turn already gave", () => {
+		const answer: ConversationActivity = {
+			kind: "activity", id: "bot", turnId: "t1", sequence: 13, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: "Found it.", detail: { event: "bot_reply", botReply: { name: "Bo", projectId: "web", sessionId: "web-1", status: "answered", text: "Found it." } },
+		};
+		renderOrchestrator([human("t1", 1, "Ask Bo."), reply("t1", 1, "Passed on."), answer], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Passed on.").compareDocumentPosition(screen.getByText("Found it."))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+
 	it("names a worker the session list does not have from its spawn record", () => {
 		const record = { ...spawnRecord(), detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288", displayName: "Audit usage", harness: "codex", href: "ao://sessions/proj/proj-288" } };
 		renderOrchestrator([automation("t1", 1, "Check current usage."), record, startedReply]);

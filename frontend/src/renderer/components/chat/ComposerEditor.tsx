@@ -253,7 +253,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session";
 
 export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
@@ -373,9 +373,10 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	override decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
 		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
-		if (this.__kind === "person" || this.__kind === "team") {
+		if (this.__kind === "person" || this.__kind === "team" || this.__kind === "bot") {
 			return (
 				<MentionChip
+					look={readMention(this)?.look}
 					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
@@ -452,7 +453,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 }
 
 function readMention(node: ComposerTokenNode): ComposerMention | undefined {
-	if (node.__kind !== "person" && node.__kind !== "team") return undefined;
+	if (node.__kind !== "person" && node.__kind !== "team" && node.__kind !== "bot") return undefined;
 	try {
 		const value = JSON.parse(node.__value) as Partial<ComposerMention>;
 		if (value.kind !== node.__kind || typeof value.id !== "string" || typeof value.name !== "string") return undefined;

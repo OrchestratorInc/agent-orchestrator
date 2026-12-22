@@ -464,3 +464,38 @@ describe("a refused send with chips", () => {
 		}
 	});
 });
+
+describe("mentioning another orchestrator", () => {
+	const BOTS = [{ id: "web", name: "Bo", look: "blue" }, { id: "docs", name: "Dee", look: "green" }];
+
+	it("lists the other orchestrators on a bare @ and narrows them as the name is typed", async () => {
+		const { field } = renderComposer({ bots: BOTS });
+		await typeInLexicalEditor(field, "ask @");
+		expect(menuOutline().slice(0, 2)).toEqual(["Bo", "Dee"]);
+		await typeInLexicalEditor(field, "de");
+		expect(menuOutline().join("\n")).toContain("Dee");
+		expect(menuOutline().join("\n")).not.toContain("Bo");
+	});
+
+	it("sends a picked bot beside the text, and nothing for a name that was only typed or pasted", async () => {
+		const { field, onSend } = renderComposer({ bots: BOTS });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await typeInLexicalEditor(field, "and quote \"@Dee\" too ");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
+	});
+
+	it("queues rather than steers a message that mentions a bot", async () => {
+		const onSteer = vi.fn();
+		const { field, onSend } = renderComposer({ bots: BOTS, onSteer, willQueue: true, canSteer: true });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSteer).not.toHaveBeenCalled();
+	});
+});

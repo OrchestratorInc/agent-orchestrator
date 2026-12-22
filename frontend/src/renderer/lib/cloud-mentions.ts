@@ -19,9 +19,12 @@ export const MAX_MENTIONS = 20;
 
 /** A mention chip in the composer: who it names, by id, and the name it shows. */
 export interface ComposerMention {
-	kind: "person" | "team";
+	kind: "person" | "team" | "bot";
+	/** A bot's is its project id. */
 	id: string;
 	name: string;
+	/** A bot's avatar look. */
+	look?: string;
 }
 
 /** A mention drawn in the timeline: as the event recorded it. */

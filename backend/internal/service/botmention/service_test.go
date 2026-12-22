@@ -1,0 +1,200 @@
+package botmention_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+type fakeChat struct {
+	t         *testing.T
+	store     *sqlitestore.Store
+	now       time.Time
+	delivered map[domain.SessionID]string
+	turns     map[domain.SessionID]string
+	replies   []domain.BotReply
+	refuse    error
+}
+
+func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
+	if c.refuse != nil {
+		return c.refuse
+	}
+	conversation, err := c.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	turn := uuid.NewString()
+	c.delivered[id], c.turns[id] = text, turn
+	_, err = c.store.AppendUserMessage(ctx, conversation.ID, id, "gen", domain.ConversationMessage{
+		ID: uuid.NewString(), Text: text, Origin: domain.MessageOriginAutomation, ClientMessageID: clientMessageID,
+	}, turn, c.now)
+	return err
+}
+
+func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, _ string, reply domain.BotReply) error {
+	c.replies = append(c.replies, reply)
+	return nil
+}
+
+func (c *fakeChat) finish(id domain.SessionID, state domain.TurnState, answer string) {
+	c.t.Helper()
+	ctx := context.Background()
+	conversation, err := c.store.ConversationForSession(ctx, id)
+	must(c.t, err)
+	provider := uuid.NewString()
+	must(c.t, c.store.BindTurnToProvider(ctx, c.turns[id], provider, c.now))
+	if answer != "" {
+		must(c.t, c.store.AppendAssistantDelta(ctx, conversation.ID, uuid.NewString(), provider, answer, uuid.NewString(), c.now))
+	}
+	must(c.t, c.store.SettleTurn(ctx, conversation.ID, provider, state, "", c.now))
+}
+
+type fixture struct {
+	store   *sqlitestore.Store
+	chat    *fakeChat
+	service *botmention.Service
+	origin  domain.SessionID
+	target  domain.SessionID
+	now     time.Time
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	store, err := sqlite.Open(t.TempDir())
+	must(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	f := &fixture{store: store, now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	for id, name := range map[string]string{"app": "Ada", "web": "Bo"} {
+		must(t, store.UpsertProject(ctx, domain.ProjectRecord{
+			ID: id, Path: "/repo/" + id, RegisteredAt: f.now,
+			Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: name, Color: "blue"}},
+		}))
+		session, err := store.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: domain.ProjectID(id), Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: f.now}, CreatedAt: f.now, UpdatedAt: f.now,
+		})
+		must(t, err)
+		_, err = store.CreateConversation(ctx, uuid.NewString(), domain.ConversationScopeProject, domain.ProjectID(id), session.ID, f.now)
+		must(t, err)
+		err = store.ClaimChatControllerGeneration(ctx, session.ID, "gen")
+		must(t, err)
+		if id == "app" {
+			f.origin = session.ID
+		} else {
+			f.target = session.ID
+		}
+	}
+	f.chat = &fakeChat{t: t, store: store, now: f.now, delivered: map[domain.SessionID]string{}, turns: map[domain.SessionID]string{}}
+	f.service = botmention.New(botmention.Deps{
+		Store: store, Chat: f.chat, Now: func() time.Time { return f.now },
+		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+	})
+	return f
+}
+
+func (f *fixture) share(t *testing.T, id string) {
+	t.Helper()
+	plan, err := f.service.Prepare(context.Background(), f.origin, id, []botmention.Mention{{ProjectID: "web", Name: "Bo"}})
+	must(t, err)
+	f.service.Deliver(context.Background(), plan, "@Bo what broke?")
+}
+
+func TestMentionIsDeliveredOnceAndAnsweredOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	if text := f.chat.delivered[f.target]; !strings.HasPrefix(text, "[via Ada] @Bo what broke?") {
+		t.Fatalf("delivered %q", text)
+	}
+	first := f.chat.turns[f.target]
+	f.share(t, "m1")
+	if f.chat.turns[f.target] != first {
+		t.Fatal("a retried send delivered again")
+	}
+	if f.service.RunPending(ctx); len(f.chat.replies) != 0 {
+		t.Fatalf("answered before the turn ended: %+v", f.chat.replies)
+	}
+	f.chat.finish(f.target, domain.TurnStateCompleted, "The migration.")
+	f.service.RunPending(ctx)
+	f.service.RunPending(ctx)
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyAnswered || f.chat.replies[0].Text != "The migration." || f.chat.replies[0].Name != "Bo" {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+	origin, _, err := f.store.GetSession(ctx, f.origin)
+	must(t, err)
+	note, accepted := f.service.UserMessage(ctx, origin)
+	if !strings.Contains(note, "Bo: The migration.") {
+		t.Fatalf("note = %q", note)
+	}
+	accepted(true)
+	if note, _ := f.service.UserMessage(ctx, origin); note != "" {
+		t.Fatalf("reply shared twice: %q", note)
+	}
+}
+
+func TestUnansweredMentionIsNeverSilent(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *fixture){
+		"turn failed":  func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateFailed, "") },
+		"turn stopped": func(_ *testing.T, f *fixture) { f.chat.finish(f.target, domain.TurnStateInterrupted, "") },
+		"bot removed": func(t *testing.T, f *fixture) {
+			_, err := f.store.ArchiveProject(context.Background(), "web", f.now)
+			must(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.share(t, "m1")
+			end(t, f)
+			f.service.RunPending(context.Background())
+			f.service.RunPending(context.Background())
+			if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+				t.Fatalf("replies = %+v", f.chat.replies)
+			}
+		})
+	}
+	t.Run("delivery refused", func(t *testing.T) {
+		f := newFixture(t)
+		f.chat.refuse = errors.New("no controller")
+		f.share(t, "m1")
+		if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+			t.Fatalf("replies = %+v", f.chat.replies)
+		}
+	})
+}
+
+func TestUnreachableBotRefusesTheWholeMessage(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	refused := func(mention botmention.Mention, want string) {
+		t.Helper()
+		_, err := f.service.Prepare(ctx, f.origin, "m1", []botmention.Mention{mention})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Prepare(%+v) = %v, want %q", mention, err, want)
+		}
+	}
+	refused(botmention.Mention{ProjectID: "app"}, "already is the orchestrator")
+	refused(botmention.Mention{ProjectID: "gone", Name: "Cy"}, "Cy was removed")
+	project, _, err := f.store.GetProject(ctx, "web")
+	must(t, err)
+	project.Config.Paused = true
+	must(t, f.store.UpsertProject(ctx, project))
+	refused(botmention.Mention{ProjectID: "web"}, "Bo is paused")
+}

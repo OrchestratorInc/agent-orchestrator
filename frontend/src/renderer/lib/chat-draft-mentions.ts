@@ -28,7 +28,7 @@ function cacheFor(store: Storage): Map<string, string | null> {
 function valid(value: unknown): value is ComposerMention {
 	if (!value || typeof value !== "object") return false;
 	const mention = value as Partial<ComposerMention>;
-	return (mention.kind === "person" || mention.kind === "team") && typeof mention.id === "string" && typeof mention.name === "string";
+	return (mention.kind === "person" || mention.kind === "team" || mention.kind === "bot") && typeof mention.id === "string" && typeof mention.name === "string";
 }
 
 export function readDraftMentions(scopeKey: string): ComposerMention[] {
@@ -39,7 +39,7 @@ export function readDraftMentions(scopeKey: string): ComposerMention[] {
 		cacheFor(store).set(scopeKey, raw);
 		if (!raw) return [];
 		const saved = JSON.parse(raw) as unknown;
-		return Array.isArray(saved) ? saved.filter(valid).map(({ kind, id, name }) => ({ kind, id, name })) : [];
+		return Array.isArray(saved) ? saved.filter(valid).map(({ kind, id, name, look }) => ({ kind, id, name, ...(typeof look === "string" ? { look } : {}) })) : [];
 	} catch {
 		return [];
 	}
