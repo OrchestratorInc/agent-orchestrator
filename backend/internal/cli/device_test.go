@@ -378,9 +378,18 @@ func TestDeviceOpen_OwnNeedsADaemonThatMakesDevices(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, capture := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready","platforms":[{"platform":"ios","available":true},{"platform":"android","available":false,"reason":"no SDK"}]}`)
 	writeRunFileFor(t, cfg, srv)
-	for _, args := range [][]string{{"--own"}, {"--model", "iPhone Duo"}, {"--own", "--platform", "ios"}} {
-		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, args...)...); err == nil || !strings.Contains(err.Error(), "Update Orchestrator") {
-			t.Errorf("%v = %v", args, err)
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--own"}, "Update Orchestrator"},
+		{[]string{"--model", "iPhone Duo"}, "Update Orchestrator"},
+		{[]string{"--own", "--platform", "ios"}, "Update Orchestrator"},
+		// It would answer with a connected phone the session holds.
+		{[]string{"--own", "--platform", "android"}, "android: no SDK"},
+	} {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"device", "open"}, tt.args...)...); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%v = %v, want %q", tt.args, err, tt.want)
 		}
 	}
 	if slices.ContainsFunc(capture.requests, func(r string) bool { return strings.HasPrefix(r, "POST") }) {
@@ -400,7 +409,7 @@ func TestDeviceOpen_OwnOutsideASessionIsAUsageError(t *testing.T) {
 func TestDeviceOpen_AsksForADeviceOfItsOwn(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
-	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	srv, capture := deviceServer(t, http.StatusOK, `{"platforms":[{"platform":"ios","available":true,"canCreate":true}],`+strings.TrimPrefix(leaseJSON, "{"))
 	writeRunFileFor(t, cfg, srv)
 	for want, args := range map[string][]string{
 		`{"own":true}`:           {"--own"},
