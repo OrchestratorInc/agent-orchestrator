@@ -202,6 +202,7 @@ type AppSetting struct {
 	NotificationsRevamp               bool
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
+	AgentOrder                        string
 	StandaloneDefault                 string
 }
 
