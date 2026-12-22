@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1272,6 +1273,21 @@ func (s *Service) SpawnOrchestrator(
 // projectless orchestrator. It has no project roles or greeting to inherit,
 // so it runs the daemon's preferred agent and the same ensure/replace
 // contract as a project orchestrator, keyed on the empty project.
+// agentApprovalCaller reports an agent session or agent token, not the user.
+// The global orchestrator's approval mode is a user decision, like changing
+// a project's permission mode in V2.
+func agentApprovalCaller(ctx context.Context) bool {
+	if caller.From(ctx) != "" {
+		return true
+	}
+	switch access.CallerFrom(ctx).Kind {
+	case access.CallerSession, access.CallerToken:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) spawnGlobalOrchestrator(
 	ctx context.Context,
 	clean bool,
@@ -1288,13 +1304,13 @@ func (s *Service) spawnGlobalOrchestrator(
 	if len(existing) > 0 && !clean {
 		return newestSession(existing), nil
 	}
-	if approval != "" && caller.From(ctx) != "" {
-		// The global coordinator spans every project, so an agent session does
-		// not pick its approval mode: that is a separate user decision, like
-		// changing a project's permission mode in V2. Agents may still ensure
-		// it exists on the daemon's/user's default.
+	if approval != "" && agentApprovalCaller(ctx) {
+		// The global coordinator spans every project, so an agent session or
+		// token does not pick its approval mode: that is a separate user
+		// decision, like changing a project's permission mode in V2. Agents
+		// may still ensure it exists on the daemon's/user's default.
 		return domain.Session{}, apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY",
-			"approvalMode for the global orchestrator is chosen by the user, not by an agent session", nil)
+			"approvalMode for the global orchestrator is chosen by the user, not by an agent session or token", nil)
 	}
 	// Resolve the agent and verify it can launch before retiring anything: a
 	// clean replacement that cannot start must fail with the working global

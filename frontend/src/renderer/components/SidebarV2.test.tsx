@@ -1195,3 +1195,27 @@ describe("Sessions and orchestrators", () => {
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
 });
+
+describe("global orchestrator row accessibility", () => {
+	it("names activity and unread reply state for compact rows", () => {
+		const globalSession: WorkspaceSession = {
+			...session,
+			id: "global-1",
+			workspaceId: STANDALONE_WORKSPACE_ID,
+			workspaceName: "Sessions",
+			kind: "orchestrator",
+			status: "needs_input",
+			displayStatus: "Needs input",
+			updatedAt: new Date(Date.now() + 60_000).toISOString(),
+		};
+		const standalone: WorkspaceSummary = {
+			id: STANDALONE_WORKSPACE_ID,
+			name: "Sessions",
+			kind: STANDALONE_PROJECT_KIND,
+			path: "",
+			sessions: [globalSession],
+		};
+		renderSidebar({ workspaces: [workspace, standalone] });
+		expect(screen.getByRole("button", { name: "All projects · Needs input · New reply" })).toBeInTheDocument();
+	});
+});

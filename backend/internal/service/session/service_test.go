@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -3239,6 +3240,24 @@ func TestSpawnGlobalOrchestratorAgentCallerCannotChooseApprovalMode(t *testing.T
 
 	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", domain.PermissionModeBypassPermissions); err == nil {
 		t.Fatal("agent caller chose the global orchestrator approval mode, want refusal")
+	}
+	if fc.spawned || len(fc.retired) != 0 {
+		t.Fatalf("spawned=%v retired=%v, want nothing before the refusal", fc.spawned, fc.retired)
+	}
+}
+
+func TestSpawnGlobalOrchestratorAgentTokenCannotChooseApprovalMode(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st, preferredAgent: func(context.Context) domain.AgentHarness {
+		return domain.HarnessClaudeCode
+	}}
+	ctx := access.WithCaller(context.Background(), access.Caller{
+		Kind: access.CallerToken, ID: "ops-token", Grant: &access.Grant{Level: access.LevelOperate},
+	})
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", domain.PermissionModeBypassPermissions); err == nil {
+		t.Fatal("agent token chose the global orchestrator approval mode, want refusal")
 	}
 	if fc.spawned || len(fc.retired) != 0 {
 		t.Fatalf("spawned=%v retired=%v, want nothing before the refusal", fc.spawned, fc.retired)

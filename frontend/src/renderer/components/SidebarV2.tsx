@@ -1633,12 +1633,14 @@ function GlobalOrchestratorRow({
 	const activityText = indicator
 		? t(indicator === "attention" ? attentionLabelKey(session?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 		: null;
+	const statusLabel = [activityText, unread ? t("shell.orchestratorNewReply") : null].filter(Boolean).join(" · ");
+	const accessibleLabel = statusLabel ? `${label} · ${statusLabel}` : label;
 	return (
 		<div className={cn("group/orch-global relative flex items-center", detailed ? "h-12" : "h-8")} data-global-orchestrator-row="">
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Pressable
-						aria-label={label}
+						aria-label={accessibleLabel}
 						aria-busy={busy || undefined}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
