@@ -2720,6 +2720,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's subagents, newest 200, oldest first. A subagent is another agent working on one task in the session's own sandbox, started by the session's agent, by another subagent or by a person. Its chat is a side chat with the subagent's id: the side-chat routes read its events, send it messages, answer its permission requests, stop its turn and end it. Every participant who can read the session sees them. */
+        get: operations["listSubagents"];
+        put?: never;
+        /** @description Starts a subagent on the brief, in the session's sandbox. It reports to nobody: read its result with getSubagent. Refused with 409 SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents. */
+        post: operations["createSubagent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents/{subagentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSubagent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/subagents/{subagentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        /** @description A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it. */
+        get: operations["findSubagent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats": {
         parameters: {
             query?: never;
@@ -2862,6 +2923,28 @@ export interface paths {
         put?: never;
         /** @description Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat. */
         post: operations["decideSideChatApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/inputs/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat. */
+        post: operations["resolveSideChatInput"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3222,6 +3305,26 @@ export interface paths {
         get: operations["listChatSkills"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interrupt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop what the session is doing: its running turn and the subagents working for it. A session with no turn running stops its subagents alone. Allowed as cancelTurn is. 409 SESSION_NO_ACTIVE_TURN when neither runs. */
+        post: operations["interruptSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6419,7 +6522,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -10460,6 +10563,64 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        Subagent: {
+            /**
+             * Format: uuid
+             * @description Also its side chat's id.
+             */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /**
+             * Format: uuid
+             * @description The subagent that started it; absent when the session's agent or a person did.
+             */
+            parentId?: string;
+            name: string;
+            agent: string;
+            model?: string;
+            effort?: string;
+            /**
+             * @description Its newest turn: working while it is queued or runs, needs_input while it waits for a permission answer, then done, stopped or failed. A client that does not know a state treats it as failed.
+             * @enum {string}
+             */
+            state: "working" | "needs_input" | "done" | "stopped" | "failed";
+            /** @description Its final message when done, why it stopped or failed, or what it asks. */
+            result?: string;
+            /** @description An agent started it, so its result is reported to that agent. */
+            startedByAgent: boolean;
+            /** @description It was ended; it takes no more messages. */
+            ended?: boolean;
+            /** @description Its own git worktree in the sandbox, when its starter gave it one. */
+            worktreePath?: string;
+            worktreeBranch?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SubagentCreateInput: {
+            /** @description Everything it needs to know; it knows nothing else. */
+            brief: string;
+            /** @description The agent to run; empty runs the session's own, on the session's model. */
+            agent?: string;
+            model?: string;
+            effort?: string;
+            /**
+             * @description Never looser than the session's, nor the caller's.
+             * @enum {string}
+             */
+            mode?: "read-only" | "standard" | "trusted";
+            /** @description A few words that name the task; empty names it after the brief's first line. */
+            name?: string;
+            /**
+             * Format: uuid
+             * @description A subagent of the session to start it under.
+             */
+            parentId?: string;
+            /** @description Give it a git worktree of its own on a new branch, at the last commit of the folder it starts from. */
+            worktree?: boolean;
+        };
         SideChatCreateInput: {
             label?: string;
         };
@@ -10503,20 +10664,21 @@ export interface components {
          *     chat event of the same name carries: text, displayText, content,
          *     attachments, clientMessageId and authorUserId for a message; text and
          *     itemId for assistant text; activity for an activity; requestId,
-         *     summary and decisions for an approval; error or reason for a turn
-         *     that did not complete. side_chat.turn_waiting says a queued turn
-         *     waits because the session already runs as many side chats as it may
-         *     (reason running_limit, and limit); it starts by itself once one of
-         *     them finishes. side_chat.state carries state, contextMode,
-         *     errorMessage and rebuilt (true when the conversation was started
-         *     again from its recorded history).
+         *     summary and decisions for an approval; requestId, mode, message and
+         *     schema or url for a subagent's question, then its action and content;
+         *     error or reason for a turn that did not complete.
+         *     side_chat.turn_waiting says a queued turn waits because the session
+         *     already runs as many side chats as it may (reason running_limit, and
+         *     limit); it starts by itself once one of them finishes. side_chat.state
+         *     carries state, contextMode, errorMessage and rebuilt (true when the
+         *     conversation was started again from its recorded history).
          *      */
         SideChatEvent: {
             sessionId: string;
             /** Format: int64 */
             sequence: number;
             /** @enum {string} */
-            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_waiting" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
+            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_waiting" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.input_requested" | "side_chat.input_resolved" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
             payload: {
                 [key: string]: unknown;
             };
@@ -11988,6 +12150,7 @@ export interface components {
         AutomationId: string;
         CueId: string;
         SideChatId: string;
+        SubagentId: string;
         ReviewRunId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
         RemoteHostId: string;
@@ -17751,6 +17914,115 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listSubagents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's subagents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagents: components["schemas"]["Subagent"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubagentCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The subagent, working on its brief. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subagent, with its result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    findSubagent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                subagentId: components["parameters"]["SubagentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subagent, with its result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        subagent: components["schemas"]["Subagent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSideChats: {
         parameters: {
             query?: never;
@@ -17999,6 +18271,36 @@ export interface operations {
         };
         responses: {
             /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resolveSideChatInput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatInputResolveInput"];
+            };
+        };
+        responses: {
+            /** @description The answer was recorded; side_chat.input_resolved follows on the subagent's events. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -18670,6 +18972,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSkillsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    interruptSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stop was durably requested. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
                 };
             };
             default: components["responses"]["Error"];
