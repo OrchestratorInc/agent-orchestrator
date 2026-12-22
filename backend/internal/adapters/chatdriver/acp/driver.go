@@ -1489,6 +1489,7 @@ func (d *Driver) connectProcess(
 			return nil, ports.ErrChatHostNotRunning
 		}
 		if errors.Is(err, persistenthost.ErrOwnershipInconclusive) ||
+			errors.Is(err, persistenthost.ErrHostInUse) ||
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {

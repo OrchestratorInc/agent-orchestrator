@@ -2030,6 +2030,38 @@ func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
 	}
 }
 
+func TestChatSpawnPreservesWorkspaceWhenHostRecoveryIsInconclusive(t *testing.T) {
+	startErr := fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, ports.ErrChatRecoveryInconclusive)
+	launcher := &recordingLauncher{startErr: startErr}
+	mgr, store, _ := newChatManager(t, launcher)
+	workspace := mgr.workspace.(*fakeWorkspace)
+	workspace.path = t.TempDir()
+
+	result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID:     chatTestProject,
+		Kind:          domain.KindWorker,
+		Harness:       domain.HarnessCodex,
+		Prompt:        "recover the shared host",
+		RequestedMode: domain.SessionModeChat,
+	})
+	if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
+		t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
+	}
+	if workspace.destroyed != 0 {
+		t.Fatalf("destroyed workspaces = %d, want the workspace preserved", workspace.destroyed)
+	}
+	session, ok := store.sessions["mer-1"]
+	if !ok || session.IsTerminated {
+		t.Fatalf("session = %+v, present=%t; want a retryable preserved row", session, ok)
+	}
+	if session.ProvisionState != domain.SessionProvisionFailed {
+		t.Fatalf("provision state = %s, want failed", session.ProvisionState)
+	}
+	if session.Metadata.WorkspacePath != workspace.path {
+		t.Fatalf("workspace path = %q, want %q", session.Metadata.WorkspacePath, workspace.path)
+	}
+}
+
 // Kill must close the controller, not tear down a runtime the session never had.
 // A chat controller owns an app-server child process, so skipping this leaks it.
 func TestKillClosesTheChatControllerAndTouchesNoRuntime(t *testing.T) {

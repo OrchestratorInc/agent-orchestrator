@@ -124,6 +124,9 @@ var (
 	ErrOwnershipInconclusive = errors.New("chat host ownership is inconclusive")
 	// ErrNotRunning means a reconnect-only probe found no surviving host.
 	ErrNotRunning = errors.New("chat host is not running")
+	// ErrHostInUse reports an unresponsive host that still owns durable
+	// sessions. It is never terminated; the owner must settle first.
+	ErrHostInUse = errors.New("chat host is in use")
 )
 
 // Descriptor is the private connection record published by a running host.
@@ -502,10 +505,7 @@ func (e hostStartError) FailureCause() string { return "host_failed" }
 func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) error {
 	root := filepath.Join(dataDir, "chat-hosts")
 	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	var errs []error
@@ -540,6 +540,9 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 		if shutdownErr := Shutdown(ctx, dataDir, sessionID); shutdownErr != nil {
 			errs = append(errs, errors.Errorf("reap chat host %s: %w", sessionID, shutdownErr))
 		}
+	}
+	for _, root := range []string{"codex-servers", "claude-servers"} {
+		errs = append(errs, reconcileSharedHosts(ctx, dataDir, filepath.Join(dataDir, root), keep)...)
 	}
 	return errors.Join(errs...)
 }

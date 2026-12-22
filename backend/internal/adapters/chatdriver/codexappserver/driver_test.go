@@ -438,23 +438,27 @@ func TestCodexHibernateStopsAppServerAndNativeResumesThread(t *testing.T) {
 }
 
 func TestResumeDoesNotCompeteWithAttachedHostDuringDaemonOverlap(t *testing.T) {
-	d, srv := newTestDriver(t)
-	d.persistent = true
-	d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
-		return nil, persistenthost.ErrAttached
-	}
-	_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
-		SessionID: "ao-overlap", ProviderConversationID: "thread-live",
-		DataDir: t.TempDir(), WorkspacePath: "/tmp/ws",
-	})
-	if err == nil || !errors.Is(err, persistenthost.ErrAttached) {
-		t.Fatalf("Resume error = %v, want attached-host refusal", err)
-	}
-	if !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
-		t.Fatalf("Resume error = %v, want recovery-inconclusive classification", err)
-	}
-	if srv.sentMethod("initialize") || srv.sentMethod("thread/resume") {
-		t.Fatal("daemon overlap launched a competing direct provider")
+	for _, hostErr := range []error{persistenthost.ErrAttached, persistenthost.ErrHostInUse} {
+		t.Run(hostErr.Error(), func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			d.persistent = true
+			d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+				return nil, hostErr
+			}
+			_, err := d.Resume(context.Background(), ports.ChatResumeConfig{
+				SessionID: "ao-overlap", ProviderConversationID: "thread-live",
+				DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+			})
+			if err == nil || !errors.Is(err, hostErr) {
+				t.Fatalf("Resume error = %v, want attached-host refusal", err)
+			}
+			if !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+				t.Fatalf("Resume error = %v, want recovery-inconclusive classification", err)
+			}
+			if srv.sentMethod("initialize") || srv.sentMethod("thread/resume") {
+				t.Fatal("daemon overlap launched a competing direct provider")
+			}
+		})
 	}
 }
 

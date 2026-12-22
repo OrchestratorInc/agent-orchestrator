@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1555,5 +1556,293 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 	open("c")
 	if awaitDescriptor(t, dir, "c").PID == awaitDescriptor(t, dir, "a").PID {
 		t.Fatal("different accounts shared a host")
+	}
+}
+
+func TestHungChatHostHelper(t *testing.T) {
+	if os.Getenv("AO_HUNG_CHAT_HOST") != "1" {
+		return
+	}
+	dataDir := os.Getenv("AO_HUNG_CHAT_HOST_DATA_DIR")
+	sessionID := os.Getenv("AO_HUNG_CHAT_HOST_SESSION")
+	release, err := acquireHostLock(dataDir, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDescriptor(dataDir, Descriptor{
+		Version: ProtocolVersion, SessionID: sessionID, Address: listener.Addr().String(),
+		Protocol: Protocol(os.Getenv("AO_HUNG_CHAT_HOST_PROTOCOL")), OwnershipFingerprint: os.Getenv("AO_HUNG_CHAT_HOST_FINGERPRINT"),
+		Token: "hung-token", PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		go func() {
+			defer func() { _ = conn.Close() }()
+			_, _ = io.Copy(io.Discard, conn)
+		}()
+	}
+}
+
+// startHungHost runs a real process that holds the host launch lock, publishes
+// a descriptor, and never answers a handshake: the state recovery must judge.
+func startHungHost(t *testing.T, dataDir, sessionID string, extraEnv ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHungChatHostHelper$")
+	cmd.Env = append(append(os.Environ(),
+		"AO_HUNG_CHAT_HOST=1",
+		"AO_HUNG_CHAT_HOST_DATA_DIR="+dataDir,
+		"AO_HUNG_CHAT_HOST_SESSION="+sessionID,
+	), extraEnv...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	return cmd
+}
+
+func withSingleHostProbe(t *testing.T) {
+	t.Helper()
+	previousAttempts, previousGap := hostProbeAttempts, hostProbeGap
+	hostProbeAttempts, hostProbeGap = 1, time.Millisecond
+	t.Cleanup(func() { hostProbeAttempts, hostProbeGap = previousAttempts, previousGap })
+}
+
+func recoveryPool(t *testing.T) Config {
+	t.Helper()
+	pool, err := poolConfig(Config{
+		SessionID: "caller", DataDir: t.TempDir(), Workdir: t.TempDir(),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func TestRecoverSharedHostStopsUnresponsiveHostWithNoSessionOwners(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, pool Config, d Descriptor){
+		"no owners": func(*testing.T, Config, Descriptor) {},
+		"own stale session": func(t *testing.T, pool Config, d Descriptor) {
+			if err := writeDescriptor(filepath.Dir(pool.DataDir), Descriptor{
+				Version: ProtocolVersion, SessionID: pool.newSession.ID, Address: d.Address,
+				Token: "own-session", PID: d.PID, StartedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withSingleHostProbe(t)
+			pool := recoveryPool(t)
+			startHungHost(t, pool.DataDir, pool.SessionID)
+			d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+			setup(t, pool, d)
+
+			progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+			if err != nil || !progressed {
+				t.Fatalf("recover = %t, %v; want a progressed recovery", progressed, err)
+			}
+			if processalive.Alive(d.PID) {
+				t.Fatal("unresponsive host with no other session owners survived")
+			}
+			if _, err := readDescriptor(pool.DataDir, pool.SessionID); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("descriptor after recovery = %v, want removed", err)
+			}
+		})
+	}
+}
+
+func TestRecoverSharedHostRefusesUnverifiedProcessIdentity(t *testing.T) {
+	withSingleHostProbe(t)
+	pool := recoveryPool(t)
+	address, _ := silentHandshakePeer(t)
+	d := Descriptor{
+		Version: ProtocolVersion, SessionID: pool.SessionID, Address: address,
+		Token: "recycled", PID: os.Getpid(), StartedAt: time.Now().Add(-time.Hour).UTC(),
+	}
+	if err := writeDescriptor(pool.DataDir, d); err != nil {
+		t.Fatal(err)
+	}
+	progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+	if progressed || !errors.Is(err, ErrOwnershipInconclusive) {
+		t.Fatalf("recover = %t, %v; want an inconclusive refusal", progressed, err)
+	}
+}
+
+func TestRecoverSharedHostPreservesHostOwnedByActiveSession(t *testing.T) {
+	withSingleHostProbe(t)
+	for name, own := range map[string]func(t *testing.T, dataDir string, d Descriptor){
+		"attached descriptor": func(t *testing.T, dataDir string, d Descriptor) {
+			if err := writeDescriptor(dataDir, Descriptor{
+				Version: ProtocolVersion, SessionID: "active", Address: d.Address,
+				Token: "session-token", PID: d.PID, StartedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"starting lock only": func(t *testing.T, dataDir string, d Descriptor) {
+			dir, err := hostDir(dataDir, "starting")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path, _ := lockPath(dataDir, "starting")
+			if err := os.WriteFile(path, []byte(strconv.Itoa(d.PID)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := recoveryPool(t)
+			startHungHost(t, pool.DataDir, pool.SessionID)
+			d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+			own(t, filepath.Dir(pool.DataDir), d)
+
+			progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+			if progressed || !errors.Is(err, ErrHostInUse) {
+				t.Fatalf("recover = %t, %v; want ErrHostInUse without progress", progressed, err)
+			}
+			if !processalive.Alive(d.PID) {
+				t.Fatal("host serving an active session was terminated")
+			}
+		})
+	}
+}
+
+func TestReconcileRecoversSharedHostWithoutDurableOwner(t *testing.T) {
+	withSingleHostProbe(t)
+	pool := recoveryPool(t)
+	startHungHost(t, pool.DataDir, pool.SessionID)
+	d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+
+	if err := Reconcile(context.Background(), filepath.Dir(pool.DataDir), map[string]struct{}{}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if processalive.Alive(d.PID) {
+		t.Fatal("unresponsive shared host without a durable owner survived")
+	}
+}
+
+func TestReconcilePreservesSharedHostWithDurableOwner(t *testing.T) {
+	withSingleHostProbe(t)
+	pool := recoveryPool(t)
+	startHungHost(t, pool.DataDir, pool.SessionID)
+	d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+	dataDir := filepath.Dir(pool.DataDir)
+	if err := writeDescriptor(dataDir, Descriptor{
+		Version: ProtocolVersion, SessionID: "live", Address: d.Address,
+		Token: "live-token", PID: d.PID, StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Reconcile(context.Background(), dataDir, map[string]struct{}{"live": {}}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if !processalive.Alive(d.PID) {
+		t.Fatal("shared host serving a durable session was terminated")
+	}
+}
+
+func TestRecoverSharedHostKeepsReplacementDescriptor(t *testing.T) {
+	withSingleHostProbe(t)
+	pool := recoveryPool(t)
+	address, accepted := silentHandshakePeer(t)
+	d := Descriptor{
+		Version: ProtocolVersion, SessionID: pool.SessionID, Address: address,
+		Token: "original", PID: os.Getpid(), StartedAt: time.Now().UTC(),
+	}
+	if err := writeDescriptor(pool.DataDir, d); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		progressed bool
+		err        error
+	}
+	done := make(chan result, 1)
+	go func() {
+		progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+		done <- result{progressed: progressed, err: err}
+	}()
+	serverConn := awaitSilentHandshake(t, accepted)
+	replacement := d
+	replacement.Token = "replacement"
+	if err := writeDescriptor(pool.DataDir, replacement); err != nil {
+		t.Fatal(err)
+	}
+	_ = serverConn.Close()
+	got := <-done
+	if got.err != nil || !got.progressed {
+		t.Fatalf("recover = %t, %v; want retry against the replacement", got.progressed, got.err)
+	}
+	current, err := readDescriptor(pool.DataDir, pool.SessionID)
+	if err != nil || current.Token != replacement.Token {
+		t.Fatalf("descriptor = %+v, %v; want the replacement kept", current, err)
+	}
+}
+
+func TestProcessIdentityMatchesDescriptorStart(t *testing.T) {
+	now := time.Now().UTC()
+	if !processIdentityMatches(Descriptor{PID: os.Getpid(), StartedAt: now}) {
+		t.Fatal("live process with a current descriptor did not match")
+	}
+	if processIdentityMatches(Descriptor{PID: os.Getpid(), StartedAt: now.Add(-time.Hour)}) {
+		t.Fatal("descriptor older than the process matched a recycled pid")
+	}
+	if processIdentityMatches(Descriptor{PID: os.Getpid()}) {
+		t.Fatal("descriptor without a start time matched")
+	}
+	if processIdentityMatches(Descriptor{PID: 2147483647, StartedAt: now}) {
+		t.Fatal("absent process matched")
+	}
+}
+
+func TestConnectPoolRecoversHungHostAndStartsReplacement(t *testing.T) {
+	withSingleHostProbe(t)
+	dataDir, workdir := t.TempDir(), t.TempDir()
+	cfg := Config{
+		ShareCodex: true, SessionID: "chat-recover", DataDir: dataDir, Workdir: workdir,
+		Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	pool, err := poolConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startHungHost(t, pool.DataDir, pool.SessionID,
+		"AO_HUNG_CHAT_HOST_PROTOCOL="+string(pool.Protocol),
+		"AO_HUNG_CHAT_HOST_FINGERPRINT="+pool.OwnershipFingerprint)
+	hung := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	transport, err := ConnectOrStart(ctx, cfg)
+	if err != nil {
+		t.Fatalf("ConnectOrStart after a hung shared host: %v", err)
+	}
+	if !transport.SharedCodex {
+		t.Fatal("replacement is not a shared Codex host")
+	}
+	_ = transport.Stdin.Close()
+	if err := Shutdown(ctx, dataDir, cfg.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if processalive.Alive(hung.PID) {
+		t.Fatal("hung host survived a successful replacement")
 	}
 }

@@ -29,6 +29,55 @@ type poolRequest struct {
 }
 
 func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
+	pool, err := poolConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	recovered := make(map[string]struct{})
+	for {
+		tr, err := ConnectOrStart(ctx, pool)
+		if err == nil {
+			return tr, nil
+		}
+		switch {
+		case errors.Is(err, ErrNotRunning):
+		case errors.Is(err, ErrOwnershipInconclusive):
+			d, readErr := readDescriptor(pool.DataDir, pool.SessionID)
+			if readErr != nil {
+				return nil, err
+			}
+			if _, done := recovered[d.Token]; done {
+				return nil, err
+			}
+			recovered[d.Token] = struct{}{}
+			progressed, recoverErr := recoverSharedHost(ctx, pool, d.Token, func(id string) bool {
+				return id != pool.ownSessionID()
+			})
+			if recoverErr != nil {
+				return nil, recoverErr
+			}
+			if progressed {
+				continue
+			}
+			tr, retryErr := ConnectOrStart(ctx, pool)
+			if retryErr != nil {
+				return nil, retryErr
+			}
+			return tr, nil
+		default:
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func poolConfig(cfg Config) (Config, error) {
 	dir := filepath.Join(cfg.DataDir, "codex-servers")
 	protocol := protocolCodexPool
 	req := &poolRequest{ID: cfg.SessionID}
@@ -39,7 +88,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		cfg.Env, req.Env = processenv.SplitSession(cfg.Env)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return Config{}, err
 	}
 	hash := sha256.New()
 	enc := json.NewEncoder(hash)
@@ -55,23 +104,10 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 	}
 	key := fmt.Sprintf("%x", hash.Sum(nil))
-	pool := Config{
+	return Config{
 		SessionID: key, DataDir: dir, Workdir: dir, Argv: cfg.Argv, Env: cfg.Env,
 		Protocol: protocol, OwnershipFingerprint: key, newSession: req,
-	}
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
-	defer cancel()
-	for {
-		tr, err := ConnectOrStart(ctx, pool)
-		if !errors.Is(err, ErrNotRunning) && !errors.Is(err, ErrOwnershipInconclusive) {
-			return tr, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	}, nil
 }
 
 type providerPool struct {

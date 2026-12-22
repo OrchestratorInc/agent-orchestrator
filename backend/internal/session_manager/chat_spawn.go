@@ -398,6 +398,18 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
+		if errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+			// The provider may still own this session in a host that could not
+			// be reached. Preserve the workspace and leave the row for an
+			// explicit retry instead of destroying evidence under a live owner.
+			m.preserveFailedSpawnWorkspace(ctx, id, in.workspace, false)
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			if _, stateErr := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, err.Error(), err); stateErr != nil {
+				m.logger.Warn("spawn: record inconclusive host recovery", "sessionID", id, "error", stateErr)
+			}
+			cancel()
+			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
+		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
 		if providerConversationID != "" {
