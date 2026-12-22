@@ -1,6 +1,6 @@
-// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { latestBotMessagePreview, messagePreviewText, type PreviewableMessage } from "./bot-message-preview";
+import type { ConversationItem, ConversationTurn } from "../types/conversation";
+import { assistantMessageTimes, countUnreadAssistantMessages, latestBotMessagePreview, messagePreviewText, shownChatMessages, type PreviewableMessage } from "./bot-message-preview";
 
 function message(overrides: Partial<PreviewableMessage> & Pick<PreviewableMessage, "sequence">): PreviewableMessage {
 	return { role: "assistant", origin: "provider", text: "reply", createdAt: `2026-12-01T10:00:0${overrides.sequence}Z`, ...overrides };
@@ -115,5 +115,39 @@ describe("messagePreviewText", () => {
 		expect(messagePreviewText("Fixed it, e.g. the login flow. Next I will check CI.")).toBe("Fixed it, e.g. the login flow.");
 		expect(messagePreviewText("Bumped to v1.2.3 today! 2 tests left.")).toBe("Bumped to v1.2.3 today!");
 		expect(messagePreviewText("Is the build green? I can check")).toBe("Is the build green?");
+	});
+});
+
+describe("shownChatMessages", () => {
+	const at = (second: number) => `2026-12-19T15:48:0${second}Z`;
+	const item = (sequence: number, turnId: string, role: "user" | "assistant", origin: "human" | "automation" | "provider", text: string): ConversationItem =>
+		({ kind: "message", id: `m${sequence}`, turnId, sequence, revision: 1, role, origin, text, streaming: false, createdAt: at(sequence) });
+	const tell = (sequence: number, turnId: string, text: string): ConversationItem => ({
+		kind: "activity", id: `a${sequence}`, turnId, sequence, revision: 1, activityKind: "system", status: "completed", summary: "",
+		detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text } }, createdAt: at(sequence),
+	});
+	const turns: ConversationTurn[] = [{ id: "you", state: "completed" }, { id: "wake", state: "completed" }];
+	const chat: ConversationItem[] = [
+		item(1, "you", "user", "human", "deploy"),
+		item(2, "you", "assistant", "provider", "PR #12 is deployed."),
+		item(3, "wake", "user", "automation", "Reports since your previous turn:\n\n[checkpoint] [website](ao://sessions/site/site-10)\nPR #12 is live."),
+		item(4, "wake", "assistant", "provider", "These are the same two reports again, with nothing new."),
+	];
+	const read = (items: ConversationItem[], hideWakes: boolean) => {
+		const messages = shownChatMessages({ items, turns }, hideWakes);
+		const preview = latestBotMessagePreview(messages);
+		return { text: preview?.text, unread: countUnreadAssistantMessages(preview && { ...preview, assistantMessageTimes: assistantMessageTimes(messages) }, Date.parse(at(2)), true).count };
+	};
+
+	it("leaves a reply Orchestrator V2 hides out of the preview and the unread count", () => {
+		expect(read(chat, true)).toEqual({ text: "PR #12 is deployed.", unread: 0 });
+	});
+
+	it("keeps that reply where the chat shows it", () => {
+		expect(read(chat, false)).toEqual({ text: "These are the same two reports again, with nothing new.", unread: 1 });
+	});
+
+	it("reads the tell a hidden turn sends the user as the bot's reply", () => {
+		expect(read([...chat, tell(5, "wake", "PR #12 is merged.")], true)).toEqual({ text: "PR #12 is merged.", unread: 1 });
 	});
 });

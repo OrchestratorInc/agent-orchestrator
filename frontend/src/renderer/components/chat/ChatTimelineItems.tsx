@@ -213,6 +213,7 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	orchestratorMessageText,
 	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
@@ -5073,9 +5074,7 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 
 /** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const text = message.kind === "digest"
-		? (message.items ?? []).join("\n\n")
-		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const text = orchestratorMessageText(message);
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,

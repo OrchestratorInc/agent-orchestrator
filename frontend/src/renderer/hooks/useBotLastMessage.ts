@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { assistantMessageTimes, latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
+import { assistantMessageTimes, latestBotMessagePreview, shownChatMessages, type BotMessagePreview } from "../lib/bot-message-preview";
 import { CLOUD_CHAT_NEWEST } from "../lib/cloud-chat-history";
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, missesPrompts } from "../lib/cloud-message-preview";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
+import { toSnapshot } from "./useConversation";
+import { useOrchestratorMode } from "./useOrchestratorMode";
 
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
@@ -18,36 +20,40 @@ const CLOUD_PROMPT_TAIL = 50;
 export const botLastMessageQueryKey = (homeSessionId: string, hostId?: string, cloudOrgId?: string) =>
 	["bots", "last-message", cloudOrgId ? `cloud:${cloudOrgId}` : hostId ?? "local", homeSessionId] as const;
 
-/** The daemon's last-message query (this machine's or a host's), for callers that read it outside a component (the bot page's loader). */
-export const botLastMessageQueryOptions = (homeSessionId: string, hostId?: string) => ({
-	queryKey: botLastMessageQueryKey(homeSessionId, hostId),
-	queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<BotMessagePreview | null> => {
-		const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
-			params: { path: { sessionId: homeSessionId }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
-			signal,
-		});
-		if (error) throw error;
-		const messages = data?.messages ?? [];
-		const preview = latestBotMessagePreview(messages);
-		if (!preview) return null;
-		return {
-			...preview,
-			assistantMessageTimes: assistantMessageTimes(messages),
-			truncated: Boolean(data?.hasMoreBefore),
-		};
-	},
-});
+/**
+ * The daemon's last message (this machine's or a host's), read from what the
+ * chat shows: in Orchestrator V2 (`hideWakes`) not the replies of turns AO opened.
+ */
+async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, signal?: AbortSignal): Promise<BotMessagePreview | null> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
+		params: { path: { sessionId: homeSessionId }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
+		signal,
+	});
+	if (error) throw error;
+	const snapshot = data ? toSnapshot(data as Parameters<typeof toSnapshot>[0]) : undefined;
+	const messages = snapshot ? shownChatMessages(snapshot, hideWakes) : [];
+	const preview = latestBotMessagePreview(messages);
+	// A tail of only wakes the chat hides has nothing unread, not the session's own unread mark.
+	if (!preview) return hideWakes && snapshot?.items.some((item) => item.kind === "message") ? { text: "", at: "", fromUser: false, assistantMessageTimes: [] } : null;
+	return {
+		...preview,
+		assistantMessageTimes: assistantMessageTimes(messages),
+		truncated: Boolean(data?.hasMoreBefore),
+	};
+}
 
 /**
  * The newest message a bot's chat shows (a standalone bot's or a project
  * orchestrator's): a short tail of its home session's conversation reduced by
  * {@link latestBotMessagePreview}. Null while the chat has nothing to show.
- * A Cloud one in Orchestrator V2 (`cloudV2`) leaves out the replies its chat hides.
+ * One in Orchestrator V2 (a Cloud one's `cloudV2`, this daemon's setting otherwise)
+ * leaves out the replies its chat hides.
  */
 export function useBotLastMessage(homeSessionId: string | undefined, hostId?: string, cloudOrgId?: string, cloudV2 = false) {
 	const { client: cloud } = useCloudCp(Boolean(cloudOrgId));
+	const localV2 = useOrchestratorMode(!cloudOrgId) === "v2";
 	return useQuery({
-		queryKey: [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudV2],
+		queryKey: [...botLastMessageQueryKey(homeSessionId ?? "", hostId, cloudOrgId), cloudOrgId ? cloudV2 : localV2],
 		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
 			if (cloudOrgId) {
 				const tail = await cloud.listChatEvents(cloudOrgId, homeSessionId as string, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_LAST_MESSAGE_TAIL, types: CLOUD_PREVIEW_EVENT_TYPES }, { signal });
@@ -74,7 +80,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 				// session's own activity there is wakes its chat hides.
 				return first ? { text: "", at: first.createdAt, fromUser: true, ...(readsBack ? { assistantMessageTimes: [] } : {}) } : null;
 			}
-			return botLastMessageQueryOptions(homeSessionId as string, hostId).queryFn({ signal });
+			return daemonLastMessage(homeSessionId as string, hostId, localV2, signal);
 		},
 		enabled: Boolean(homeSessionId),
 		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
