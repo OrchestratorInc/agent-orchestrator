@@ -5019,7 +5019,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& blockquote,
 	& del,
 	& li::marker,
-	& [data-pr-chip] > .text-muted-foreground,
+	& [data-pr-chip] > span.text-muted-foreground,
 	& .bg-chat-file > code {
 		color: inherit;
 	}
