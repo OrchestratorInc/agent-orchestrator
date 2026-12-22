@@ -125,17 +125,15 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	}
 }
 
-func TestOrchestratorGreetingSaysItWatchesPRsOnlyForQAAndSecurity(t *testing.T) {
-	const line = "I will keep a watch on your PRs and let you know of any updates."
-	for template, want := range map[string]bool{"qa-engineer": true, "security-engineer": true, "pr-reviewer": false, "latency-optimizer": false, "": false} {
+func TestOrchestratorGreetingSaysItWatchesPRsOnlyForReadyObjectivesWithPRWatch(t *testing.T) {
+	for _, tc := range []struct {
+		template        string
+		prWatch, expect bool
+	}{{"pr-reviewer", true, true}, {"cost-cutter", true, true}, {"cost-cutter", false, false}, {"", true, false}} {
 		project := domain.ProjectRecord{}
-		project.Config.Identity = &domain.OrchestratorIdentity{Objective: "Check my PRs", ObjectiveTemplate: template, ObjectiveRules: "- check", PRWatch: true, SetUp: true}
-		if got := strings.Contains(orchestratorGreetingPrompt(project), line); got != want {
-			t.Errorf("%q: line present = %v, want %v", template, got, want)
-		}
-		project.Config.Identity.PRWatch = false
-		if strings.Contains(orchestratorGreetingPrompt(project), line) {
-			t.Errorf("%q says it watches PRs without PR watch", template)
+		project.Config.Identity = &domain.OrchestratorIdentity{Objective: "Check my PRs", ObjectiveTemplate: tc.template, ObjectiveRules: "- check", PRWatch: tc.prWatch, SetUp: true}
+		if got := strings.Contains(orchestratorGreetingPrompt(project), domain.OrchestratorPRWatchGreeting); got != tc.expect {
+			t.Errorf("%q with PR watch %v: line present = %v", tc.template, tc.prWatch, got)
 		}
 	}
 }

@@ -116,7 +116,7 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 // greeting written for it. The user never sees the note, only the reply.
 func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 	name := strings.TrimSpace(project.DisplayName)
-	objective, needsRules, ready, greetingLine := "", false, false, ""
+	objective, needsRules, ready, watching := "", false, false, false
 	if identity := project.Config.Identity; identity != nil {
 		if n := strings.TrimSpace(identity.Name); n != "" {
 			name = n
@@ -125,9 +125,7 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 		needsRules = objective != "" && identity.ObjectiveRules == ""
 		// A ready objective comes set up: its rules, schedule and PR watch are in place, so there is nothing to ask.
 		ready = objective != "" && identity.ObjectiveTemplate != "" && identity.ObjectiveRules != ""
-		if ready && identity.PRWatch {
-			greetingLine = domain.OrchestratorObjectiveTemplateGreetingLine(identity.ObjectiveTemplate)
-		}
+		watching = ready && identity.PRWatch
 	}
 	if name == "" {
 		name = "your orchestrator"
@@ -145,8 +143,8 @@ func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
 	fmt.Fprintf(&b, "1. Before any tool call, write your first message: \"Hi, I'm %s.\", then in one to three short lines what the user will get from you. "+
 		"For example: \"I'll keep an eye on your PRs, tell you every day which new ones need your review, and let you know once your review comments are addressed.\" "+
 		"Never explain how you work: no routines, schedules, clock times, checks, watches, limits, rules, tools or commands. Nothing else comes first, and do not skip this message.\n", name)
-	if greetingLine != "" {
-		fmt.Fprintf(&b, "That first message must include this sentence, word for word: %q Say nothing more about watching PRs.\n", greetingLine)
+	if watching {
+		fmt.Fprintf(&b, "That first message must include this sentence, word for word: %q Say nothing more about watching PRs.\n", domain.OrchestratorPRWatchGreeting)
 	}
 	if needsRules {
 		b.WriteString("2. Write and save the rules for your objective as Your Objective says, without showing them here. Then follow step 3.\n")
