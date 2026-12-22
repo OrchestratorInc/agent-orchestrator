@@ -4059,12 +4059,12 @@ describe("CloudSessionChatSurface", () => {
 
 		describe("when the first page of history starts after the last report", () => {
 			const update = { sessionId: session.id, sequence: 50, type: "session.updated", payload: {}, createdAt: session.updatedAt } as CloudCpClientEvent;
-			const reopen = (older: () => Promise<unknown>) => {
+			const reopen = (older: () => Promise<unknown>, recent: CloudCpClientEvent[] = [update]) => {
 				localStorage.setItem(settingsKey, JSON.stringify({ model: "haiku" }));
 				localStorage.setItem(`cloud-chat-native:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-sonnet-5-6", reasoningEffort: "high", sequence: 10 }));
 				open({ model: "opus", reasoningEffort: "high" }, async (_org: string, _session: string, query: { before?: number; after?: number }) => {
 					if (query.after !== undefined) return { events: [], hasMore: false, nextAfter: query.after, hasOlder: false };
-					if (query.before === 9007199254740991) return { events: [update], hasMore: false, nextAfter: 50, hasOlder: true, nextBefore: 50 };
+					if (query.before === 9007199254740991) return { events: recent, hasMore: false, nextAfter: 50, hasOlder: true, nextBefore: recent[0].sequence };
 					return older();
 				});
 			};
@@ -4073,6 +4073,14 @@ describe("CloudSessionChatSurface", () => {
 
 			it("keeps the pick once older pages show Chat ran that model", async () => {
 				reopen(async () => ({ events: turnEvents("opus"), hasMore: false, nextAfter: 13, hasOlder: true, nextBefore: 11 }));
+				await waitFor(() => expect(baseline()).toBe("opus"));
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+			});
+
+			it("keeps the pick when a turn that ended after the report was sent before it", async () => {
+				const [message, started, ended] = turnEvents("opus");
+				reopen(async () => ({ events: [{ ...message, sequence: 5 }], hasMore: false, nextAfter: 5, hasOlder: true, nextBefore: 5 }), [{ ...started, sequence: 11 }, ended, update]);
 				await waitFor(() => expect(baseline()).toBe("opus"));
 				expect(shownModel()).toBe("haiku");
 				expect(saved()).toBe("haiku");
@@ -4102,6 +4110,15 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(shownModel()).toBe("opusplan"));
 			expect(props().commandError).toBeUndefined();
 			expect(props().configOptions.find((option: { id: string }) => option.id === "model").choices).toContainEqual({ value: "opusplan", name: "opusplan" });
+		});
+
+		it("lists the agent's own model once when the account's list calls it unavailable", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "fable" }));
+			cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: claudeModels, unavailableModels: [{ id: "fable", displayName: "Fable" }] });
+			open({ model: "fable" });
+			await waitFor(() => expect(props().models.map((model: { id: string }) => model.id)).toContain("fable"));
+			await waitFor(() => expect(props().models.find((model: { id: string }) => model.id === "fable").unavailableReason).toBeTruthy());
+			expect(props().models.filter((model: { id: string }) => model.id === "fable")).toHaveLength(1);
 		});
 
 		it("follows /model in the terminal back to the model reported before Chat ran another", async () => {

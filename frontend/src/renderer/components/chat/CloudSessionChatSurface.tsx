@@ -539,6 +539,12 @@ export function chatTurnSelections(events: readonly CloudCpClientEvent[], sequen
 		id === lastEnded || turn.end === undefined || sequence === undefined || turn.end > sequence ? [turn.selection] : []);
 }
 
+/** Whether a turn that ran after `sequence` was sent before the loaded events, so its model isn't known. */
+function hasTurnSentEarlier(events: readonly CloudCpClientEvent[], sequence: number): boolean {
+	const sent = new Set(events.filter((event) => event.type === "chat.user_message").map((event) => eventPayload(event).turnId));
+	return events.some((event) => event.sequence > sequence && (event.type === "chat.turn_started" || TURN_END_EVENTS.has(event.type)) && !sent.has(eventPayload(event).turnId));
+}
+
 /**
  * The model and effort a turn sent without them runs: the last a message was
  * sent with. A session's first prompt carries the model it launched with, and
@@ -2767,7 +2773,8 @@ export function CloudSessionChatSurface({
 		if (picked && differs && !seen?.terminal && !eventsSettled) return;
 		const turns = seen?.terminal ? [] : chatTurnSelections(eventsQuery.data ?? [], seen?.sequence);
 		const historyReachesReport = seen?.terminal || (eventsQuery.data !== undefined && (!history?.hasOlder ||
-			(oldestSequence !== undefined && seen?.sequence !== undefined && oldestSequence <= seen.sequence + 1)));
+			(oldestSequence !== undefined && seen?.sequence !== undefined && oldestSequence <= seen.sequence + 1 &&
+				!hasTurnSentEarlier(eventsQuery.data, seen.sequence))));
 		const modelChanged = Boolean(seen?.model && native.model) &&
 			![seen!.model, ...turns.map((turn) => turn.model)].some((model) => model !== undefined && same(model, native.model!));
 		const effortChanged = Boolean(seen?.reasoningEffort && native.reasoningEffort) &&
@@ -3579,7 +3586,8 @@ export function CloudSessionChatSurface({
 			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
 		...(unavailablePick && !(catalogQuery.data?.unavailableModels ?? []).some((model) => model.id === unavailablePick)
 			? [{ id: unavailablePick, displayName: unavailablePick, default: false, unavailableReason: unavailablePickReason }] : []),
-		...(unnamedPick ? [{ id: unnamedPick, displayName: unnamedPick, default: false }] : []),
+		...(unnamedPick && !(catalogQuery.data?.unavailableModels ?? []).some((model) => model.id === unnamedPick)
+			? [{ id: unnamedPick, displayName: unnamedPick, default: false }] : []),
 	], [catalogQuery.data, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
