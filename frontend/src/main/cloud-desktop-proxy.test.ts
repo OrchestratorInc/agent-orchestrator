@@ -110,6 +110,30 @@ describe("createCloudDesktopProxy", () => {
 		}
 	});
 
+	it("stops sending the token to a registered session once the control plane changes", async () => {
+		let configured = cpUrl;
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => configured);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			configured = "https://other.example";
+
+			expect((await fetch(`${endpoint!.httpUrl}/stats`)).status).toBe(502);
+			const ws = new WebSocket(endpoint!.wsUrl);
+			const outcome = await new Promise<string>((resolve) => {
+				ws.once("open", () => resolve("open"));
+				ws.once("error", () => resolve("refused"));
+			});
+			ws.terminate();
+			expect(outcome).toBe("refused");
+			expect(lastAuthHeader).toBeUndefined();
+
+			configured = cpUrl;
+			expect((await fetch(`${endpoint!.httpUrl}/stats`)).status).toBe(200);
+		} finally {
+			await proxy.close();
+		}
+	});
+
 	it("aborts stalled finite HTTP requests at the route deadline", async () => {
 		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, {
 			routeTimeoutsMs: { stats: 75 },
