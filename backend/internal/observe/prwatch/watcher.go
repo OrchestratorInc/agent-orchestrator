@@ -99,6 +99,8 @@ type seen struct {
 	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
 	NoChecks   string    `json:"noChecks,omitempty"`
 	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
+	// ReportedCI is the head and CI result a ci_finished watch last reported.
+	ReportedCI string `json:"reportedCI,omitempty"`
 }
 
 type target struct {
@@ -444,10 +446,16 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 			f.seen.NoChecksAt = before.NoChecksAt
 		}
 		if f.MatchEvent == domain.PRWatchCIFinished && before.NoChecks == pr.HeadSHA && now.Sub(before.NoChecksAt) >= noChecksGrace {
-			return w.d.Store.MatchPRWatch(ctx, f.ID, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
+			if before.ReportedCI == ciResult(pr) {
+				return false, w.save(ctx, f, before)
+			}
+			return w.reportCI(ctx, f, pr, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
 		}
 	}
 	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
+		if f.MatchEvent == domain.PRWatchCIFinished {
+			return w.reportCI(ctx, f, pr, outcome, now)
+		}
 		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
 	}
 	if !before.Looked {
@@ -464,6 +472,23 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 	return false, w.save(ctx, f, before)
 }
 
+func ciResult(pr ports.WatchedPR) string {
+	return pr.HeadSHA + ":" + pr.CI
+}
+
+func (w *Watcher) reportCI(ctx context.Context, f watch, pr ports.WatchedPR, outcome string, now time.Time) (bool, error) {
+	matched, err := w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+	if err != nil || !matched {
+		return matched, err
+	}
+	before := f.seen
+	f.seen.ReportedCI = ciResult(pr)
+	if err := w.save(ctx, f, before); err != nil {
+		w.d.Logger.Warn("pr watch: remember reported CI", "followUpID", f.ID, "err", err)
+	}
+	return true, nil
+}
+
 // happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.
 func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool) string {
 	switch event {
@@ -478,6 +503,9 @@ func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threa
 			return fmt.Sprintf("New commits were pushed; the latest is %s.", pr.HeadSHA[:min(len(pr.HeadSHA), 10)])
 		}
 	case domain.PRWatchCIFinished:
+		if before.ReportedCI == ciResult(pr) {
+			return ""
+		}
 		switch pr.CI {
 		case ports.WatchedCIPassed:
 			return "CI finished and passed."

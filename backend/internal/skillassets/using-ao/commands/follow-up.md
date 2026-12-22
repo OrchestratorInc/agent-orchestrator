@@ -86,7 +86,8 @@ user's GitHub account can see. `<pr-event>` is:
   yourself first.
 - `new_commits`: commits were pushed after you set the watch.
 - `ci_finished`: the checks of the latest commit finished, with the result.
-  Fires at once if they already have. On a commit with no checks at all it
+  Fires at once if they already have, unless your last `ci_finished` watch on
+  this PR already reported that result for that commit. On a commit with no checks at all it
   fires once none has started for about 10 minutes.
 - `closed`: it was merged or closed.
 
