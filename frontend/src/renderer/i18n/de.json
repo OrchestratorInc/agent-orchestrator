@@ -6517,6 +6517,8 @@
 	"bots.sessions.empty": "Noch keine Sitzungen.",
 	"bots.sessions.loading": "Sitzungen werden geladen…",
 	"bots.sessions.loadFailed": "Sitzungen konnten nicht geladen werden.",
+	"bots.sessions.noMatch": "Keine Sitzungen passen zu diesen Filtern",
+	"bots.sessions.sortLabel": "Sortieren",
 	"orchestratorView.loading": "Orchestrator wird geladen…",
 	"bots.noHome": "Der Chat dieses Bots wurde nicht gestartet. Lösche den Bot und erstelle ihn neu.",
 	"orchestratorView.details": "Orchestrator-Details",

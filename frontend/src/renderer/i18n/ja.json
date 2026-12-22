@@ -6517,6 +6517,8 @@
 	"bots.sessions.empty": "セッションはまだありません。",
 	"bots.sessions.loading": "セッションを読み込み中…",
 	"bots.sessions.loadFailed": "セッションを読み込めませんでした。",
+	"bots.sessions.noMatch": "条件に一致するセッションはありません",
+	"bots.sessions.sortLabel": "並べ替え",
 	"orchestratorView.loading": "オーケストレーターを読み込み中…",
 	"bots.noHome": "このボットのチャットが開始されませんでした。ボットを削除して作り直してください。",
 	"orchestratorView.details": "オーケストレーターの詳細",
