@@ -5,11 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSummary } from "../../types/workspace";
 
 type Reply = { error?: unknown };
-const { api } = vi.hoisted(() => ({
+const { api, cloud } = vi.hoisted(() => ({
+	cloud: { userId: "me", listProjectRoutines: vi.fn(), pauseProjectRoutine: vi.fn(async () => ({ routines: [] })) },
 	api: {
 		routines: [] as { id: string; paused: boolean }[],
 		reads: 0,
 		pauses: new Map<string, (reply: Reply) => void>(),
+		repos: [] as { name: string; sourcePath: string; origin: string }[],
+		removed: [] as string[],
 	},
 }));
 
@@ -19,26 +22,33 @@ vi.mock("../../lib/host-clients", () => ({
 			api.reads += 1;
 			return { data: { routines: api.routines.map((routine) => ({ ...routine })) } };
 		},
-		POST: (_path: string, { params }: { params: { path: { routineId: string } } }) =>
-			new Promise<Reply>((resolve) => api.pauses.set(params.path.routineId, resolve)),
+		DELETE: async (_path: string, { params }: { params: { path: { name: string } } }) => {
+			api.removed.push(params.path.name);
+			return {};
+		},
+		POST: (path: string, { params, body }: { params: { path: { routineId: string } }; body?: { name?: string } }) =>
+			path.endsWith("/repos")
+				? Promise.resolve({ error: body?.name ? { code: "PROJECT_REPO_ALREADY_ADDED", details: { name: "api" } } : { code: "PROJECT_REPO_NAME_TAKEN" } })
+				: new Promise<Reply>((resolve) => api.pauses.set(params.path.routineId, resolve)),
 	}),
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
 	projectReposQueryKey: () => ["repos"],
-	useProjectRepos: () => ({ data: [] }),
+	useProjectRepos: () => ({ data: api.repos }),
 	useSetOrchestratorIdentity: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
-vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: undefined }) }));
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, userId: cloud.userId }) }));
 vi.mock("../../hooks/useCloudGitHubAppRepositories", () => ({ useCloudGitHubAppRepositories: () => ({ data: [] }) }));
 
 import { useProjectBotOps } from "./bot-ops";
 
 const workspace = { id: "proj", name: "Project", sessions: [] } as unknown as WorkspaceSummary;
 
-function show() {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function show(project = workspace, target = {}, queryClient = newClient()) {
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-	return renderHook(() => useProjectBotOps(workspace).routines!, { wrapper });
+	return renderHook(() => useProjectBotOps(project, target).routines!, { wrapper });
 }
 
 const paused = (routines: { data?: { id: string; paused?: boolean }[] }) => Object.fromEntries((routines.data ?? []).map((routine) => [routine.id, routine.paused]));
@@ -74,5 +84,57 @@ describe("useProjectBotOps: pausing routines", () => {
 		await waitFor(() => expect(api.reads).toBe(readsBefore + 1));
 		expect(result.current.pausing).toEqual([]);
 		expect(paused(result.current)).toEqual({ a: false, b: true });
+	});
+});
+
+it("keeps the repo the daemon matches to a wanted folder spelled another way, and removes the rest", async () => {
+	api.repos = [{ name: "api", sourcePath: "/src/api", origin: "added" }, { name: "web", sourcePath: "/src/web", origin: "added" }];
+	api.removed = [];
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={newClient()}>{children}</QueryClientProvider>;
+	const { result } = renderHook(() => useProjectBotOps(workspace, {}), { wrapper });
+	await act(async () => { await result.current.saveRepos(["/src/API"]); });
+	expect(api.removed).toEqual(["web"]);
+	api.repos = [];
+});
+
+describe("useProjectBotOps: a Cloud orchestrator's routines", () => {
+	const target = { cloudOrgId: "org-1" };
+	const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const away = here === "Asia/Tokyo" ? "Europe/Paris" : "Asia/Tokyo";
+	const inCloud = { ...workspace, kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2" } as unknown as WorkspaceSummary;
+
+	beforeEach(() => {
+		cloud.listProjectRoutines.mockReset().mockResolvedValue({
+			routines: [
+				{ id: "a", name: "Brief", scheduleText: "Every day at 9:00 am", timezone: here, paused: false },
+				{ id: "b", name: "Away", scheduleText: "Every day at 9:00 am", timezone: away, paused: false },
+			],
+		});
+	});
+
+	it("reads and pauses them in Cloud, naming a time zone that is not this computer's", async () => {
+		const { result } = show(inCloud, target);
+		await waitFor(() => expect(result.current.data?.map((r) => r.scheduleText)).toEqual(["Every day at 9:00 am", `Every day at 9:00 am (${away})`]));
+		act(() => result.current.setPaused!("a", true));
+		await waitFor(() => expect(cloud.pauseProjectRoutine).toHaveBeenCalledWith("org-1", "proj", "a", true));
+	});
+
+	it("shows a guest who signs in next neither the last person's routines nor a pause switch", async () => {
+		const queryClient = newClient();
+		cloud.userId = "owner";
+		const owner = show(inCloud, target, queryClient);
+		await waitFor(() => expect(owner.result.current.data).toHaveLength(2));
+		owner.unmount();
+		cloud.userId = "guest";
+		const guest = show({ ...inCloud, shared: { wholeProject: {} } } as unknown as WorkspaceSummary, target, queryClient);
+		expect(guest.result.current.data).toBeUndefined();
+		expect(guest.result.current.setPaused).toBeUndefined();
+	});
+
+	it("asks nothing for a guest or a V1 project", async () => {
+		show({ ...inCloud, shared: { wholeProject: {} } } as unknown as WorkspaceSummary, target);
+		show({ ...inCloud, cloudOrchestratorMode: "v1" } as unknown as WorkspaceSummary, target);
+		await act(async () => undefined);
+		expect(cloud.listProjectRoutines).not.toHaveBeenCalled();
 	});
 });

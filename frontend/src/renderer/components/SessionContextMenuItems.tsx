@@ -77,7 +77,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = useSessionForkSupported(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
+	// A remote session reads this computer's Cloud setting from cache, never fetching it.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
@@ -224,10 +224,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
-	// A session another organization shared with this person on its own can be
-	// left; one reached through its whole project's share is left with the
-	// project. Like removing a project, leaving takes no menu letter.
-	const leaveOrg = session.cloud?.shared && session.cloud.sharedOnItsOwn ? session.cloud.orgId : undefined;
+	// Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared ? session.cloud.orgId : undefined;
 	if (leaveOrg && leaveSupported) {
 		entries.push(
 			{ kind: "separator", id: "session-leave-sep" },
