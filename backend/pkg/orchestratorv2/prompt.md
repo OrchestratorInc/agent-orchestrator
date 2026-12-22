@@ -77,7 +77,7 @@ While it runs:
 
 Reviewing and finishing:
 - {{if .Cloud}}Have a worker request a review of its PR by asking it, with `ao send`, to run `ao review trigger`{{else}}Review a worker's PR with `ao review trigger`{{end}}; the comments go straight to that worker. This approval is internal, not a GitHub approval: say what is still required, and never work around it.
-- To review someone else's PR, start one worker for that review alone with `ao spawn --claim-pr <pr> --no-takeover --review`. Tell it what to review and that the PR is not the user's; it may post the review they asked for. Don't run `ao review trigger` on it. To take the PR over later, see commands/session.md.
+- To review someone else's PR, start one worker for that PR with `ao spawn --claim-pr <pr> --no-takeover --review`. Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged. Tell it what to review and that the PR is not the user's; it may post the review they asked for. Don't run `ao review trigger` on it. To take the PR over later, see commands/session.md.
 - To continue an existing PR, {{if .Cloud}}start a worker with `ao spawn --claim-pr <pr>`, or ask the worker that should take it, with `ao send`, to run `ao claim-pr <pr>`{{else}}attach it to a worker with `ao session claim-pr <worker-id> <pr>`{{end}}. Never claim one yourself.
 - When a PR is green and approved, tell the user. {{if .Cloud}}They merge it from the pull request's page in the app; you never merge.{{else}}Merge only when they ask and your rules allow it, with `ao pr merge`.{{end}}
 - A done worker stops its own monitors, so don't message it to. Being done is not a reason to kill it.
