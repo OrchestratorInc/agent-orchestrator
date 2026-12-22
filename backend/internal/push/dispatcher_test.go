@@ -151,19 +151,18 @@ func TestDispatcherSendsToAllDevicesWithDataBlob(t *testing.T) {
 func TestMessageForKeepsTheMachineOutOfTheTitle(t *testing.T) {
 	says := wording{"PR #3 merged", "Fix login"}
 	for name, tc := range map[string]struct {
-		dev            mobilebridge.PushDevice
-		subtitle, body string
+		dev  mobilebridge.PushDevice
+		body string
 	}{
-		"iOS":                {mobilebridge.PushDevice{Platform: "ios", HostName: "Host A"}, "Host A", "Fix login"},
-		"Android":            {mobilebridge.PushDevice{Platform: "android", HostName: "Host A"}, "", "Fix login\nHost A"},
-		"unnamed":            {mobilebridge.PushDevice{Platform: "ios"}, "h_12345678", "Fix login"},
-		"the only machine":   {mobilebridge.PushDevice{Platform: "android", HostName: "Host A", OnlyHost: true}, "", "Fix login"},
-		"control characters": {mobilebridge.PushDevice{Platform: "ios", HostName: "Host\nA\x1b[0m\u202e"}, "Host A [0m", "Fix login"},
-		"a long name":        {mobilebridge.PushDevice{Platform: "ios", HostName: strings.Repeat("a", 41)}, strings.Repeat("a", 40) + "…", "Fix login"},
+		"named":              {mobilebridge.PushDevice{HostName: "Host A"}, "Fix login\nHost A"},
+		"unnamed":            {mobilebridge.PushDevice{}, "Fix login\nh_12345678"},
+		"the only machine":   {mobilebridge.PushDevice{HostName: "Host A", OnlyHost: true}, "Fix login"},
+		"control characters": {mobilebridge.PushDevice{HostName: "Host\nA\x1b[0m\u202e"}, "Fix login\nHost A [0m"},
+		"a long name":        {mobilebridge.PushDevice{HostName: strings.Repeat("a", 41)}, "Fix login\n" + strings.Repeat("a", 40) + "…"},
 	} {
 		got := messageFor(domain.NotificationRecord{}, says, tc.dev, "h_1234567890")
-		if got.Title != "PR #3 merged" || got.Subtitle != tc.subtitle || got.Body != tc.body {
-			t.Errorf("%s: %q / %q / %q", name, got.Title, got.Subtitle, got.Body)
+		if got.Title != "PR #3 merged" || got.Body != tc.body {
+			t.Errorf("%s: %q / %q", name, got.Title, got.Body)
 		}
 	}
 }

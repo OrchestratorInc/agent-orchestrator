@@ -337,12 +337,10 @@ func (d *Dispatcher) sweepReceipts(ctx context.Context) {
 // The data blob carries exactly what the app needs to deep-link on tap and to
 // mark the record read; nothing secret beyond the human-readable title/body.
 func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.PushDevice, hostID string) Message {
-	machine := machineName(hostID, dev.HostName, dev.OnlyHost)
-	msg := Message{
+	return Message{
 		To:        dev.Token,
 		Title:     says.title,
-		Subtitle:  machine,
-		Body:      says.body,
+		Body:      joinLines(says.body, machineName(hostID, dev.HostName, dev.OnlyHost)),
 		Sound:     "default",
 		Priority:  "high",
 		ChannelID: androidChannelID,
@@ -355,9 +353,4 @@ func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.Pu
 			"notificationId": rec.ID,
 		},
 	}
-	// Expo delivers a subtitle only to iOS.
-	if dev.Platform != "ios" {
-		msg.Subtitle, msg.Body = "", joinLines(says.body, machine)
-	}
-	return msg
 }
