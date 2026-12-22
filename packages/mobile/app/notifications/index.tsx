@@ -2,7 +2,7 @@ import { Stack, useFocusEffect, type Href } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useOpenPage } from "../../lib/pageNavigation";
 import { StackRootBack } from "../../lib/StackRootBack";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	Alert,
@@ -132,15 +132,18 @@ function NotificationsContent() {
 	// show those rows as read, like reopening the desktop panel.
 	useFocusEffect(useCallback(() => () => setHighlightedIds(new Set()), []));
 	const focused = useIsFocused();
-	const items = useMemo(() => notificationsAcrossHosts(Object.values(feeds).map((feed) => {
-		const host = hostStates.find((candidate) => candidate.hostId === feed.hostId);
-		return {
-			hostId: feed.hostId,
-			hostName: feed.hostName,
-			hostAppearance: machineAppearance({ id: feed.hostId, name: feed.hostName, appearance: feed.hostId === CLOUD_HOST_ID ? CLOUD_APPEARANCE : host?.appearance }),
-			items: feed.items,
-		};
-	})), [feeds, hostStates]);
+	const hostAppearanceKey = hostStates.map((host) => `${host.hostId}:${host.appearance?.symbol ?? ""}`).join("|");
+	const hostAppearances = useMemo(
+		() => new Map(hostStates.map((host) => [host.hostId, host.appearance])),
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- hostAppearanceKey covers every field read here
+		[hostAppearanceKey],
+	);
+	const items = useMemo(() => notificationsAcrossHosts(Object.values(feeds).map((feed) => ({
+		hostId: feed.hostId,
+		hostName: feed.hostName,
+		hostAppearance: machineAppearance({ id: feed.hostId, name: feed.hostName, appearance: feed.hostId === CLOUD_HOST_ID ? CLOUD_APPEARANCE : hostAppearances.get(feed.hostId) }),
+		items: feed.items,
+	}))), [feeds, hostAppearances]);
 	const sections = useMemo(() => notificationSections(items), [items]);
 	const unavailableFeeds = useMemo(() => Object.values(feeds).filter((feed) => feed.error), [feeds]);
 	const hasMore = useMemo(() => Object.values(feeds).some((feed) => Boolean(feed.nextCursor)), [feeds]);
@@ -573,6 +576,35 @@ function NotificationsContent() {
 		) : null
 	), [clearable]);
 
+	const openRef = useRef(open);
+	openRef.current = open;
+	const restoreSessionRef = useRef(restoreSession);
+	restoreSessionRef.current = restoreSession;
+	const clearRef = useRef(clear);
+	clearRef.current = clear;
+	const sessionStateRef = useRef(sessionState);
+	sessionStateRef.current = sessionState;
+
+	const handlePressNotification = useCallback((item: FeedItem) => {
+		openRef.current(item);
+	}, []);
+	const handleRestoreNotification = useCallback((item: FeedItem) => {
+		if (item.sessionId) restoreSessionRef.current(item.hostId, item.sessionId);
+	}, []);
+	const handleClearNotification = useCallback((item: FeedItem) => clearRef.current(item), []);
+	const renderNotificationItem = useCallback(({ item }: { item: FeedItem }) => (
+		<NotificationRow
+			item={item}
+			highlighted={highlightedIds.has(notificationIdentity(item.hostId, item.id))}
+			now={now}
+			action={item.hostId === CLOUD_HOST_ID ? cloudAction(item) : notificationAction(item, sessionStateRef.current(item.hostId, item.sessionId)).kind}
+			restoring={restoringId === notificationIdentity(item.hostId, item.sessionId)}
+			onPress={handlePressNotification}
+			onRestore={handleRestoreNotification}
+			onClear={handleClearNotification}
+		/>
+	), [cloud, handleClearNotification, handlePressNotification, handleRestoreNotification, highlightedIds, hostStates, now, restoringId]);
+
 	return (
 		// Not collapsable, as in Settings: flattened away, it leaves the list a
 		// direct child of the sheet, which react-native-screens then resizes
@@ -588,7 +620,7 @@ function NotificationsContent() {
 			    responded. */}
 			<SectionList
 				sections={sections}
-				keyExtractor={(item) => notificationIdentity(item.hostId, item.id)}
+				keyExtractor={notificationKeyExtractor}
 				contentInsetAdjustmentBehavior="automatic"
 				contentContainerStyle={
 					items.length === 0
@@ -619,23 +651,8 @@ function NotificationsContent() {
 						</View>
 					) : undefined
 				}
-				renderSectionHeader={({ section }) => (
-					section.title
-						? <ListSectionHeader label={section.title} count={section.data.length} />
-						: null
-				)}
-				renderItem={({ item }) => (
-					<NotificationRow
-						item={item}
-						highlighted={highlightedIds.has(notificationIdentity(item.hostId, item.id))}
-						now={now}
-						action={item.hostId === CLOUD_HOST_ID ? cloudAction(item) : notificationAction(item, sessionState(item.hostId, item.sessionId)).kind}
-						restoring={restoringId === notificationIdentity(item.hostId, item.sessionId)}
-						onPress={() => open(item)}
-						onRestore={() => item.sessionId && restoreSession(item.hostId, item.sessionId)}
-						onClear={() => clear(item)}
-					/>
-				)}
+				renderSectionHeader={renderNotificationSectionHeader}
+				renderItem={renderNotificationItem}
 				ListFooterComponent={
 					loadingMore ? (
 						<View style={styles.footer}>
@@ -676,15 +693,23 @@ function NotificationsContent() {
 	);
 }
 
-function NotificationRow({ item, highlighted, now, action, restoring, onPress, onRestore, onClear }: {
+const notificationKeyExtractor = (item: FeedItem) => notificationIdentity(item.hostId, item.id);
+
+const renderNotificationSectionHeader = ({ section }: { section: { title?: string; data: readonly FeedItem[] } }) => (
+	section.title
+		? <ListSectionHeader label={section.title} count={section.data.length} />
+		: null
+);
+
+const NotificationRow = memo(function NotificationRow({ item, highlighted, now, action, restoring, onPress, onRestore, onClear }: {
 	item: FeedItem;
 	highlighted: boolean;
 	now: number;
 	action: "open" | "review" | "restore" | "prs" | "none";
 	restoring: boolean;
-	onPress: () => void;
-	onRestore: () => void;
-	onClear: () => boolean;
+	onPress: (item: FeedItem) => void;
+	onRestore: (item: FeedItem) => void;
+	onClear: (item: FeedItem) => boolean;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -693,12 +718,15 @@ function NotificationRow({ item, highlighted, now, action, restoring, onPress, o
 	const inert = action === "none";
 	const rowFeedback = usePressFeedback("row");
 	const restoreFeedback = usePressFeedback("icon");
+	const handlePress = useCallback(() => onPress(item), [item, onPress]);
+	const handleRestore = useCallback(() => onRestore(item), [item, onRestore]);
+	const handleClear = useCallback(() => onClear(item), [item, onClear]);
 
 	return (
-		<NotificationSwipeRow onClear={onClear}>
+		<NotificationSwipeRow onClear={handleClear}>
 			<View style={[styles.row, inert && styles.rowInert]}>
 				<Pressable
-					onPress={onPress}
+					onPress={handlePress}
 					accessibilityRole="button"
 					accessibilityState={{ disabled: inert }}
 					// The dot and the heavier title say "unread" to the eye; this says it aloud.
@@ -706,7 +734,7 @@ function NotificationRow({ item, highlighted, now, action, restoring, onPress, o
 					accessibilityHint={action === "restore" ? "This session is terminated. Use the restore button to bring it back." : undefined}
 					accessibilityActions={[{ name: "delete", label: "Clear notification" }]}
 					onAccessibilityAction={(event) => {
-						if (event.nativeEvent.actionName === "delete") onClear();
+						if (event.nativeEvent.actionName === "delete") handleClear();
 					}}
 					android_ripple={inert ? undefined : rowFeedback.android_ripple}
 					style={({ pressed }) => [styles.rowTap, pressed && !inert && rowFeedback.pressed]}
@@ -729,7 +757,7 @@ function NotificationRow({ item, highlighted, now, action, restoring, onPress, o
 				</Pressable>
 				{action === "restore" ? (
 					<Pressable
-						onPress={onRestore}
+						onPress={handleRestore}
 						disabled={restoring}
 						accessibilityRole="button"
 						accessibilityLabel={`Restore ${item.title || visual.label}`}
@@ -745,7 +773,7 @@ function NotificationRow({ item, highlighted, now, action, restoring, onPress, o
 			</View>
 		</NotificationSwipeRow>
 	);
-}
+});
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	explicitWorkspaceFilePath,
+	escapesCurrency,
 	createWorkspaceFileLookup,
 	findWorkspaceFilePath,
 	isAbsoluteFileReference,
@@ -149,6 +150,7 @@ describe("matchWorkspaceFilePath", () => {
 		expect(workspaceFileOpenTarget("/other-repo/src/a.ts:12", "src/a.ts")).toBe("/other-repo/src/a.ts");
 		expect(workspaceFileOpenTarget("file:///other-repo/src/a.ts", "src/a.ts")).toBe("/other-repo/src/a.ts");
 		expect(workspaceFileOpenTarget("C:\\repo\\src\\a.ts", "src/a.ts")).toBe("C:/repo/src/a.ts");
+		expect(workspaceFileOpenTarget("C:%5Crepo%5Csrc%5Ca.ts#L7", "src/a.ts")).toBe("C:/repo/src/a.ts");
 		expect(workspaceFileOpenTarget("a.ts:12", "src/a.ts")).toBe("src/a.ts");
 		expect(workspaceFileOpenTarget("./src/a.ts", "src/a.ts")).toBe("src/a.ts");
 	});
@@ -182,9 +184,30 @@ describe("matchWorkspaceFilePath", () => {
 	it("recognizes explicit local links without mistaking urls for files", () => {
 		expect(explicitWorkspaceFilePath("/repo/src/new.ts:12")).toBe("/repo/src/new.ts");
 		expect(explicitWorkspaceFilePath("docs/new.ts#L4")).toBe("docs/new.ts");
+		expect(explicitWorkspaceFilePath("NEW.md:5")).toBe("NEW.md");
+		expect(explicitWorkspaceFilePath("NEW.md")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("127.0.0.1:8080")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("localhost.dev:3000")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("https://example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("//example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("mailto:dev@example.com")).toBeUndefined();
+	});
+
+	it.each([
+		["~\\$235/mo", true],
+		["\\$235", true],
+		["\\$.50/hr", true],
+		["~/$235/mo", false],
+		["src/routes/$id.tsx", false],
+		["src\\$lib\\a.ts", false],
+		["docs\\$2024\\report.md", false],
+		["C:/build\\$2\\out.txt", false],
+		["~\\$1\\notes.txt", false],
+		["~\\$12.5\\notes.txt", false],
+		["C:\\$Recycle.Bin\\S-1\\notes.txt", false],
+		["\\\\server\\share\\$1\\a.txt", false],
+	])("reads a Markdown-escaped amount apart from a path: %s", (text, escaped) => {
+		expect(escapesCurrency(text)).toBe(escaped);
 	});
 
 	it("does not match a web url by its path suffix", () => {

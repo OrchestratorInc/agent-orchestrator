@@ -97,6 +97,9 @@ var catalog = []Action{
 	onSession("session.move-request-clear", LevelOperate, http.MethodDelete, "/move-request"),
 	onSession("session.switch-agent", LevelOperate, http.MethodPost, "/provider-switch"),
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
+	onSession("follow-up.list", LevelRead, http.MethodGet, "/follow-ups"),
+	onSession("follow-up.create", LevelOperate, http.MethodPost, "/follow-ups"),
+	onSession("follow-up.cancel", LevelOperate, http.MethodPost, "/follow-ups/{followUpId}/cancel"),
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
@@ -107,6 +110,7 @@ var catalog = []Action{
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
 	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
+	onSession("chat.session.fresh", LevelOperate, http.MethodPost, "/conversation/fresh-session"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
@@ -120,6 +124,7 @@ var catalog = []Action{
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.move", LevelManage, http.MethodPost, "/move"),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
+	onProject("project.routines", LevelRead, http.MethodGet, "/routines"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
 	onProject("project.identity", LevelManage, http.MethodPatch, "/identity"),
 	onProject("project.orchestrator.ensure-chat", LevelOperate, http.MethodPost, "/orchestrator/ensure-chat"),
@@ -129,6 +134,7 @@ var catalog = []Action{
 	onProject("project.repo.remove", LevelManage, http.MethodDelete, "/repos/{name}"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
+	everyProject("pr.merge-access", LevelRead, http.MethodGet, "/api/v1/prs/{id}/merge-access"),
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),
 
@@ -157,6 +163,7 @@ var catalog = []Action{
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),
 	everyProject("settings.harness-default", LevelManage, http.MethodPatch, "/api/v1/settings/harness-defaults/{agent}"),
+	everyProject("settings.standalone-default", LevelManage, http.MethodPut, "/api/v1/settings/standalone-default"),
 	everyProject("settings.session-interface", LevelManage, http.MethodPatch, "/api/v1/settings/session-interface"),
 	everyProject("settings.chat-hibernation", LevelManage, http.MethodPatch, "/api/v1/settings/chat-hibernation"),
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),

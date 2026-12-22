@@ -13,6 +13,7 @@ import type {
 	MessageFile,
 	PlanStep,
 } from "../chat/types";
+import { cloudAgentLabel } from "./agents";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
@@ -289,6 +290,20 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (event.type === "session.model_unavailable") {
+			const model = str(payload.model)?.trim();
+			if (!model) continue;
+			const used = payload.reason === "plan" ? str(payload.usedModel) : undefined;
+			const agent = cloudAgentLabel(str(payload.harness) ?? session.harness);
+			items.push({
+				kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: used ? `${model} isn't on your Google plan. Running ${used} instead.`
+					: `${model} isn't available to your ${agent} account in the cloud, so this session uses the default model.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
@@ -534,14 +549,17 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (!text) continue;
+		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
+		if (!text && !steeredFiles.length) continue;
 		if (event.type === "chat.turn_steered") {
+			// A steer of only files names them in its text, for a client that shows text alone.
+			const shown = steeredFiles.length && payload.displayText === "" ? "" : text ?? "";
 			if (turnId) steers.set(turnId, (steers.get(turnId) ?? 0) + 1);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId, sequence: event.sequence, revision: 1,
-				activityKind: "system", status: "completed", summary: `Steered: ${text}`,
+				activityKind: "system", status: "completed", summary: `Steered: ${text ?? ""}`,
 				detail: {
-					event: "steer", text, clientMessageId: str(payload.clientMessageId),
+					event: "steer", text: shown, ...(steeredFiles.length ? { attachedFiles: steeredFiles } : {}), clientMessageId: str(payload.clientMessageId),
 					// An orchestrator's message steered into a busy worker names only its label.
 					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
 					// Deleted while the agent was taking it: it got the message anyway.
@@ -551,7 +569,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (event.type !== "chat.assistant_delta") continue;
+		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Codex workers persisted this CLI status line as assistant text.
 		if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 		// Output frames carry no message identity, so a turn's text is one reply

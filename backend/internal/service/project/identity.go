@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,7 +18,14 @@ type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
-	SetUp     *bool   `json:"setUp,omitempty"`
+	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
+	ObjectiveRules *string `json:"objectiveRules,omitempty"`
+	// MorningBrief changes only the objective-managed daily brief.
+	MorningBrief *bool `json:"morningBrief,omitempty"`
+	PRWatch      *bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs the orchestrator may watch at once, 1 to 50. Raise it only on the user's ask.
+	PRWatchLimit *int  `json:"prWatchLimit,omitempty"`
+	SetUp        *bool `json:"setUp,omitempty"`
 }
 
 // IdentityView is a project's orchestrator as V2 shows it. Name is never
@@ -30,7 +38,12 @@ type IdentityView struct {
 	Name           string `json:"name"`
 	Color          string `json:"color"`
 	Objective      string `json:"objective,omitempty"`
-	SetUp          bool   `json:"setUp"`
+	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// PRWatch is true when the orchestrator has the PR watch tool.
+	PRWatch bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is how many different PRs it may watch at once.
+	PRWatchLimit int  `json:"prWatchLimit,omitempty"`
+	SetUp        bool `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
@@ -61,7 +74,31 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 		identity.Color = strings.TrimSpace(*in.Color)
 	}
 	if in.Objective != nil {
-		identity.Objective = strings.TrimSpace(*in.Objective)
+		identity.SetObjective(strings.TrimSpace(*in.Objective))
+	}
+	if in.ObjectiveRules != nil {
+		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
+		if identity.ObjectiveRules != "" && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "Objective rules need an objective first", nil)
+		}
+	}
+	if in.PRWatch != nil {
+		if *in.PRWatch && identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "PR watch needs an objective first", nil)
+		}
+		identity.PRWatch = *in.PRWatch
+	}
+	if in.PRWatchLimit != nil {
+		if *in.PRWatchLimit < 1 || *in.PRWatchLimit > domain.MaxWatchedPRs {
+			return Project{}, apierr.Invalid("INVALID_PR_WATCH_LIMIT", fmt.Sprintf("The PR watch limit must be between 1 and %d", domain.MaxWatchedPRs), nil)
+		}
+		if identity.Objective == "" {
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A PR watch limit needs an objective first", nil)
+		}
+		identity.PRWatchLimit = *in.PRWatchLimit
+	}
+	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
+		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 	}
 	if in.SetUp != nil {
 		identity.SetUp = *in.SetUp
@@ -78,12 +115,13 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 			return Project{}, err
 		}
 	}
-	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity); err != nil {
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity, in.MorningBrief); err != nil {
 		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
 	row.Config.Identity = &identity
-	if in.Objective != nil {
+	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
+	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
@@ -200,7 +238,10 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	for _, row := range ordered {
 		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
-			view.Objective, view.SetUp = stored.Objective, stored.SetUp
+			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
+			if stored.PRWatch {
+				view.PRWatchLimit = stored.PRWatchMax()
+			}
 			if stored.Color != "" {
 				view.Color = stored.Color
 			}
@@ -220,4 +261,36 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 		out[row.ID] = view
 	}
 	return out
+}
+
+// SetRoutinePaused pauses or resumes one of the project's routines. A resumed routine skips the runs it missed.
+func (m *Service) SetRoutinePaused(ctx context.Context, id domain.ProjectID, routineID string, paused bool) (Project, error) {
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return Project{}, err
+	}
+	cfg := row.Config
+	cfg.Routines = slices.Clone(cfg.Routines)
+	i := slices.IndexFunc(cfg.Routines, func(r domain.OrchestratorRoutine) bool { return r.ID == routineID })
+	if i < 0 {
+		return Project{}, apierr.NotFound("ROUTINE_NOT_FOUND", "No routine with that id in this project")
+	}
+	if cfg.Routines[i].Paused == paused {
+		return m.projectFromRow(ctx, row), nil
+	}
+	cfg.Routines[i].SetPaused(paused, m.clock())
+	if _, err := m.store.ReplaceProjectConfigAt(ctx, row.ID, row.ConfigRevision, cfg); err != nil {
+		if errors.Is(err, domain.ErrProjectConfigChanged) {
+			return Project{}, apierr.Conflict("PROJECT_CONFIG_CHANGED", "The config changed while the routine was being updated; try again", nil)
+		}
+		return Project{}, configWriteError(err, "ROUTINE_UPDATE_FAILED", "Failed to update the routine")
+	}
+	fresh, ok, err := m.store.GetProject(ctx, row.ID)
+	if err != nil || !ok {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	m.refreshProjectFiles(ctx, fresh)
+	return m.projectFromRow(ctx, fresh), nil
 }

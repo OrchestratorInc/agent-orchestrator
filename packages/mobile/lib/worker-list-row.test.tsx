@@ -79,7 +79,7 @@ vi.mock("./ThemeProvider", () => {
 });
 vi.mock("./worker-action-model", async (importOriginal) => ({
 	...await importOriginal<typeof import("./worker-action-model")>(),
-	workerContextActions: () => [],
+	workerContextActions: vi.fn(() => []),
 }));
 vi.mock("./worker-row-actions", () => ({ WorkerRowActions: "WorkerRowActions" }));
 // A host that keeps the row's handlers, so a test can press, act and swipe.
@@ -106,9 +106,10 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
 vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
-import { pullRequestLabel, WorkerListRow } from "./worker-list-row";
+import { pullRequestLabel, WorkerListRow, WorkerRowBody } from "./worker-list-row";
 import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
+import { workerContextActions } from "./worker-action-model";
 
 const session: DashboardSession = {
 	id: "worker-1",
@@ -149,22 +150,19 @@ describe("WorkerListRow", () => {
 		expect(renderer.root.findByType("virtual-list" as never).props.data).toBe(before);
 		act(() => renderer.unmount());
 	});
-	it("accepts pending order without animating recycled cells or scrolling during the reorder", () => {
-		const a = { ...session, id: "a", hostId: "mac", lastEventAt: "2026-10-08T02:00:00Z" };
-		const b = { ...session, id: "b", hostId: "mac", lastEventAt: "2026-10-08T01:00:00Z" };
+	it("moves a newly messaged worker without animating recycled cells or scrolling", () => {
+		const a = { ...session, id: "a", hostId: "mac", lastInteractionAt: "2026-10-08T02:00:00Z" };
+		const b = { ...session, id: "b", hostId: "mac", lastInteractionAt: "2026-10-08T01:00:00Z" };
 		const scrollToOffset = counters.scrollToOffset.mockClear();
 		const listRef = { current: null } as never;
 		const render = (sessions: DashboardSession[]) => <WorkerBoardList sessions={sessions} listRef={listRef} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(render([a, b])); });
-		act(() => { renderer.update(render([a, { ...b, lastEventAt: "2026-10-08T03:00:00Z" }])); });
-		const pill = renderer.root.findAllByType("Pressable" as never).find(node => node.props.accessibilityLabel?.includes("updated"))!;
-		expect(pill).toBeTruthy();
-		act(() => { pill.props.onPress(); });
+		act(() => { renderer.update(render([a, { ...b, lastInteractionAt: "2026-10-08T03:00:00Z" }])); });
 		const list = renderer.root.findByType("virtual-list" as never);
 		expect(list.props.data.filter((row: {kind: string}) => row.kind === "session").map((row: {session: DashboardSession}) => row.session.id)).toEqual(["b", "a"]);
 		expect(list.props.itemLayoutAnimation).toBeUndefined();
-		expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+		expect(scrollToOffset).not.toHaveBeenCalled();
 		act(() => renderer.unmount());
 	});
 
@@ -197,7 +195,7 @@ describe("WorkerListRow", () => {
 		const props = {
 			session, projectName: "Project", isRenaming: false, nowBucket: 1,
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}),
 			onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		const rows = Array.from({ length: 120 }, (_, index) => <WorkerListRow key={index} {...props} />);
@@ -218,7 +216,7 @@ describe("WorkerListRow", () => {
 				<WorkerListRow
 					session={session} projectName="Project" isRenaming={false} nowBucket={1}
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={vi.fn()}
-					onRename={vi.fn(async () => {})} onSetPinned={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
+					onRename={vi.fn(async () => {})} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
 			);
 		});
@@ -240,7 +238,7 @@ describe("WorkerListRow", () => {
 					onRenameStart={vi.fn()}
 					onRenameCancel={vi.fn()}
 					onRename={vi.fn(async () => {})}
-					onSetPinned={vi.fn(async () => {})}
+					onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})}
 					onDelete={vi.fn()}
 					onResume={vi.fn()}
 					onRestore={vi.fn()}
@@ -259,7 +257,7 @@ describe("WorkerListRow", () => {
 		let renderer!: ReactTestRenderer;
 		const handlers = {
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
 			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
@@ -297,14 +295,13 @@ describe("switching the board's filter", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("starts the new board at its top, in its current order, with no news held back", () => {
+	it("starts the new board at its top, in its current order", () => {
 		const scrollToOffset = counters.scrollToOffset.mockClear();
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(render([a, b], "all|all")); });
-		const newer = { ...b, lastEventAt: "2026-10-08T03:00:00Z" };
+		const newer = { ...b, lastInteractionAt: "2026-10-08T03:00:00Z" };
 		act(() => { renderer.update(render([a, newer], "all|all")); });
-		// Held still on the same board, behind the pill.
-		expect(rowIds(renderer)).toEqual(["a", "b"]);
+		expect(rowIds(renderer)).toEqual(["b", "a"]);
 		expect(scrollToOffset).not.toHaveBeenCalled();
 		act(() => { renderer.update(render([a, newer], "all|project-1")); });
 		expect(rowIds(renderer)).toEqual(["b", "a"]);
@@ -364,7 +361,7 @@ describe("renaming a worker in place", () => {
 				<WorkerListRow
 					session={session} projectName="Agent Orchestrator" isRenaming nowBucket={1}
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={onRenameCancel}
-					onRename={onRename} onSetPinned={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
+					onRename={onRename} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
 			);
 		});
@@ -440,10 +437,12 @@ describe("archived workers", () => {
 	);
 	const restoreButtons = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Restore "));
+	const openButtons = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Polish workers."));
 	const flush = async () => { await act(async () => { await Promise.resolve(); }); };
 
-	// Desktop's archive card has one action, Restore, and does not open the
-	// session. Matching it here is what keeps an open Archive cheap: no menu,
+	// Desktop's archive card has one action, Restore; a press opens the session
+	// read-only. Matching it here is what keeps an open Archive cheap: no menu,
 	// swipe container or gesture handlers behind every archived row.
 	it("renders archived sessions read-only with Restore as their only action", () => {
 		let renderer!: ReactTestRenderer;
@@ -456,11 +455,46 @@ describe("archived workers", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("keeps an archived match read-only inside search results", () => {
+	// Search used to list live and archived matches together, so a finished
+	// worker read as a running one. Archived matches sit under Archive, open.
+	it("keeps an archived match read-only under Archive in search results, folded until tapped", () => {
 		let renderer!: ReactTestRenderer;
+		// The board's Archive is open; the search's own Archive still starts folded.
 		act(() => { renderer = create(board([live, archivedA], "polish")); });
-		const rows = renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[];
-		expect(rows.map((row) => row.kind)).toEqual(["header", "session", "archived"]);
+		const kinds = () => (renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[]).map((row) => row.kind);
+		const archive = () => renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive"))!;
+		expect(kinds()).toEqual(["header", "session", "archive"]);
+		// Folded, it has searched nothing, so it shows no count.
+		expect(archive().props.accessibilityLabel).toBe("Archive");
+		expect(archive().props.accessibilityState).toEqual({ expanded: false });
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive", "archived"]);
+		expect(archive().props.accessibilityLabel).toBe("Archive, 1 session");
+		expect(archive().props.accessibilityState).toEqual({ expanded: true });
+		// Folding it keeps the live matches and hides only the archived ones.
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive"]);
+		act(() => renderer.unmount());
+	});
+
+	it.each([["the board", ""], ["search results", "polish"]])("opens an archived row in %s read-only on its host, without restoring it", (_where, query) => {
+		router.push.mockClear();
+		boardStore.restore.mockReset();
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([archivedA], query)); });
+		// A search's Archive is folded until tapped.
+		if (query) {
+			const archive = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
+			act(() => archive.props.onPress());
+		}
+		const [open] = openButtons(renderer);
+		expect(open.props.accessibilityRole).toBe("button");
+		act(() => { open.props.onPress(); });
+		expect(router.push).toHaveBeenCalledWith({
+			pathname: "/session/[id]",
+			params: { id: "old-a", projectId: "project-1", hostId: "mac", archived: "1" },
+		});
+		expect(boardStore.restore).not.toHaveBeenCalled();
 		act(() => renderer.unmount());
 	});
 
@@ -576,6 +610,9 @@ describe("a machine that pages its archive", () => {
 	const archivedIds = (renderer: ReactTestRenderer) => rows(renderer).filter((row) => row.kind === "archived").map((row) => row.session!.id);
 	const archiveHeader = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive,"))!;
+	// A search's Archive before it is opened: no count, since it has searched nothing.
+	const searchArchive = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
 	const answer = async (page: { sessions: unknown[]; nextCursor: string | null }) => {
 		await act(async () => { archivePages.requests.shift()!.resolve(page); });
 	};
@@ -609,6 +646,23 @@ describe("a machine that pages its archive", () => {
 		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
 		expect(archivedIds(renderer)).toEqual(["a3", "a2", "a1"]);
 		expect(rows(renderer).some((row) => row.kind === "archive-status")).toBe(false);
+		// Opening a row only navigates: its transcript is read by the page it opens.
+		router.push.mockClear();
+		act(() => { renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Polish workers."))!.props.onPress(); });
+		expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ id: "a3", archived: "1" }) }));
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => renderer.unmount());
+	});
+
+	it("reads nothing from a closed Archive however the board changes", async () => {
+		archivePages.requests.length = 0;
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([live])); });
+		act(() => { renderer.update(board([live], source(5))); });
+		act(() => { list(renderer).props.onEndReached?.(); });
+		await act(async () => { await Promise.resolve(); });
+		expect(archiveHeader(renderer).props.accessibilityLabel).toBe("Archive, 5 sessions");
+		expect(archivePages.requests).toHaveLength(0);
 		act(() => renderer.unmount());
 	});
 
@@ -740,10 +794,22 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("reads every page while searching so an archived match can be found", async () => {
+	it("reads none of the archive while searching until its Archive is opened", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "archived")); });
+		act(() => { renderer.update(board([live], source(3), "archive")); });
+		expect(archivePages.requests).toHaveLength(0);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive"]);
+		act(() => renderer.unmount());
+	});
+
+	it("reads every page once a search opens its Archive, so an archived match can be found", async () => {
+		archivePages.requests.length = 0;
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(board([live], source(3), "archived")); });
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await answer({ sessions: [arch("a3", 3), arch("a2", 2)], nextCursor: "after-a2" });
 		expect(archivePages.requests).toEqual([expect.objectContaining({ cursor: "after-a2" })]);
@@ -758,11 +824,12 @@ describe("a machine that pages its archive", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "only-in-the-archive")); });
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
 		const retry = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Retry loading archived sessions");
 		expect(retry).toBeTruthy();
-		expect(rows(renderer).map((row) => row.kind)).toEqual(["header", "archive-status"]);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive", "archive-status"]);
 		act(() => { retry!.props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		act(() => renderer.unmount());
@@ -784,6 +851,130 @@ describe("a machine that pages its archive", () => {
 	});
 });
 
+describe("an unread worker row", () => {
+	const handlers = () => ({
+		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
+		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+	});
+	const render = (over: Partial<DashboardSession>, h: ReturnType<typeof handlers>) => {
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming={false} nowBucket={1} {...h} />); });
+		return renderer;
+	};
+	const flat = (style: unknown) => Object.assign({}, ...([style].flat(Infinity).filter(Boolean) as object[]));
+
+	const title = (r: ReactTestRenderer) => flat(r.root.findAllByType("Text" as never).find((t) => t.props.numberOfLines === 1)!.props.style);
+	const time = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-updated" }).props.style);
+	const dots = (r: ReactTestRenderer) => r.root.findAllByProps({ testID: "worker-unread-dot" }).length;
+
+	it("puts a dot before its time, sets title and time at full strength, and says Unread", () => {
+		const h = handlers();
+		const unread = render({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
+		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		// The lead ring stays the quiet ring: the dot by the time is the one mark.
+		const ring = (r: ReactTestRenderer) => flat(r.root.findByProps({ testID: "worker-status-ring" }).props.style);
+		expect(ring(unread).backgroundColor).toBeUndefined();
+		expect(title(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
+		expect(time(unread)).toMatchObject({ fontWeight: "600", color: "primary" });
+		expect(time(read).fontWeight).not.toBe("600");
+		expect(time(read).color).toBe("faint");
+		const label = (r: ReactTestRenderer) => r.root.findByType("RowInteraction" as never).props.accessibilityLabel as string;
+		expect(label(unread)).toContain("Unread");
+		expect(label(read)).not.toContain("Unread");
+		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("steps a read row back to a regular grey title when it asks nothing of the person", () => {
+		const h = handlers();
+		const read = render({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" }, h);
+		expect(title(read)).toMatchObject({ fontWeight: "400", color: "secondary" });
+		act(() => read.unmount());
+	});
+
+	it("keeps a read row at full strength while it works or needs the person", () => {
+		const h = handlers();
+		for (const over of [{ status: "working" }, { status: "needs_input" }] as Partial<DashboardSession>[]) {
+			const read = render({ ...over, unread: false, replyAt: "2026-12-15T10:00:00Z" }, h);
+			expect(title(read)).toMatchObject({ fontWeight: "500", color: "primary" });
+			act(() => read.unmount());
+		}
+	});
+
+	it("keeps its dot where a picker hides the time or puts a check in its place", () => {
+		const unread = { ...session, status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" } as DashboardSession;
+		const read = { ...session, status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" } as DashboardSession;
+		const body = (props: Parameters<typeof WorkerRowBody>[0]) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerRowBody {...props} />); });
+			return renderer;
+		};
+		const check = createElement("Check");
+		const rows = [
+			body({ session: unread, showAge: false }),
+			body({ session: unread, trailing: check }),
+			body({ session: read, showAge: false }),
+			body({ session: read, trailing: check }),
+		];
+		expect(rows.map(dots)).toEqual([1, 1, 0, 0]);
+		// The check still takes the time's place.
+		expect(rows[1].root.findAllByType("Check" as never)).toHaveLength(1);
+		expect(rows[1].root.findAllByProps({ testID: "worker-updated" })).toHaveLength(0);
+		act(() => rows.forEach((r) => r.unmount()));
+	});
+
+	it("keeps its dot while the worker is renamed", () => {
+		const h = handlers();
+		const editing = (over: Partial<DashboardSession>) => {
+			let renderer!: ReactTestRenderer;
+			act(() => { renderer = create(<WorkerListRow session={{ ...session, ...over }} projectName="Agent Orchestrator" isRenaming nowBucket={1} {...h} />); });
+			return renderer;
+		};
+		const unread = editing({ status: "idle", unread: true, replyAt: "2026-12-15T10:00:00Z" });
+		const read = editing({ status: "idle", unread: false, replyAt: "2026-12-15T10:00:00Z", readAt: "2026-12-15T10:01:00Z" });
+		expect(unread.root.findAllByProps({ accessibilityLabel: "Worker name" }).length).toBeGreaterThan(0);
+		expect(dots(unread)).toBe(1);
+		expect(dots(read)).toBe(0);
+		act(() => { unread.unmount(); read.unmount(); });
+	});
+
+	it("draws a row as before where the machine keeps no read state", () => {
+		const h = handlers();
+		const renderer = render({ status: "idle", unread: undefined }, h);
+		expect(dots(renderer)).toBe(0);
+		expect(title(renderer)).toMatchObject({ fontWeight: "500", color: "primary" });
+		expect(time(renderer).color).toBe("faint");
+		act(() => renderer.unmount());
+	});
+
+	it("marks itself read or unread from the menu, and never archives", () => {
+		const h = handlers();
+		const renderer = render({ unread: true, replyAt: "2026-12-15T10:00:00Z" }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: true, unread: true }));
+		const row = renderer.root.findByType("RowInteraction" as never);
+		act(() => row.props.onAction("markRead"));
+		act(() => row.props.onAction("markUnread"));
+		expect(h.onSetRead.mock.calls).toEqual([[true], [false]]);
+		expect(h.onDelete).not.toHaveBeenCalled();
+		act(() => renderer.unmount());
+	});
+
+	it("offers no read action on a worker that has no reply yet", () => {
+		const h = handlers();
+		const renderer = render({ unread: false, replyAt: undefined }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: false }));
+		act(() => renderer.unmount());
+	});
+
+	it("offers no read action on a session the machine has no read state for", () => {
+		const h = handlers();
+		const renderer = render({ unread: undefined }, h);
+		expect(vi.mocked(workerContextActions)).toHaveBeenLastCalledWith(expect.objectContaining({ readable: false }));
+		act(() => renderer.unmount());
+	});
+});
+
 describe("pullRequestLabel", () => {
 	it("names the worker's pull request by number, counts the rest, and is null with none", () => {
 		expect(pullRequestLabel({ pr: { number: 1253 } } as never)).toBe("#1253");
@@ -798,7 +989,7 @@ describe("the pull request pill on a row", () => {
 	afterEach(() => resetPRMerges());
 	const handlers = {
 		onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+		onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 	};
 	const render = (over: Partial<DashboardSession>) => {
 		let renderer!: ReactTestRenderer;

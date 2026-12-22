@@ -168,11 +168,70 @@ describe("BrowserPanelView with the live browser hook", () => {
 		expect(address().value).toBe("gamma.test");
 		expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+		expect(screen.getByTestId("browser-loading-bar")).toBeInTheDocument();
+		expect(screen.getByTestId("browser-tab-loading")).toBeInTheDocument();
 
 		rerender(<Harness onTogglePopOut={() => undefined} sessionId="sess-1" unrelated={2} />);
 		emitNav(navState("v:sess-1", "gamma.test", { isLoading: false, canGoBack: true }));
 		expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+		expect(screen.queryByTestId("browser-loading-bar")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("browser-tab-loading")).not.toBeInTheDocument();
+	});
+
+	it("shows loading indicators in the tab strip, address bar, and viewport while a slow link opens on a blank tab", async () => {
+		const { container } = await renderHarness();
+
+		emitTabs({
+			viewId: "v:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "http://alpha.test/", title: "First", active: false },
+				{ id: "t2", url: "about:blank", pendingUrl: "https://slow.example.test/docs", title: "", active: true, isLoading: true },
+			],
+		});
+		emitNav({
+			viewId: "v:sess-1",
+			url: "",
+			pendingUrl: "https://slow.example.test/docs",
+			title: "",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: true,
+		});
+
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(screen.getByTestId("browser-loading-bar")).toBeInTheDocument();
+		expect(screen.getByTestId("browser-viewport-loading")).toHaveTextContent("Loading slow.example.test…");
+		expect(screen.queryByText("Enter a URL or click one in the terminal.")).not.toBeInTheDocument();
+		expect(address().value).toBe("slow.example.test");
+		expect(screen.getByRole("tab", { name: "slow.example.test" })).toHaveAttribute("aria-selected", "true");
+		expect(container.querySelector('[data-browser-tab-id="t2"] [data-testid="browser-tab-loading"]')).not.toBeNull();
+		expect(container.querySelector('[data-browser-tab-id="t1"] [data-testid="browser-tab-loading"]')).toBeNull();
+
+		// Once committed and finished, loading UI clears and the committed page renders live.
+		emitTabs({
+			viewId: "v:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "http://alpha.test/", title: "First", active: false },
+				{ id: "t2", url: "https://slow.example.test/docs", title: "Docs", active: true },
+			],
+		});
+		emitNav({
+			viewId: "v:sess-1",
+			url: "https://slow.example.test/docs",
+			title: "Docs",
+			canGoBack: false,
+			canGoForward: false,
+			isLoading: false,
+		});
+
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");
+		expect(screen.queryByTestId("browser-loading-bar")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("browser-viewport-loading")).not.toBeInTheDocument();
+		expect(container.querySelector('[data-browser-tab-id="t2"] [data-testid="browser-tab-loading"]')).toBeNull();
+		expect(screen.getByRole("tab", { name: "Docs" })).toBeInTheDocument();
 	});
 
 	it("shows pushed tab list, active tab, title and favicon changes", async () => {

@@ -96,6 +96,11 @@ export function followsAfterRest(release: Release | undefined, offset: number, a
 	return release !== undefined && Math.abs(offset - release.offset) < 1 ? release.atEnd : atEndNow;
 }
 
+/** iOS ends every instant scrollTo with a momentum end; one after the jump forgot the release is the jump's. */
+export function personSettles(dragging: boolean, released: boolean, release: Release | undefined): boolean {
+	return dragging && (released || release !== undefined);
+}
+
 const ANCHOR_FIRST_VISIBLE = { minIndexForVisible: 0 } as const;
 
 /**
