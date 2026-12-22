@@ -5342,6 +5342,19 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	}
 }
 
+// failingClearStore fails the first writes that clear the mark of a turn AO stops.
+type failingClearStore struct {
+	*store.Store
+	failures atomic.Int32
+}
+
+func (s *failingClearStore) SetTurnStopKeepsQueue(ctx context.Context, conversationID, providerTurnID string, keeps bool) error {
+	if !keeps && s.failures.Add(-1) >= 0 {
+		return errors.New("database is locked")
+	}
+	return s.Store.SetTurnStopKeepsQueue(ctx, conversationID, providerTurnID, keeps)
+}
+
 func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
 	ctx := context.Background()
 	stop := func(c *chatsvc.Controller) error { return c.Interrupt(ctx) }
@@ -5356,12 +5369,14 @@ func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
 		sent, held bool
 		// A user's Stop that has not taken effect is forgotten by a restart, so the queue waits for the user.
 		heldAfterRestart bool
+		failedClears     int32
 	}{
 		"interrupted by AO":                      {calls: []call{{keep, nil}}, sent: true},
 		"AO's interrupt got no answer":           {calls: []call{{keep, context.DeadlineExceeded}}, sent: true},
 		"AO's interrupt was refused":             {calls: []call{{keep, refused}}, held: true},
 		"AO's second interrupt was refused":      {calls: []call{{keep, nil}, {keep, refused}}, sent: true},
 		"user stops after AO":                    {calls: []call{{keep, nil}, {stop, nil}}, heldAfterRestart: true},
+		"user stops after AO, database busy":     {calls: []call{{keep, nil}, {stop, nil}}, heldAfterRestart: true, failedClears: 1},
 		"user stops before AO":                   {calls: []call{{stop, nil}, {keep, nil}}, heldAfterRestart: true},
 		"user's Stop after AO was refused":       {calls: []call{{keep, nil}, {stop, refused}}, sent: true},
 		"nobody interrupted the turn through AO": {held: true},
@@ -5369,10 +5384,12 @@ func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
 		for _, restart := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, restart=%v", name, restart), func(t *testing.T) {
 				st := openStore(t)
+				saves := &failingClearStore{Store: st}
+				saves.failures.Store(tc.failedClears)
 				var ids atomic.Int32
 				start := func(conv ports.ChatConversation, thread string) *chatsvc.Controller {
 					svc := chatsvc.New(chatsvc.Options{
-						Store: st, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+						Store: saves, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
 						Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("id-%d", ids.Add(1)) },
 					})
 					t.Cleanup(func() { svc.StopAll(ctx) })

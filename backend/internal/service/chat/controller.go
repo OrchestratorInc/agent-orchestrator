@@ -3638,23 +3638,24 @@ func (c *Controller) addStopKeepingQueueLocked(turn string) {
 
 // saveKeepingQueue records on the turn whether its queue goes on once it is interrupted, so a restarted
 // controller decides the same. A Stop of the user's that has not taken effect wins.
-func (c *Controller) saveKeepingQueue(ctx context.Context, turn string) {
+func (c *Controller) saveKeepingQueue(ctx context.Context, turn string) (saved bool) {
 	c.keepQueueMu.Lock()
 	defer c.keepQueueMu.Unlock()
 	c.mu.Lock()
 	keeps := c.stoppedKeepingQueue == turn && len(c.queueStops) == 0
 	c.mu.Unlock()
 	if keeps == (c.savedKeepingQueue == turn) {
-		return
+		return true
 	}
 	if err := c.store.SetTurnStopKeepsQueue(context.WithoutCancel(ctx), c.conversation.ID, turn, keeps); err != nil {
 		c.log.Error("failed to record who stops the turn", "session", c.sessionID, "turn", turn, "error", err)
-		return
+		return false
 	}
 	c.savedKeepingQueue = ""
 	if keeps {
 		c.savedKeepingQueue = turn
 	}
+	return true
 }
 
 // forgetRefusedInterrupt takes back AO's stop of a turn when the provider certainly did not get it: whatever
@@ -3836,9 +3837,7 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		c.queueStops = append(c.queueStops, stop)
 	}
 	c.mu.Unlock()
-	if turn != "" {
-		c.saveKeepingQueue(ctx, turn)
-	}
+	saved := turn == "" || c.saveKeepingQueue(ctx, turn)
 
 	if turn == "" {
 		providerTurnIDs, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
@@ -3933,6 +3932,10 @@ func (c *Controller) interruptTurn(ctx context.Context, expectedTurnID string, k
 		}
 		restoreSteering()
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
+	}
+	if !saved {
+		// Retried only now, so that a busy database does not hold back the Stop.
+		c.saveKeepingQueue(ctx, turn)
 	}
 	return nil
 }
