@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudMeQueryKey } from "../lib/cloud-offering";
 import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost, hostGet } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn() }));
@@ -66,6 +67,17 @@ describe("useCreateCloudOrchestrator", () => {
 		cloud.client.me.mockResolvedValue(me(["orchestrator.objectives"]));
 		await act(() => result.current.mutateAsync(input));
 		expect(cloud.client.createOrchestrator).toHaveBeenLastCalledWith("org-1", input);
+	});
+
+	it("does not settle for an offering read that started before the create", async () => {
+		const queryClient = new QueryClient();
+		void queryClient.fetchQuery({ queryKey: [...cloudMeQueryKey, undefined, undefined], queryFn: () => new Promise((resolve) => setTimeout(() => resolve(me([])), 20)) });
+		cloud.client.me.mockResolvedValue(me(["orchestrator.objectives"]));
+		const { result } = renderHook(() => useCreateCloudOrchestrator("org-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		await act(() => result.current.mutateAsync(input));
+		expect(cloud.client.createOrchestrator).toHaveBeenCalledWith("org-1", input);
 	});
 
 	it("fails rather than drop the template when the offering cannot be read", async () => {
