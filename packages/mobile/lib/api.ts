@@ -917,7 +917,7 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean; canCreate?: boolean }[];
 	devices: DeviceSummary[];
 	leases: { sessionId: string; device: { id: string } }[];
 };
@@ -953,8 +953,8 @@ export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pi
 	return { lease, leases };
 }
 
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+/** Leases (and boots, when it is off) a device for the session: a listed one, or one made for it (see `creatableDevices`). */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" } | { own: true; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;

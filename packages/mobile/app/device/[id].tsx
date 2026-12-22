@@ -9,7 +9,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleS
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
-import { clampPoint, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { clampPoint, creatableDevices, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
@@ -133,7 +133,8 @@ function SessionDeviceContent() {
 /**
  * No device yet, or it was given back: the machine's simulators and emulators,
  * running ones first, to open one for this session as the desktop does. One
- * another session holds says so and cannot be taken.
+ * another session holds says so and cannot be taken. A new one can be made too,
+ * when the machine can.
  */
 function DevicePicker({ config, sessionID, onOpened }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
@@ -148,20 +149,22 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	const [opening, setOpening] = useState<string>();
 	const foreground = useForeground();
 
+	// Paused while one opens: a device being made would be listed beside the row
+	// or button that is making it.
+	const paused = !foreground || opening !== undefined;
 	useEffect(() => {
-		if (!foreground) return;
+		if (paused) return;
 		const controller = new AbortController();
 		const stop = startSerialPoll(() => getDeviceStatus(config, { signal: controller.signal })
 			.then((next) => { setStatus(next); setLoadError(undefined); })
 			.catch((cause) => { if (!controller.signal.aborted) setLoadError(userFacingError(cause)); }), DEVICES_POLL_MS);
 		return () => { controller.abort(); stop(); };
-	}, [config, foreground]);
+	}, [config, paused]);
 
-	const open = (device: DeviceSummary) => {
-		haptics.tap();
-		setOpening(device.id);
+	const open = (key: string, device: Parameters<typeof openSessionDevice>[2]) => {
+		setOpening(key);
 		setOpenError(undefined);
-		void openSessionDevice(config, sessionID, { deviceId: device.id, platform: device.platform })
+		void openSessionDevice(config, sessionID, device)
 			.then((lease) => { if (lease) onOpened(lease); })
 			.catch((cause) => setOpenError(userFacingError(cause)))
 			.finally(() => setOpening(undefined));
@@ -177,6 +180,29 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	if (!status.enabled || status.state === "off") return <View style={styles.center}><EmptyState icon="smartphone" title="Device support is off" message="Turn it on from a session's Device tab on the desktop." /></View>;
 	if (status.state === "installing") return <View style={styles.center}><EmptyState icon="smartphone" title="Installing device tools…" busy /></View>;
 	if (status.state === "error") return <View style={styles.center}><EmptyState icon="alert-triangle" title="Device support could not start." message={status.error} /></View>;
+	const creatable = creatableDevices(status.platforms).map((device) => ({ ...device, key: `new-${device.platform}` }));
+	const make = ({ key, platform }: (typeof creatable)[number]) => open(key, { own: true, platform });
+	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
+	if (status.devices.length === 0 && creatable.length > 0) {
+		return <View style={styles.center}>
+			<EmptyState
+				icon="smartphone"
+				title="No simulators or emulators found"
+				message={footer}
+				action={creatable.map((device) => (
+					<Button
+						key={device.key}
+						title={device.label}
+						icon="plus"
+						variant={creatable.length > 1 ? "secondary" : undefined}
+						loading={opening === device.key}
+						disabled={opening !== undefined}
+						onPress={() => make(device)}
+					/>
+				))}
+			/>
+		</View>;
+	}
 	if (status.devices.length === 0) {
 		return <View style={styles.center}>{!status.platforms.some((platform) => platform.available)
 			? <EmptyState icon="smartphone" title="No phones connected" message={["Plug in an Android phone with USB debugging on.", missing].filter(Boolean).join("\n\n")} />
@@ -199,16 +225,27 @@ function DevicePicker({ config, sessionID, onOpened }: {
 				value={takenByOther ? `In use by ${owner}` : problem ? problem.short : device.booted && !device.physical ? "Running" : device.version}
 				disabled={takenByOther || problem !== undefined || opening !== undefined}
 				loading={opening === device.id}
-				onPress={() => open(device)}
+				onPress={() => { haptics.tap(); open(device.id, { deviceId: device.id, platform: device.platform }); }}
 				testID={`device-option-${device.id}`}
 			/>
 		);
 	};
-	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
+	const newRows = creatable.map((device) => (
+		<SettingsButtonRow
+			key={device.key}
+			icon="add"
+			label={device.label}
+			disabled={opening !== undefined}
+			loading={opening === device.key}
+			onPress={() => { haptics.tap(); make(device); }}
+			testID={`device-${device.key}`}
+		/>
+	));
+	const hasVirtual = virtual.length + newRows.length > 0;
 	return (
 		<SettingsForm testID="device-picker">
-			{phones.length > 0 ? <SettingsSection title="Connected phones" footer={virtual.length === 0 ? footer : undefined}>{phones.map(row)}</SettingsSection> : null}
-			{virtual.length > 0 ? <SettingsSection title={phones.length > 0 ? "Emulators and simulators" : "Open a device"} footer={footer}>{virtual.map(row)}</SettingsSection> : null}
+			{phones.length > 0 ? <SettingsSection title="Connected phones" footer={hasVirtual ? undefined : footer}>{phones.map(row)}</SettingsSection> : null}
+			{hasVirtual ? <SettingsSection title={phones.length > 0 ? "Emulators and simulators" : "Open a device"} footer={footer}>{virtual.map(row)}{newRows}</SettingsSection> : null}
 		</SettingsForm>
 	);
 }

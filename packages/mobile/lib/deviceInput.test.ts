@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
+import { clampPoint, creatableDevices, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -138,6 +138,17 @@ describe("missingPlatforms", () => {
 	it("is empty when both run, and names only the missing one otherwise", () => {
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: true }])).toBe("");
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: false }])).toBe("Android: Not available.");
+	});
+});
+
+describe("creatableDevices", () => {
+	it("offers only what the daemon says it can make", () => {
+		expect(creatableDevices([{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }]).map((device) => device.label)).toEqual(["New iPhone simulator", "New Android emulator"]);
+		expect(creatableDevices([{ platform: "ios" }, { platform: "android", canCreate: true }]).map((device) => device.platform)).toEqual(["android"]);
+	});
+
+	it("offers nothing on a daemon from before it could, which would open any free device instead", () => {
+		expect(creatableDevices([{ platform: "ios" }, { platform: "android" }])).toEqual([]);
 	});
 });
 
