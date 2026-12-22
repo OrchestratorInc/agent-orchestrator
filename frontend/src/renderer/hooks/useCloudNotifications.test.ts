@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,14 @@ vi.mock("./useMentionsOffered", () => ({ useMentionsOffered: () => offered.menti
 vi.mock("./useWorkspaceQuery", () => ({ cloudSessionsQueryKey: ["cloud-sessions"], sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"] }));
 vi.mock("./useOrchestratorChildren", () => ({ orchestratorChildrenQueryKey: ["orchestrator-children"] }));
 vi.mock("../lib/cloud-cp/stream-bridge", () => ({ subscribeNotificationEventsBridged: subscribeNotificationsMock, subscribeMyNotificationEventsBridged: subscribeMyNotificationsMock }));
-vi.mock("../lib/cloud-notification-hints", () => ({ subscribeCloudNotificationHints: () => () => undefined }));
+// The hints the terminal sockets deliver; a test publishes them through these listeners.
+const hints = vi.hoisted(() => ({ listeners: new Set<(hint: { eventId: string }) => void>() }));
+vi.mock("../lib/cloud-notification-hints", () => ({
+	subscribeCloudNotificationHints: (listener: (hint: { eventId: string }) => void) => {
+		hints.listeners.add(listener);
+		return () => { hints.listeners.delete(listener); };
+	},
+}));
 
 const at = (value: string) => Date.parse(value);
 const row = (overrides: Partial<{ id: string; createdAt: string; updatedAt: string; status: "unread" | "read" }> = {}) => ({
@@ -701,5 +708,244 @@ describe("the personal inbox (/me)", () => {
 		expect(subscribeNotificationsMock).not.toHaveBeenCalled();
 		stop();
 		hook.unmount();
+	});
+});
+
+describe("a burst of stream events or hints", () => {
+	/** Until the signal aborts, as an open stream does. */
+	const open = (signal?: AbortSignal) => new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve()));
+	const page = (latestSequence: number) => ({ items: [], unreadCount: 0, page: { hasMore: false }, latestSequence });
+	const meEvent = (sequence: number) => ({ sequence, orgId: "org-1", recipientUserId: "user-1", kind: "notification_created", notification: cloudRow({ id: `cntf_${sequence}` }), createdAt: "2026-07-21T10:00:00Z" });
+
+	/** A list read that answers only when the test releases it, as a slow control plane does. */
+	function slowList(latestSequence: number) {
+		const waiting: Array<() => void> = [];
+		const read = vi.fn(() => new Promise<ReturnType<typeof page>>((resolve) => { waiting.push(() => resolve(page(latestSequence))); }));
+		return { read, release: () => { for (const answer of waiting.splice(0)) answer(); } };
+	}
+
+	/** Renders the live list, and a session list query that counts its reads. */
+	function render(client: Record<string, unknown>) {
+		cloudCpMock.mockReturnValue({ client, ready: true, baseUrl: "https://cloud.test", userId: "user-1" });
+		const sessionReads = vi.fn(async () => []);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children);
+		const hook = renderHook(() => {
+			useQuery({ queryKey: ["cloud-sessions"], queryFn: sessionReads });
+			return useCloudNotifications("all");
+		}, { wrapper });
+		return { hook, sessionReads, queryClient };
+	}
+
+	/** Runs timers and promises until `done`, a millisecond at a time. */
+	async function until(done: () => boolean): Promise<void> {
+		for (let i = 0; i < 2000 && !done(); i++) await vi.advanceTimersByTimeAsync(1);
+		expect(done()).toBe(true);
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		resetCloudInboxSupport();
+		subscribeNotificationsMock.mockReset();
+		subscribeMyNotificationsMock.mockReset();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("reads an organization's list once for a replay of past events, and once after it, with the stream opened after the list's sequence", async () => {
+		const list = slowList(5);
+		let emit: (event: { sequence: number }) => void = () => undefined;
+		subscribeNotificationsMock.mockImplementation(async (options) => {
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const { hook, sessionReads } = render({ listNotifications: list.read, listMyNotifications: noInbox() });
+		await until(() => list.read.mock.calls.length === 1);
+		list.release();
+		await until(() => subscribeNotificationsMock.mock.calls.length === 1);
+		// It does not replay the organization's past events: it resumes after the list it shows.
+		expect(subscribeNotificationsMock.mock.calls[0]?.[0]).toMatchObject({ after: 5 });
+		expect(list.read).toHaveBeenCalledOnce();
+		const sessions = sessionReads.mock.calls.length;
+
+		// A replay of 500 events, as a stream opened without a cursor gets.
+		for (let sequence = 6; sequence < 506; sequence++) emit({ sequence });
+		await vi.advanceTimersByTimeAsync(10);
+		// One read under way for the whole burst, not one per event.
+		expect(list.read).toHaveBeenCalledTimes(2);
+		expect(sessionReads).toHaveBeenCalledTimes(sessions + 1);
+		list.release();
+		// One more after it, a second after the first began, for the events it may have missed.
+		await vi.advanceTimersByTimeAsync(980);
+		expect(list.read).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(20);
+		expect(list.read).toHaveBeenCalledTimes(3);
+		expect(sessionReads).toHaveBeenCalledTimes(sessions + 2);
+		list.release();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(list.read).toHaveBeenCalledTimes(3);
+		expect(sessionReads).toHaveBeenCalledTimes(sessions + 2);
+		hook.unmount();
+	});
+
+	it("reads the inbox once for a burst of /me events, and once after it", async () => {
+		const inbox = slowList(7);
+		let emit: (event: unknown) => void = () => undefined;
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const { hook } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		for (let sequence = 8; sequence < 58; sequence++) emit(meEvent(sequence));
+		await vi.advanceTimersByTimeAsync(10);
+		expect(inbox.read).toHaveBeenCalledTimes(2);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(inbox.read).toHaveBeenCalledTimes(3);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(inbox.read).toHaveBeenCalledTimes(3);
+		hook.unmount();
+	});
+
+	it("opens the /me stream again after the newest event it heard, without reading the inbox for a cursor", async () => {
+		const inbox = slowList(7);
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			// The first stream gives one event and closes.
+			if (subscribeMyNotificationsMock.mock.calls.length === 1) {
+				options?.onEvent(meEvent(9));
+				return;
+			}
+			await open(options?.signal);
+		});
+		const { hook } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 2);
+		expect(subscribeMyNotificationsMock.mock.calls[0]?.[0]).toMatchObject({ after: 7 });
+		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 9 });
+		hook.unmount();
+	});
+
+	it("opens no organization stream without a cursor, and opens it after the list's sequence once a read gives one", async () => {
+		let down = true;
+		const listNotifications = vi.fn(async () => {
+			if (down) throw new CloudCpError("Unavailable.", { status: 503 });
+			return page(12);
+		});
+		subscribeNotificationsMock.mockImplementation(async (options) => { await open(options?.signal); });
+		const { hook } = render({ listNotifications, listMyNotifications: noInbox() });
+		await vi.advanceTimersByTimeAsync(10_000);
+		// The control plane would replay every past event to a connection that names no start.
+		expect(subscribeNotificationsMock).not.toHaveBeenCalled();
+		// It tries again after a pause that doubles (2, 4, 8 s), not every second.
+		expect(listNotifications.mock.calls.length).toBeLessThanOrEqual(8);
+		down = false;
+		await vi.advanceTimersByTimeAsync(40_000);
+		expect(subscribeNotificationsMock).toHaveBeenCalledOnce();
+		expect(subscribeNotificationsMock.mock.calls[0]?.[0]).toMatchObject({ after: 12 });
+		hook.unmount();
+	});
+
+	it("reads once for a hint however many terminals deliver it, and once (and once after) for a run of hints", async () => {
+		const inbox = slowList(7);
+		subscribeMyNotificationsMock.mockImplementation(async (options) => { await open(options?.signal); });
+		const { hook, queryClient } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		const hint = (eventId: string) => { for (const listener of [...hints.listeners]) listener({ eventId }); };
+
+		// The same hint on five terminal sockets.
+		for (let socket = 0; socket < 5; socket++) hint("evt-1");
+		await vi.advanceTimersByTimeAsync(10);
+		expect(inbox.read).toHaveBeenCalledTimes(2);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(inbox.read).toHaveBeenCalledTimes(2);
+
+		// Fifty hints for 25 events, each delivered twice.
+		for (let id = 2; id < 52; id++) hint(`evt-${2 + (id % 25)}`);
+		await vi.advanceTimersByTimeAsync(10);
+		expect(inbox.read).toHaveBeenCalledTimes(3);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(inbox.read).toHaveBeenCalledTimes(4);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(inbox.read).toHaveBeenCalledTimes(4);
+
+		// A hint while the list is being read for another reason joins that read instead of starting another.
+		void queryClient.refetchQueries({ queryKey: cloudInboxQueryKey("https://cloud.test", "user-1") });
+		await vi.advanceTimersByTimeAsync(10);
+		expect(inbox.read).toHaveBeenCalledTimes(5);
+		hint("evt-99");
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(inbox.read).toHaveBeenCalledTimes(5);
+		inbox.release();
+		hook.unmount();
+	});
+
+	it("reads once more after a read that was under way when an event came, which may not have it", async () => {
+		const inbox = slowList(7);
+		let emit: (event: unknown) => void = () => undefined;
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const { hook, queryClient } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+
+		// The window's focus reads the inbox; the event comes before the answer.
+		void queryClient.refetchQueries({ queryKey: cloudInboxQueryKey("https://cloud.test", "user-1") });
+		await vi.advanceTimersByTimeAsync(10);
+		emit(meEvent(8));
+		await vi.advanceTimersByTimeAsync(10);
+		expect(inbox.read).toHaveBeenCalledTimes(2);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(inbox.read).toHaveBeenCalledTimes(3);
+		inbox.release();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(inbox.read).toHaveBeenCalledTimes(3);
+		hook.unmount();
+	});
+
+	it("reads again after a refresh that failed, and nothing more once the list is closed", async () => {
+		const inbox = slowList(7);
+		let emit: (event: unknown) => void = () => undefined;
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const { hook } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+
+		// The refresh and its three retries all fail.
+		for (let attempt = 0; attempt < 4; attempt++) inbox.read.mockRejectedValueOnce(new CloudCpError("Unavailable.", { status: 503 }));
+		emit(meEvent(8));
+		await vi.advanceTimersByTimeAsync(10_000);
+		const failed = inbox.read.mock.calls.length;
+		expect(failed).toBe(5);
+		emit(meEvent(9));
+		await until(() => inbox.read.mock.calls.length === failed + 1);
+
+		// Closed (or signed out) with a read under way and one more owed after it.
+		emit(meEvent(10));
+		hook.unmount();
+		inbox.release();
+		emit(meEvent(11));
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(inbox.read).toHaveBeenCalledTimes(failed + 1);
+		expect(hints.listeners.size).toBe(0);
 	});
 });
