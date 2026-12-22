@@ -34,7 +34,7 @@ const fixtures = vi.hoisted(() => {
 		freshInterfaceSwitch: interfaceSwitch,
 		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
-		navigation: { setOptions: vi.fn() },
+		navigation: { setOptions: vi.fn(), addListener: () => () => {}, getState: () => undefined },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 		alert: vi.fn(),
 		backOr: vi.fn(),
@@ -79,6 +79,7 @@ vi.mock("expo-router", async () => {
 		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
+		useRoute: () => ({ key: "terminal" }),
 		useRouter: () => fixtures.router,
 	};
 });
