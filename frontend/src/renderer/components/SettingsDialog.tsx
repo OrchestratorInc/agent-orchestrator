@@ -244,8 +244,9 @@ function useSettingsLayer(
 	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
 		const finish = () => {
-			closeSettings();
-			afterClose?.();
+			if (!afterClose) return closeSettings();
+			useUiStore.getState().leaveSettings();
+			afterClose();
 		};
 		if (isProjectSettings) {
 			if (closeWhenSavedRef.current) return;

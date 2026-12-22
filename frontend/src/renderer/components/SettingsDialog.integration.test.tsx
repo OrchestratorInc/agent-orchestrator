@@ -118,6 +118,7 @@ describe("Settings recovery modal integration", () => {
 			await userEvent.click(await screen.findByRole("button", { name: "Go to home" }));
 			await waitFor(() => expect(put).toHaveBeenCalled());
 			expect(goHome).not.toHaveBeenCalled();
+			act(() => useUiStore.getState().openGlobalSettings("shortcuts", { preserveProject: true }));
 			finishSave();
 			await waitFor(() => expect(goHome).toHaveBeenCalledOnce());
 		} else if (dismiss === "Escape") await userEvent.keyboard("{Escape}");

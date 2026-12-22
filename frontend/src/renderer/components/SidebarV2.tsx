@@ -2740,7 +2740,7 @@ function OrchestratorsSection({
 							<Plus aria-hidden="true" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent>{t("projectBots.create.title")}</TooltipContent>
+					<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
 				</Tooltip>
 				<DropdownMenu>
 					<Tooltip>
