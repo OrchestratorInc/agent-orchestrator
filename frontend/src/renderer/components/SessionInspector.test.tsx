@@ -9801,6 +9801,19 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("opens a PR tab for a PR one of a bot's sessions owns", () => {
+    useUiStore.setState({ developerMode: true });
+    const worker = { ...session([pr(15, "open", { url: "https://github.com/acme/repo/pull/15" })]), id: "worker-1" };
+    renderWithQuery(<SessionInspector orchestrator session={session([])} prSessions={[worker]} view="pr:https://github.com/acme/repo/pull/15" />);
+    expect(screen.getByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens no PR tab for a PR no listed session owns", () => {
+    useUiStore.setState({ developerMode: true });
+    renderWithQuery(<SessionInspector orchestrator session={session([])} prSessions={[]} view="pr:https://github.com/acme/repo/pull/15" />);
+    expect(screen.queryByRole("tab", { name: /^Pull request #15,/ })).not.toBeInTheDocument();
+  });
+
   it("matches the PR asked for by its canonical URL, not its exact spelling", () => {
     useUiStore.setState({ developerMode: true });
     const summaryOnly = prSummary(15, "open");

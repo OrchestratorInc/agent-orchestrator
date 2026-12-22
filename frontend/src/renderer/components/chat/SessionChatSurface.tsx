@@ -137,6 +137,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
+	pullRequestPanelSessions,
 	headerActions,
 	sessionTabAction,
 	tabStripAction,
@@ -232,6 +233,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** A bot's chat: the sessions whose PRs open in this chat's own right sidebar. */
+	pullRequestPanelSessions?: readonly WorkspaceSession[];
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
 	tabStripAction?: ReactNode;
@@ -721,7 +724,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
-	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId, pullRequestPanelSessions);
 	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
 		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&

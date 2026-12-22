@@ -93,6 +93,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		return () => observer.disconnect();
 	}, [enabled, splitRef]);
 
+	// The rail's Browser opens the chat's links; the rail holds it, so the chat reaches it through here.
+	const browserLink = useRef<((uri: string) => Promise<void>) | undefined>(undefined);
+	const openLinkInBrowser = useCallback(async (uri: string) => { await browserLink.current?.(uri); }, []);
+	const setBrowserLink = useCallback((open: ((uri: string) => Promise<void>) | undefined) => { browserLink.current = open; }, []);
 	// Stable, so the chat's Subagents hookup is not rebuilt on every render.
 	const panelOpenChange = useRef(onPanelOpenChange);
 	panelOpenChange.current = onPanelOpenChange;
@@ -146,7 +150,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
 		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles },
+		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles: openFiles, onOpenLinkInBrowser: openLinkInBrowser },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -188,6 +192,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				})}
 				onOpenArtifact={openArtifact}
 				onOpenView={openView}
+				onBrowserLink={setBrowserLink}
+				prSessions={botSessions}
 				panelOpen={panelOpen}
 				settledClosed={settledClosed}
 				sideChatView={showSideChatTab ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSideChatContainer} /> : undefined}
@@ -204,7 +210,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
  * view, the one its session page shows, so what the bot opens with
  * `ao preview` is there; a new preview opens the tab, as on the session page.
  */
-function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView }: {
+function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView, onBrowserLink, prSessions }: {
 	home: WorkspaceSession;
 	hostId?: string;
 	panelOpen: boolean;
@@ -216,6 +222,8 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	onArtifactRequestConsumed: (key: number) => void;
 	onOpenArtifact: (target: { feedback?: boolean; path: string }) => void;
 	onOpenView: (view: InspectorView) => void;
+	onBrowserLink: (open: ((uri: string) => Promise<void>) | undefined) => void;
+	prSessions: readonly WorkspaceSession[];
 }) {
 	const uiKey = sessionUiKey(home.id, hostId ?? home.hostId);
 	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
@@ -235,6 +243,11 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		previewUrl,
 		previewRevision: home.previewRevision,
 	});
+	const openBrowserLink = browserView.openLink;
+	useEffect(() => {
+		onBrowserLink(openBrowserLink);
+		return () => onBrowserLink(undefined);
+	}, [onBrowserLink, openBrowserLink]);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: home.id,
 		hostId,
@@ -267,6 +280,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			sideChatView={sideChatView}
 			subagentsView={subagentsView}
 			summaryTab={summaryTab}
+			prSessions={prSessions}
 		/>
 	);
 }
