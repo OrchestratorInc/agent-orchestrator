@@ -5,10 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,7 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -68,7 +70,30 @@ type relay struct {
 }
 
 // Run serves Orchestrator's tools, or relays to the HTTP tool server the environment names.
+//
+// A runtime failure or panic also leaves a helper record for the daemon to
+// report, since ao-mcp has no Sentry client of its own.
 func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
+	_, dataDir, _, pathErr := config.ResolvePaths()
+	if pathErr != nil {
+		dataDir = ""
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			helpererrors.WritePanic(dataDir, helpererrors.ProcessMCP, recovered)
+			panic(recovered)
+		}
+	}()
+	err := run(ctx, in, out, version)
+	// A daemon that is down or restarting is expected, not an ao-mcp fault.
+	var netErr *net.OpError
+	if !errors.As(err, &netErr) {
+		helpererrors.WriteError(dataDir, helpererrors.ProcessMCP, err)
+	}
+	return err
+}
+
+func run(ctx context.Context, in io.Reader, out io.Writer, version string) error {
 	authorization := os.Getenv(EnvRelayAuthorization)
 	if token := os.Getenv(EnvConnectorToken); authorization == "" && token != "" {
 		authorization = "Bearer " + token
@@ -79,29 +104,34 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 	if target := os.Getenv(EnvRelayURL); target != "" {
 		return Relay(ctx, in, out, target, authorization)
 	}
-	return Serve(ctx, in, out, NewDaemonClient(), version)
+	daemon := NewDaemonClient()
+	s := newServer(daemon, SessionConfigFromEnv(), version)
+	var reports sync.WaitGroup
+	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
+	defer reports.Wait()
+	return s.serve(ctx, in, out)
 }
 
 // Launch asks the daemon at target for the command of a connector and runs it on the given streams.
 func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, authorization string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the connector did not start: %s", strings.TrimSpace(string(body)))
+		return errors.Errorf("the connector did not start: %s", strings.TrimSpace(string(body)))
 	}
 	var spec struct {
 		Command string            `json:"command"`
@@ -125,7 +155,7 @@ func Launch(ctx context.Context, in io.Reader, out, errOut io.Writer, target, au
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	return cmd.Run()
+	return errors.WithStack(cmd.Run())
 }
 
 // Relay passes MCP messages from in to the HTTP tool server at target and writes its answers on out, until in ends.
@@ -168,7 +198,7 @@ func Relay(ctx context.Context, in io.Reader, out io.Writer, target, authorizati
 			return nil
 		}
 		if err != nil {
-			return err
+			return errors.WithStack(err)
 		}
 	}
 }
@@ -264,7 +294,7 @@ func (r *relay) restart(ctx context.Context, lost string) (err error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRelayMessage))
 		_ = resp.Body.Close()
 		if resp.StatusCode >= http.StatusBadRequest {
-			return fmt.Errorf("the tool server answered %s", resp.Status)
+			return errors.Errorf("the tool server answered %s", resp.Status)
 		}
 		if id := resp.Header.Get("Mcp-Session-Id"); id != "" {
 			r.mu.Lock()
@@ -291,7 +321,7 @@ func (r *relay) post(ctx context.Context, line []byte, msg mcpRequest) (answered
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return false, fmt.Errorf("the tool server answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return false, errors.Errorf("the tool server answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	if id := resp.Header.Get("Mcp-Session-Id"); id != "" {
 		r.mu.Lock()

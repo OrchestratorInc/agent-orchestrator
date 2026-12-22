@@ -5,6 +5,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
+import { daemonSideChatBackend } from "./sideChatBackend";
 import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import { useUiStore } from "../../stores/ui-store";
 import { aoBridge } from "../../lib/bridge";
@@ -296,6 +297,100 @@ describe("side delivery draft ownership", () => {
 		});
 	});
 
+	it("waits for a pasted file still staging before sending the question", async () => {
+		let staged!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { staged = resolve; }));
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "what is this?"));
+		let attaching!: Promise<void>;
+		let sending!: Promise<void>;
+		act(() => {
+			attaching = hook.result.current.attachFiles("side", [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+			sending = hook.result.current.send("side", "what is this?");
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		expect(post).not.toHaveBeenCalled();
+		await act(async () => { staged(["/scratch/notes.txt"]); await attaching; });
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.resources).toEqual([{ uri: "/scratch/notes.txt", name: "notes.txt" }]);
+		await act(async () => { accept({}); await sending; });
+	});
+
+	it("keeps the question unsent when a file staged before it fails", async () => {
+		let failStage!: (error: Error) => void;
+		const stage = vi.fn(() => new Promise<string[]>((_, fail) => { failStage = fail; }));
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "what is this?"));
+		let sending!: Promise<void>;
+		act(() => {
+			void hook.result.current.attachFiles("side", [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+			sending = hook.result.current.send("side", "what is this?");
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		await act(async () => { failStage(new Error("upload failed")); await sending; });
+		expect(post).not.toHaveBeenCalled();
+		expect(hook.result.current.error).toBeDefined();
+		await waitFor(() => expect(put.mock.calls.some(([, options]) => JSON.parse(options.body.contentJson).text === "what is this?")).toBe(true));
+	});
+
+	describe("with a backend that caps files per message", () => {
+		const capped = { ...daemonSideChatBackend, maxAttachments: 3 };
+		const file = (name: string) => new File([name], name, { type: "text/plain" });
+		const renderCapped = (stage: (items: unknown[]) => Promise<string[]>) =>
+			renderHook(() => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, capped));
+
+		it("refuses files beyond the cap, counting uploads still in flight", async () => {
+			let staged!: (paths: string[]) => void;
+			const stage = vi.fn(() => new Promise<string[]>((resolve) => { staged = resolve; }));
+			const hook = renderCapped(stage);
+			await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+			let first!: Promise<void>;
+			act(() => {
+				first = hook.result.current.attachFiles("side", [file("a.txt"), file("b.txt")]);
+				void hook.result.current.attachFiles("side", [file("c.txt"), file("d.txt")]);
+			});
+			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+			await waitFor(() => expect(hook.result.current.error).toBeDefined());
+			await act(async () => { staged(["/scratch/a.txt", "/scratch/b.txt"]); await first; });
+			await act(async () => { await hook.result.current.attachFiles("side", [file("e.txt"), file("f.txt")]); });
+			expect(stage).toHaveBeenCalledOnce();
+		});
+
+		it("keeps a restored draft over the cap unsent", async () => {
+			const restored = { version: 1, text: "four files", references: [], attachments: ["a", "b", "c", "d"].map((name) => ({ id: name, path: `/scratch/${name}`, name, mimeType: "text/plain", bytes: 1 })) };
+			const list = get.getMockImplementation()!;
+			get.mockImplementation(async (path: string) => path.endsWith("/draft") ? { data: { contentJson: JSON.stringify(restored) } } : list(path));
+			const hook = renderCapped(vi.fn(async () => []));
+			await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+			act(() => { void hook.result.current.send("side", "four files"); });
+			await waitFor(() => expect(hook.result.current.error).toBeDefined(), { timeout: 3000 });
+			expect(post).not.toHaveBeenCalled();
+		});
+	});
+
+	it("does not dispatch a question whose receipt could not be saved durably", async () => {
+		let storageFull = true;
+		const unsaved = {
+			...daemonSideChatBackend,
+			saveDraft: (sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean, durable?: boolean) =>
+				durable && storageFull ? Promise.resolve({ error: new Error("not saved") }) : daemonSideChatBackend.saveDraft(sessionId, sideId, contentJson, isCurrent),
+		};
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false, true, undefined, undefined, true, undefined, unsaved));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		act(() => hook.result.current.setQuestionDraft("side", "keep me"));
+		await act(async () => { await hook.result.current.send("side", "keep me"); });
+		expect(post).not.toHaveBeenCalled();
+		expect(hook.result.current.error).toBeDefined();
+		storageFull = false;
+		let retry!: Promise<void>;
+		act(() => { retry = hook.result.current.send("side", ""); });
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.text).toBe("keep me");
+		await act(async () => { accept({}); await retry; });
+	});
+
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
@@ -435,6 +530,44 @@ describe("side panel navigation and recovery", () => {
 		remove.mockResolvedValue({});
 	});
 
+	it.each([
+		["keeps loaded history when a tab is chosen again", "latest", true, true],
+		["drops loaded history a returning tab cannot join without a gap", "much-later", true, false],
+		["drops loaded history the open tab cannot join without a gap", "much-later", false, false],
+	])("%s", async (_name, newest, leaves, kept) => {
+		const normalGet = get.getMockImplementation()!;
+		let latest = "latest";
+		const page = (id: string, name: string, second: number, hasMore: boolean) => ({ data: { snapshot: {
+			side: panelSides.find((side) => side.id === id), activities: [], hasMore,
+			turns: [{ id: `${id}-${name}`, state: "completed", createdAt: `2026-01-01T00:00:0${second}Z` }],
+			messages: [{ id: `${id}-${name}-message`, turnId: `${id}-${name}`, role: "assistant", text: `${name} answer ${id}`, revision: 1, sequence: second, createdAt: `2026-01-01T00:00:0${second}Z` }],
+		} } });
+		get.mockImplementation(async (path, options) => {
+			if (!path.endsWith("/{sideId}")) return normalGet(path, options);
+			const id = options.params.path.sideId;
+			return options.params.query?.before ? page(id, "older", 1, false) : page(id, latest, latest === "latest" ? 2 : 3, true);
+		});
+		await act(async () => { render(<SidePanelHarness />); });
+		await userEvent.click(await screen.findByRole("button", { name: "Load earlier messages" }));
+		await screen.findByText("older answer side");
+		if (leaves) {
+			await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+			await screen.findByText("latest answer other");
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+		}
+		latest = newest;
+		const reads = get.mock.calls.length;
+		if (leaves) await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		else act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		await waitFor(() => expect(get.mock.calls.slice(reads).some(([path]) => path.endsWith("/{sideId}"))).toBe(true));
+		await screen.findByText(`${newest} answer side`);
+		if (kept) expect(screen.getByText("older answer side")).toBeInTheDocument();
+		else {
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
+		}
+	});
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
 		const pending = new Map<string, (value: object) => void>();
@@ -488,7 +621,7 @@ describe("side panel navigation and recovery", () => {
 		await act(async () => pending.get("side")!(page("side", true)));
 		expect(screen.queryByText("Old answer side")).not.toBeInTheDocument();
 		const count = get.mock.calls.filter(([, opts]) => opts?.params?.query?.before).length;
-		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		await userEvent.click(screen.getByRole("button", { name: "Loading" }));
 		expect(get.mock.calls.filter(([, opts]) => opts?.params?.query?.before)).toHaveLength(count);
 		await act(async () => pending.get("other")!(page("other", true)));
 		expect(await screen.findByText("Old answer other")).toBeInTheDocument();

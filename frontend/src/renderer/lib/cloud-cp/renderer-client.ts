@@ -7,6 +7,7 @@ import { appI18n } from "../../i18n";
 import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cloud-free";
 import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
 import { openCloudUpgrade } from "../cloud-upgrade";
+import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
 
 type CloudCpBridgeRequest = (init: {
@@ -54,7 +55,7 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 	// and errors through unchanged. Creates carry the person's language, time
 	// zone and color scheme for the session's browser where the control plane
 	// takes them.
-	return instrumentCloudClient(withBrowserPreferences(createCloudCpClient({
+	const client = withBrowserPreferences(createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
 		fetchImpl: cloudCpFetch,
@@ -63,7 +64,12 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
-	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId)));
+	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId));
+	return instrumentCloudClient({
+		...client,
+		subscribeSideChatEvents: (orgId, sessionId, sideChatId, options) =>
+			subscribeSideChatEventsBridged({ baseUrl, orgId, sessionId, sideChatId, ...options }),
+	});
 }
 
 /**

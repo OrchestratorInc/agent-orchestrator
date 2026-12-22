@@ -7,7 +7,7 @@
 // that tests and styles can target without depending on the library.
 //
 // Generated from the lucide names the app used; add new icons by hand.
-import { forwardRef, useId, type ForwardRefExoticComponent, type ReactNode, type RefAttributes, type SVGProps } from "react";
+import { forwardRef, useId, type ForwardRefExoticComponent, type HTMLAttributes, type ReactNode, type RefAttributes, type SVGProps } from "react";
 import { EDITORIAL_STROKE, EDITORIAL_VIEWBOX, editorialIcons } from "./icons/editorial";
 import {
 	At as MynaAt,
@@ -100,6 +100,7 @@ import {
 } from "@mynaui/icons-react";
 import {
 	ArrowDownUp as LucideArrowDownUp,
+	AudioLines as LucideAudioLines,
 	FileText as LucideFileText,
 	Globe as LucideGlobe,
 	Search as LucideSearch,
@@ -134,7 +135,6 @@ import {
 	Quote as LucideQuote,
 	Regex as LucideRegex,
 	RotateCcw as LucideRotateCcw,
-	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
@@ -239,6 +239,7 @@ export const ArrowUp = fromEditorial(editorialIcons.ArrowUp, "arrow-up");
 export const ArrowUpFromLine = fromMyna(MynaUpload, "arrow-up-from-line");
 export const ArrowUpRight = fromEditorial(editorialIcons.ArrowUpRight, "arrow-up-right");
 export const AtSign = fromMyna(MynaAt, "at-sign");
+export const AudioLines = fromLucide(LucideAudioLines, "audio-lines");
 export const BadgeCheck = fromMyna(MynaCheckWaves, "badge-check", "full");
 export const Ban = fromEditorial(editorialIcons.Ban, "ban");
 export const Bell = fromEditorial(editorialIcons.Bell, "bell");
@@ -424,7 +425,6 @@ export const Regex = fromLucide(LucideRegex, "regex");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
-export const Route = fromLucide(LucideRoute, "route");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
 export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
@@ -510,10 +510,12 @@ export const AgentZap: AppIcon = forwardRef<SVGSVGElement, AppIconProps>(({ abso
 			aria-hidden={rest["aria-label"] ? undefined : true}
 			style={{ aspectRatio: `${AGENT_ZAP_WIDTH} / 21.6`, ...style }}
 			{...rest}
-			className={cn("icon", "icon-agent-zap", className)}
+			className={cn("icon", className)}
 		>
 			<mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="24">
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<rect x="0" y="0" width="40" height="24" fill="white" />
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<path d={BOLT} transform={bolt} fill="black" stroke="black" strokeWidth={stroke * 3} />
 			</mask>
 			{/* Lucide's bot. Its own fill="none" keeps it an outline when the icon is filled. */}
@@ -554,3 +556,31 @@ export const EllipsisVertical = fromMyna(MynaDotsVertical, "ellipsis-vertical");
 export const Cog = fromMyna(MynaCog, "cog");
 export const Layers = fromEditorial(editorialIcons.Layers, "layers");
 export const SquarePen = fromMyna(MynaEdit, "square-pen");
+
+/**
+ * A spinning icon whose spin runs on the compositor. Chromium cannot composite
+ * an animation on an SVG element, so `animate-spin` on the icon itself restyles
+ * and repaints it on the main thread every frame: about a fifth of a core per
+ * spinner on a 120 Hz display, for as long as an agent works. Here a span takes
+ * the icon's box and every class (size, margin, colour, `animate-spin`,
+ * `motion-reduce:*`) and spins; the icon fills it. `block align-middle` is what
+ * Tailwind's preflight gives an <svg>, so the box lays out as the icon did.
+ * Use it for spinners that stay up while work runs; the icon must be sized by
+ * `className`, not by a parent's `[&_svg]` rule.
+ */
+export function SpinningIcon({ icon: Icon, className, iconProps, ...rest }: {
+	icon: AppIcon;
+	className?: string;
+	iconProps?: AppIconProps;
+} & Omit<HTMLAttributes<HTMLSpanElement>, "children"> & Record<`data-${string}`, string | undefined>) {
+	return (
+		<span
+			role={rest["aria-label"] || rest["aria-labelledby"] ? "img" : undefined}
+			{...rest}
+			className={cn("block align-middle", className)}
+			data-spinning-icon=""
+		>
+			<Icon aria-hidden="true" {...iconProps} className="size-full" />
+		</span>
+	);
+}

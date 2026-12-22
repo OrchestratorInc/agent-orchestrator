@@ -34,7 +34,6 @@ import { noDragStyle, PageTopbarActions } from "./PageTopbar";
 import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ContinueInCloudButton } from "./cloud-suggestions/ContinueInCloudButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
@@ -144,7 +143,7 @@ export function SessionTopbarActions({
 								}}
 								variant="quiet"
 							>
-								<OrchestratorReplyIcon className="size-icon-md" reply={orchestratorReply} surface="topbar" />
+								<OrchestratorReplyIcon className="size-icon-sm" reply={orchestratorReply} surface="topbar" />
 								<span data-compact-label>{t("shell.orchestrator")}</span>
 							</Button>
 						</span>
@@ -157,8 +156,6 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* A running local worker moves to Orchestrator Cloud in one click. */}
-			{session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
@@ -215,7 +212,7 @@ export function SessionTopbarActions({
 								style={noDragStyle}
 								variant="quiet"
 							>
-								<LayoutDashboard className="size-icon-md" aria-hidden="true" />
+								<LayoutDashboard className="size-icon-sm" aria-hidden="true" />
 								<span data-compact-label>{t("shell.board")}</span>
 							</Button>
 						</TooltipTrigger>
@@ -235,7 +232,7 @@ export function SessionTopbarActions({
 									}}
 									variant="primary"
 								>
-									<Plus className="size-icon-md" aria-hidden="true" />
+									<Plus className="size-icon-sm" aria-hidden="true" />
 									<span data-compact-label>{t("newTask.task")}</span>
 								</Button>
 							</span>

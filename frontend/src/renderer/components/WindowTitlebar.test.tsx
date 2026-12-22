@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "./ui/tooltip";
@@ -19,10 +19,6 @@ vi.mock("@tanstack/react-router", () => ({
     },
   }),
   useCanGoBack: () => false,
-}));
-
-vi.mock("./TitlebarNav", () => ({
-  useCanGoForward: () => false,
 }));
 
 describe("WindowTitlebar", () => {
@@ -57,24 +53,25 @@ describe("WindowTitlebar", () => {
     }
   });
 
-  it("renders custom Windows controls and dispatches window actions", async () => {
+  it("leaves minimize, maximize and close to the native caption", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
+    render(<TooltipProvider><WindowTitlebar /></TooltipProvider>);
+    expect(screen.getByRole("navigation", { name: "Menu bar" })).toBeVisible();
+    for (const name of ["Minimize", "Maximize / Restore", "Close"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+  });
 
-    render(
-      <TooltipProvider>
-        <WindowTitlebar />
-      </TooltipProvider>,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Minimize" }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Maximize / Restore" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    expect(actionMock).toHaveBeenNthCalledWith(1, "window.minimize");
-    expect(actionMock).toHaveBeenNthCalledWith(2, "window.maximize");
-    expect(actionMock).toHaveBeenNthCalledWith(3, "window.close");
+  it("puts the V2 home control in the Windows titlebar", async () => {
+    const { WindowTitlebar } = await loadWindowTitlebar();
+    const { useUiStore } = await import("../stores/ui-store");
+    useUiStore.setState({ isSidebarOpen: true });
+    const onHome = vi.fn();
+    render(<TooltipProvider><WindowTitlebar onHome={onHome} /></TooltipProvider>);
+    const home = screen.getByRole("button", { name: "Go to home" });
+    expect(home.closest(".window-titlebar")).not.toBeNull();
+    await userEvent.click(home);
+    expect(onHome).toHaveBeenCalledOnce();
   });
 
   it("shows only View and Help in the top menu", async () => {
@@ -138,33 +135,6 @@ describe("WindowTitlebar", () => {
     expect(back).toBeDisabled();
   });
 
-  it("switches the maximize control to a restore icon when the window is maximized", async () => {
-    let reportMaximized: ((maximized: boolean) => void) | undefined;
-    window.ao!.window.isMaximized = vi.fn().mockResolvedValue(false);
-    window.ao!.window.onMaximized = (listener) => {
-      reportMaximized = listener;
-      return () => undefined;
-    };
-    const { WindowTitlebar } = await loadWindowTitlebar();
-
-    render(
-      <TooltipProvider>
-        <WindowTitlebar />
-      </TooltipProvider>,
-    );
-    const maximizeButton = screen.getByRole("button", {
-      name: "Maximize / Restore",
-    });
-    await waitFor(() =>
-      expect(maximizeButton.querySelector(".icon-square")).not.toBeNull(),
-    );
-
-    reportMaximized?.(true);
-    await waitFor(() =>
-      expect(maximizeButton.querySelector(".icon-copy")).not.toBeNull(),
-    );
-  });
-
   it.each(["Linux x86_64", "MacIntel"])(
     "does not render Windows controls on %s",
     async (platform) => {
@@ -220,7 +190,7 @@ describe("WindowTitlebar", () => {
     const css = readFileSync("src/renderer/styles.css", "utf8");
     const tokens = readFileSync("src/styles/tokens.css", "utf8");
 
-    expect(css).toContain(".platform-windows .window-titlebar__controls");
+    expect(css).toContain("width: env(titlebar-area-width,");
     expect(css).toMatch(
       /html\[data-native-browser-composition="true"\]\[data-ao-platform="win32"\] \.browser-popout-overlay,\s*html\[data-native-browser-composition="true"\]\[data-ao-platform="win32"\] \.files-popout-overlay\s*{\s*top: var\(--size-window-titlebar\);/s,
     );

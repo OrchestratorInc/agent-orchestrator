@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // These ID types are distinct string types so they can't be swapped at a call
@@ -17,6 +18,11 @@ type (
 	IssueID string
 )
 
+// StandaloneLinkProject matches the desktop scratchpad workspace id.
+// ao://sessions/{project}/{session} needs two segments, and a standalone
+// session has no project. The app routes this id to /sessions/{session}.
+const StandaloneLinkProject ProjectID = "__standalone__"
+
 // SessionKind distinguishes a worker session from an orchestrator session.
 type SessionKind string
 
@@ -24,9 +30,9 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
-	// KindBot is a bot's long-lived home session. It is separate from
-	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
-	KindBot SessionKind = "bot"
+	// KindSubagent is a helper another session started. It is a chat, is left
+	// out of session lists, and ends with its parent.
+	KindSubagent SessionKind = "subagent"
 )
 
 // ConversationCheckpointState records which main-turn boundaries AO has
@@ -97,6 +103,15 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
+
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
 	return k == "" || k == RequestedOutputArtifact
@@ -125,6 +140,12 @@ const (
 
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
+
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
 
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
@@ -169,9 +190,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -346,6 +370,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, had a manual desktop merge, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`
@@ -425,6 +451,16 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// PreviewSession carries only the fields used by the frequent preview scan.
+type PreviewSession struct {
+	ID              SessionID
+	Kind            SessionKind
+	IsTerminated    bool
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -438,14 +474,17 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
-	// BotID is set on every session a bot starts, including its home session.
-	// Bot sessions have no project.
-	BotID BotID `json:"botId,omitempty"`
-	// BotRepoID is which of the bot's repos the session works in. Empty for
-	// the home session, a scratch session, or after the repo was removed.
-	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool   `json:"-"`
+	OwnerID       string `json:"-"`
+	OwnerName     string `json:"ownerName,omitempty"`
+	// WorkspaceLayout is the folder shape the session was created with.
+	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
+	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
+	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -505,7 +544,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
@@ -661,12 +700,20 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		// Orchestrators and bot home sessions stay awake: workers report to them.
-		s.Kind != KindOrchestrator && s.Kind != KindBot &&
+		// Orchestrators stay awake: workers report to them.
+		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
+}
+
+// LiveSubagent is an unarchived subagent's parent and state.
+type LiveSubagent struct {
+	ID              SessionID
+	ParentSessionID SessionID
+	Activity        ActivityState
+	ProvisionState  SessionProvisionState
 }
 
 // SessionProvisionState is a session's start-up progress.
@@ -705,6 +752,12 @@ func (s SessionProvisionState) IsProvisioning() bool {
 
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
+
+// BorrowsWorkspace reports a subagent that works in its parent's folder. Its
+// own WorkspacePath stays empty, so no cleanup can reach that folder.
+func (s SessionRecord) BorrowsWorkspace() bool {
+	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose
 // and kept the session stopped. That launch's runtime is gone by design, so its

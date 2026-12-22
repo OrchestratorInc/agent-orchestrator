@@ -68,8 +68,15 @@ func (s *timeoutProbeSessionService) Spawn(ctx context.Context, _ ports.SpawnCon
 }
 
 func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.SessionID) (domain.SessionRecord, error) {
-	s.previewBudget <- remainingRequestBudget(ctx)
+	if s.previewBudget != nil {
+		s.previewBudget <- remainingRequestBudget(ctx)
+	}
 	return domain.SessionRecord{}, errors.New("probe only")
+}
+
+func (s *timeoutProbeSessionService) ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, err := s.GetRecord(ctx, id)
+	return rec, false, err
 }
 
 // recordBudget is the deadline GetRecord saw. The route has run by the time it
@@ -190,6 +197,19 @@ func TestAgentBrowserProxyHasNoRequestTimeout(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/agent-browser/ws/cdp", nil))
 	if budget := svc.recordBudget(t); budget != 0 {
 		t.Fatalf("agent browser budget = %s, want no deadline", budget)
+	}
+}
+
+func TestServedFilesHaveNoRequestTimeout(t *testing.T) {
+	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
+	router := NewRouterWithControl(config.Config{RequestTimeout: 250 * time.Millisecond}, discardLogger(), nil, APIDeps{Sessions: svc}, ControlDeps{})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, path := range []string{"preview/files/clip.mp4", "preview/artifacts/clip.mp4", "artifact-files/clip.mp4"} {
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/api/v1/sessions/ao-1/"+path, nil))
+			if budget := svc.recordBudget(t); budget != 0 {
+				t.Errorf("%s %s budget = %s, want no deadline", method, path, budget)
+			}
+		}
 	}
 }
 

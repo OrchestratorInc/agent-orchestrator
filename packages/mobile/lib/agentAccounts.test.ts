@@ -6,7 +6,7 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { accountUsageAccessibilityLabel, agentAccountInitial, agentAccountLabel, agentAccountOptions, agentAccountPeakUsage, agentAccountProvider, agentAccountUsageSeverity, agentAccountUsageSummary, getAgentAccounts, getSessionAgentAccount, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "./agentAccounts";
+import { accountUsageAccessibilityLabel, agentAccountInitial, agentAccountLabel, agentAccountOptions, agentAccountPeakUsage, agentAccountProviderFor, agentAccountUsageSeverity, agentAccountUsageSummary, forgetAgentAccountHarnesses, getAgentAccounts, getSessionAgentAccount, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "./agentAccounts";
 import { delegateTask, spawnSession } from "./api";
 import type { ServerConfig } from "./config";
 
@@ -69,7 +69,7 @@ describe("agent account usage", () => {
 });
 
 describe("agent accounts on mobile", () => {
-	beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+	beforeEach(() => { forgetAgentAccountHarnesses(); vi.stubGlobal("fetch", vi.fn()); });
 	afterEach(() => vi.unstubAllGlobals());
 
 	it("lists one provider's accounts and the one a session runs on", async () => {
@@ -80,13 +80,53 @@ describe("agent accounts on mobile", () => {
 				{ id: "c2", provider: "claude", signedIn: false, default: false },
 			] }))
 			.mockResolvedValueOnce(json({ claude: "c2", codex: "x1" }));
-		const accounts = await getAgentAccounts(cfg, agentAccountProvider("claude-code")!);
+		const accounts = await getAgentAccounts(cfg, "claude-code");
 		expect(agentAccountOptions(accounts)).toEqual([
 			{ id: "c1", title: "a@x.dev", detail: "Default", disabled: false },
 			{ id: "c2", title: "OAuth token", detail: "Signed out", disabled: true },
 		]);
 		expect(await getSessionAgentAccount(cfg, "ao 1", "claude")).toBe("c2");
 		expect(vi.mocked(fetch).mock.calls[1][0]).toBe("http://ao.test:3011/api/v1/agents/accounts/sessions/ao%201");
+	});
+
+	// The daemon names each account's harness, so an agent it adds accounts
+	// for needs no change here: agy today, any other one tomorrow.
+	it("lists any harness's accounts by the harness the daemon names", async () => {
+		const accounts = [
+			{ id: "device-agy", provider: "agy", harness: "agy", device: true, signedIn: true, default: true },
+			{ id: "device-gemini", provider: "gemini", harness: "gemini-cli", device: true, signedIn: true, default: true },
+			{ id: "g2", provider: "gemini", harness: "gemini-cli", email: "g@x.dev", signedIn: true, default: false },
+			{ id: "c1", provider: "claude", harness: "claude-code", email: "a@x.dev", signedIn: true, default: true },
+		];
+		vi.mocked(fetch).mockImplementation(async () => json({ accounts }));
+		expect(agentAccountOptions(await getAgentAccounts(cfg, "agy"))).toEqual([{ id: "device-agy", title: "AGY CLI login", detail: "Default", disabled: false }]);
+		expect(agentAccountOptions(await getAgentAccounts(cfg, "gemini-cli")).map((option) => option.title)).toEqual(["Gemini CLI login", "g@x.dev"]);
+		// What the list said is what the phone goes by for this machine.
+		expect(agentAccountProviderFor(cfg, "gemini-cli")).toBe("gemini");
+		expect(agentAccountProviderFor(cfg, "opencode")).toBeNull();
+		expect(agentAccountProviderFor({ ...cfg, host: "other.test" }, "opencode")).toBeUndefined();
+	});
+
+	it("reads an older daemon's accounts by their provider", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(json({ accounts: [
+				{ id: "device-agy", provider: "agy", device: true, email: "me@gmail.com", signedIn: true, default: true },
+				{ id: "x1", provider: "codex", signedIn: true, default: true },
+			] }))
+			.mockResolvedValueOnce(json({ codex: "x1", agy: "device-agy" }));
+		expect((await getAgentAccounts(cfg, "agy")).map((account) => account.id)).toEqual(["device-agy"]);
+		expect(await getSessionAgentAccount(cfg, "ao-1", "agy")).toBe("device-agy");
+	});
+
+	it("names a login with no email after its provider", () => {
+		expect(agentAccountLabel({ id: "a", provider: "agy" }, [])).toBe("AGY CLI login");
+		expect(agentAccountLabel({ id: "x", provider: "codex" }, [])).toBe("Codex CLI login");
+		expect(agentAccountLabel({ id: "c", provider: "claude" }, [])).toBe("OAuth token");
+		const twins = [
+			{ id: "device-agy", provider: "agy", device: true, email: "me@gmail.com" },
+			{ id: "a1", provider: "agy", email: "me@gmail.com" },
+		];
+		expect(agentAccountLabel(twins[0], twins)).toBe("me@gmail.com · AGY CLI login");
 	});
 
 	it("lists the CLI's login once when a saved account holds the same login", () => {
@@ -137,7 +177,7 @@ describe("agent accounts on mobile", () => {
 });
 
 describe("useAgentAccounts", () => {
-	beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn()); });
+	beforeEach(() => { forgetAgentAccountHarnesses(); vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn()); });
 	afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 	const mount = () => {
@@ -264,6 +304,45 @@ describe("useAgentAccounts", () => {
 		await act(async () => { releaseLate(); await vi.advanceTimersByTimeAsync(0); });
 		await expect(late).resolves.toBeUndefined();
 		expect(state.accounts.map((account) => account.id)).toEqual(["x1"]);
+		act(() => renderer.unmount());
+	});
+
+	it("reads an agy session's account", async () => {
+		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
+			? json({ agy: "a2" })
+			: json({ accounts: [
+				{ id: "device-agy", provider: "agy", harness: "agy", device: true, signedIn: true, default: true },
+				{ id: "a2", provider: "agy", harness: "agy", email: "work@gmail.com", signedIn: true, default: false },
+			] }));
+		let state!: ReturnType<typeof useAgentAccounts>;
+		function Probe() { state = useAgentAccounts(cfg, "agy", "ao-1"); return null; }
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(createElement(Probe)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(state.accounts.map((account) => account.id)).toEqual(["device-agy", "a2"]);
+		expect(state.current).toBe("a2");
+		act(() => renderer.unmount());
+	});
+
+	// An agent with no accounts on the machine costs one read to learn that,
+	// then none, until the answer is old enough that the machine may have changed.
+	it("stops reading for an agent the machine has no accounts for", async () => {
+		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
+			? json({ claude: "c1" })
+			: json({ accounts: [{ id: "c1", provider: "claude", harness: "claude-code", signedIn: true, default: true }] }));
+		function Probe({ harness, session }: { harness: string; session: string }) { useAgentAccounts(cfg, harness, session); return null; }
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(createElement(Probe, { harness: "opencode", session: "ao-1" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		// Only the list: with no opencode account there is no session account to read.
+		expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual(["http://ao.test:3011/api/v1/agents/accounts"]);
+		act(() => renderer.update(createElement(Probe, { harness: "opencode", session: "ao-2" })));
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+		act(() => renderer.update(createElement(Probe, { harness: "opencode", session: "ao-3" })));
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
 		act(() => renderer.unmount());
 	});
 

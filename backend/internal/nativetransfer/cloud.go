@@ -5,12 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A transcript moved to AO Cloud names this machine's working directory and
@@ -144,7 +144,7 @@ func WriteClaudeTranscriptForCloud(ctx context.Context, w io.Writer, opts Claude
 		return "", err
 	}
 	if size > maxBytes {
-		return "", fmt.Errorf("%w: %d bytes, over %d", ErrTooLarge, size, maxBytes)
+		return "", errors.Errorf("%w: %d bytes, over %d", ErrTooLarge, size, maxBytes)
 	}
 	cwd, _, err := claudeTranscriptFacts(path)
 	if err != nil {
@@ -214,14 +214,14 @@ func WriteClaudeSidecarForCloud(ctx context.Context, w io.Writer, opts ClaudeExp
 		return false, nil
 	}
 	if len(files) > MaxSidecarEntries {
-		return false, fmt.Errorf("%w: %d sidecar files, over %d", ErrTooLarge, len(files), MaxSidecarEntries)
+		return false, errors.Errorf("%w: %d sidecar files, over %d", ErrTooLarge, len(files), MaxSidecarEntries)
 	}
 	var total int64
 	for _, f := range files {
 		total += f.Size
 	}
 	if total > maxBytes {
-		return false, fmt.Errorf("%w: sidecar files are %d bytes, over %d", ErrTooLarge, total, maxBytes)
+		return false, errors.Errorf("%w: sidecar files are %d bytes, over %d", ErrTooLarge, total, maxBytes)
 	}
 	cwd, _, err := claudeTranscriptFacts(path)
 	if err != nil {
@@ -275,7 +275,7 @@ func writeSidecar(ctx context.Context, w io.Writer, projectDir, id string, files
 func ExtractClaudeSidecar(r io.Reader, dir string, maxBytes int64) error {
 	zr, err := gzip.NewReader(r)
 	if err != nil {
-		return fmt.Errorf("nativetransfer: read sidecar: %w", err)
+		return errors.Errorf("nativetransfer: read sidecar: %w", err)
 	}
 	tr := tar.NewReader(zr)
 	var total int64
@@ -285,20 +285,20 @@ func ExtractClaudeSidecar(r io.Reader, dir string, maxBytes int64) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("nativetransfer: read sidecar: %w", err)
+			return errors.Errorf("nativetransfer: read sidecar: %w", err)
 		}
 		if entries == MaxSidecarEntries {
-			return fmt.Errorf("%w: sidecar over %d files", ErrTooLarge, MaxSidecarEntries)
+			return errors.Errorf("%w: sidecar over %d files", ErrTooLarge, MaxSidecarEntries)
 		}
 		if hdr.Typeflag != tar.TypeReg {
-			return fmt.Errorf("nativetransfer: sidecar entry %q is not a regular file", hdr.Name)
+			return errors.Errorf("nativetransfer: sidecar entry %q is not a regular file", hdr.Name)
 		}
 		if err := validRelPath(hdr.Name); err != nil {
 			return err
 		}
 		total += hdr.Size
 		if total > maxBytes {
-			return fmt.Errorf("%w: sidecar over %d bytes", ErrTooLarge, maxBytes)
+			return errors.Errorf("%w: sidecar over %d bytes", ErrTooLarge, maxBytes)
 		}
 		target := filepath.Join(dir, filepath.FromSlash(hdr.Name))
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

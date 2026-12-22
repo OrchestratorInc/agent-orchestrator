@@ -31,6 +31,17 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import {
+  agentCommandStarted,
+  navigationCommitted,
+  navigationFailed,
+  navigationStarted,
+  newNavigationUsage,
+  personIntent,
+  remotePageMoved,
+  type NavigationUsageKind,
+} from "./browser-host/navigation-usage";
+import { agentCommandOnTab, liveAgentTargetTab } from "./browser-host/utils";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
 import type {
   AgentBrowserTarget,
@@ -119,6 +130,7 @@ import {
   pushNavState,
   pushTabsState,
   readNavState,
+  remoteBrowserSessionId,
   remoteHostOfBrowserSession,
   scaleBoundsForZoom,
   sessionBrowserPartition,
@@ -139,6 +151,7 @@ import {
 } from "./browser-host/annotations";
 import { wireFaviconEvents } from "./browser-host/favicons";
 import {
+  clearNetworkCapture,
   disposeNetworkCapture,
   ensureDebugger,
 } from "./browser-host/network-capture";
@@ -176,6 +189,7 @@ export {
   clampBoundsToWindow,
   isAllowedBrowserURL,
   normalizeBrowserURL,
+  remoteBrowserSessionId,
   remoteHostOfBrowserSession,
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
@@ -205,6 +219,7 @@ export function createBrowserViewHost(
   if (!shellWebContents)
     throw new Error("Browser view host requires shell WebContents");
   const viewIdsBySessionId = new Map<string, string>();
+  let nextSessionInstanceId = 0;
   const rendererOwnersByViewId = new Map<string, Set<number>>();
   const tabsByWebContentsId = new Map<number, BrowserEntry>();
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
@@ -339,9 +354,8 @@ export function createBrowserViewHost(
   // non-localhost tabs via CDP Page.setWebLifecycleState to reclaim CPU/RAM).
   // Agent commands, browser operations, the mobile stream, network capture,
   // DevTools and audible tabs keep pages unthrottled and active.
-  const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
-    const throttle =
-      !session.visible &&
+  const syncTabThrottling = (session: BrowserSessionEntry): void => {
+    const idle =
       !session.live &&
       !session.devtools &&
       isBrowserIdle(session) &&
@@ -350,12 +364,15 @@ export function createBrowserViewHost(
       const contents = entry.view.webContents;
       if (!contents?.setBackgroundThrottling) continue;
       try {
-        const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
+        // Background tabs can yield timers while the panel is open. Only
+        // freeze pages when the entire panel is hidden.
+        const offscreen = !session.visible || entry.tabId !== session.activeTabId;
+        const allowed = idle && offscreen && contents.isCurrentlyAudible?.() !== true;
         if ((entry.backgroundThrottled ?? false) !== allowed) {
           contents.setBackgroundThrottling(allowed);
           entry.backgroundThrottled = allowed;
         }
-        if (allowed) {
+        if (allowed && !session.visible) {
           if (!entry.lifecycleFrozen && !entry.freezeTimer) {
             entry.freezeTimer = setTimeout(() => {
               entry.freezeTimer = undefined;
@@ -370,6 +387,9 @@ export function createBrowserViewHost(
         // The page is being torn down; its throttling no longer matters.
       }
     }
+  };
+  const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
+    syncTabThrottling(session);
     // The panel was shown or hidden, or the phone started or stopped
     // watching: the agent tab in front streams only while someone can see it.
     // This runs after the loop above, so a viewer is unthrottled and unfrozen
@@ -408,17 +428,39 @@ export function createBrowserViewHost(
       };
       void promise.then(settle, settle);
     });
+  const isAgentNavigatingAction = (action: string): boolean =>
+    action === "open" || action === "tab-new" || action === "tab";
   const setAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
     active: boolean,
     commandId?: string,
     phase?: BrowserAgentActivityState["phase"],
+    reveal?: boolean,
   ): void => {
+    const wasIdle = session.agentBrowserCommands === 0;
     session.agentBrowserCommands = Math.max(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    if (active && wasIdle) {
+      session.agentPreserveShellFocus = shellWebContents.isFocused?.() === true;
+    } else if (!active && session.agentBrowserCommands === 0) {
+      session.agentPreserveShellFocus = false;
+    }
+    if (isAgentNavigatingAction(action)) {
+      session.agentNavigatingCommands = Math.max(
+        0,
+        session.agentNavigatingCommands + (active ? 1 : -1),
+      );
+    }
+    // A person's request on the command's tab that never started (back with
+    // no history) must not claim the agent's next load there. A person's
+    // navigation already under way, or on another tab, keeps its owner.
+    if (active) {
+      const target = liveAgentTargetTab(session);
+      if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
+    }
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
     if (!active && session.agentBrowserCommands === 0) {
@@ -433,6 +475,7 @@ export function createBrowserViewHost(
       action,
       ...(phase ? { phase } : {}),
       ...(commandId ? { commandId } : {}),
+      ...(reveal ? { reveal: true } : {}),
     } satisfies BrowserAgentActivityState);
   };
   const liveViewportOverrides = new WeakMap<BrowserEntry, string>();
@@ -681,6 +724,46 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
+    // Usage counts: who started each main-frame navigation, decided when it
+    // starts and counted once when it commits (navigation-usage.ts). Only the
+    // kind is sent, never the address. A remote viewer tab is judged by its
+    // remote reports instead (onRemoteTabReport).
+    const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
+    const agentActiveHere = () => agentCommandOnTab(session, entry);
+    const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
+      if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
+    };
+    view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
+      const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
+      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      navigationStarted(navigationUsage, {
+        agentActive: agentActiveHere(),
+        frameInitiated: details.initiator != null,
+      });
+    });
+    let loadedByAgent = false;
+    const openSessionLink = async (url: string): Promise<void> => {
+      if (!session.visible || session.activeTabId !== entry.tabId || agentActiveHere()) return;
+      if (loadedByAgent && !(await view.webContents.executeJavaScript("navigator.userActivation.hasBeenActive").catch(() => false))) return;
+      options.openSessionLink?.(url);
+    };
+    view.webContents.on("did-navigate", () => {
+      if (entry.agentTab !== undefined) return;
+      const { inFlight } = navigationUsage;
+      loadedByAgent = inFlight === "agent" || (inFlight === "none" && session.previewTabId === entry.tabId);
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
+      );
+    });
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (!isMainFrame || entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
+      );
+    });
+    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) navigationFailed(navigationUsage);
+    });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
       if (!devtools || devtools.contents !== view.webContents) return;
@@ -718,6 +801,7 @@ export function createBrowserViewHost(
       options,
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
+      (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
         // Adopt Electron's exact guest, rather than creating an unrelated
@@ -798,6 +882,14 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation.
+      if (entry.remote && report.url && report.url !== entry.remote.url) {
+        const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
+          agentActive: agentCommandOnTab(session, entry),
+        });
+        if (kind) shellWebContents.send("browser:usage", kind);
+      }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
@@ -849,7 +941,7 @@ export function createBrowserViewHost(
           return;
         lastFocusedViewId = session.viewId;
         void withBrowserOperation(session, () =>
-          devtoolsAction(session, "toggle"),
+          personDevtoolsAction(session, "toggle"),
         ).catch(() => undefined);
       },
       undefined,
@@ -857,8 +949,37 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    view.webContents.on("input-event", (_event, input) => {
+      if (
+        !isCurrentEntry() ||
+        !session.agentPreserveShellFocus ||
+        (input.type !== "mouseDown" && input.type !== "gestureTapDown")
+      )
+        return;
+      if (
+        session.agentNavigatingCommands > 0 &&
+        session.agentBrowserCommands === session.agentNavigatingCommands
+      ) {
+        session.agentPreserveShellFocus = false;
+        if (!view.webContents.isFocused?.()) view.webContents.focus();
+      }
+    });
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
+      const agentNavigationFocus =
+        session.agentBrowserCommands > 0 &&
+        session.agentPreserveShellFocus &&
+        (entry.pendingNavigation !== undefined ||
+          entry.navigationUsage?.inFlight === "agent" ||
+          (session.agentNavigatingCommands > 0 &&
+            entry.view.webContents.isLoading()));
+      if (agentNavigationFocus && !shellWebContents.isDestroyed?.()) {
+        if (options.mainWindow.isFocused?.() !== false) {
+          shellWebContents.focus();
+        }
+        return;
+      }
+      session.agentPreserveShellFocus = false;
       lastFocusedViewId = session.viewId;
       lastUsedViewId = session.viewId;
       shellWebContents.send("browser:pageFocus", session.viewId);
@@ -908,6 +1029,7 @@ export function createBrowserViewHost(
       session = {
         sessionId,
         viewId,
+        instanceId: ++nextSessionInstanceId,
         hostId,
         profileId,
         // Temporary workers still use a persist: partition: Electron's built-in
@@ -924,6 +1046,7 @@ export function createBrowserViewHost(
         visible: false,
         layoutRevision: 0,
         agentBrowserCommands: 0,
+        agentNavigatingCommands: 0,
         browserOperations: 0,
         idleWaiters: [],
         profileSwitching: false,
@@ -1217,8 +1340,8 @@ export function createBrowserViewHost(
   // left, must report its real focus).
   const releaseAgentTab = (entry: BrowserEntry): void => {
     entry.stopKeepalive?.();
-    if (!entry.focusEmulated) return;
-    entry.focusEmulated = false;
+    if (!entry.focusEmulation) return;
+    entry.focusEmulation = undefined;
     const debug = entry.view.webContents.debugger;
     if (debug?.isAttached())
       void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
@@ -1307,7 +1430,7 @@ export function createBrowserViewHost(
   ): Promise<void> => {
     // Only one agent tab draws offscreen: one it left goes back to parked.
     for (const other of session.tabs.values()) {
-      if (other === entry || (!other.stopKeepalive && !other.focusEmulated)) continue;
+      if (other === entry || (!other.stopKeepalive && !other.focusEmulation)) continue;
       const drawing = Boolean(other.stopKeepalive);
       releaseAgentTab(other);
       if (drawing && other.tabId !== session.activeTabId)
@@ -1430,6 +1553,7 @@ export function createBrowserViewHost(
         }
       }
       session.nativeActiveTabId = tabId;
+      session.nativeFrameScoped = false;
     }
   };
 
@@ -1649,6 +1773,46 @@ export function createBrowserViewHost(
     return tabs;
   };
 
+  const detachAgentTabs = (session: BrowserSessionEntry): BrowserTabsState => {
+    const agentTabIds = [...session.tabs.values()]
+      .filter((entry) => entry.agentTab !== undefined)
+      .map((entry) => entry.tabId);
+    if (!agentTabIds.length) return listTabs(session);
+    session.agentTabsClosed = undefined;
+    const preserveUserTab = [...session.tabs.values()].find(
+      (entry) => entry.agentTab === undefined,
+    )?.tabId;
+    for (const tabId of agentTabIds) {
+      if (!session.tabs.has(tabId)) continue;
+      if (session.nativeActiveTabId === tabId) session.nativeActiveTabId = undefined;
+      closeTab(session, tabId, preserveUserTab, false);
+    }
+    return listTabs(session);
+  };
+
+  const teardownRetainedSession = (session: BrowserSessionEntry): void => {
+    for (const entry of session.tabs.values()) {
+      cancelAnnotation(options, entry, "disabled");
+      disposeNetworkCapture(entry, "session-closed");
+      clearNetworkCapture(entry);
+    }
+    session.networkTabId = undefined;
+    if (session.profileSwitching || session.profileReplacing) {
+      session.pendingAgentTabDetach = true;
+    } else {
+      detachAgentTabs(session);
+    }
+    if (session.agentIdleTimer) {
+      clearTimeout(session.agentIdleTimer);
+      session.agentIdleTimer = undefined;
+    }
+    releaseIdleAgentTabs(session);
+    session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
+    session.snapshotDeltaBaseline = undefined;
+    syncTabThrottling(session);
+  };
+
   // How the panel reads and drives a tab: a person's tab is its own page, an
   // agent tab the agent's page, which its viewer reports and drives. Picked
   // here, once: an operation on a tab goes through its driver (entry.driver)
@@ -1762,6 +1926,7 @@ export function createBrowserViewHost(
     if (priming && priming !== next && priming !== previous)
       applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
+    if (session.visible && previous !== next) syncTabThrottling(session);
     if (previous && previous !== next) {
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
@@ -1850,11 +2015,14 @@ export function createBrowserViewHost(
     // active tab. Remove it before activating the surviving opener.
     if (closedContents) session.tabs.delete(tabId);
     if (nextTabId) activateTab(session, nextTabId, false);
+    const wasCapturing = tab.networkCapture?.active;
     disposeNetworkCapture(tab, "tab-closed");
     if (session.networkTabId === tabId) session.networkTabId = undefined;
     if (wasLastTab)
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
+    // The replacement was selected while capture still exempted every tab.
+    if (wasCapturing) syncTabThrottling(session);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
     if (closedContents) {
       options.mainWindow.contentView.removeChildView?.(tab.view);
@@ -1865,6 +2033,7 @@ export function createBrowserViewHost(
       destroyTabView(tab);
     }
     if (session.tabs.size === 0) {
+      options.credentialFiller?.forget(session.sessionId);
       session.activeTabId = "";
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
@@ -1898,9 +2067,10 @@ export function createBrowserViewHost(
     session: BrowserSessionEntry,
     url?: string,
     preview = false,
+    forAgent = false,
   ): Promise<BrowserTabsState> => {
     if (!options.agentBrowserRuntime) {
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       return listTabs(session);
     }
     return queueNativeOperation(session, async () => {
@@ -1914,7 +2084,7 @@ export function createBrowserViewHost(
       // tab. Creating it directly also keeps a first tab from racing the
       // bootstrap page agent-browser makes when it connects to zero targets.
       // A preview tab is the agent's (openTab): its next command acts there.
-      await openTab(session, url, true, "opened", false, preview);
+      await openTab(session, url, true, "opened", false, preview, forAgent);
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
       options.agentBrowserRuntime!.reconcileTargets(session.sessionId);
@@ -2076,10 +2246,12 @@ export function createBrowserViewHost(
       }
       if (action === "reload") {
         // An agent tab reloads the agent's page, as its toolbar Reload does.
+        markPersonLoad(session.viewId);
         activeEntry(session).driver().nav("reload");
         return;
       }
       if (action === "back" || action === "forward") {
+        markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
         return;
       }
@@ -2160,14 +2332,17 @@ export function createBrowserViewHost(
           .filter((entry) => entry.agentTab === undefined)
           .map(target),
       createTarget: async (url) => {
-        // The agent's own `tab new` opens behind the person's tab (in front
-        // only when no tab is) and becomes the agent's; the person's "+"
-        // opens in front.
-        const forAgent = session.agentOpeningTab === true;
+        // The agent's own `tab new` opens behind the person's tab (unless
+        // explicitly asked to show it, or no tab is open) and becomes the
+        // agent's; the person's "+" opens in front.
+        const opening = session.agentOpeningTab;
+        const forAgent = opening !== undefined;
+        const activate =
+          opening === "show" || !forAgent || !session.tabs.has(session.activeTabId);
         const entry = await openTab(
           session,
           url === "about:blank" ? undefined : url,
-          !forAgent || !session.tabs.has(session.activeTabId),
+          activate,
           "opened",
           false,
           false,
@@ -2292,6 +2467,20 @@ export function createBrowserViewHost(
       syncBackgroundThrottling(session);
     }
     return retargetDevTools(session, entry.tabId, true);
+  };
+
+  // A person's DevTools request (menu, shortcut, panel control). Counts for
+  // usage when it actually opens DevTools; agent requests use devtoolsAction.
+  const personDevtoolsAction = async (
+    session: BrowserSessionEntry,
+    operation: InternalBrowserDevToolsOperation,
+    placement?: BrowserDevToolsPlacement,
+  ): Promise<BrowserDevToolsState> => {
+    const wasOpen = Boolean(session.devtools);
+    const state = await devtoolsAction(session, operation, placement);
+    if (!wasOpen && session.devtools)
+      shellWebContents.send("browser:usage", "devtools_open");
+    return state;
   };
 
   const devtoolsAction = async (
@@ -2740,7 +2929,7 @@ export function createBrowserViewHost(
     return cleanup;
   };
 
-  const destroy = (viewId: string): void => {
+  const destroySession = (viewId: string, closeRuntime = true): void => {
     const session = entries.get(viewId);
     if (!session) return;
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
@@ -2757,7 +2946,8 @@ export function createBrowserViewHost(
     unregisterBrowserSignalWatcher(session);
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
-    void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    if (closeRuntime) void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    options.credentialFiller?.forget(session.sessionId);
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
     rendererOwnersByViewId.delete(viewId);
@@ -2785,6 +2975,8 @@ export function createBrowserViewHost(
     if (partitionToClear) clearTemporaryPartition(partitionToClear);
   };
 
+  const destroy = (viewId: string): void => destroySession(viewId, true);
+
   const destroyTabView = (entry: BrowserEntry): void => {
     clearTabFreezeTimer(entry);
     entry.lifecycleFrozen = false;
@@ -2804,6 +2996,7 @@ export function createBrowserViewHost(
   type SavedBrowserTab = { tabId: string; url?: string; agentTab?: string; viewer?: string };
 
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
+    options.credentialFiller?.forget(session.sessionId);
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
       disposeNetworkCapture(entry, "profile-switch");
@@ -2813,6 +3006,7 @@ export function createBrowserViewHost(
     session.activeTabId = "";
     session.networkTabId = undefined;
     session.nativeActiveTabId = undefined;
+    session.nativeFrameScoped = undefined;
     session.snapshotDeltaBaseline = undefined;
   };
 
@@ -3024,9 +3218,13 @@ export function createBrowserViewHost(
       didTearDown = true;
       session.profileId = normalizedRequestedProfileId;
       session.profilePartition = sessionBrowserPartition(normalizedRequestedProfileId, session.hostId);
+      const rebuildableTabs = (tabs: SavedBrowserTab[]): SavedBrowserTab[] =>
+        session.pendingAgentTabDetach
+          ? tabs.filter((tab) => tab.agentTab === undefined)
+          : tabs;
       await rebuildSessionTabs(
         session,
-        savedTabs,
+        rebuildableTabs(savedTabs),
         previousActiveTabId,
         previousNextTabNumber,
         assertCurrentSession,
@@ -3036,6 +3234,7 @@ export function createBrowserViewHost(
       pushProfileState(session);
       pushDevToolsState(session);
       if (session.tabs.size) pushNavState(options, activeEntry(session));
+      else shellContents(options).send("browser:navState", emptyNavState(session.viewId));
       if (normalizedRequestedProfileId === null)
         explicitTemporarySessionIds.add(session.sessionId);
       else explicitTemporarySessionIds.delete(session.sessionId);
@@ -3062,9 +3261,12 @@ export function createBrowserViewHost(
       session.profilePartition = previousPartition;
       if (sessionIsCurrent && didTearDown) {
         try {
+          const rollbackTabs = session.pendingAgentTabDetach
+            ? savedTabs.filter((tab) => tab.agentTab === undefined)
+            : savedTabs;
           await rebuildSessionTabs(
             session,
-            savedTabs,
+            rollbackTabs,
             previousActiveTabId,
             previousNextTabNumber,
             assertCurrentSession,
@@ -3074,6 +3276,7 @@ export function createBrowserViewHost(
           pushProfileState(session);
           pushDevToolsState(session);
           if (session.tabs.size) pushNavState(options, activeEntry(session));
+          else shellContents(options).send("browser:navState", emptyNavState(session.viewId));
         } catch (restoreError) {
           console.error("browser profile view rollback failed:", restoreError);
         }
@@ -3083,6 +3286,10 @@ export function createBrowserViewHost(
       session.profileSwitching = false;
       session.profileReplacing = false;
       session.profileSwitchTargetId = null;
+      if (entries.get(viewId) === session && session.pendingAgentTabDetach) {
+        session.pendingAgentTabDetach = false;
+        detachAgentTabs(session);
+      }
     }
   };
 
@@ -3166,6 +3373,13 @@ export function createBrowserViewHost(
     ]);
   };
 
+  const markPersonLoad = (viewId: string | undefined): void => {
+    const session = viewId ? entries.get(viewId) : undefined;
+    if (!session?.tabs.size) return;
+    const entry = activeEntry(session);
+    personIntent((entry.navigationUsage ??= newNavigationUsage()));
+  };
+
   const invokeNav = (
     viewId: string,
     command: TabNavCommand,
@@ -3194,30 +3408,44 @@ export function createBrowserViewHost(
     const browserSession = entries.get(input.viewId);
     if (!browserSession || !browserSession.tabs.size) return;
     assertProfileStable(browserSession);
-    const entry = activeEntry(browserSession);
+    const active = activeEntry(browserSession);
     // An agent tab shows the agent's page as its viewer's picture: a pick
     // would land on the viewer's canvas and report the viewer's address.
-    if (input.enabled && entry.agentTab !== undefined) return;
+    if (input.enabled && active.agentTab !== undefined) return;
     if (!input.enabled) {
-      // Drop the open composer when leaving annotation mode. Keep saved
-      // batch annotations/markers so they reappear on the next entry.
-      const stored = annotationSessionFor(entry);
-      if (stored?.draft) {
-        delete stored.draft;
-        pushAnnotationState(options, entry, stored);
+      for (const entry of browserSession.tabs.values()) {
+        if (entry !== active && !entry.annotationEnabled) continue;
+        // Drop the open composer when leaving annotation mode. Keep saved
+        // batch annotations/markers so they reappear on the next entry.
+        const stored = annotationSessionFor(entry);
+        if (stored?.draft) {
+          delete stored.draft;
+          if (entry === active) pushAnnotationState(options, entry, stored);
+        }
+        entry.annotationEnabled = false;
+        if (input.theme) entry.annotationTheme = input.theme;
+        if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
+        const annotationSession = annotationSessionFor(entry);
+        entry.view.webContents.send("browser:annotation:setMode", {
+          enabled: false,
+          ...(annotationSession ? { session: annotationSession } : {}),
+          ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+          ...(entry.annotationDictation ? { dictation: true } : {}),
+        });
       }
+      return;
     }
-    entry.annotationEnabled = input.enabled;
-    if (input.theme) entry.annotationTheme = input.theme;
-    if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
-    const annotationSession = annotationSessionFor(entry);
-    entry.view.webContents.send("browser:annotation:setMode", {
-      enabled: input.enabled,
+    active.annotationEnabled = true;
+    if (input.theme) active.annotationTheme = input.theme;
+    if (input.dictation !== undefined) active.annotationDictation = input.dictation === true;
+    const annotationSession = annotationSessionFor(active);
+    active.view.webContents.send("browser:annotation:setMode", {
+      enabled: true,
       ...(annotationSession ? { session: annotationSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
+      ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
+      ...(active.annotationDictation ? { dictation: true } : {}),
     });
-    if (input.enabled) entry.view.webContents.focus();
+    active.view.webContents.focus();
   };
 
   const updateAnnotationState = (
@@ -3388,9 +3616,17 @@ export function createBrowserViewHost(
     pushProfileState,
     isRendererOwned,
     setBounds,
-    navigate,
+    // A person's own loads are marked first, so usage counts never give
+    // them to an agent command that happens to be running.
+    navigate: (input: BrowserNavigateInput) => {
+      if (!input?.preview) markPersonLoad(input?.viewId);
+      return navigate(input);
+    },
     clear,
-    invokeNav,
+    invokeNav: (viewId: string, command: TabNavCommand, cancelForNavigation?: boolean, reapplyBounds?: boolean) => {
+      if (command !== "stop") markPersonLoad(viewId);
+      return invokeNav(viewId, command, cancelForNavigation, reapplyBounds);
+    },
     assertProfileStable,
     resetFindState,
     publicFindState,
@@ -3398,12 +3634,13 @@ export function createBrowserViewHost(
     focusLocation,
     activateTab,
     closeUserTab,
+    detachAgentTabs,
     setLastUsedViewId: (viewId) => {
       lastUsedViewId = viewId;
     },
     forgetBrowserShortcutTarget,
     withBrowserOperation,
-    devtoolsAction,
+    devtoolsAction: personDevtoolsAction,
     openAgentTab,
     navigateEntry,
     openUserTab,
@@ -3720,13 +3957,16 @@ export function createBrowserViewHost(
       options,
       sessionTeardowns,
       viewIdsBySessionId,
-      destroy,
+      getSession: (viewId) => entries.get(viewId),
+      destroySession,
+      teardownRetainedSession,
       resolveProjectTemporary,
       agentProfileResult,
       ensureSessionReady,
       setAgentBrowserActivity,
       openUserTab,
       openTab,
+      activateTab,
       queueNativeOperation,
       ensureNativeActiveTab,
       keepAgentTabPainted,
@@ -3777,15 +4017,21 @@ export function createBrowserViewHost(
     reloadAgentTab: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (entry?.agentTab === undefined) return false;
+      personIntent((entry.navigationUsage ??= newNavigationUsage()));
       entry.driver().nav("reload");
       return true;
+    },
+    // A person's load that the app menu dispatches itself (Reload).
+    markPersonLoad: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (entry) personIntent((entry.navigationUsage ??= newNavigationUsage()));
     },
     toggleDevToolsForLastFocused: async () => {
       if (lastFocusedViewId === null) return null;
       const session = entries.get(lastFocusedViewId);
       if (!session) return null;
       return withBrowserOperation(session, () =>
-        devtoolsAction(session, "toggle"),
+        personDevtoolsAction(session, "toggle"),
       );
     },
     forgetLastFocusedPanel: () => {

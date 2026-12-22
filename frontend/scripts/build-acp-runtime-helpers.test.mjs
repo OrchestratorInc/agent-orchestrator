@@ -17,16 +17,12 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
-	patchClaudeContextUsage,
-	patchClaudeContextWindowProbe,
-	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeMcpSignIn,
+	patchClaudeHistoryReplay,
+	patchClaudePlaceholderTurn,
+	patchClaudePermissionFallback,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
-	patchClaudeCompactionStatus,
-	patchClaudeRetryDetails,
-	patchClaudeStaleIdleDebt,
-	patchClaudeSteerSettlement,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
 } from "./build-acp-runtime-helpers.mjs";
@@ -54,6 +50,7 @@ describe("runtimeSourceFiles", () => {
 		expect(runtimeSourceFiles()).toEqual([
 			"package.json",
 			"package-lock.json",
+			"claude-host.mjs",
 		]);
 	});
 });
@@ -94,32 +91,6 @@ describe("npmInvocation", () => {
 	});
 });
 
-describe("patchClaudeRetryDetails", () => {
-	it("keeps Claude's retry delay in the published session failure", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, `
-                            case "api_retry": {
-                                const title = "retrying";
-                                await publishSessionFailure(message.error_status === null
-                                    ? "transport_lost"
-                                    : providerFailureCategory(message.error), {
-                                    title,
-                                    severity: "warning",
-                                });
-                                break;
-                            }
-                            case "model_refusal_fallback": {
-`);
-
-		expect(patchClaudeRetryDetails(adapterPath)).toBe(true);
-		expect(patchClaudeRetryDetails(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
-		expect(patched).toContain("message.retry_delay_ms / 1000");
-		expect(patched).toContain("Trying again in ${retryDelay}.");
-		expect(patched).toContain("details: retryDetails");
-	});
-});
-
 describe("patchClaudeBackgroundTasks", () => {
 	function harness() {
 		const path = join(temporaryDirectory(), "tasks.js");
@@ -129,17 +100,20 @@ describe("patchClaudeBackgroundTasks", () => {
 			case "user":
 			case "assistant": { break; }
 		} }
+		function closeQueryStream(session) { session.queryClosed = true; }
 		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		expect(patchClaudeBackgroundTasks(path)).toBe(true);
 		expect(patchClaudeBackgroundTasks(path)).toBe(false);
 		const handlers = new Map();
 		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
 		const session = {};
-		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
-			connection, { sessions: { native: session } }, "goal", p => p,
+		const notifications = [];
+		const client = { async extNotification(method, params) { notifications.push({ method, params }); } };
+		const { dispatch, closeQueryStream } = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn { dispatch, closeQueryStream };`)(
+			connection, { client, sessions: { native: session } }, "goal", p => p,
 			{ invalidParams: () => new Error("invalid session"), methodNotFound: () => new Error("unavailable"), internalError: (data, message) => Object.assign(new Error(message), { code: -32603, data }) },
 		);
-		return { emit: message => dispatch(session, message), read: () => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native" } }), session, handlers };
+		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), close: () => closeQueryStream(session), session, handlers, notifications };
 	}
 
 	it("reports an unacknowledged live stop and keeps retry available", async () => {
@@ -220,9 +194,32 @@ describe("patchClaudeBackgroundTasks", () => {
 		} finally { vi.useRealTimers(); }
 	});
 
+	it("notifies a watching client about membership and completion without sending task contents", () => {
+		const h = harness();
+		expect(h.read(true)).toEqual({ watching: true, ready: false });
+		const method = "_ao/session/background_tasks_changed";
+		h.emit({ subtype: "task_started", task_id: "foreground" });
+		expect(h.notifications).toEqual([]);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "job", task_type: "local_bash" }] });
+		h.emit({ subtype: "task_updated", task_id: "job", patch: { status: "failed" } });
+		h.emit({ subtype: "task_notification", task_id: "job", status: "failed" });
+		expect(h.notifications).toEqual(Array(2).fill({ method, params: { sessionId: "native" } }));
+		expect(h.read().tasks).toMatchObject([{ id: "job", state: "failed" }]);
+	});
+
+	it("notifies a watching client when Claude's process is gone, so its tasks stop being listed", () => {
+		const h = harness();
+		h.read(true);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash" }] });
+		h.notifications.length = 0;
+		h.close();
+		expect(h.notifications).toEqual([{ method: "_ao/session/background_tasks_changed", params: { sessionId: "native" } }]);
+		expect(() => h.read(true)).toThrow("invalid session");
+	});
+
 	it("counts only the complete native background set, not foreground starts", () => {
 		const h = harness();
-		expect(h.read).toThrow("unavailable");
+		expect(h.read()).toEqual({ watching: false, ready: false });
 		h.emit({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
 		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Dev server" }] });
 		expect(h.read().tasks).toMatchObject([{ id: "server", kind: "shell", description: "Dev server", state: "running" }]);
@@ -230,7 +227,7 @@ describe("patchClaudeBackgroundTasks", () => {
 		expect(h.read().tasks).toHaveLength(1);
 		// A missed completion bookend cannot wedge the count.
 		h.emit({ subtype: "background_tasks_changed", tasks: [] });
-		expect(h.read()).toEqual({ tasks: [] });
+		expect(h.read()).toEqual({ watching: false, tasks: [] });
 	});
 
 	it("keeps completion once, expires history, and rejects an older run", () => {
@@ -339,6 +336,7 @@ describe("patchClaudeBackgroundTasks output", () => {
 			case "user":
 			case "assistant": { break; }
 		} }
+		function closeQueryStream(session) { session.queryClosed = true; }
 		connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));`);
 		patchClaudeBackgroundTasks(path);
 		const handlers = new Map();
@@ -532,15 +530,15 @@ describe("patchClaudeBackgroundTasks output", () => {
 	});
 });
 
-describe("patchClaudeMcpSignIn", () => {
+describe("patchClaudeMcpServers", () => {
 	const marker = "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));";
 
 	it("returns Claude's sign-in page and reports the servers once it connects", async () => {
 		vi.useFakeTimers();
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, marker);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(true);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(false);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(true);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(false);
 		const handlers = new Map();
 		const connection = { onRequest: (method, parser, handler) => {
 			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
@@ -592,19 +590,74 @@ describe("patchClaudeMcpSignIn", () => {
 		vi.useRealTimers();
 	});
 
+	it("reports each server's address when asked", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = { mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "connected", config: { type: "http", url: "https://mcp.tracker.example/mcp" } }]) };
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const status = handlers.get("_ao/session/mcp_status");
+		await expect(status({ params: { sessionId: "native" } })).resolves.toEqual({});
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "connected", url: "https://mcp.tracker.example/mcp" }] } }]);
+		await expect(status({ params: { sessionId: "missing" } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
+	it("turns a server off through Claude and reports the servers it now has", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = {
+			toggleMcpServer: vi.fn(async () => {}),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "disabled", scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const toggle = handlers.get("_ao/session/mcp_toggle");
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
+		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
+		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
 	it("fails packaging if the pinned extension registration changes", () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, "connection.connect(stream);");
-		expect(() => patchClaudeMcpSignIn(adapterPath)).toThrow("MCP sign-in patch");
+		expect(() => patchClaudeMcpServers(adapterPath)).toThrow("MCP server patch");
 	});
 });
 
 describe("patchClaudeHibernationCheck", () => {
 	const anchors = [
-		"// session.liveBackgroundTasks.set(message.task_id",
-		"// session.lastSessionState = message.state;",
-		"agent.endTask = (session, message) => { session.liveBackgroundTasks.delete(message.task_id); };",
-		"// session.liveBackgroundTasks.delete(message.task_id);",
+		"// claudeIsWorking(sessionId, session) {",
+		"// liveBackgroundTasks: new Map(),",
+		"// registered.idleCompaction = new IdleCompaction({",
 		"connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));",
 	];
 
@@ -621,7 +674,7 @@ describe("patchClaudeHibernationCheck", () => {
 			return connection;
 		} };
 		const tasks = new Map();
-		const agent = { sessions: { native: { liveBackgroundTasks: tasks } } };
+		const agent = { sessions: { native: { liveBackgroundTasks: tasks } }, claudeIsWorking: () => false };
 		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
 			connection, agent, "goal", params => params, { invalidParams: () => new Error("invalid session") },
 		);
@@ -641,9 +694,21 @@ describe("patchClaudeHibernationCheck", () => {
 		expect(check(ctx)).toEqual({ canHibernate: false });
 		agent.sessions.native.lastSessionState = "idle";
 		expect(check(ctx)).toEqual({ canHibernate: true });
-		// The notification cycle is reported as running a moment after the task leaves.
-		tasks.set("shell", { isSubagent: false });
-		agent.endTask(agent.sessions.native, { task_id: "shell" });
+		agent.sessions.native.idleCompaction = { isCompacting: true };
+		expect(check(ctx)).toEqual({ canHibernate: false });
+		agent.sessions.native.idleCompaction.isCompacting = false;
+		expect(check(ctx)).toEqual({ canHibernate: true });
+		agent.claudeIsWorking = () => true;
+		expect(check(ctx)).toEqual({ canHibernate: false });
+		agent.claudeIsWorking = () => false;
+		agent.sessions.native.adapterCommands = { busy: true };
+		expect(check(ctx)).toEqual({ canHibernate: false });
+		agent.sessions.native.adapterCommands.busy = false;
+		agent.sessions.native.openUserInputs = new Set(["permission"]);
+		expect(check(ctx)).toEqual({ canHibernate: false });
+		agent.sessions.native.openUserInputs.clear();
+		expect(check(ctx)).toEqual({ canHibernate: true });
+		agent.sessions.native.aoTaskEndedAt = Date.now();
 		expect(check(ctx)).toEqual({ canHibernate: false });
 		agent.sessions.native.aoTaskEndedAt -= 10000;
 		expect(check(ctx)).toEqual({ canHibernate: true });
@@ -663,826 +728,201 @@ describe("patchClaudeHibernationCheck", () => {
 	});
 });
 
-describe("patchClaudeContextUsage", () => {
-	function patchedUsageBlock() {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, `
-                            // Send usage_update notification
-                            if (lastAssistantTotalUsage !== null) {
-                                await sendUpdate({
-                                    sessionId: params.sessionId,
-                                    update: {
-                                        sessionUpdate: "usage_update",
-                                        used: lastAssistantTotalUsage,
-                                        size: session.contextWindowSize,
-                                        cost: {
-                                            amount: message.total_cost_usd,
-                                            currency: "USD",
-                                        },
-                                        ...(message.origin && {
-                                            _meta: { "_claude/origin": message.origin },
-                                        }),
-                                    },
-                                });
-                            }
-                            if (session.cancelled) {
-`);
+describe("patchClaudeHistoryReplay", () => {
+	const source = `import { isReplayHiddenMetaMessage, isSyntheticLoginMessage, stripLocalCommandMetadata, } from "../message-filters.js";
+function isTaskNotificationRecord(message) { return message.origin?.kind === "task-notification"; }
+async function replay(current, detached) {
+        const messages = detached
+            ? current
+            : await readHistoryAcrossCompactions(sessionId, current, this.logger);
+        return messages;
+}`;
+	const prompt = { type: "user", uuid: "prompt", message: { content: "fix the build" } };
+	const toolResult = { type: "user", uuid: "tool", message: { content: [{ type: "tool_result" }] } };
+	const notice = { type: "user", uuid: "notice", origin: { kind: "task-notification" }, message: { content: "task done" } };
+	const summary = { type: "user", uuid: "summary", isCompactSummary: true, message: { content: "summary" } };
+	const answer = { type: "assistant", uuid: "answer", message: { content: [{ type: "text", text: "done" }] } };
+	const older = [{ ...prompt, uuid: "older" }, { ...answer, uuid: "older-answer" }];
 
-		expect(patchClaudeContextUsage(adapterPath)).toBe(true);
-		expect(patchClaudeContextUsage(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
-		const start = patched.indexOf("// AO: publish the SDK's context snapshot");
-		const end = patched.indexOf("if (session.cancelled) {", start);
-		const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-		return new AsyncFunction("session", "sendUpdate", "state", `
-			const params = { sessionId: "s" };
-			const message = { total_cost_usd: 1.5 };
-			let lastAssistantTotalUsage = 9;
-			${patched.slice(start, end)}
-			state.read = () => lastAssistantTotalUsage;
-		`);
-	}
+	it("replays the latest turn on the shared host and every message elsewhere", async () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, source);
+		patchClaudeHistoryReplay(path);
+		const readFull = vi.fn();
+		const replay = new Function("readHistoryAcrossCompactions", "isReplayHiddenMetaMessage", "stripLocalCommandMetadata", "sessionId",
+			`${readFileSync(path, "utf8").replace(/^import .*$/m, "")}\nreturn replay;`)(readFull, () => false, content => content, "s");
+		const shared = { aoTransport: {} };
 
-	function claudeSession(getContextUsage) {
-		return {
-			contextWindowSize: 100,
-			contextWindowAuthoritative: false,
-			models: { currentModelId: "sonnet" },
-			query: { getContextUsage },
-		};
-	}
+		const promptKept = [summary, prompt, toolResult, answer];
+		expect(await replay.call(shared, promptKept)).toBe(promptKept);
+		expect(readFull).not.toHaveBeenCalled();
 
-	async function publish(run, session, sendUpdate) {
-		const updates = [];
-		const errors = [];
-		const state = {};
-		await run.call({ logger: { error: (...args) => errors.push(args) } }, session, async (notification) => {
-			updates.push(notification.update);
-			await sendUpdate?.();
-		}, state);
-		await vi.waitFor(() => expect(updates.length + errors.length).toBeGreaterThan(0));
-		return { updates, errors, state };
-	}
+		readFull.mockResolvedValue([...older, prompt, toolResult, summary, notice, answer]);
+		expect(await replay.call(shared, [summary, notice, answer])).toEqual([prompt, toolResult, summary, notice, answer]);
 
-	it("settles the result before the SDK context snapshot arrives", async () => {
-		const run = patchedUsageBlock();
-		let resolveSnapshot;
-		const session = claudeSession(() => new Promise((resolve) => { resolveSnapshot = resolve; }));
-		const updates = [];
-		const state = {};
+		readFull.mockResolvedValue([summary, answer]);
+		expect(await replay.call(shared, [summary, answer])).toEqual([summary, answer]);
 
-		await run.call({ logger: { error: () => {} } }, session, (notification) => {
-			updates.push(notification.update);
-		}, state);
-		expect(updates).toEqual([]);
-
-		resolveSnapshot({ totalTokens: 17, rawMaxTokens: 200 });
-		await vi.waitFor(() => expect(updates).toHaveLength(1));
-		expect(updates[0]).toMatchObject({ sessionUpdate: "usage_update", used: 17, size: 200, cost: { amount: 1.5 } });
-		expect(session.contextWindowAuthoritative).toBe(true);
-		expect(state.read()).toBe(17);
+		readFull.mockResolvedValue([...older, ...promptKept]);
+		expect(await replay.call({}, promptKept)).toEqual([...older, ...promptKept]);
 	});
 
-	it("falls back to the message usage when the snapshot is unusable", async () => {
-		const run = patchedUsageBlock();
-		for (const getContextUsage of [
-			async () => { throw new Error("unavailable"); },
-			async () => ({ totalTokens: 0, rawMaxTokens: 200 }),
-		]) {
-			const session = claudeSession(getContextUsage);
-			const { updates } = await publish(run, session);
-			expect(updates.map(({ used, size }) => [used, size])).toEqual([[9, 100]]);
-			expect(session.contextWindowAuthoritative).toBe(false);
+	it("fails packaging when the upstream replay changes", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		for (const changed of [source.replace("await readHistoryAcrossCompactions", "await readHistory"), source.replace("isTaskNotificationRecord", "isTaskNotice"), source + source]) {
+			writeFileSync(path, changed);
+			expect(() => patchClaudeHistoryReplay(path)).toThrow("history replay patch");
+			expect(readFileSync(path, "utf8")).toBe(changed);
 		}
-	});
-
-	it("keeps the window a model switch seeded while the snapshot was pending", async () => {
-		const run = patchedUsageBlock();
-		const session = claudeSession(async () => {
-			session.models.currentModelId = "opus";
-			session.contextWindowSize = 1000;
-			return { totalTokens: 17, rawMaxTokens: 200 };
-		});
-		const { updates } = await publish(run, session);
-		expect(updates.map(({ used, size }) => [used, size])).toEqual([[17, 1000]]);
-		expect(session.contextWindowAuthoritative).toBe(false);
-	});
-
-	it("logs a failed usage publish instead of rejecting", async () => {
-		const run = patchedUsageBlock();
-		const session = claudeSession(async () => ({ totalTokens: 17, rawMaxTokens: 200 }));
-		const { errors } = await publish(run, session, async () => { throw new Error("closed"); });
-		await vi.waitFor(() => expect(errors).toHaveLength(1));
-		expect(errors[0][0]).toBe("Failed to publish Claude context usage:");
 	});
 });
 
-describe("patchClaudeContextWindowProbe", () => {
-	// The pinned adapter's top-level stream branch, as 0.70.0 ships it.
-	const streamBranch = `
-                switch (message.type) {
-                    case "stream_event": {
-                        if (message.parent_tool_use_id === null &&
-                            (message.event.type === "message_start" || message.event.type === "message_delta")) {
-                            if (message.event.type === "message_start") {
-                                lastAssistantUsage = snapshotFromUsage(message.event.message.usage);
-                                const model = message.event.message.model;
-                                if (model && model !== "<synthetic>") {
-                                    lastAssistantModel = model;
-                                    // Only upgrade from the heuristic default.
-                                    if (!session.contextWindowAuthoritative &&
-                                        session.contextWindowSize === DEFAULT_CONTEXT_WINDOW) {
-                                        const inferred = inferContextWindowFromModel(model);
-                                        if (inferred !== null) {
-                                            session.contextWindowSize = inferred;
-                                        }
-                                    }
-                                }
-                            }
-                            else {
-                                const usage = message.event.usage;
-                                const prev = lastAssistantUsage ?? ZERO_USAGE;
-                                lastAssistantUsage = {
-                                    input_tokens: usage.input_tokens ?? prev.input_tokens,
-                                    output_tokens: usage.output_tokens,
-                                    cache_read_input_tokens: usage.cache_read_input_tokens ?? prev.cache_read_input_tokens,
-                                    cache_creation_input_tokens: usage.cache_creation_input_tokens ?? prev.cache_creation_input_tokens,
-                                };
-                            }
-                            const nextUsage = totalTokens(lastAssistantUsage);
-                            if (nextUsage !== lastAssistantTotalUsage) {
-                                lastAssistantTotalUsage = nextUsage;
-                                await sendUpdate({
-                                    sessionId: params.sessionId,
-                                    update: {
-                                        sessionUpdate: "usage_update",
-                                        used: nextUsage,
-                                        size: session.contextWindowSize,
-                                    },
-                                });
-                            }
+describe("patchClaudePlaceholderTurn", () => {
+	const source = `async function handle(message, session, asyncTasks, params) {
+                this.startAutonomousCycle(params.sessionId, session, message);
+                if (message.type === "result") {
+                        const isAutonomousResult = true;
+                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
+                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
+                            await asyncTasks.autonomousTurnEnded("completed");
                         }
-                        for (const notification of streamEventToAcpNotifications(message, params.sessionId)) {}
-                        break;
-                    }
+                        session.owedTrailingIdles++;
                 }
-`;
-
-	// One consumer per session, holding its usage counters across messages the
-	// way the adapter's runConsumer closure does.
-	function patchedConsumer() {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, streamBranch);
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(true);
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(false);
-		const consumer = new Function("session", "sendUpdate", "logger", `
-			const params = { sessionId: "s" };
-			const DEFAULT_CONTEXT_WINDOW = 200000;
-			const ZERO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-			const inferContextWindowFromModel = (text) => /\\b1m\\b/i.test(text) ? 1000000 : null;
-			const snapshotFromUsage = (usage) => ({ ...ZERO_USAGE, ...usage });
-			const totalTokens = (usage) => Object.values(usage).reduce((sum, tokens) => sum + tokens, 0);
-			const streamEventToAcpNotifications = () => [];
-			let lastAssistantUsage = null, lastAssistantModel, lastAssistantTotalUsage = null;
-			return {
-				logger,
-				newTurn() { session.activeTurn = {}; lastAssistantUsage = null; lastAssistantTotalUsage = null; },
-				async stream(message) { ${readFileSync(adapterPath, "utf8")} },
-			};
-		`);
-		const updates = [];
-		const errors = [];
-		const logger = { error: (...args) => errors.push(args) };
-		const consume = (session) => consumer(session, async ({ update }) => { updates.push([update.used, update.size]); }, logger);
-		return { consume, updates, errors };
-	}
-
-	const start = (model, input_tokens) => ({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { model, usage: { input_tokens } } } });
-	const delta = (output_tokens) => ({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", usage: { output_tokens } } });
-
-	function freshSession(modelId, getContextUsage) {
-		return {
-			contextWindowSize: 200000,
-			contextWindowAuthoritative: false,
-			models: { currentModelId: modelId },
-			query: { getContextUsage: vi.fn(getContextUsage) },
-		};
-	}
-
-	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-	it("publishes a fable session's 1M window with the latest usage, however late the SDK answers", async () => {
-		const { consume, updates } = patchedConsumer();
-		let answer;
-		const session = freshSession("claude-fable-5-1", () => new Promise((resolve) => { answer = resolve; }));
-		const turn = consume(session);
-		vi.useFakeTimers();
-		try {
-			await turn.stream(start("claude-fable-5-1", 206000));
-			await turn.stream(start("claude-fable-5-1", 207000));
-			await turn.stream(delta(500));
-			await vi.advanceTimersByTimeAsync(10000);
-			answer({ totalTokens: 206000, rawMaxTokens: 1000000 });
-		} finally {
-			vi.useRealTimers();
-		}
-		await settle();
-		expect(session.query.getContextUsage).toHaveBeenCalledTimes(1);
-		expect(updates).toEqual([[206000, 200000], [207000, 200000], [207500, 200000], [207500, 1000000]]);
-		expect(session.contextWindowAuthoritative).toBe(true);
-	});
-
-	it("leaves a window the adapter already knows", async () => {
-		const { consume } = patchedConsumer();
-		const known = freshSession("claude-fable-5-1", async () => ({ rawMaxTokens: 1 }));
-		known.contextWindowAuthoritative = true;
-		const named = freshSession("opus[1m]", async () => ({ rawMaxTokens: 1 }));
-		await consume(known).stream(start("claude-fable-5-1", 10));
-		await consume(named).stream(start("claude-opus-4-8[1m]", 10));
-		expect(named.contextWindowSize).toBe(1000000);
-		for (const session of [known, named]) expect(session.query.getContextUsage).not.toHaveBeenCalled();
-	});
-
-	it("publishes nothing more when the probe fails, confirms 200k, loses a race, or a new turn starts", async () => {
-		const { consume, updates, errors } = patchedConsumer();
-		// A result, then a model switch, set the window while the probe ran.
-		const racing = (change) => async (session) => { await null; Object.assign(session, change); return { rawMaxTokens: 1000000 }; };
-		const cases = [
-			[async () => { throw new Error("closed"); }, [200000, false]],
-			[async () => ({ rawMaxTokens: 0 }), [200000, false]],
-			[async () => ({}), [200000, false]],
-			[async () => ({ rawMaxTokens: 200000 }), [200000, true]],
-			[racing({ contextWindowSize: 900000, contextWindowAuthoritative: true }), [900000, true]],
-			[racing({ contextWindowSize: 150000, models: { currentModelId: "claude-haiku-5-5" } }), [150000, false]],
-			[async (_, turn) => { await null; turn.newTurn(); return { rawMaxTokens: 1000000 }; }, [1000000, true]],
-		];
-		for (const [answer, window] of cases) {
-			const session = freshSession("claude-fable-5-1", () => answer(session, turn));
-			const turn = consume(session);
-			await turn.stream(start("claude-fable-5-1", 10));
-			await settle();
-			expect([session.contextWindowSize, session.contextWindowAuthoritative]).toEqual(window);
-		}
-		expect(errors).toHaveLength(1);
-		expect(updates).toEqual(cases.map(() => [10, 200000]));
-	});
-
-	it("probes again after switching back to a model, whatever became of its earlier probe", async () => {
-		for (const earlier of ["discarded", "failed", "pending"]) {
-			const { consume, updates } = patchedConsumer();
-			const answers = [];
-			const session = freshSession("claude-fable-5-1", () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
-			const turn = consume(session);
-			// The adapter's switch path replaces session.models and reseeds the window from the "1m" heuristic.
-			const switchTo = (model) => Object.assign(session, {
-				models: { currentModelId: model }, contextWindowSize: model.includes("[1m]") ? 1000000 : 200000,
-			});
-			await turn.stream(start("claude-fable-5-1", 300));
-			switchTo("claude-opus-4-8[1m]");
-			await turn.stream(start("claude-opus-4-8[1m]", 300));
-			if (earlier === "discarded") answers[0].resolve({ rawMaxTokens: 1000000 });
-			if (earlier === "failed") answers[0].reject(new Error("closed"));
-			await settle();
-			switchTo("claude-fable-5-1");
-			await turn.stream(start("claude-fable-5-1", 310));
-			expect(answers).toHaveLength(2);
-			// Still pending, the first answer may describe the other model.
-			answers[0].resolve({ rawMaxTokens: 1 });
-			await settle();
-			expect(session.contextWindowSize).toBe(200000);
-			answers[1].resolve({ rawMaxTokens: 1000000 });
-			await settle();
-			expect(updates.at(-1)).toEqual([310, 1000000]);
-		}
-	});
-
-	it("retries a failed probe on a later turn, never while one is pending", async () => {
-		const { consume, updates } = patchedConsumer();
-		const answers = [];
-		const session = freshSession("claude-fable-5-1", () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
-		const turn = consume(session);
-		await turn.stream(start("claude-fable-5-1", 100));
-		turn.newTurn();
-		await turn.stream(start("claude-fable-5-1", 200));
-		expect(answers).toHaveLength(1);
-		answers[0].reject(new Error("closed"));
-		await settle();
-		// This turn has not asked yet.
-		await turn.stream(start("claude-fable-5-1", 210));
-		answers[1].resolve({ rawMaxTokens: 0 });
-		await settle();
-		await turn.stream(start("claude-fable-5-1", 220));
-		expect(answers).toHaveLength(2);
-		// The turn was cancelled before its result corrected the window.
-		turn.newTurn();
-		await turn.stream(start("claude-fable-5-1", 230));
-		answers[2].resolve({ rawMaxTokens: 1000000 });
-		await settle();
-		expect(session.query.getContextUsage).toHaveBeenCalledTimes(3);
-		expect(updates.at(-1)).toEqual([230, 1000000]);
-	});
-
-	it("ignores indentation but fails packaging without modifying a changed adapter", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, streamBranch.replace(/^ {8}/gm, ""));
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(true);
-		const publish = /lastAssistantTotalUsage = nextUsage;[\s\S]*?\}\);/;
-		for (const changed of [
-			streamBranch.replace("!session.contextWindowAuthoritative &&", ""),
-			streamBranch.replace("message.parent_tool_use_id === null &&", ""),
-			streamBranch.replace("if (nextUsage !== lastAssistantTotalUsage)", "if (nextUsage !== lastAssistantTotalUsage && false)"),
-			streamBranch.replace(publish, (code) => `/* ${code} */`),
-			streamBranch + streamBranch,
-			// A brace in a comment must not become the insertion point.
-			streamBranch.replace("session.contextWindowSize = inferred;", "$&\n// } end heuristic"),
-			// The branch is commented out from outside the compared text.
-			streamBranch.replace(/if \(message\.parent_tool_use_id[\s\S]*?(?=break;)/, (code) => `/*\n${code}*/ `),
-			streamBranch.replace("if (message.parent_tool_use_id === null &&", "if (message.event &&\n// $&"),
-			streamBranch.replace('case "stream_event": {', 'case "assistant": {'),
-		]) {
-			writeFileSync(adapterPath, changed);
-			expect(() => patchClaudeContextWindowProbe(adapterPath)).toThrow("context window patch");
-			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
-		}
-	});
-});
-
-describe("patchClaudeFoldedPromptSettlement", () => {
-	it("routes a task-notification result that names a pending prompt to the user lane", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, `
-        const findUnsettledTurn = (uuid) => (session.turnQueue ?? []).find((t) => t.promptUuid === uuid && !t.settled);
-                    case "result": {
-                        const isAutonomousResult = message.origin != null && AUTONOMOUS_RESULT_ORIGINS.has(message.origin.kind);
-                        try {
-`);
-
-		expect(patchClaudeFoldedPromptSettlement(adapterPath)).toBe(true);
-		expect(patchClaudeFoldedPromptSettlement(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
-
-		const start = patched.indexOf("// AO: a result naming a pending prompt answers it.");
-		const end = patched.indexOf("try {", start);
-		const classify = new Function("message", "session", `
-			const AUTONOMOUS_RESULT_ORIGINS = new Set(["task-notification", "peer"]);
-			const isHeldOpen = (turn) => turn.deferredSettle !== undefined && !turn.settled;
-			const findUnsettledTurn = (uuid) => (session.turnQueue ?? []).find((t) => t.promptUuid === uuid && !t.settled);
-			${patched.slice(start, end)}
-			return isAutonomousResult;
-		`);
-		const notification = { kind: "task-notification" };
-		const session = {
-			turnQueue: [
-				{ promptUuid: "pending", settled: false },
-				{ promptUuid: "settled", settled: true },
-				{ promptUuid: "held", settled: false, deferredSettle: { stopReason: "end_turn" } },
-			],
-		};
-
-		expect(classify({ origin: notification, user_message_uuids: ["pending"] }, session)).toBe(false);
-		expect(classify({ origin: notification, user_message_uuid: "pending" }, session)).toBe(false);
-		expect(classify({ origin: notification, user_message_uuids: ["settled", "held", "unknown"] }, session)).toBe(true);
-		expect(classify({ origin: notification }, session)).toBe(true);
-		expect(classify({ origin: { kind: "human" } }, session)).toBe(false);
-		expect(classify({}, session)).toBe(false);
-	});
-
-	it("fails packaging when the adapter's classification changes", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, "const isAutonomousResult = isAutonomous(message);\n");
-
-		expect(() => patchClaudeFoldedPromptSettlement(adapterPath)).toThrow(/folded-prompt patch/);
-	});
-});
-
-describe("patchClaudeStaleIdleDebt", () => {
-	it("drops unpaid idle debt when Claude starts running again", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, `
-                            case "session_state_changed": {
-                                session.lastSessionState = message.state;
+                if (message.type === "system") {
                                 if (message.state === "idle") {
-                                    if (session.owedTrailingIdles > 0) {
-                                        session.owedTrailingIdles--;
-                                    }
+                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
                                 }
-                                break;
-                            }
-`);
+                }
+}`;
+	const placeholder = { type: "result", num_turns: 0, is_error: false };
+	const reply = { type: "result", num_turns: 1, is_error: false };
+	const idle = { type: "system", state: "idle" };
+	const output = { type: "assistant", parent_tool_use_id: null };
+	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
 
-		expect(patchClaudeStaleIdleDebt(adapterPath)).toBe(true);
-		expect(patchClaudeStaleIdleDebt(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
+	function chat(text) {
+		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
+		const ended = [];
+		const asyncTasks = {
+			autonomousTurn: undefined,
+			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
+			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+		};
+		const session = { owedTrailingIdles: 0 };
+		const agent = { startAutonomousCycle() {} };
+		return { asyncTasks, ended, send: async (...messages) => {
+			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
+		} };
+	}
 
-		const start = patched.indexOf("// AO: drop idle debt that can no longer be paid.");
-		const end = patched.indexOf("break;", start);
-		const onState = new Function("message", "session", `${patched.slice(start, end)}`);
-		const session = { lastSessionState: "idle", owedTrailingIdles: 2 };
+	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
 
-		onState({ state: "idle" }, session);
-		expect(session.owedTrailingIdles).toBe(1);
-		onState({ state: "running" }, session);
-		expect(session.owedTrailingIdles).toBe(0);
-		session.owedTrailingIdles = 1;
-		onState({ state: "running" }, session);
-		expect(session.owedTrailingIdles).toBe(1);
-		onState({ state: "idle" }, session);
-		expect(session.owedTrailingIdles).toBe(0);
-		expect(session.lastSessionState).toBe("idle");
+	function adapter(text, tasks = runtime) {
+		const directory = temporaryDirectory();
+		mkdirSync(join(directory, "v1"));
+		writeFileSync(join(directory, "async-tasks.js"), tasks);
+		const path = join(directory, "v1", "acp-agent.js");
+		writeFileSync(path, text);
+		return path;
+	}
+
+	function patched() {
+		const path = adapter(source);
+		patchClaudePlaceholderTurn(path);
+		return readFileSync(path, "utf8");
+	}
+
+	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, subagentOutput, idle);
+		expect(ended).toEqual([["notice", "completed"]]);
 	});
 
-	it("fails packaging when the adapter's state handling changes", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, 'case "session_state_changed": {\n');
+	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
+		const { asyncTasks, ended, send } = chat(patched());
+		asyncTasks.autonomousTurn = "notice";
+		await send(placeholder, output, idle);
+		expect(ended).toEqual([]);
+		await send(reply);
+		expect(ended).toEqual([["notice", "completed"]]);
+	});
 
-		expect(() => patchClaudeStaleIdleDebt(adapterPath)).toThrow(/idle-debt patch/);
+	it("fails packaging when the upstream turn handling changes", () => {
+		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
+			const path = adapter(text, tasks);
+			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
+			expect(readFileSync(path, "utf8")).toBe(text);
+		}
 	});
 });
 
-describe("patchClaudeCompactionStatus", () => {
-	// claude-agent-acp 0.70's status case, as compiled.
-	const statusCase = `
-                            case "status": {
-                                if (message.status === "compacting") {
-                                    compactionInProgress = true;
-                                    await sendUpdate({
-                                        sessionId: message.session_id,
-                                        update: {
-                                            sessionUpdate: "agent_message_chunk",
-                                            content: { type: "text", text: "Compacting..." },
-                                        },
-                                    });
-                                }
-                                else if (message.compact_result === "success" && compactionInProgress) {
-                                    compactionInProgress = false;
-                                    await sendUpdate({
-                                        sessionId: message.session_id,
-                                        update: {
-                                            sessionUpdate: "agent_message_chunk",
-                                            content: { type: "text", text: "\\n\\nCompacting completed." },
-                                        },
-                                    });
-                                }
-                                else if (message.compact_result === "failed" && compactionInProgress) {
-                                    compactionInProgress = false;
-                                    const reason = message.compact_error ? \`: \${message.compact_error}\` : ".";
-                                    await sendUpdate({
-                                        sessionId: message.session_id,
-                                        update: {
-                                            sessionUpdate: "agent_message_chunk",
-                                            content: { type: "text", text: \`\\n\\nCompacting failed\${reason}\` },
-                                        },
-                                    });
-                                }
-                                break;
-                            }
-                            case "compact_boundary": {
-                                const usedTokens = await fetchContextUsedTokens(session.query, this.logger);
-                                lastAssistantUsage = null;
-                                lastAssistantTotalUsage = usedTokens ?? 0;
-                                await sendUpdate({
-                                    sessionId: message.session_id,
-                                    update: {
-                                        sessionUpdate: "usage_update",
-                                        used: lastAssistantTotalUsage,
-                                        size: session.contextWindowSize,
-                                    },
-                                });
-                                break;
-                            }
-`;
-
-	function boundaryHandler(usedTokens) {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, statusCase);
-		patchClaudeCompactionStatus(adapterPath);
-		const patched = readFileSync(adapterPath, "utf8");
-		const start = patched.indexOf("const usedTokens = await fetchContextUsedTokens");
-		const body = patched.slice(start, patched.indexOf("break;", start));
-		const sent = [];
-		const AsyncFunction = (async () => {}).constructor;
-		const run = new AsyncFunction("message", "session", "sendUpdate", "fetchContextUsedTokens", `
-			let lastAssistantUsage, lastAssistantTotalUsage;
-			${body}
-		`);
-		const onBoundary = (message) => run(
-			{ session_id: "s1", ...message },
-			{ query: {}, contextWindowSize: 200000 },
-			async (update) => { sent.push(update.update); },
-			async () => usedTokens,
-		);
-		return { onBoundary, sent };
-	}
-
-	function statusHandler() {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, statusCase);
-		expect(patchClaudeCompactionStatus(adapterPath)).toBe(true);
-		expect(patchClaudeCompactionStatus(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
-		const start = patched.indexOf('if (message.status === "compacting")');
-		const body = patched.slice(start, patched.indexOf("break;", start));
-		const sent = [];
-		const session = { emittedAssistantText: false };
-		const AsyncFunction = (async () => {}).constructor;
-		const run = new AsyncFunction("message", "session", "sendUpdate", "state", `
-			let compactionInProgress = state.inProgress;
-			${body}
-			state.inProgress = compactionInProgress;
-		`);
-		const state = { inProgress: false };
-		const onStatus = (message) => run({ session_id: "s1", ...message }, session, async (update) => { sent.push(update); }, state);
-		return { onStatus, sent, session };
-	}
-
-	it("reports a compaction that runs and settles as status, never as reply text", async () => {
-		const { onStatus, sent, session } = statusHandler();
-
-		await onStatus({ status: "compacting" });
-		await onStatus({ status: "compacting" });
-		await onStatus({ status: null, compact_result: "success" });
-		// The SDK repeats the terminal status; only the first one is reported.
-		await onStatus({ status: null, compact_result: "success" });
-
-		expect(sent.map((update) => update.update)).toEqual([
-			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "started" } } },
-			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "started" } } },
-			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "completed" } } },
-		]);
-		expect(sent.every((update) => update.sessionId === "s1")).toBe(true);
-		expect(session.emittedAssistantText).toBe(true);
-	});
-
-	it("carries the SDK's reason when compaction fails", async () => {
-		const { onStatus, sent } = statusHandler();
-
-		await onStatus({ status: "compacting" });
-		await onStatus({ status: null, compact_result: "failed", compact_error: "Conversation too long" });
-
-		expect(sent.at(-1).update).toEqual({
-			sessionUpdate: "session_info_update",
-			_meta: { "ao/compaction": { status: "failed", error: { message: "Conversation too long" } } },
-		});
-	});
-
-	it("reports what the compaction freed at its boundary, before the usage it publishes", async () => {
-		const { onBoundary, sent } = boundaryHandler(56805);
-
-		await onBoundary({ compact_metadata: { trigger: "auto", pre_tokens: 73559, post_tokens: 19805 } });
-
-		expect(sent).toEqual([
-			{ sessionUpdate: "session_info_update", _meta: { "ao/compaction": { status: "completed", tokensBefore: 110559, tokensAfter: 56805 } } },
-			{ sessionUpdate: "usage_update", used: 56805, size: 200000 },
-		]);
-	});
-
-	it("falls back to the SDK's own scale when the context usage is unknown", async () => {
-		const { onBoundary, sent } = boundaryHandler(null);
-
-		await onBoundary({ compact_metadata: { pre_tokens: 73559, post_tokens: 19805 } });
-
-		expect(sent[0]._meta["ao/compaction"]).toEqual({ status: "completed", tokensBefore: 73559, tokensAfter: 19805 });
-	});
-
-	it("fails packaging when the adapter's compaction banners change", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, statusCase.replace("Compacting...", "Compacting…"));
-
-		expect(() => patchClaudeCompactionStatus(adapterPath)).toThrow(/compaction status patch/);
-	});
-});
-
-describe("patchClaudeSteerSettlement", () => {
-	// claude-agent-acp 0.70's steer and settle lanes, cut down to the lines the
-	// settlement patches anchor on. Each test replays an SDK frame order a real
-	// session produces.
-	const consumerSource = `
-function isSteering(turn) {
-    return turn != null && turn.steeredEchoes !== undefined && !turn.settled;
-}
-const AUTONOMOUS_RESULT_ORIGINS = new Set(["task-notification", "peer"]);
-const isHeldOpen = (turn) => turn != null && turn.deferredSettle !== undefined && !turn.settled;
-const findUnsettledTurn = (uuid) => session.turnQueue.find((t) => t.promptUuid === uuid && !t.settled);
-const ensureActiveTurn = () => { session.activeTurn ??= session.turnQueue.find((turn) => !turn.settled); };
-const recordResultForOrphanCommands = () => {};
-const settleActive = (outcome) => {
-    session.activeTurn.settled = outcome;
-    session.activeTurn = undefined;
-};
-const settleDeferredIfDrained = () => {
-    if (isHeldOpen(session.activeTurn)) settleActive(session.activeTurn.deferredSettle);
-};
-function steer(steeredUuid) {
-        const turnInFlight = session.turnQueue.find((turn) => !turn.settled);
-        (turnInFlight.steeredEchoes ??= new Set()).add(steeredUuid);
-        if (turnInFlight.deferredSettle !== undefined) {
-            turnInFlight.steeredSettle = turnInFlight.deferredSettle;
-            turnInFlight.deferredSettle = undefined;
-        }
-}
-function onMessage(message) {
-        const settleOrDefer = (outcome) => {
-            if (isSteering(session.activeTurn)) {
-                session.activeTurn.steeredSettle = outcome;
-                return;
-            }
-            settleActive(outcome);
+describe("patchClaudePermissionFallback", () => {
+	const source = `export const AUTO_MODE_FALLBACK = "acceptEdits";
+const AUTO_MODE_FALLBACK_REASON = "the selected model does not support Auto mode; using Accept edits instead.";
+export function resolveInitialPermissionMode(sources, logger, availability) {
+    const { allowBypass } = availability;
+    const available = (mode) => buildAvailableModes(availability).some((entry) => entry.id === mode);
+    if (sources.explicit !== undefined) {
+        return {
+            mode: resolvePermissionMode(sources.explicit, logger, allowBypass),
+            builtInDefault: false,
         };
-        switch (message.type) {
-                    case "result": {
-                        const isAutonomousResult = message.origin != null && AUTONOMOUS_RESULT_ORIGINS.has(message.origin.kind);
-                        try {
-                            if (!isAutonomousResult) {
-                                recordResultForOrphanCommands();
-                                ensureActiveTurn();
-                            }
-                            const owesTrailingIdle = isAutonomousResult || !isSteering(session.activeTurn);
-                            if (owesTrailingIdle &&
-                                (isAutonomousResult || !session.cancelled || !session.activeTurn)) {
-                                session.owedTrailingIdles++;
-                            }
-                            if (!isAutonomousResult && !session.cancelled && session.activeTurn) {
-                                settleOrDefer(message.result);
-                            }
-                        } finally {}
-                        break;
-                    }
-                    case "user": {
-                            if ("isReplay" in message && message.isReplay) {
-                                if (isSteering(session.activeTurn)) {
-                                    session.activeTurn.steeredEchoes.delete(message.uuid);
-                                }
-                                break;
-                            }
-                        break;
-                    }
-                    case "system": {
-                        switch (message.subtype) {
-                            case "session_state_changed": {
-                                session.lastSessionState = message.state;
-                                if (message.state === "idle") {
-                                    if (isHeldOpen(session.activeTurn)) {
-                                        if (session.owedTrailingIdles > 0) {
-                                            session.owedTrailingIdles--;
-                                        }
-                                        settleDeferredIfDrained();
-                                    }
-                                    else if (session.owedTrailingIdles > 0) {
-                                        // Absorb a settled turn's trailing idle. Also covers a
-                                        session.owedTrailingIdles--;
-                                    }
-                                    else if (isSteering(session.activeTurn)) {
-                                        // Plain Turn so the fields can be cleared below; isSteering
-                                        // narrows steeredEchoes to non-optional.
-                                        const steered = session.activeTurn;
-                                        if (steered.steeredEchoes?.size === 0 && steered.steeredSettle !== undefined) {
-                                            // Via the subagent gate, not settleActive: a steered turn
-                                            // can also have spawned background subagents, which own it
-                                            // from here (settles now if none is live, holds otherwise).
-                                            steered.deferredSettle = steered.steeredSettle;
-                                            steered.steeredEchoes = undefined;
-                                            steered.steeredSettle = undefined;
-                                            settleDeferredIfDrained();
-                                        }
-                                    }
-                                    else if (!session.cancelled && session.activeTurn) {
-                                        settleActive("rejected: idle without a result (#825)");
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                        break;
-                    }
+    }
+    if (sources.resumed !== undefined) {
+        let rejected = false;
+        const mode = resolvePermissionMode(sources.resumed, { error: () => (rejected = true) }, allowBypass);
+        if (!rejected && available(mode)) {
+            return { mode, builtInDefault: false };
         }
-}
-`;
+        logger.error(\`Ignoring permission mode "\${sources.resumed}" of the resumed transcript: \` +
+            \`not available in this session.\`);
+    }
+    if (sources.defaultMode === undefined) {
+        return { mode: available("auto") ? "auto" : "default", builtInDefault: true };
+    }
+    const configuredMode = resolvePermissionMode(sources.defaultMode, logger, allowBypass);
+    if (sources.resumed !== undefined && !available(configuredMode)) {
+        return { mode: "default", builtInDefault: false };
+    }
+    return { mode: configuredMode, builtInDefault: false };
+}`;
 
-	function steerConsumer({ fold = true } = {}) {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, consumerSource);
-		// Same order as scripts/build-acp-runtime.mjs.
-		if (fold) patchClaudeFoldedPromptSettlement(adapterPath);
-		patchClaudeStaleIdleDebt(adapterPath);
-		expect(patchClaudeSteerSettlement(adapterPath)).toBe(true);
-		expect(patchClaudeSteerSettlement(adapterPath)).toBe(false);
-
-		const session = { turnQueue: [], owedTrailingIdles: 0, lastSessionState: "idle" };
-		const consumer = new Function("session", `${readFileSync(adapterPath, "utf8")}\nreturn { steer, onMessage };`)(session);
-		const turn = { promptUuid: "prompt" };
-		session.turnQueue.push(turn);
-		session.activeTurn = turn;
-		return {
-			session,
-			turn,
-			steer: consumer.steer,
-			result: (fields) => consumer.onMessage({ type: "result", origin: { kind: "human" }, ...fields }),
-			echo: (uuid) => consumer.onMessage({ type: "user", isReplay: true, uuid }),
-			state: (state) => consumer.onMessage({ type: "system", subtype: "session_state_changed", state }),
-		};
-	}
-
-	it("settles at the result that names the steer, which still owes its trailing idle", () => {
-		const { session, turn, steer, result, echo, state } = steerConsumer();
-		steer("steer");
-		result({ result: "interrupted", user_message_uuid: "prompt" });
-		echo("steer");
-		result({ result: "steered", user_message_uuids: ["steer"] });
-		expect(turn.settled).toBe("steered");
-		expect(session.owedTrailingIdles).toBe(1);
-
-		// The next prompt's echo can land before that trailing idle.
-		const next = { promptUuid: "next" };
-		session.turnQueue.push(next);
-		session.activeTurn = next;
-		state("idle");
-		expect(next.settled).toBeUndefined();
-		result({ result: "answer", user_message_uuid: "next" });
-		expect(next.settled).toBe("answer");
+	it("uses configured permission modes without the new Auto fallback", () => {
+		const path = join(temporaryDirectory(), "session-mode.js");
+		writeFileSync(path, source);
+		const adapter = join(dirname(path), "acp-agent.js");
+		writeFileSync(adapter, "permissionMode: sourcePermissionMode,");
+		patchClaudePermissionFallback(path, adapter);
+		expect(readFileSync(adapter, "utf8")).toBe("permissionMode: undefined,");
+		const { resolve, fallback, reason } = new Function("resolvePermissionMode", "buildAvailableModes", readFileSync(path, "utf8").replaceAll("export ", "") + "\nreturn { resolve: resolveInitialPermissionMode, fallback: AUTO_MODE_FALLBACK, reason: AUTO_MODE_FALLBACK_REASON };")(
+			value => value,
+			() => ["default", "auto", "acceptEdits", "plan", "bypassPermissions"].map(id => ({ id })),
+		);
+		expect(fallback).toBe("default");
+		expect(reason).toBe("the selected model does not support Auto mode; using Manual instead.");
+		const mode = sources => resolve(sources, console, { allowBypass: true, allowAuto: true }).mode;
+		expect(mode({})).toBe("default");
+		for (const configured of ["default", "auto", "acceptEdits", "plan", "bypassPermissions"]) {
+			expect(mode({ defaultMode: configured })).toBe(configured);
+			expect(mode({ resumed: configured })).toBe("default");
+			expect(mode({ resumed: "auto", defaultMode: configured })).toBe(configured);
+			expect(mode({ explicit: configured, defaultMode: "auto" })).toBe(configured);
+		}
+		expect(mode({ resumed: "auto", defaultMode: "default" })).toBe("default");
+		expect(mode({ explicit: "default", resumed: "auto", defaultMode: "auto" })).toBe("default");
 	});
 
-	it("waits for the steered result when an idle lands after the steered echo", () => {
-		const { session, turn, steer, result, echo, state } = steerConsumer();
-		result({ origin: { kind: "task-notification" }, result: "autonomous" });
-		steer("steer");
-		result({ result: "interrupted", user_message_uuid: "prompt" });
-		echo("steer");
-		state("idle"); // the autonomous cycle's lagging trailer
-		expect(turn.settled).toBeUndefined();
-
-		result({ result: "steered" });
-		state("idle");
-		expect(turn.settled).toBe("steered");
-		expect(session.owedTrailingIdles).toBe(0);
-	});
-
-	it("settles a ready steered turn ahead of idle debt and leaves the debt to the running sweep", () => {
-		const { session, turn, steer, result, echo, state } = steerConsumer();
-		result({ origin: { kind: "task-notification" }, result: "autonomous" });
-		steer("steer");
-		result({ result: "interrupted", user_message_uuid: "prompt" });
-		echo("steer");
-		result({ result: "steered" });
-		state("idle"); // Claude Code coalesced the autonomous trailer into this idle
-		expect(turn.settled).toBe("steered");
-		expect(session.owedTrailingIdles).toBe(1);
-		state("running");
-		expect(session.owedTrailingIdles).toBe(0);
-	});
-
-	it.each([true, false])("lets an autonomous result that names the steer answer it (fold patch: %s)", (fold) => {
-		const { session, turn, steer, result, echo } = steerConsumer({ fold });
-		steer("steer");
-		echo("steer");
-		result({ origin: { kind: "task-notification" }, result: "hand-back", user_message_uuids: ["steer"] });
-		expect(turn.settled).toBe("hand-back");
-		expect(session.owedTrailingIdles).toBe(1);
-	});
-
-	it.each([true, false])("settles a queued prompt whose steer an autonomous cycle folded in (fold patch: %s)", (fold) => {
-		const { session, turn, steer, result } = steerConsumer({ fold });
-		session.activeTurn = undefined; // Claude Code's own cycle is running; the prompt is still queued
-		steer("steer");
-		result({
-			origin: { kind: "task-notification" },
-			result: "folded",
-			user_message_uuid: "steer",
-			user_message_uuids: ["prompt", "steer"],
-		});
-		expect(turn.settled).toBe("folded");
-		expect(session.owedTrailingIdles).toBe(1);
-	});
-
-	it("keeps the steer lane while another steer is still outstanding", () => {
-		const { turn, steer, result, echo, state } = steerConsumer();
-		steer("first");
-		steer("second");
-		result({ result: "first answer", user_message_uuids: ["first"] });
-		expect(turn.settled).toBeUndefined();
-		expect([...turn.steeredEchoes]).toEqual(["second"]);
-		state("idle");
-		expect(turn.settled).toBeUndefined();
-
-		echo("second");
-		result({ result: "second answer", user_message_uuids: ["second"] });
-		expect(turn.settled).toBe("second answer");
-	});
-
-	it("leaves a cancelled turn's steers to cancel()", () => {
-		const { session, turn, steer, result } = steerConsumer();
-		steer("steer");
-		session.cancelled = true;
-		result({ origin: { kind: "task-notification" }, result: "cancelled", user_message_uuid: "steer" });
-		expect(turn.steeredEchoes).toEqual(new Set(["steer"]));
-	});
-
-	it("fails packaging without modifying a changed adapter", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		const changed = consumerSource.replace("ensureActiveTurn();", "await ensureActiveTurn(message.user_message_uuid);");
-		writeFileSync(adapterPath, changed);
-
-		expect(() => patchClaudeSteerSettlement(adapterPath)).toThrow(/steer settlement patch/);
-		expect(readFileSync(adapterPath, "utf8")).toBe(changed);
+	it("fails packaging when the built-in fallback changes", () => {
+		const path = join(temporaryDirectory(), "session-mode.js");
+		const adapter = join(dirname(path), "acp-agent.js");
+		writeFileSync(adapter, "permissionMode: sourcePermissionMode,");
+		for (const changed of ["", source + source, source.replace('available("auto")', 'available("default")'), source.replace('AUTO_MODE_FALLBACK = "acceptEdits"', 'AUTO_MODE_FALLBACK = "default"'), source.replace("using Accept edits instead.", "using Manual instead.")]) {
+			writeFileSync(path, changed);
+			expect(() => patchClaudePermissionFallback(path, adapter)).toThrow("permission fallback patch");
+			expect(readFileSync(path, "utf8")).toBe(changed);
+		}
 	});
 });
 

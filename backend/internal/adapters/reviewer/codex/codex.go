@@ -3,8 +3,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -62,11 +60,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
-	extra, err := codexReadOnlyArgs(inv)
-	if err != nil {
-		return ports.ReviewCommandSpec{}, err
-	}
-	return ports.ReviewCommandSpec{Argv: insertBeforePrompt(argv, extra...)}, nil
+	return ports.ReviewCommandSpec{Argv: insertBeforePrompt(argv, codexReadOnlyArgs(inv)...)}, nil
 }
 
 // ReviewRestoreCommand resumes the reviewer Codex conversation captured from
@@ -76,11 +70,7 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
-	extra, err := codexReadOnlyArgs(inv)
-	if err != nil {
-		return ports.ReviewCommandSpec{}, false, err
-	}
-	cmd.Argv = insertBeforeLastArg(cmd.Argv, extra...)
+	cmd.Argv = insertBeforeLastArg(cmd.Argv, codexReadOnlyArgs(inv)...)
 	return cmd, true, nil
 }
 
@@ -121,27 +111,13 @@ func insertBeforeLastArg(argv []string, extra ...string) []string {
 	return append(out, argv[len(argv)-1])
 }
 
-func codexReadOnlyArgs(inv ports.ReviewInvocation) ([]string, error) {
-	extra := []string{"--sandbox", "read-only"}
-	// Shell commands inherit only Codex's core environment by default. Preserve
-	// the AO location overrides the reviewer needs to submit to this daemon.
-	values := map[string]string{
-		"AO_PORT":     os.Getenv("AO_PORT"),
-		"AO_DATA_DIR": firstNonEmpty(inv.DataDir, os.Getenv("AO_DATA_DIR")),
-		"AO_RUN_FILE": firstNonEmpty(inv.RunFilePath, os.Getenv("AO_RUN_FILE")),
-	}
-	for _, name := range []string{"AO_PORT", "AO_DATA_DIR", "AO_RUN_FILE"} {
-		value := values[name]
-		if value == "" {
-			continue
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, fmt.Errorf("encode %s: %w", name, err)
-		}
-		extra = append(extra, "-c", "shell_environment_policy.set."+name+"="+string(encoded))
-	}
-	return extra, nil
+func codexReadOnlyArgs(inv ports.ReviewInvocation) []string {
+	return append([]string{"--sandbox", "read-only"}, workeragent.ReviewerShellArgs(map[string]string{
+		"AO_PORT":                     os.Getenv("AO_PORT"),
+		"AO_DATA_DIR":                 firstNonEmpty(inv.DataDir, os.Getenv("AO_DATA_DIR")),
+		"AO_RUN_FILE":                 firstNonEmpty(inv.RunFilePath, os.Getenv("AO_RUN_FILE")),
+		"AO_REVIEW_WORKER_SESSION_ID": string(inv.WorkerSessionID),
+	})...)
 }
 
 func firstNonEmpty(values ...string) string {

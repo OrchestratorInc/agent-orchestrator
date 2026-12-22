@@ -15,6 +15,7 @@ import {
 	MOBILE_DISABLED_EVENTS,
 	MOBILE_POSTHOG_HOST,
 	MOBILE_POSTHOG_KEY,
+	MOBILE_OFFICIAL_BUILD,
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
@@ -24,9 +25,11 @@ import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
 import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, type StartupMarks } from "./launchTiming";
-import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
+import { inJourneySample } from "./journeys";
+import { createUiUsageTracker, UI_EVENTS, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
 import { setConnectionWaitSink } from "./connectionWaits";
+import { setMessageSentSink } from "./messagesSent";
 
 // The one file that touches the SDK and the native runtime. Everything else in
 // telemetry/ is pure and unit-tested; this wires the real PostHog client and is
@@ -89,11 +92,16 @@ function allowEvent(name: string): boolean {
 	return allowed;
 }
 
+// Preserve the existing crash reporting gate independently of PostHog eligibility.
+export function mobileErrorReportingEnabled(): boolean {
+	return !__DEV__ && !MOBILE_TELEMETRY_DISABLED;
+}
+
 export function initMobileTelemetry(): MobileTelemetry | null {
 	if (telemetry) return telemetry;
 	// Dev gate: a dev client (npm start / Expo Go) must never send to the
 	// production project. Desktop constructs no client unless packaged.
-	if (__DEV__ || MOBILE_TELEMETRY_DISABLED) return null;
+	if (!mobileErrorReportingEnabled() || !MOBILE_POSTHOG_KEY || !MOBILE_OFFICIAL_BUILD || !Device.isDevice) return null;
 
 	const client = new PostHog(MOBILE_POSTHOG_KEY, {
 		host: MOBILE_POSTHOG_HOST,
@@ -109,6 +117,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		"unknown";
 
 	const context = buildMobileContext({
+		officialBuild: MOBILE_OFFICIAL_BUILD,
 		platformOS: Platform.OS,
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
@@ -126,6 +135,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
 		firstAppVersion: cachedFirstAppVersion,
+		experiments: () => experimentsSource(),
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.
@@ -151,12 +161,14 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	const live = telemetry;
 	uiUsageTracker = createUiUsageTracker({
 		now: Date.now,
-		capture: (event, properties) => live.capture(event, properties),
+		capture: (event, properties, at) => (event !== UI_EVENTS.journeyStep || inJourneySample(cachedInstallId()))
+			&& live.capture(event, properties, at),
 		save: (state) => void AsyncStorage.setItem(UI_USAGE_STORAGE_KEY, JSON.stringify(state)).catch(() => {}),
 		clear: () => void AsyncStorage.removeItem(UI_USAGE_STORAGE_KEY).catch(() => {}),
 	});
 	setUiUsageTracker(uiUsageTracker);
 	setConnectionWaitSink((event, properties) => live.capture(event, properties));
+	setMessageSentSink((event, properties) => live.capture(event, properties));
 	launchTimer = setTimeout(() => void sendLaunch("timeout"), LAUNCH_TIMEOUT_MS);
 	return telemetry;
 }
@@ -164,6 +176,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 // The desktop's opt-out is sticky on the phone: it survives unpairing and only a
 // paired desktop that is opted in lifts it.
 const OPT_OUT_STORAGE_KEY = "ao.telemetry.optedOut";
+let receivedDesktopConsent = false;
 const PHONE_IDENTITY_MIGRATION_KEY = "ao.telemetry.phoneIdentity.v2";
 
 /** Restores the persisted opt-out and releases capture. Awaited before the first heartbeat. */
@@ -189,7 +202,8 @@ export async function loadMobileOptOut(): Promise<void> {
 	} catch {
 		/* unreadable storage: stay opted in rather than guess */
 	}
-	telemetry?.restoreOptOut(stored);
+	if (telemetry) telemetry.restoreOptOut(stored);
+	else if (mobileErrorReportingEnabled() && !receivedDesktopConsent) setMobileSentryConsent(!stored);
 	// After the preference, so an opted-out phone never sends a saved window.
 	await restoreUiUsage();
 	preferenceLoaded();
@@ -199,7 +213,15 @@ export async function loadMobileOptOut(): Promise<void> {
 const desktopIdentitySync = createDesktopIdentitySync(
 	getTelemetryIdentity,
 	(identity) => {
-		telemetry?.adoptDesktopIdentity(identity);
+		if (telemetry) telemetry.adoptDesktopIdentity(identity);
+		else if (identity && mobileErrorReportingEnabled()) {
+			receivedDesktopConsent = true;
+			setMobileSentryConsent(!identity.optedOut);
+			void (identity.optedOut
+				? AsyncStorage.setItem(OPT_OUT_STORAGE_KEY, "1")
+				: AsyncStorage.removeItem(OPT_OUT_STORAGE_KEY)
+			).catch(() => {});
+		}
 		setMobileSentryPairedInstallId(identity && !identity.optedOut ? identity.installId ?? null : null);
 	},
 	setMobileDaemonVersions,
@@ -253,6 +275,21 @@ export async function trackFeature<T>(
 export function trackAccountEvent(event: AccountEvent): void {
 	const { name, properties } = accountTelemetry(event);
 	telemetry?.capture(name, properties);
+}
+
+// The experiments running now, handed in by TelemetryManager so this module
+// stays clear of the experiments store and its native lookups.
+let experimentsSource: () => readonly string[] = () => [];
+
+export function setTelemetryExperiments(source: () => readonly string[]): void {
+	experimentsSource = source;
+}
+
+/** A switch on Settings › Experimental: the master switch, or one experiment's own. */
+export function trackExperimentToggled(change: { experiment?: string; enabled: boolean }): void {
+	telemetry?.capture(MOBILE_EVENTS.experimentToggled, change.experiment === undefined
+		? { toggle: "master", enabled: change.enabled }
+		: { toggle: "experiment", experiment: change.experiment, enabled: change.enabled });
 }
 
 // ---- Launch timing ----------------------------------------------------------

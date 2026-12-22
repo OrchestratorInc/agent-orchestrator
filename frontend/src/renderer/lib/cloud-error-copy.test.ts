@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./cloud-cp/errors";
@@ -18,6 +19,7 @@ describe("describeCloudError", () => {
 		[new CloudCpError(statusOnlyCloudCpMessage(403), { status: 403 }), "You don't have access to this in AO Cloud. Ask a workspace admin for access.", false],
 		[new CloudCpError("missing", { status: 404, code: "not_found" }), "AO Cloud no longer has this. Refresh, then retry.", true],
 		[new CloudCpError("stale", { status: 409, code: "WORKSPACE_FILE_STALE" }), "This changed in AO Cloud since you opened it. Reload it, then retry.", true],
+		[new CloudCpError("The turn is already finished.", { status: 409, code: "TURN_FINISHED" }), "This turn has already ended.", false],
 		[new CloudCpError("name is required", { status: 422, code: "validation_error" }), "name is required", false],
 		[new CloudCpError("slow down", { status: 429 }), "slow down", true],
 		[new CloudCpError("boom", { status: 502 }), "AO Cloud ran into a problem. Retry in a moment.", true],

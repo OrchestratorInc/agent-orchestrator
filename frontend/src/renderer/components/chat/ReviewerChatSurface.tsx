@@ -41,14 +41,14 @@ export function ReviewerChatSurface({
 	if (isLoading)
 		return (
 			<Centered>
-				<Loader2 className="size-4 animate-spin" />
+				<Loader2 className="size-icon-md animate-spin" />
 				{t("inspector.loadingSession")}
 			</Centered>
 		);
 	if (error || !snapshot)
 		return (
 			<Centered>
-				<AlertTriangle className="size-4 text-destructive" />
+				<AlertTriangle className="size-icon-md text-destructive" />
 				{hostUnreachable && error ? t("remote.hostOffline") : error ?? t("shell.couldNotLoadSessions")}
 			</Centered>
 		);

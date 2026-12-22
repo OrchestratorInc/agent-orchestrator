@@ -191,7 +191,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 			return writeSessionSearchTable(cmd, response)
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "Only results from this project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Only results from this project id")
 	cmd.Flags().StringVar(&harness, "harness", "", "Only results from this harness, such as claude-code or codex")
 	cmd.Flags().StringVar(&status, "status", "", "Only sessions in this state: killed, live, or hibernated")
 	cmd.Flags().StringVar(&path, "path", "", "Only sessions that touched a path containing this text")
@@ -201,7 +201,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum results (1-100)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Skip this many results")
 	cmd.Flags().BoolVar(&perMessage, "per-message", false, "List every matching message instead of each session once")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	cmd.Flags().BoolVar(&indexStatus, "index-status", false, "Report what the index covers instead of searching")
 	cmd.Flags().BoolVar(&reindex, "reindex", false, "Empty the index and rebuild it from scratch (session data is untouched)")
 	cmd.MarkFlagsMutuallyExclusive("reindex", "index-status")

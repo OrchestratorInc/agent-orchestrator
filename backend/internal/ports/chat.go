@@ -2,10 +2,12 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -46,6 +48,8 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrSessionOpenElsewhere means another writer owns the native conversation.
+	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
 	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
@@ -63,6 +67,16 @@ var (
 	// the session then reads as exited and resuming reloads the provider's
 	// saved transcript in a fresh process.
 	ErrChatProviderSessionLost = errors.New("chat provider no longer holds the conversation's session")
+	// ErrChatRollbackUnconfirmed means the provider was asked to discard history
+	// and may have, but whether it did could not be read back. AO keeps its rows,
+	// and the driver refuses new prompts until a rollback of the same turn settles
+	// it: rolling back anything else, or sending, against a history of unknown
+	// length could drop or keep the wrong turns.
+	ErrChatRollbackUnconfirmed = errors.New("the agent may have discarded this turn, but that could not be confirmed")
+	// ErrChatRollbackDiverged means a rollback left the provider holding a
+	// history that matches neither the timeline before it nor the one after it.
+	// The driver refuses prompts until a rollback brings the two back in line.
+	ErrChatRollbackDiverged = errors.New("the agent's history no longer matches this chat")
 	// ErrChatNoActiveTurn means an interrupt found nothing to cancel — either AO
 	// has no turn in flight, or the provider no longer considers the named turn
 	// active. A driver must translate its provider's refusal into this rather than
@@ -88,6 +102,8 @@ var (
 	ErrChatPermissionModeUnsupported = errors.New("chat permission mode is unsupported")
 	// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
 	ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+	// ErrMCPToggleUnsupported reports a provider that cannot turn its own tool servers on or off.
+	ErrMCPToggleUnsupported = errors.New("chat driver cannot turn MCP servers on or off")
 	// ErrChatHistoryUnsettled means the native conversation history is not safe
 	// to project as complete. Only a ChatHistoryRefresher promises that another
 	// provider observation may make progress; rereading a snapshot need not.
@@ -114,6 +130,16 @@ var (
 	// the next prompt would fail too.
 	ErrChatPromptStalled = errors.New("chat provider stopped responding")
 )
+
+// ErrChatLaunchChanged accompanies ErrChatHostNotRunning when AO stopped the
+// provider itself because the launch it needs changed (an Orchestrator V2
+// orchestrator's fixed permissions): the session should start again rather than
+// wait for the user to resume it.
+var ErrChatLaunchChanged = errors.New("chat provider launch changed")
+
+// ErrChatRuntimeSettingUnsupported means a live turn-setting change cannot be
+// applied to the running provider session and requires restarting Chat.
+var ErrChatRuntimeSettingUnsupported = errors.New("chat runtime setting change is unsupported")
 
 // ChatHistoryMismatchDimension identifies the exact durable checkpoint fact a
 // provider replay has not reached. Callers may offer provider-history recovery
@@ -195,13 +221,16 @@ const (
 	ChatCapabilityStreaming ChatCapability = "streaming"
 	ChatCapabilityTools     ChatCapability = "tools"
 	ChatCapabilityApprovals ChatCapability = "approvals"
-	ChatCapabilityInterrupt ChatCapability = "interrupt"
-	ChatCapabilitySteer     ChatCapability = "steer"
-	ChatCapabilityResume    ChatCapability = "resume"
-	ChatCapabilityHistory   ChatCapability = "history"
-	ChatCapabilityUsage     ChatCapability = "usage"
-	ChatCapabilityDiffs     ChatCapability = "diffs"
-	ChatCapabilityPlans     ChatCapability = "plans"
+	// ChatCapabilityAutoApproves means the provider approves its own actions in
+	// auto mode, so an auto session needs no AO approval channel.
+	ChatCapabilityAutoApproves ChatCapability = "auto_approves"
+	ChatCapabilityInterrupt    ChatCapability = "interrupt"
+	ChatCapabilitySteer        ChatCapability = "steer"
+	ChatCapabilityResume       ChatCapability = "resume"
+	ChatCapabilityHistory      ChatCapability = "history"
+	ChatCapabilityUsage        ChatCapability = "usage"
+	ChatCapabilityDiffs        ChatCapability = "diffs"
+	ChatCapabilityPlans        ChatCapability = "plans"
 	// ChatCapabilityPlanMode is a plan mode AO switches per turn, for a
 	// provider that does not offer one as a session setting of its own.
 	ChatCapabilityPlanMode ChatCapability = "plan_mode"
@@ -239,6 +268,8 @@ const (
 	ChatCapabilityMCPReload ChatCapability = "mcp_reload"
 	// ChatCapabilityMCPSignIn means the provider can sign in to one of its own tool servers.
 	ChatCapabilityMCPSignIn ChatCapability = "mcp_sign_in"
+	// ChatCapabilityMCPToggle means the provider can turn one of its own tool servers on or off.
+	ChatCapabilityMCPToggle ChatCapability = "mcp_toggle"
 	// ChatCapabilityImages means the provider accepts native image content in a
 	// prompt. AO may still stage a worktree copy for durable/local context, but it
 	// must not reduce an image to a path when this capability is available.
@@ -293,10 +324,14 @@ func MissingProductionCapabilities(caps ChatCapabilities) []ChatCapability {
 
 // MissingCapabilitiesForPermissions applies the production floor for a
 // specific session permission mode. An explicit bypass-permissions choice does
-// not require an approval channel because the user has opted out of approvals.
+// not require an approval channel because the user has opted out of approvals,
+// nor does auto on a provider that approves its own actions in that mode.
 func MissingCapabilitiesForPermissions(caps ChatCapabilities, permissions PermissionMode) []ChatCapability {
 	missing := MissingProductionCapabilities(caps)
-	if NormalizePermissionMode(permissions) != PermissionModeBypassPermissions {
+	mode := NormalizePermissionMode(permissions)
+	approvalFree := mode == PermissionModeBypassPermissions ||
+		(mode == PermissionModeAuto && caps.Has(ChatCapabilityAutoApproves))
+	if !approvalFree {
 		return missing
 	}
 	out := missing[:0]
@@ -356,6 +391,14 @@ type ChatStartConfig struct {
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
+	// NoFileEdits limits file edits to the session's artifacts folder while shell
+	// commands still run. Orchestrator V2 sets it for its orchestrators, which
+	// coordinate workers and write only deliverables. Claude denies its edit tools
+	// in the workspace; Codex runs in its read-only sandbox and accepts only
+	// artifact patches; ACP agents run ask-first (OpenCode asks before every edit),
+	// so AO refuses edits outside the folder and applies the user's mode to the
+	// rest. A driver that can do none of these refuses the start.
+	NoFileEdits bool
 	// DisableNetwork requests tool network isolation for read-only background
 	// conversations. Supporting drivers must not inherit reviewer network access.
 	DisableNetwork bool
@@ -383,6 +426,9 @@ type ChatStartConfig struct {
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
+	// PromptSuggestions asks a provider that writes its own next-message
+	// suggestion after each turn to report it as ChatEventPromptSuggestion.
+	PromptSuggestions bool
 }
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
@@ -409,6 +455,8 @@ type ChatResumeConfig struct {
 	Effort      string
 	Permissions PermissionMode
 	ReadOnly    bool
+	// See ChatStartConfig.NoFileEdits.
+	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
 	// to the provider process. It is not persisted in the conversation transcript.
 	SystemPrompt string
@@ -423,6 +471,9 @@ type ChatResumeConfig struct {
 	// See ChatStartConfig.SkillSessionID.
 	SkillSessionID domain.SessionID
 	MCPServers     []ChatMCPServerConfig
+	// See ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
+	RequireHistory    bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -496,6 +547,7 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
 	Text          string
@@ -531,15 +583,23 @@ type ChatUserMessage struct {
 	// Settings are the per-turn provider choices for this message. Zero means the
 	// conversation's own defaults.
 	Settings ChatTurnSettings
+	// Parked queues the message without starting a turn: it waits for the user's
+	// next message or Service.ReleaseQueued (see ports.WithParked).
+	Parked bool
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// QueuedProviderSwitch is the switch this message waits for in the queue: it
+	// was sent to another agent while the current one was working. It is internal,
+	// never supplied by a client.
+	QueuedProviderSwitch string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
-	InteractionAt time.Time
+	ExpectedOwnerID string `json:"-"`
+	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
 	SenderName      string
@@ -566,6 +626,8 @@ type ChatTurnSettings struct {
 	Fast bool
 	// Plan asks the provider to plan the work rather than carry it out.
 	Plan bool
+	// ApprovalRevision orders this snapshot against live SetApprovalMode updates.
+	ApprovalRevision uint64
 }
 
 // IsZero reports whether nothing was chosen, so a dispatch can omit the fields
@@ -634,12 +696,13 @@ type ChatConfigOptionValue struct {
 // agent's organization without making grouped menus a protocol concern above
 // the adapter.
 type ChatConfigOptionChoice struct {
-	PermissionMode PermissionMode
-	Value          string
-	Name           string
-	Description    string
-	Group          string
-	GroupName      string
+	PermissionMode    PermissionMode
+	Value             string
+	Name              string
+	Description       string
+	Group             string
+	GroupName         string
+	UnavailableReason string
 }
 
 // ChatConfigOption is one live provider-owned session control.
@@ -774,6 +837,8 @@ type ChatMCPServer struct {
 	Status        string
 	Error         string
 	FailureReason string
+	// Origin is a remote server's scheme and host, when the provider reports it.
+	Origin string
 }
 
 // ChatMCPReloadResult distinguishes a complete post-reload inventory from a
@@ -799,6 +864,59 @@ type ChatSkill struct {
 	Source string
 }
 
+// ChatRollbackTarget names the turn a rollback discards, together with
+// everything after it.
+type ChatRollbackTarget struct {
+	ProviderTurnID string
+	// ClientMessageID is the id AO sent with the turn's user message. Empty when
+	// the turn has no user message of its own, which a message-anchored provider
+	// must refuse rather than guess at.
+	ClientMessageID string
+	// UserMessages is the text of every user message the provider was sent from
+	// the turn's opening message on, in delivery order: the turn's own first,
+	// then its steers and every later turn's. Steers are marked MaybeUndelivered:
+	// an agent may record one as its own user input or fold it into the turn. A provider that records neither
+	// AO's ids nor its own per turn finds the turn by lining this up with the
+	// end of its history. Empty when the turn has no user message.
+	UserMessages []string
+	// MaybeUndelivered marks, index for index with UserMessages, a message whose
+	// turn failed: the provider may never have recorded it (a prompt sent to a
+	// session the provider had lost) or may have (a reply that failed partway).
+	// A provider lining messages up must allow for either and refuse when that
+	// leaves more than one place the turn could start. Nil when every message
+	// was delivered.
+	MaybeUndelivered []bool
+}
+
+// ChatRollbackPending names the turn of a rollback the provider has not
+// settled, or that left its history apart from AO's, so a client that did not
+// start it can tell which turn to roll back again. It wraps
+// ErrChatRollbackUnconfirmed or ErrChatRollbackDiverged.
+type ChatRollbackPending struct {
+	Target ChatRollbackTarget
+	Err    error
+}
+
+func (e *ChatRollbackPending) Error() string { return e.Err.Error() }
+func (e *ChatRollbackPending) Unwrap() error { return e.Err }
+
+// SupportsRollback reports whether conv can discard history. A ChatRollbacker
+// can. A ChatMessageRollbacker can only while it advertises the capability: a
+// shared transport implements that interface for every agent it carries, and
+// only some of them can actually roll back.
+func SupportsRollback(conv ChatConversation) bool {
+	if conv == nil {
+		return false
+	}
+	if _, ok := conv.(ChatRollbacker); ok {
+		return true
+	}
+	if _, ok := conv.(ChatMessageRollbacker); !ok {
+		return false
+	}
+	return conv.Capabilities().Has(ChatCapabilityRollback)
+}
+
 // ChatCompactionResult reports what a compaction did.
 type ChatCompactionResult struct {
 	// TokensBefore and TokensAfter bracket the reclaim, so the UI can say what was
@@ -821,6 +939,28 @@ type (
 	// not a UI filter.
 	ChatRollbacker interface {
 		Rollback(ctx context.Context, providerTurnID string) error
+	}
+	// ChatMessageRollbacker is ChatRollbacker for a provider that names turns by
+	// the user message that opened them rather than by AO's provider turn id. AO
+	// sends its durable client message id with every prompt, so the target
+	// carries it; the provider turn id alone is a per-process handle such a
+	// provider never saw.
+	ChatMessageRollbacker interface {
+		RollbackToMessage(ctx context.Context, target ChatRollbackTarget) error
+	}
+	// ChatRollbackRecorder is told when AO has recorded a rollback the provider
+	// made. Until then a provider that keeps its own record of the rollback must
+	// keep it, so a retry after AO's write failed finishes the same rollback
+	// instead of lining its target up with a history that already lost it.
+	ChatRollbackRecorder interface {
+		RollbackRecorded(ctx context.Context, target ChatRollbackTarget)
+	}
+	// ChatSendGate refuses a send before AO records it, while the provider can
+	// take no prompt for a reason only it knows, such as a rollback it has not
+	// settled. A refusal at dispatch would come after AO had recorded the
+	// message, leaving a failed turn beside the draft the user still holds.
+	ChatSendGate interface {
+		SendBlocked() error
 	}
 	// ChatForker branches a conversation, so an alternative approach can be tried
 	// without destroying the original. A nil anchor copies the whole thread; a
@@ -845,6 +985,11 @@ type (
 	// ChatNativeTurnID resolves a completed provider turn to its native turn ID.
 	ChatNativeTurnID interface {
 		NativeTurnID(providerTurnID string) string
+	}
+	// ChatPromptSampler asks the provider for a one-off answer after a settled
+	// turn without adding anything to the conversation.
+	ChatPromptSampler interface {
+		SamplePrompt(ctx context.Context, providerTurnID, prompt string) (string, error)
 	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.
@@ -889,6 +1034,11 @@ type (
 	// and returns the page the user opens.
 	ChatMCPSigner interface {
 		SignInMCPServer(ctx context.Context, name string) (string, error)
+	}
+	// ChatMCPToggler turns one of the provider's own tool servers on or off the
+	// way the provider's own settings do.
+	ChatMCPToggler interface {
+		SetMCPServerEnabled(ctx context.Context, name string, enabled bool) error
 	}
 )
 
@@ -1007,6 +1157,16 @@ type ChatInputResponder interface {
 	ResolveInput(ctx context.Context, requestID string, response ChatInputResponse) error
 }
 
+// ErrChatReplyUndelivered means the answer was committed locally but the
+// provider transport refused the write. The saved answer must still be kept in
+// history, and the caller is told the delivery failed.
+var ErrChatReplyUndelivered = errors.New("chat reply was not delivered to the provider")
+
+// ErrChatReplyUnconfirmed means the answer was committed locally and the caller
+// stopped waiting before the transport reported the write outcome. Delivery may
+// still have succeeded; the saved answer must be kept either way.
+var ErrChatReplyUnconfirmed = errors.New("chat reply delivery was not confirmed")
+
 // ChatEventKind discriminates ChatEvent. These are provider-neutral: a driver
 // translates its native notifications into this set and drops what has no
 // meaning here rather than inventing semantics.
@@ -1094,6 +1254,11 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventConfigOptions carries no payload: clients reread the agent's options.
+	ChatEventConfigOptions ChatEventKind = "config.options"
+	// ChatEventPromptSuggestion carries, in Text, the provider's suggested next
+	// message for the turn that just settled.
+	ChatEventPromptSuggestion ChatEventKind = "prompt.suggestion"
 )
 
 // ChatControllerState is the health of the driver's connection to the provider.
@@ -1113,6 +1278,8 @@ const (
 type chatProviderFailure struct {
 	message string
 	cause   error
+	// pcs is where the adapter built the failure, for crash reports.
+	pcs []uintptr
 }
 
 // NewChatProviderFailure preserves provider prose as opaque display text. An
@@ -1133,11 +1300,14 @@ func NewChatProviderFailure(title, detail string, cause error) error {
 	if detail != "" {
 		title += "\n\n" + detail
 	}
-	return &chatProviderFailure{message: title, cause: cause}
+	pcs := make([]uintptr, 64)
+	pcs = pcs[:runtime.Callers(2, pcs)]
+	return &chatProviderFailure{message: title, cause: cause, pcs: pcs}
 }
 
-func (f *chatProviderFailure) Error() string { return f.message }
-func (f *chatProviderFailure) Unwrap() error { return f.cause }
+func (f *chatProviderFailure) Error() string         { return f.message }
+func (f *chatProviderFailure) Unwrap() error         { return f.cause }
+func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(nil), f.pcs...) }
 
 // ChatEvent is one normalized observation from the provider.
 //
@@ -1331,6 +1501,19 @@ type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
 }
 
+// ChatTurnSettingsValidator is optionally implemented by a live conversation
+// that checks per-turn setting changes against the running provider process
+// before AO persists them.
+type ChatTurnSettingsValidator interface {
+	ValidateTurnSettings(settings ChatTurnSettings) error
+}
+
+// ChatApprovalModeSetter is optionally implemented by a live conversation so an
+// approval-mode change saved mid-turn takes effect before the next permission request.
+type ChatApprovalModeSetter interface {
+	SetApprovalMode(mode PermissionMode, revision uint64)
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
@@ -1344,6 +1527,12 @@ type ChatProviderHibernator interface {
 	// An error must leave the provider running.
 	CanHibernate(ctx context.Context) (bool, error)
 	Hibernate() error
+}
+
+// ChatEndpointRefresher reports a live-reconnected provider holding a stale
+// daemon endpoint that should be replaced once CanHibernate allows it.
+type ChatEndpointRefresher interface {
+	NeedsEndpointRefresh() bool
 }
 
 // ChatLiveReconnector identifies attachment to the same initialized provider

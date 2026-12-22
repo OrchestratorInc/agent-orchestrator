@@ -1,54 +1,41 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, Send, Trash2, X } from "@/components/app-icons";
-import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
-import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactZoomController, useArtifactZoomState } from "../../lib/artifact-zoom";
+import { PDF_DOCUMENT_TEXT_EVENT, pdfDocumentText } from "../../lib/pdf-document-text";
+import { heldArtifactNoteIds } from "../chat/ArtifactNotesCards";
 import { cn } from "../../lib/utils";
-import { useArtifactCommentsStore, usePendingArtifactComments, type PendingArtifactComment } from "../../stores/artifact-comments-store";
+import type { ArtifactCommentThread } from "../../../shared/artifact-comments";
+import { selectionToolbarClass } from "../../lib/selection-toolbar";
+import { useArtifactCommentsStore, type LocalArtifactThread, type PendingArtifactComment } from "../../stores/artifact-comments-store";
+import { ArtifactCommentChatContext, ThreadView, type ArtifactCommentChat, type ArtifactThreadActions, type Viewer } from "./ArtifactCommentsPanel";
 import { Button } from "../ui/button";
-import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
-import { Pressable } from "../ui/pressable";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { PICKED_ELEMENT_PREFIX } from "../ArtifactSelectionAsk";
+import { Spinner } from "../ui/spinner";
 import { ArtifactCommentsCountButton } from "./ArtifactCommentsCountButton";
-import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
+import { placeBeside, useArtifactOverlay } from "./artifact-overlay";
 
 const HIGHLIGHT_NAME = "artifact-comment-pending";
+/** How long a view stays still before text it does not show counts as gone from the file. */
+const OUTDATED_SETTLE_MS = 500;
+/** A pin's height and the gap under it. */
+const PIN_STEP_PX = 26;
+
+/** Pins from the top down, each that would cover the one above moved to just under it. */
+export function stackPins<Pin extends { number: number; top: number }>(pins: readonly Pin[]): Pin[] {
+	let next = Number.NEGATIVE_INFINITY;
+	return [...pins].sort((a, b) => a.top - b.top || a.number - b.number).map((pin) => {
+		const top = Math.max(pin.top, next);
+		next = top + PIN_STEP_PX;
+		return { ...pin, top };
+	});
+}
 
 type HighlightRegistry = { delete: (name: string) => void; set: (name: string, highlight: unknown) => void };
 
 function highlights(): { Highlight?: new (...ranges: Range[]) => unknown; registry?: HighlightRegistry } {
 	const api = globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown; CSS?: { highlights?: HighlightRegistry } };
 	return { Highlight: api.Highlight, registry: api.CSS?.highlights };
-}
-
-/**
- * Where a comment is, in a few words: the start of the selected text, a line,
- * or the file. An image's place shows on the image itself, so it has none; a
- * video's is its moment. The agent still gets the place in full.
- */
-export function useCommentPlaceLabel() {
-	const { t } = useTranslation();
-	return (place: ArtifactCommentPlace): string | null => {
-		switch (place.kind) {
-			case "selection":
-				return `“${place.quote.length > 60 ? `${place.quote.slice(0, 60).trimEnd()}…` : place.quote}”`;
-			case "line":
-				return t("artifactComments.local.line", { line: place.line });
-			case "media":
-				return place.anchor.kind === "video" ? formatArtifactCommentTime(place.anchor.time ?? 0) : null;
-			case "described":
-				// A picked element with no text, by what it is: `image "Revenue chart"`.
-				if (place.where.startsWith(PICKED_ELEMENT_PREFIX)) return place.where.slice(PICKED_ELEMENT_PREFIX.length);
-				// As the agent got it: "at 01:23 in the video, a region near …" keeps only its moment.
-				return /^at (\d+:\d{2}(?::\d{2})?) in the video/.exec(place.where)?.[1] ?? null;
-			case "file":
-				return t("artifactComments.local.wholeFile");
-		}
-	};
 }
 
 /**
@@ -97,91 +84,72 @@ function ownUi(node: Node): boolean {
 	return Boolean(element?.closest("[data-artifact-comment-ui]"));
 }
 
-/** A small icon action on a comment's first row, named by its tooltip, as a published thread's. */
-function CommentAction({ children, disabled, label, onClick }: { children: ReactNode; disabled?: boolean; label: string; onClick: () => void }) {
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button aria-label={label} disabled={disabled} onClick={onClick} size="icon-xs" type="button" variant="quiet">{children}</Button>
-			</TooltipTrigger>
-			<TooltipContent side="top">{label}</TooltipContent>
-		</Tooltip>
-	);
+/** The person, as an unpublished file's threads name them: You. */
+const LOCAL_VIEWER: Viewer = { userId: "local", isOwner: true };
+
+/** An unpublished file's thread in the published threads' shape, so it is drawn the same way. */
+export function localThreadAsShared(thread: LocalArtifactThread, you: string): ArtifactCommentThread {
+	const author = { id: LOCAL_VIEWER.userId, name: "" };
+	return {
+		id: thread.id,
+		version: 0,
+		status: thread.resolvedAt ? "resolved" : "open",
+		anchor: { path: "", tag: "", textHash: "", excerpt: "" },
+		createdAt: thread.createdAt,
+		updatedAt: thread.resolvedAt ?? thread.createdAt,
+		resolvedBy: thread.resolvedAt ? { id: LOCAL_VIEWER.userId, name: you } : null,
+		resolvedAt: thread.resolvedAt ?? null,
+		sentToAgentAt: null,
+		sentToAgentCount: 0,
+		comments: thread.comments.map((comment) => ({
+			id: comment.id, threadId: thread.id, author, clientId: comment.id, body: comment.body,
+			createdAt: comment.createdAt, editedAt: comment.editedAt ?? null, deleted: false,
+		})),
+	};
 }
 
-/**
- * One unsent comment, as its popover shows it beside where it is, laid out as
- * a published thread: its number and place, what it says, and the thread's
- * actions on its first row, Send to agent (straight away, as the file is not
- * published) and Remove. Esc or the cross closes it; it closes too once the
- * comment is sent, and keeps it, with the error, if it was not.
- */
-export function LocalCommentCard({ comment, number, onClose, onRemove, onSend }: {
-	comment: PendingArtifactComment;
-	number: number;
-	onClose: () => void;
-	onRemove: () => void;
-	/** Sends this comment to the agent; resolves whether it went. */
-	onSend: () => Promise<boolean>;
-}) {
+/** Replies and edits typed but not sent, by thread or comment, so closing the card loses none. */
+const threadDrafts = new Map<string, string>();
+
+/** A thread on an unpublished file, opened from its pin; Esc or a press elsewhere closes it. */
+export function ShownLocalNote({ className, comment, queue }: { className?: string; comment: PendingArtifactComment; queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
-	const placeLabel = useCommentPlaceLabel();
-	const where = placeLabel(comment.place);
-	const [busy, setBusy] = useState(false);
-	const [failed, setFailed] = useState(false);
-	const send = async () => {
-		setBusy(true);
-		setFailed(false);
-		const sent = await onSend();
-		setBusy(false);
-		if (sent) onClose();
-		else setFailed(true);
-	};
+	const { canSend, key, owner } = queue;
+	const threadId = comment.id;
+	const local = queue.threads.find((thread) => thread.id === threadId);
+	const you = t("artifactComments.you");
+	const thread = useMemo(() => (local ? localThreadAsShared(local, you) : null), [local, you]);
+	const actions = useMemo(() => {
+		const store = () => useArtifactCommentsStore.getState();
+		return {
+			reply: async (id: string, body: string) => store().replyThread(key, id, body),
+			setStatus: async (id: string, status: "open" | "resolved") => store().setThreadResolved(key, id, status === "resolved"),
+			edit: async (commentId: string, body: string) => store().editThreadComment(key, threadId, commentId, body),
+			remove: async (commentId: string) => store().deleteThreadComment(key, threadId, commentId),
+			markSent: async () => undefined,
+			removesThread: true,
+			drafts: threadDrafts,
+		} as unknown as ArtifactThreadActions;
+	}, [key, threadId]);
+	const chat = useMemo<ArtifactCommentChat | null>(() => (canSend ? {
+		addToChat: (id, commentId) => useArtifactCommentsStore.getState().addThreadToChat(key, id, commentId, heldArtifactNoteIds(owner.sessionId, owner.hostId)),
+	} : null), [canSend, key, owner]);
+	if (!thread) return null;
+	const quote = comment.place.kind === "selection" ? comment.place.quote : undefined;
 	return (
-		<div className="flex min-h-0 flex-col" data-testid="local-comment-card">
-			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
-				<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.title")}</span>
-				<Button aria-label={t("common.close")} onClick={onClose} size="icon-xs" type="button" variant="quiet">
-					<X aria-hidden="true" className="size-3.5" />
-				</Button>
-			</div>
-			<div className="board-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto px-3 py-2.5">
-				<div className="flex min-h-6 min-w-0 items-center gap-2">
-					<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
-					<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{where ?? t("artifactComments.local.notSent")}</span>
-					<CommentAction disabled={busy} label={t("artifactComments.sendToAgent")} onClick={() => void send()}>
-						{busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Send aria-hidden="true" className="size-3.5" />}
-					</CommentAction>
-					<CommentAction label={t("artifactComments.local.remove")} onClick={onRemove}>
-						<Trash2 aria-hidden="true" className="size-3.5" />
-					</CommentAction>
-				</div>
-				<p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground">{comment.feedback}</p>
-				{failed ? <p className="text-xs text-error" role="alert">{t("artifactComments.sendError")}</p> : null}
-			</div>
+		// A long thread scrolls inside the room it is given, its reply box with it.
+		<div className={cn(selectionToolbarClass, "board-scrollbar max-h-[calc(100vh-2rem)] min-h-0 w-80 max-w-full flex-col flex-nowrap items-stretch gap-3 overflow-y-auto rounded-(--radius-overlay) p-3", className)} data-artifact-comment-ui="" data-local-thread-card="" data-testid="local-thread-card">
+			{quote ? <blockquote className="line-clamp-3 border-l-2 border-border-strong pl-2.5 text-xs leading-5 break-words text-muted-foreground">{quote}</blockquote> : null}
+			<ArtifactCommentChatContext.Provider value={chat}>
+				<ThreadView comments={actions} thread={thread} version={0} viewer={LOCAL_VIEWER} />
+			</ArtifactCommentChatContext.Provider>
 		</div>
 	);
 }
 
-export function ShownLocalCommentCard({ comment, number, queue }: {
-	comment: PendingArtifactComment;
-	number: number;
-	queue: ArtifactCommentQueue;
-}) {
-	const setShown = useArtifactCommentsStore((state) => state.setShown);
-	const close = () => setShown(null);
-	return (
-		<LocalCommentCard
-			comment={comment}
-			number={number}
-			onClose={close}
-			onRemove={() => {
-				queue.remove(comment.id);
-				close();
-			}}
-			onSend={() => queue.sendOne(comment.id)}
-		/>
-	);
+/** Whether a typed reply or edit in a thread card keeps an Esc at `target` from closing the card. */
+export function escapeHeldByThreadDraft(target: EventTarget | null): boolean {
+	return target instanceof HTMLTextAreaElement && Boolean(target.value.trim()) && Boolean(target.closest("[data-local-thread-card]"));
 }
 
 /** Closes the open comment popover on Esc or a press outside it. */
@@ -190,15 +158,28 @@ export function useDismissShown(cardRef: RefObject<HTMLElement | null>, open: bo
 	useEffect(() => {
 		if (!open) return;
 		// A dialog over it is its own: Esc and presses there leave the popover open.
-		const inDialog = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest("[role='dialog'], [role='alertdialog']"));
+		// The dialog it is shown in (a preview, full screen) is not one of those.
+		const inDialog = (target: EventTarget | null) => {
+			const dialog = target instanceof Element ? target.closest("[role='dialog'], [role='alertdialog']") : null;
+			return Boolean(dialog && !(cardRef.current && dialog.contains(cardRef.current)));
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || inDialog(event.target)) return;
+			// An Escape that ends an IME composition is the editor's, not a close.
+			if (event.key !== "Escape" || event.isComposing || inDialog(event.target)) return;
+			// An open ⋯ menu closes on Esc by itself.
+			if (event.target instanceof Element && event.target.closest("[role='menu']")) return;
+			if (escapeHeldByThreadDraft(event.target)) {
+				event.preventDefault();
+				return;
+			}
 			event.preventDefault();
 			setShown(null);
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target as Element | null;
-			if (cardRef.current?.contains(target) || target?.closest?.("[data-artifact-comment-ui]") || inDialog(target)) return;
+			// Presses on a thread's menu or on a pin keep the card open; ones on the threads strip do not.
+			const kept = target?.closest?.("[data-artifact-comment-ui], [data-artifact-note-pin], [role='menu']");
+			if (cardRef.current?.contains(target) || (kept && !kept.hasAttribute("data-artifact-threads-footer")) || inDialog(target)) return;
 			setShown(null);
 		};
 		document.addEventListener("keydown", onKeyDown, true);
@@ -212,49 +193,89 @@ export function useDismissShown(cardRef: RefObject<HTMLElement | null>, open: bo
 
 const SHOWN_GAP = 6;
 
+/** Scrolls a thread's text to the middle of its scroller when it is out of view, so its card opens beside it. */
+export function revealRange(range: Range): void {
+	const start = range.startContainer;
+	let scroller = (start.nodeType === Node.ELEMENT_NODE ? start as Element : start.parentElement)?.parentElement ?? null;
+	while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+	if (!scroller) return;
+	const text = range.getBoundingClientRect();
+	const view = scroller.getBoundingClientRect();
+	if (text.top >= view.top && text.bottom <= view.bottom) return;
+	scroller.scrollTop += text.top - view.top - Math.max(0, (view.height - text.height) / 2);
+}
+
 /** The popover of the comment shown on the rendered page: under its text, or above it without room, following it as the page scrolls. */
-function ShownCommentPopover({ comment, number, queue, range }: { comment: PendingArtifactComment; number: number; queue: ArtifactCommentQueue; range: Range }) {
+function ShownCommentPopover({ comment, queue, range }: { comment: PendingArtifactComment; queue: ArtifactCommentQueue; range: Range }) {
 	const cardRef = useRef<HTMLDivElement>(null);
+	const overlay = useArtifactOverlay();
 	useDismissShown(cardRef, true);
+	// Only as it opens, not on every scroll.
+	const revealed = useRef(false);
+	useLayoutEffect(() => {
+		if (revealed.current) return;
+		revealed.current = true;
+		revealRange(range);
+	}, [range]);
 	useLayoutEffect(() => {
 		const card = cardRef.current;
 		if (!card) return;
 		const place = () => {
-			const rect = range.getBoundingClientRect();
-			const below = rect.bottom + SHOWN_GAP;
-			card.style.top = `${below + card.offsetHeight <= window.innerHeight - SHOWN_GAP ? below : Math.max(SHOWN_GAP, rect.top - SHOWN_GAP - card.offsetHeight)}px`;
-			card.style.left = `${Math.min(Math.max(SHOWN_GAP, rect.left), window.innerWidth - card.offsetWidth - SHOWN_GAP)}px`;
+			const at = placeBeside(overlay, range.getBoundingClientRect(), card.offsetWidth, card.offsetHeight, SHOWN_GAP);
+			card.style.top = `${at.top}px`;
+			card.style.left = `${at.left}px`;
+			card.style.maxHeight = `${at.maxHeight}px`;
 		};
 		place();
 		document.addEventListener("scroll", place, true);
 		window.addEventListener("resize", place);
+		// Its box grows as the comment wraps: placed again, so it stays in view.
+		const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+		resized?.observe(card);
 		return () => {
 			document.removeEventListener("scroll", place, true);
 			window.removeEventListener("resize", place);
+			resized?.disconnect();
 		};
-	}, [range]);
+	}, [overlay, range]);
 	return createPortal(
 		<div
-			className={`fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
+			className="fixed flex flex-col"
 			data-artifact-comment-ui=""
 			ref={cardRef}
-			style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
+			// No higher: its "Delete this thread?" dialog opens over it.
+			style={{ left: 0, top: 0, zIndex: "var(--z-overlay)" }}
 		>
-			<ShownLocalCommentCard comment={comment} number={number} queue={queue} />
+			<ShownLocalNote comment={comment} queue={queue} />
 		</div>,
-		document.body,
+		overlay.container,
 	);
 }
 
-/**
- * Unsent comments on selected text, shown in the rendered file: the text keeps
- * a light tint and a numbered pin sits in the right margin beside it, until
- * the comment is sent or removed.
- */
+/** Whether text is scrolled out of a scroller inside the view of its own, as a PDF's pages are. */
+function scrolledAway(container: HTMLElement, range: Range): boolean {
+	const start = range.startContainer;
+	const element = start.nodeType === Node.ELEMENT_NODE ? start as Element : start.parentElement;
+	const scroller = element?.closest("[data-artifact-scroll]");
+	if (!scroller || scroller === container || !container.contains(scroller)) return false;
+	const rect = range.getBoundingClientRect();
+	const view = scroller.getBoundingClientRect();
+	return rect.bottom < view.top || rect.top > view.bottom;
+}
+
+/** A code view's row for a line, drawn inside its own shadow tree. */
+function codeLineRow(container: HTMLElement, line: number): HTMLElement | null {
+	const rows = container.querySelector("diffs-container")?.shadowRoot;
+	return rows?.querySelector<HTMLElement>(`[data-line="${line}"][data-line-type]`) ?? rows?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? null;
+}
+
+/** Tints unsent notes' text and pins them in the right margin until they are sent or removed. */
 export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRef: RefObject<HTMLElement | null>; queue: ArtifactCommentQueue }) {
+	const { t } = useTranslation();
 	const queueKey = queue.key;
-	const comments = usePendingArtifactComments(queueKey);
-	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const comments = queue.comments;
+	const toggleShown = useArtifactCommentsStore((state) => state.toggleShown);
+	const setOutdated = useArtifactCommentsStore((state) => state.setOutdated);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === queueKey ? state.shown.id : null));
 	const [pins, setPins] = useState<{ id: string; number: number; top: number }[]>([]);
 	// Each pinned comment's text in the page, for its popover.
@@ -262,250 +283,177 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 	useLayoutEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
-		const quoted = comments.map((comment, index) => ({ comment, number: index + 1 })).filter(({ comment }) => comment.place.kind === "selection");
+		const numbered = comments.map((comment, index) => ({ comment, number: index + 1 }));
+		const quoted = numbered.filter(({ comment }) => comment.place.kind === "selection");
+		// A code or JSON file's line notes, beside their first line while it is drawn.
+		const lined = numbered.filter(({ comment }) => comment.place.kind === "line");
 		const { Highlight, registry } = highlights();
 		let frame = 0;
+		let settle = 0;
+		// A PDF's whole text without whitespace, once read.
+		let pdfText: string | undefined;
+		let pdfRead: Promise<string> | undefined;
+		// Code rows live in a shadow tree the page's observers miss: watch it so a growing row moves its pins.
+		let watchedRows: ShadowRoot | null = null;
+		const watchRows = () => {
+			const rows = lined.length > 0 ? container.querySelector("diffs-container")?.shadowRoot : null;
+			if (!rows || rows === watchedRows) return;
+			watchedRows = rows;
+			rowMutations?.observe(rows, { childList: true, subtree: true });
+			for (const child of rows.children) resize?.observe(child);
+		};
 		const place = () => {
+			watchRows();
 			// The page's text is read once for every comment.
 			const index = quoted.length > 0 ? quoteIndex(container) : undefined;
 			const found = quoted.flatMap(({ comment, number }) => {
 				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
+			// Code view (a shadow tree this search does not read) and a sorted table (rows out of order) decide nothing.
+			if (container.querySelector("diffs-container, [data-table-sorted]")) window.clearTimeout(settle);
+			// Once shown (not loading or an error), a quote the file no longer has makes its thread outdated.
+			else if (!container.querySelector("[data-file-panel-message]")) {
+				const placed = new Set(found.map(({ id }) => id));
+				const missing = quoted.filter(({ comment }) => !placed.has(comment.id));
+				const before = useArtifactCommentsStore.getState().outdated[queueKey] ?? [];
+				// Text drawn since is current at once; text not drawn yet is not outdated until known.
+				setOutdated(queueKey, before.filter((id) => missing.some(({ comment }) => comment.id === id)));
+				window.clearTimeout(settle);
+				const pdf = container.querySelector("[data-pdf-document]");
+				if (pdf) {
+					// A PDF draws only the pages near view: the rest is read from the file.
+					const read = pdfDocumentText(pdf);
+					// A rewritten PDF is read again, and the old one's text is dropped.
+					if (read !== pdfRead) {
+						pdfRead = read;
+						pdfText = undefined;
+						read?.then((text) => {
+							if (read !== pdfRead) return;
+							pdfText = text.replace(/\s+/g, "");
+							later();
+						}, () => undefined);
+					}
+					if (pdfText !== undefined) {
+						const text = pdfText;
+						setOutdated(queueKey, missing.flatMap(({ comment }) => (comment.place.kind === "selection" && !text.includes(comment.place.quote.replace(/\s+/g, "")) ? [comment.id] : [])));
+					}
+				} else if (missing.length > 0) {
+					// A view still drawing after its text arrived: outdated once it has settled.
+					settle = window.setTimeout(() => setOutdated(queueKey, missing.map(({ comment }) => comment.id)), OUTDATED_SETTLE_MS);
+				}
+			}
 			if (Highlight && registry) {
 				if (found.length > 0) registry.set(HIGHLIGHT_NAME, new Highlight(...found.map(({ range }) => range)));
 				else registry.delete(HIGHLIGHT_NAME);
 			}
 			const box = container.getBoundingClientRect();
-			setPins(found.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })));
+			const lines = lined.flatMap(({ comment, number }) => {
+				const row = comment.place.kind === "line" ? codeLineRow(container, comment.place.line) : null;
+				return row ? [{ id: comment.id, number, top: row.getBoundingClientRect().top - box.top + container.scrollTop }] : [];
+			});
+			const quotes = found.filter(({ range }) => !scrolledAway(container, range));
+			setPins(stackPins([...quotes.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })), ...lines]));
 			setFound(new Map(found.map(({ id, range }) => [id, range])));
 		};
 		const later = () => {
 			window.cancelAnimationFrame(frame);
 			frame = window.requestAnimationFrame(place);
 		};
-		place();
 		// The page renders after its text arrives, and reflows as the pane resizes.
 		// Its own pins and popover changing do not move the text.
-		const mutations = typeof MutationObserver === "undefined" || quoted.length === 0 ? null : new MutationObserver((list) => {
+		const mutations = typeof MutationObserver === "undefined" || quoted.length + lined.length === 0 ? null : new MutationObserver((list) => {
 			if (list.some((mutation) => !ownUi(mutation.target))) later();
 		});
 		mutations?.observe(container, { childList: true, subtree: true, characterData: true });
 		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
 		resize?.observe(container);
+		const rowMutations = typeof MutationObserver === "undefined" || lined.length === 0 ? null : new MutationObserver(later);
+		place();
+		// Code draws its lines in its own shadow tree, which grows the content as they arrive.
+		if (lined.length > 0 && container.firstElementChild) resize?.observe(container.firstElementChild);
+		// Nested scrollers (a PDF's pages) move the pins; the view's own scroll carries them already.
+		const scrolled = (event: Event) => {
+			if (event.target !== container) later();
+		};
+		if (quoted.length + lined.length > 0) container.addEventListener("scroll", scrolled, true);
+		if (quoted.length > 0) container.addEventListener(PDF_DOCUMENT_TEXT_EVENT, later);
 		return () => {
+			container.removeEventListener("scroll", scrolled, true);
+			container.removeEventListener(PDF_DOCUMENT_TEXT_EVENT, later);
 			window.cancelAnimationFrame(frame);
+			window.clearTimeout(settle);
 			mutations?.disconnect();
+			rowMutations?.disconnect();
 			resize?.disconnect();
 			highlights().registry?.delete(HIGHLIGHT_NAME);
 		};
-	}, [comments, containerRef]);
+	}, [comments, containerRef, queueKey, setOutdated]);
+	useEffect(() => () => setOutdated(queueKey, []), [queueKey, setOutdated]);
 	const container = containerRef.current;
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
+	const shownComment = shownIndex >= 0 ? comments[shownIndex]! : null;
 	const shownRange = shownId ? found.get(shownId) : undefined;
-	const popover = shownIndex >= 0 && shownRange ? <ShownCommentPopover comment={comments[shownIndex]!} number={shownIndex + 1} queue={queue} range={shownRange} /> : null;
-	if (!container || pins.length === 0) return popover;
-	return createPortal(
-		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
+	const popover = shownComment && shownRange ? <ShownCommentPopover comment={shownComment} key={shownId} queue={queue} range={shownRange} /> : null;
+	// Text the file no longer has: the note still opens, at the bottom of the view.
+	const lost = shownComment && !shownRange && shownComment.place.kind === "selection" ? <UnplacedNoteBox comment={shownComment} key={shownComment.id} queue={queue} /> : null;
+	const marks = container && pins.length > 0 ? createPortal(
+		<div className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
-				<Pressable
-					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums"
-					key={pin.id}
-					onClick={() => setShown({ key: queueKey, id: pin.id })}
-					style={{ top: pin.top }}
-					tabIndex={-1}
-				>
-					{pin.number}
-				</Pressable>
+				// The filled button's stylesheet sets position: relative, beating an absolute class: a wrapper holds the place.
+				<span className="pointer-events-auto absolute right-2 flex" data-artifact-note-pin="" key={pin.id} style={{ top: pin.top }}>
+					<Button
+						aria-label={t("chat.annotation.badge", { number: pin.number })}
+						aria-pressed={pin.id === shownId}
+						className="text-xs font-medium tabular-nums"
+						onClick={() => toggleShown(queueKey, pin.id)}
+						onMouseDown={(event) => event.preventDefault()}
+						shape="pin"
+						size="icon-xs"
+						type="button"
+						// Light pins; the open one is blue.
+						variant={pin.id === shownId ? "accent" : "primary"}
+					>
+						{pin.number}
+					</Button>
+				</span>
 			))}
-			{popover}
 		</div>,
 		container,
-	);
+	) : null;
+	// Apart from the pins, so it stays open as it is when the last of them scrolls away.
+	return <>{marks}{popover}{lost}</>;
 }
 
-/** Asks the artifact viewer to leave full screen, so the chat beside it shows. */
-export const ARTIFACT_VIEW_IN_CHAT_EVENT = "ao:artifact-view-in-chat";
-
-/**
- * Brings the chat's newest sent-comments line into view: the artifact viewer
- * leaves full screen first, then the chat scrolls to the line.
- */
-export function viewSentCommentsInChat(): void {
-	window.dispatchEvent(new Event(ARTIFACT_VIEW_IN_CHAT_EVENT));
-	window.requestAnimationFrame(() => {
-		const lines = document.querySelectorAll<HTMLElement>(".chat-scroll-viewport [data-testid='artifact-comments-line']");
-		lines[lines.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
-	});
-}
-
-type OffScreen = "above" | "below";
-
-/** For each comment on selected text out of the container's view, which way it is. */
-function offScreenComments(container: HTMLElement | null | undefined, comments: readonly PendingArtifactComment[]): Record<string, OffScreen> {
-	if (!container) return {};
-	const box = container.getBoundingClientRect();
-	const result: Record<string, OffScreen> = {};
-	let index: QuoteIndex | undefined;
-	for (const comment of comments) {
-		if (comment.place.kind !== "selection") continue;
-		index ??= quoteIndex(container);
-		const rect = findQuoteRange(container, comment.place.quote, index)?.getBoundingClientRect();
-		if (!rect) continue;
-		if (rect.bottom < box.top) result[comment.id] = "above";
-		else if (rect.top > box.bottom) result[comment.id] = "below";
-	}
-	return result;
-}
-
-/**
- * The artifact's unsent comments, floating at the bottom of its view: how many
- * there are, a list to look over (and remove from), and one button that sends
- * them all to the agent as one message. Hidden while there are none.
- */
-export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef?: RefObject<HTMLElement | null>; queue: ArtifactCommentQueue }) {
-	const { t } = useTranslation();
-	const placeLabel = useCommentPlaceLabel();
-	const { comments, error, key, remove, sendAll, sentCount, status } = queue;
-	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === key);
-	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
-	const setShown = useArtifactCommentsStore((state) => state.setShown);
-	const count = comments.length;
-	// A comment on the whole file, a line or a picked element with no text has no place on the page to open beside: its popover opens over the bar.
+/** A note with no place on the page, opened from the chat box or the thread list: its box floats at the bottom of the view. */
+export function LocalUnplacedNote({ elementsDrawn = false, mediaDrawn = false, queue }: { elementsDrawn?: boolean; mediaDrawn?: boolean; queue: ArtifactCommentQueue }) {
+	const { comments, key } = queue;
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
-	const unanchoredIndex = shownId ? comments.findIndex((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || comment.place.kind === "described")) : -1;
-	const unanchored = unanchoredIndex >= 0 ? comments[unanchoredIndex]! : null;
-	const unanchoredRef = useRef<HTMLDivElement>(null);
-	useDismissShown(unanchoredRef, Boolean(unanchored));
-	// The viewer's zoom controls float at the bottom centre too; the bar sits above them while the file can zoom.
+	const shown = shownId ? comments.find((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || (comment.place.kind === "described" && !(elementsDrawn && comment.place.path)) || (comment.place.kind === "media" && !mediaDrawn))) : undefined;
+	return shown ? <UnplacedNoteBox comment={shown} key={shown.id} queue={queue} /> : null;
+}
+
+/** An open note's box at the bottom of the view, for a note with no place to show beside. `waiting`: the page has not yet said where the comment is; a loader holds its place. */
+export function UnplacedNoteBox({ comment, queue, waiting = false }: { comment: PendingArtifactComment; queue: ArtifactCommentQueue; waiting?: boolean }) {
+	const boxRef = useRef<HTMLDivElement>(null);
+	useDismissShown(boxRef, true);
 	const { available: zoomable } = useArtifactZoomState(useArtifactZoomController());
-	useEffect(() => {
-		if (count === 0 && open) setReviewOpen(null);
-	}, [count, open, setReviewOpen]);
-	// Which listed comments are scrolled out of view, worked out as the list opens and as the file scrolls.
-	const [offScreen, setOffScreen] = useState<Record<string, OffScreen>>({});
-	useEffect(() => {
-		const container = containerRef?.current;
-		if (!open || !container) return;
-		let frame = 0;
-		const measure = () => setOffScreen(offScreenComments(container, comments));
-		const later = () => {
-			window.cancelAnimationFrame(frame);
-			frame = window.requestAnimationFrame(measure);
-		};
-		measure();
-		container.addEventListener("scroll", later, { passive: true });
-		return () => {
-			window.cancelAnimationFrame(frame);
-			container.removeEventListener("scroll", later);
-		};
-	}, [comments, containerRef, open]);
-	const sending = status === "sending";
-	if (count === 0 && status !== "sent" && status !== "error") return null;
-	// A comment in the list opens its popover where it is, as a published comment's does.
-	const show = (comment: PendingArtifactComment) => {
-		setReviewOpen(null);
-		scrollTo(comment);
-		setShown({ key, id: comment.id });
-	};
-	const scrollTo = (comment: PendingArtifactComment) => {
-		const container = containerRef?.current;
-		if (!container || comment.place.kind !== "selection") return;
-		const range = findQuoteRange(container, comment.place.quote);
-		if (!range) return;
-		const box = container.getBoundingClientRect();
-		container.scrollTo({ top: Math.max(0, range.getBoundingClientRect().top - box.top + container.scrollTop - container.clientHeight / 3), behavior: "smooth" });
-	};
+	// Above the bar at the foot of the file: the zoom controls, and the threads' controls any thread brings.
+	const footer = useArtifactCommentsStore((state) => (state.pending[queue.key]?.threads?.length ?? 0) > 0);
 	return (
-		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", zoomable ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="" data-testid="artifact-comments-bar">
-			{unanchored ? (
-				<div
-					className={`pointer-events-auto absolute bottom-full left-1/2 mb-2 flex max-h-[50vh] w-80 max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
-					ref={unanchoredRef}
-				>
-					<ShownLocalCommentCard comment={unanchored} number={unanchoredIndex + 1} queue={queue} />
-				</div>
-			) : null}
-			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
-				<PopoverAnchor asChild>
-					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
-						{status === "sent" && count === 0 ? (
-							<span className="flex min-w-0 items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
-								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
-								<span className="truncate">{t("artifactComments.local.sentCount", { count: sentCount })}</span>
-								<span aria-hidden="true" className="text-muted-foreground/50">·</span>
-								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={viewSentCommentsInChat}>
-									{t("artifactComments.local.viewInChat")}
-								</Pressable>
-							</span>
-						) : (
-							<>
-								<span className="min-w-0 truncate" role="status">
-									{status === "error" ? <span className="text-error">{error}</span> : (
-										<>
-											<span className="font-medium text-foreground">{t("artifactComments.local.count", { count })}</span>{" "}
-											<span className="text-muted-foreground">{t("artifactComments.local.onThisFile")}</span>
-										</>
-									)}
-								</span>
-								{count > 0 ? (
-									<Button aria-expanded={open} className="px-2" onClick={() => setReviewOpen(open ? null : key)} size="sm" type="button" variant="quiet">
-										{t("artifactComments.local.review")}
-										<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform duration-normal motion-reduce:transition-none", open && "rotate-180")} />
-									</Button>
-								) : null}
-								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
-									{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
-									{status === "error" ? t("artifactComments.local.retry") : t("artifactComments.local.send")}
-								</Button>
-							</>
-						)}
-					</div>
-				</PopoverAnchor>
-				<PopoverContent align="center" className="w-[min(24rem,calc(100vw-2rem))] p-1" side="top" data-artifact-comment-ui="">
-					<ol className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.local.listLabel")}>
-						{comments.map((comment, index) => (
-							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
-								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
-								<Pressable className="min-w-0 flex-1 text-left" onClick={() => show(comment)}>
-									<span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place) ?? ""}</span>
-										{offScreen[comment.id] ? (
-											<span className="flex shrink-0 items-center gap-0.5 text-passive">
-												{offScreen[comment.id] === "above" ? <ArrowUp aria-hidden="true" className="size-3" /> : <ArrowDown aria-hidden="true" className="size-3" />}
-												{t(offScreen[comment.id] === "above" ? "artifactComments.local.above" : "artifactComments.local.below")}
-											</span>
-										) : null}
-									</span>
-									<span className="block whitespace-pre-wrap break-words text-xs text-foreground">{comment.feedback}</span>
-								</Pressable>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button aria-label={t("artifactComments.local.remove")} className="shrink-0 opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => remove(comment.id)} size="icon-xs" type="button" variant="quiet">
-											<X aria-hidden="true" className="size-3" />
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent side="left">{t("artifactComments.local.remove")}</TooltipContent>
-								</Tooltip>
-							</li>
-						))}
-					</ol>
-				</PopoverContent>
-			</Popover>
+		<div className={cn("pointer-events-none absolute inset-x-0 top-4 z-10 flex items-end justify-center px-3", zoomable || footer ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="">
+			{/* As wide as chat's box, or the view where a narrow panel holds less; no taller than the view. */}
+			<div className="pointer-events-auto flex max-h-full w-full max-w-80 flex-col" ref={boxRef}>
+				{waiting ? <PlaceLoader /> : <ShownLocalNote className="w-full" comment={comment} queue={queue} />}
+			</div>
 		</div>
 	);
 }
 
-/**
- * The viewer header's Comments button for a file that is not published, with
- * its unsent comments' count. It turns comment mode on and off: only then
- * does selecting or clicking part of the file (a block or selected text of a
- * page, a point or box of an image or video) open a comment on it. The
- * published file's own button (ArtifactCommentsButton) shows once it is shared.
- */
+/** An unpublished file's Comments button: toggles comment mode, with its count of open threads. */
 export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) {
 	const { t } = useTranslation();
-	const count = usePendingArtifactComments(queueKey).length;
+	const count = useArtifactCommentsStore((state) => state.pending[queueKey]?.threads?.filter((thread) => !thread.resolvedAt).length ?? 0);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === queueKey);
 	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
 	const label = t(picking ? "artifactComments.local.pickOff" : "artifactComments.local.pickOn");
@@ -513,10 +461,27 @@ export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) 
 		<ArtifactCommentsCountButton
 			count={count}
 			countTestId="local-artifact-comments-count"
-			label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
+			label={count > 0 ? `${label} · ${t("artifactComments.buttonCount", { n: count })}` : label}
 			onToggle={() => setPicking(picking ? null : queueKey)}
 			pressed={picking}
 			tooltip={label}
 		/>
+	);
+}
+
+/** Shown after 200ms, so a place found at once does not flicker. */
+function PlaceLoader() {
+	const { t } = useTranslation();
+	const [shown, setShown] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setShown(true), 200);
+		return () => clearTimeout(timer);
+	}, []);
+	if (!shown) return null;
+	return (
+		<div className={cn(selectionToolbarClass, "w-full items-center gap-2 rounded-(--radius-overlay) p-3 text-xs text-muted-foreground")} data-artifact-comment-ui="" role="status">
+			<Spinner className="size-icon-xs" />
+			{t("common.loading")}
+		</div>
 	);
 }

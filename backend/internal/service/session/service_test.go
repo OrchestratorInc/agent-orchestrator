@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 type fakeTelemetrySink struct{ events []ports.TelemetryEvent }
@@ -261,15 +262,17 @@ func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.S
 // carries the reason on both list and get.
 func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	st := newFakeStore()
-	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3"} {
+	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3", "mer-4"} {
 		st.sessions[id] = domain.SessionRecord{
 			ID: id, ProjectID: "mer", Mode: domain.SessionModeChat,
 			Activity: domain.Activity{State: domain.ActivityIdle},
 		}
 	}
+	st.sessions["mer-4"] = domain.SessionRecord{ID: "mer-4", ProjectID: "mer", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
 	svc := &Service{store: failedTurnStore{fakeStore: st, failed: map[domain.SessionID]string{
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-3": "",
+		"mer-4": "a Chat turn from before the switch to Terminal",
 	}}}
 
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
@@ -280,15 +283,18 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-2": "",
 		"mer-3": "the agent's turn failed without an error message",
+		"mer-4": "",
 	}
 	for _, sess := range list {
 		if sess.LastTurnError != want[sess.ID] {
 			t.Fatalf("list %s lastTurnError = %q, want %q", sess.ID, sess.LastTurnError, want[sess.ID])
 		}
 	}
-	sess, err := svc.Get(context.Background(), "mer-1")
-	if err != nil || sess.LastTurnError != want["mer-1"] {
-		t.Fatalf("get lastTurnError = %q, %v", sess.LastTurnError, err)
+	for _, id := range []domain.SessionID{"mer-1", "mer-4"} {
+		sess, err := svc.Get(context.Background(), id)
+		if err != nil || sess.LastTurnError != want[id] {
+			t.Fatalf("get %s lastTurnError = %q, %v", id, sess.LastTurnError, err)
+		}
 	}
 }
 
@@ -332,6 +338,29 @@ func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
 		var apiError *apierr.Error
 		if !errors.As(err, &apiError) || apiError.Code != "SESSION_NOT_FOUND" {
 			t.Fatalf("GetRecord(%s) error = %v, want SESSION_NOT_FOUND", id, err)
+		}
+	}
+}
+
+func TestArtifactRecordResolvesTheDirectoryFromTheStoredRowAlone(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Metadata: domain.SessionMetadata{ArtifactDir: "/stored"}}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer"}
+	st.sessions["mer-3"] = domain.SessionRecord{ID: "mer-3", ProjectID: "mer", IsTaskPreparation: true}
+	svc := &Service{store: st, dataDir: "/data"}
+
+	for id, want := range map[domain.SessionID]string{"mer-1": "/stored", "mer-2": sessionartifacts.Dir("/data", "mer-2")} {
+		rec, kept, err := svc.ArtifactRecord(context.Background(), id)
+		if err != nil || kept || rec.Metadata.ArtifactDir != want {
+			t.Fatalf("ArtifactRecord(%s) = %q, %v, %v; want %q", id, rec.Metadata.ArtifactDir, kept, err, want)
+		}
+	}
+	if st.listPRFactsCalls != 0 || st.listReviewRunsCalls != 0 {
+		t.Fatalf("ArtifactRecord read PR facts %d times and review runs %d times, want none", st.listPRFactsCalls, st.listReviewRunsCalls)
+	}
+	for _, id := range []domain.SessionID{"mer-3", "missing"} {
+		if _, _, err := svc.ArtifactRecord(context.Background(), id); !isNotFound(err) {
+			t.Fatalf("ArtifactRecord(%s) error = %v, want not found", id, err)
 		}
 	}
 }
@@ -554,6 +583,16 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	}
 	r.TerminateOnPRMerge = terminate
 	r.UpdatedAt = updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
+func (f *fakeStore) SetSessionOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	r.OwnerID, r.OwnerName, r.UpdatedAt = ownerID, ownerName, updatedAt
 	f.sessions[id] = r
 	return true, nil
 }
@@ -2873,6 +2912,7 @@ type fakeCommander struct {
 	spawnCtx          context.Context
 	killsAtSpawn      int
 	restoreErr        error
+	restoredIDs       []domain.SessionID
 	restoreResult     sessionmanager.RestoreResult
 	restorePicks      sessionmanager.RestoreSettings
 	readyErr          error
@@ -2889,6 +2929,7 @@ type backgroundTaskCall struct {
 	id           domain.SessionID
 	systemPrompt string
 	prompt       string
+	attachments  []ports.SpawnAttachment
 }
 
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -2921,7 +2962,8 @@ func (*fakeCommander) PrepareTaskWorkspace(context.Context, domain.ProjectRecord
 func (*fakeCommander) CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error {
 	return nil
 }
-func (f *fakeCommander) RestoreWithSettings(_ context.Context, _ domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+func (f *fakeCommander) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+	f.restoredIDs = append(f.restoredIDs, id)
 	f.restorePicks = picks
 	if f.restoreErr != nil {
 		return sessionmanager.RestoreResult{}, f.restoreErr
@@ -2985,8 +3027,11 @@ func (f *fakeCommander) SendWithOptions(_ context.Context, id domain.SessionID, 
 	return f.Send(context.Background(), id, message, nil)
 }
 func (f *fakeCommander) RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	return f.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+func (f *fakeCommander) RunBackgroundTaskWithAttachments(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment) (string, error) {
 	call := backgroundTaskCall{
-		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt,
+		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt, attachments: attachments,
 	}
 	f.backgroundCalls = append(f.backgroundCalls, call)
 	if f.backgroundFunc != nil {
@@ -3302,6 +3347,62 @@ func TestSpawnOrchestratorUsesExplicitModeForNewProjectOrchestrator(t *testing.T
 	}
 	if fc.spawnedCfg.RequestedMode != domain.SessionModeChat {
 		t.Fatalf("requested mode = %q, want chat", fc.spawnedCfg.RequestedMode)
+	}
+}
+
+// A start that does not ask for a new orchestrator brings back the ended one,
+// with its conversation, when it is what a new one would be.
+func TestSpawnOrchestratorRestoresTheEndedOrchestrator(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		saved       domain.AgentHarness
+		mode        domain.SessionMode
+		clean       bool
+		restoreErr  error
+		wantRestore bool
+	}{
+		{name: "the ended orchestrator comes back", wantRestore: true},
+		{name: "in the mode asked for", mode: domain.SessionModeChat, wantRestore: true},
+		{name: "not in another mode", mode: domain.SessionModeTUI},
+		{name: "not after the project moved to another agent", saved: domain.HarnessCodex},
+		{name: "not when a clean start asks for a new one", clean: true},
+		{name: "a new one starts when it cannot come back", restoreErr: sessionmanager.ErrNotRestorable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			project := domain.ProjectRecord{ID: "mer"}
+			project.Config.Orchestrator.Harness = tc.saved
+			st.projects["mer"] = project
+			ended := domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: time.Unix(100, 0).UTC(), UpdatedAt: time.Unix(100, 0).UTC(),
+			}
+			st.sessions["mer-1"] = ended
+			back := ended
+			back.IsTerminated = false
+			fc := &fakeCommander{restoreErr: tc.restoreErr, restoreResult: sessionmanager.RestoreResult{Session: back}}
+			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				return domain.SessionRecord{ID: "mer-9", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: tc.saved, Mode: cfg.RequestedMode}
+			}
+			svc := &Service{manager: fc, store: st}
+
+			got, err := svc.SpawnOrchestrator(context.Background(), "mer", tc.clean, tc.mode, "")
+			if err != nil {
+				t.Fatalf("SpawnOrchestrator: %v", err)
+			}
+			if tc.wantRestore {
+				if fc.spawned || got.ID != "mer-1" {
+					t.Fatalf("got %s, spawned %v; want mer-1 restored and nothing spawned", got.ID, fc.spawned)
+				}
+				return
+			}
+			if !fc.spawned {
+				t.Fatalf("got %s with nothing spawned; want a new orchestrator", got.ID)
+			}
+			if tc.restoreErr == nil && len(fc.restoredIDs) != 0 {
+				t.Fatalf("restored %v; want no restore attempt", fc.restoredIDs)
+			}
+		})
 	}
 }
 
@@ -4113,6 +4214,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 	if e.Details["path"] != "/work/ws" || e.Details["suggestedFix"] == "" {
 		t.Fatalf("details = %v, want path and suggestedFix", e.Details)
+	}
+}
+
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
 	}
 }
 
@@ -6342,6 +6451,38 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed}, err
+}
+
+func TestAutomationResumeAndKillRecheckOwnershipUnderClaimLock(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s"] = domain.SessionRecord{ID: "s", OwnerID: "a", ProjectID: "mer", Kind: domain.KindWorker}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
+	if err := svc.SetOwner(t.Context(), "s", "b", "B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResumeAutomationAgent(t.Context(), "s", "a"); err == nil || len(fc.resumed) != 0 {
+		t.Fatalf("previous owner resumed session: %v %v", fc.resumed, err)
+	}
+	fc.restoreResult.Session = st.sessions["s"]
+	for i, owner := range []string{"b", ""} {
+		if err := svc.ResumeAutomationAgent(t.Context(), "s", owner); err != nil || len(fc.resumed) != i+1 {
+			t.Fatalf("resume for %q: %v %v", owner, fc.resumed, err)
+		}
+	}
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "a"); err != nil || len(fc.killed) != 0 {
+		t.Fatalf("previous owner killed session: %v %v", fc.killed, err)
+	}
+	svc.SetUsageArchiveFlush(func(context.Context) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := svc.SetOwner(ctx, "s", "c", "C"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("claim during kill: %v", err)
+		}
+	})
+	if _, err := svc.RequestAutomationKill(t.Context(), "s", "b"); err != nil || len(fc.killed) != 1 {
+		t.Fatalf("current owner kill: %v %v", fc.killed, err)
+	}
 }
 
 func TestArchiveFlushesPendingUsageSummary(t *testing.T) {

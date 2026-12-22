@@ -14,6 +14,11 @@ ao status [flags]
 |---|---|---|
 | `--json` | Output status as JSON | - |
 
+`--json` prints `{state, pid, port, executablePath, startedAt, uptime, runFile,
+dataDir, health, ready, error}`. `state` is `ready`, `stopped`, `stale`,
+`unhealthy` or `not_ready`. The command exits 0 in every state, so read
+`state`.
+
 ## Examples
 
 ```bash

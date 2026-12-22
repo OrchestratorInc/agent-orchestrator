@@ -12,6 +12,17 @@ translatedFrom: 282b3a04bf68
 
 正式なインストール方法はデスクトップアプリです。デスクトップアプリはローカルのデーモンを管理し、グローバルな `ao` コマンドを必要とせず、起動後と実行中に更新を確認します。
 
+<span id="install-the-cli-only" />
+## CLI だけをインストールする
+
+macOS と Linux（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージをダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`~/.local/bin/ao` を書き込みます。`sudo` は不要です。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
+
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
 ## パッケージマネージャーでインストールする
@@ -193,7 +204,7 @@ Orchestrator のアプリケーションの状態は、既定ですべて `~/.ao
 		パッケージ版のビルドには tmux が同梱されています。新しいセッションは通常ネイティブの PTY ホストを使いますが、macOS では tmux が使えるかどうかを引き続き確認し、古いセッションでは tmux が必要になることがあります。ソースからのインストールとフォールバックの動作については、[ランタイムの診断](/plugins/runtimes/tmux)を参照してください。
 	</Accordion>
 	<Accordion title="`ao` コマンドが見つからない">
-		デスクトップアプリにこのコマンドは必要ありません。アプリには `ao` が同梱されていますが、`PATH` には追加されません。[`ao` コマンドの場所](#where-ao-is)を参照してください。公式の Homebrew cask を使うと自動でリンクされます。旧来の npm パッケージの古い `ao` が `PATH` で先に見つかる場合は、`ao doctor` が見つかった `ao` を報告します。
+		デスクトップアプリにこのコマンドは必要ありません。アプリには `ao` が同梱されており、可能な場合は初回起動時に `PATH` にリンクされます。[`ao` コマンドの場所](#where-ao-is)を参照してください。公式の Homebrew cask を使うと必ずリンクされます。旧来の npm パッケージの古い `ao` が `PATH` で先に見つかる場合は、`ao doctor` が見つかった `ao` を報告します。
 	</Accordion>
 	<Accordion title="macOS で「開発元を検証できません」と表示される">
 		Finder で Orchestrator を右クリックして「開く」を選び、確認ダイアログでもう一度「開く」を選びます。それでも macOS がアプリをブロックする場合は、次の診断コマンドを実行し、Issue を作成するときに出力を添えてください。
