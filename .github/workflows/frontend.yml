@@ -435,7 +435,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - run: npm ci
+      # The Playwright image has no make or compiler, and better-sqlite3 builds from
+      # source. The smoke suite runs dev:web in Chromium and never loads Electron or
+      # native addons, so skip install scripts here.
+      - run: npm ci --ignore-scripts
 
       - name: Install product UI dependencies
         run: npm ci
