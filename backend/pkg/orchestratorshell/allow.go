@@ -16,14 +16,25 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
+// Shell checks commands against the ao commands an orchestrator may run, which
+// differ between CLIs: each group's subcommands, nil allowing the whole group.
+type Shell struct {
+	aoCommands map[string][]string
+}
+
+// New returns the Shell for a CLI's ao commands.
+func New(aoCommands map[string][]string) Shell {
+	return Shell{aoCommands: aoCommands}
+}
+
 // Allowed reports whether command may run for an orchestrator whose writable
 // folder is artifactsDir, and why not when it may not.
-func Allowed(command, artifactsDir string) (bool, string) {
+func (s Shell) Allowed(command, artifactsDir string) (bool, string) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
 		return false, "the command could not be parsed"
 	}
-	c := checker{artifactsDir: artifactsDir}
+	c := checker{shell: s, artifactsDir: artifactsDir}
 	syntax.Walk(file, c.visit)
 	if c.reason != "" {
 		return false, c.reason
@@ -32,6 +43,7 @@ func Allowed(command, artifactsDir string) (bool, string) {
 }
 
 type checker struct {
+	shell        Shell
 	artifactsDir string
 	reason       string
 }
@@ -107,7 +119,7 @@ func (c *checker) visit(node syntax.Node) bool {
 			return true
 		}
 		if inner, ok := shellWrapper(n.Args); ok {
-			if allowed, reason := Allowed(inner, c.artifactsDir); !allowed {
+			if allowed, reason := c.shell.Allowed(inner, c.artifactsDir); !allowed {
 				return c.refuse(reason)
 			}
 			return false
@@ -155,6 +167,12 @@ func GitConfigPath(path string) bool {
 	}
 	base := strings.ToLower(filepath.Base(path))
 	return base == "config" || base == "config.worktree" || base == ".gitconfig" || base == ".gitmodules"
+}
+
+// Editable reports whether an orchestrator may edit, delete or move path: it
+// is inside artifactsDir and is no git config.
+func Editable(artifactsDir, path string) bool {
+	return sessionartifacts.Contains(artifactsDir, path) && !GitConfigPath(path)
 }
 
 // writable reports a literal absolute path inside the artifacts folder or a

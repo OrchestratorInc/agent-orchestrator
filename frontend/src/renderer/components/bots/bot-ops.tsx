@@ -89,6 +89,18 @@ export type BotOps = {
 type RoutineResponse = components["schemas"]["RoutineResponse"];
 export type ProjectRoutine = Pick<RoutineResponse, "id" | "name" | "instruction" | "scheduleText" | "paused"> & Partial<RoutineResponse>;
 
+/** Whether a zone is this computer's, also under another of its names (Asia/Kolkata and Asia/Calcutta). */
+function isLocalTimeZone(zone: string): boolean {
+	const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	if (zone === here) return true;
+	try {
+		const canonical = (timeZone: string) => new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
+		return canonical(zone) === canonical(here);
+	} catch {
+		return false;
+	}
+}
+
 /** How often the panel re-reads routines, so a routine the orchestrator just set up appears and its last run stays current. */
 export const PROJECT_ROUTINES_REFRESH_MS = 30_000;
 
@@ -161,9 +173,14 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 		queryFn: async (): Promise<ProjectRoutine[]> => {
 			if (cloudOrgId) {
 				const { routines } = await cloudClient.listProjectRoutines(cloudOrgId, projectId);
-				const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
 				// Its schedule is in the zone it was set up in, named when that is not this computer's.
-				return routines.map((r) => ({ ...r, scheduleText: r.timezone === here ? r.scheduleText : `${r.scheduleText} (${r.timezone})` }));
+				return routines
+					.filter((r) => !r.objectiveManaged)
+					.map((r) => ({
+						...r,
+						scheduleText: isLocalTimeZone(r.timezone) ? r.scheduleText : `${r.scheduleText} (${r.timezone})`,
+						nextRunAt: r.paused ? undefined : r.nextRunAt,
+					}));
 			}
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/routines", { params: { path: { id: projectId } } });
 			if (error) throw error;

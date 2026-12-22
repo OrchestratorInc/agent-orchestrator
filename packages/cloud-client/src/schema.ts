@@ -6512,7 +6512,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7650,24 +7650,36 @@ export interface components {
             name: string;
             color: string;
             objective?: string;
+            /** @description How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these. */
+            objectiveRules?: string;
+            /** @description Whether the orchestrator has the PR watch tool. */
+            prWatch?: boolean;
+            /** @description How many different PRs it may watch at once. Absent means the default, 5. */
+            prWatchLimit?: number;
             /** @description Whether its first-open setup (look and name) is done. */
             setUp: boolean;
             nameSet: boolean;
         };
-        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB. */
+        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB; objectiveRules up to 8 KB; prWatchLimit 1 to 50. A changed objective clears objectiveTemplate, objectiveRules, prWatch and prWatchLimit. */
         OrchestratorIdentity: {
             name?: string;
             color?: string;
             objective?: string;
+            /** @description The ready objective it was made from, empty for one the user wrote. */
+            objectiveTemplate?: string;
+            objectiveRules?: string;
+            prWatch?: boolean;
+            prWatchLimit?: number;
             setUp?: boolean;
         } & {
             [key: string]: unknown;
         };
-        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. */
+        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. objectiveTemplate, sent only with an objective and only to a control plane whose offering lists orchestrator.objectives, names the ready objective it was made from: the orchestrator starts with that template's objectiveRules, prWatch and objective-managed routines. An unknown template is ignored. */
         CreateOrchestratorInput: {
             name: string;
             color: string;
             objective?: string;
+            objectiveTemplate?: string;
             orchestratorId?: components["schemas"]["OrchestratorId"];
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
@@ -7697,6 +7709,18 @@ export interface components {
             nextRunAt: string;
             /** Format: date-time */
             lastRunAt?: string;
+            /**
+             * @description What the last due run did: it ran (woke), was skipped because nothing in the project changed, waits while the orchestrator is paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control plane.
+             * @enum {string}
+             */
+            lastResult?: "woke" | "skipped_unchanged" | "held_paused" | "failed";
+            /** @description Set up by the control plane for the orchestrator's objective, such as its morning brief, rather than asked for by the user. A client lists only the others. Absent means false. */
+            objectiveManaged?: boolean;
+            /**
+             * @description worker runs it in a hidden worker that reports back to the orchestrator; orchestrator runs it in the orchestrator's own conversation. Absent means orchestrator.
+             * @enum {string}
+             */
+            runAs?: "worker" | "orchestrator";
         };
         ProjectRoutineList: {
             routines: components["schemas"]["ProjectRoutine"][];
@@ -7707,11 +7731,15 @@ export interface components {
         SetOrchestratorModeInput: {
             mode: components["schemas"]["OrchestratorMode"];
         };
-        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true, a prWatchLimit or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. prWatchLimit is 1 to 50 (50 is "all"). morningBrief true adds the objective-managed daily 9 am brief and false removes it. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
             objective?: string | null;
+            objectiveRules?: string | null;
+            prWatch?: boolean | null;
+            prWatchLimit?: number | null;
+            morningBrief?: boolean | null;
             setUp?: boolean | null;
         };
         ProjectRepositoryEntry: {
@@ -8554,6 +8582,12 @@ export interface components {
             accountListed?: boolean;
             /** @description On a session's list, true when its worker marks the models it added for the session (sessionOnly). A Claude Code list without it does not become the user's catalog. */
             sessionOnlyMarked?: boolean;
+            newSessionDefault?: components["schemas"]["NewSessionDefault"];
+        };
+        /** @description On listUserAgentModels, the model and effort the control plane starts a new session on when the request, the project and the orchestrator that spawned it name no model. The model is an id in models. Present only while the control plane applies it; a client then shows it and leaves model and reasoningEffort out of a session nobody chose them for. An effort named without a model still applies to it. */
+        NewSessionDefault: {
+            model: string;
+            reasoningEffort?: string;
         };
         SendMessageInput: {
             text: string;

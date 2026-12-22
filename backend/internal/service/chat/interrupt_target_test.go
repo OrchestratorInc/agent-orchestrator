@@ -143,3 +143,20 @@ func TestInterruptTurnForAQueuedMessageLeavesTheRunningTurnAlone(t *testing.T) {
 		t.Fatalf("turn states = %v, want the running turn running and the message still queued", states)
 	}
 }
+
+func TestInterruptTurnLeavesParkedQueueAloneWhileIdle(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	relayParked(t, h, "first", "parked-first")
+	relayParked(t, h, "second", "parked-second")
+	head, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptTurn(ctx, testSession, head.TurnID); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+		t.Fatalf("Stop for a parked message = %v, want ErrNoActiveTurn", err)
+	}
+	if got := queuedTurns(t, h); got != 2 {
+		t.Fatalf("remaining queued turns = %d, want both parked messages", got)
+	}
+}

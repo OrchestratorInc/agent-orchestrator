@@ -19,11 +19,11 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
-	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // eventBuffer bounds the normalized event stream. Deltas are dropped when a
@@ -1156,7 +1156,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		if p.Command == "" {
 			return map[string]any{"decision": "decline"}, nil
 		}
-		if allowed, _ := orchestratorshell.Allowed(p.Command, c.writableDir); !allowed {
+		if allowed, _ := localshell.Orchestrator.Allowed(p.Command, c.writableDir); !allowed {
 			return map[string]any{"decision": "decline"}, nil
 		}
 		return map[string]any{"decision": "accept"}, nil
@@ -1274,7 +1274,7 @@ func (c *conversation) patchOnlyInside(params json.RawMessage) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(c.writableDir, path) || orchestratorshell.GitConfigPath(path) {
+		if !orchestratorshell.Editable(c.writableDir, path) {
 			return false
 		}
 	}

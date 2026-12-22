@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"testing"
 	"time"
 
@@ -305,16 +306,15 @@ func TestOnlyV2OrchestratorsLaunchWithoutFileEdits(t *testing.T) {
 	}
 }
 
-// A subagent works for the session that started it: an orchestrator's
-// subagent writes only its artifacts too, a worker's keeps file edits.
-func TestV2OrchestratorSubagentsLaunchWithoutFileEdits(t *testing.T) {
+// A V2 orchestrator's subagent keeps file edits, as a V1 one does.
+func TestSubagentsLaunchWithFileEdits(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		parent domain.SessionKind
 		v2     bool
 		want   bool
 	}{
-		{"v2 orchestrator's subagent", domain.KindOrchestrator, true, true},
+		{"v2 orchestrator's subagent", domain.KindOrchestrator, true, false},
 		{"v1 orchestrator's subagent", domain.KindOrchestrator, false, false},
 		{"v2 worker's subagent", domain.KindWorker, true, false},
 	} {
@@ -503,16 +503,18 @@ func TestSwitchingV2BackToV1RestoresTheUsersMode(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator's subagent is bypassed but may not edit files. Outside V2
-// the edit limit goes, so the bypass goes too.
-func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
+// A V2 orchestrator's subagent and its own subagent run, with file edits, in
+// the mode V2 replaced for the orchestrator, never in its bypass, in V2 and V1.
+// One launched bypassed before this goes back to that mode when it resumes.
+func TestV2OrchestratorSubagentsRunInTheModeV2Replaced(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		replaced bool
-		want     ports.PermissionMode
+		name  string
+		saved *domain.PermissionMode
+		want  ports.PermissionMode
 	}{
-		{"the user's orchestrator was in accept-edits", true, ports.PermissionModeAcceptEdits},
-		{"the user's orchestrator was in bypass", false, ports.PermissionModeBypassPermissions},
+		{"the user's orchestrator was in accept-edits", new(domain.PermissionModeAcceptEdits), ports.PermissionModeAcceptEdits},
+		{"the user never chose a mode", new(domain.PermissionMode("")), ports.PermissionModeAuto},
+		{"the user's orchestrator was in bypass", nil, ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -530,13 +532,15 @@ func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
 			}
 			orchestrator := create(domain.KindOrchestrator, "")
 			subagent := create(domain.KindSubagent, orchestrator)
+			nested := create(domain.KindSubagent, subagent)
+			old := create(domain.KindSubagent, orchestrator)
 			conversation, err := st.CreateConversation(ctx, "c-"+string(orchestrator), domain.ConversationScopeProject, testProject, orchestrator, now)
 			if err != nil {
 				t.Fatal(err)
 			}
 			saved := domain.PermissionModeBypassPermissions
-			if tc.replaced {
-				saved = domain.PermissionModeAcceptEdits
+			if tc.saved != nil {
+				saved = *tc.saved
 			}
 			if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{ApprovalMode: saved}, now); err != nil {
 				t.Fatal(err)
@@ -544,38 +548,60 @@ func TestV2SubagentLosesTheBypassV2GaveItInV1(t *testing.T) {
 			if err := st.FixConversationApprovalMode(ctx, conversation.ID, domain.PermissionModeBypassPermissions, now); err != nil {
 				t.Fatal(err)
 			}
+			oldConversation, err := st.CreateConversation(ctx, "c-"+string(old), domain.ConversationScopeSession, testProject, old, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetConversationSettings(ctx, oldConversation.ID, domain.ConversationSettings{ApprovalMode: tc.want}, now); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.FixConversationApprovalMode(ctx, oldConversation.ID, domain.PermissionModeBypassPermissions, now); err != nil {
+				t.Fatal(err)
+			}
+			subagentCaps := maps.Clone(orchestratorPermissionCaps)
+			subagentCaps[ports.ChatCapabilityApprovals] = true
 			v2 := true
-			start := func(threadID string) (mode ports.PermissionMode, noEdits bool) {
+			start := func(id domain.SessionID, threadID string) (mode ports.PermissionMode, noEdits bool, stops int) {
 				conv := newFakeConversation()
 				conv.providerConversationID = "claude-thread"
 				var started ports.ChatStartConfig
 				var resumed ports.ChatResumeConfig
 				svc := chatsvc.New(chatsvc.Options{
 					Store: st, Reader: fullSnapshotReader(st), Sessions: st,
-					Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, startCfg: &started, resumeCfg: &resumed, caps: orchestratorPermissionCaps}},
+					Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, startCfg: &started, resumeCfg: &resumed, caps: subagentCaps}},
 					Log:                          slog.New(slog.DiscardHandler),
 					NewID:                        uuid.NewString,
 					OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return v2, nil },
+					StopProviderHost:             func(context.Context, domain.SessionID) error { stops++; return nil },
 				})
-				defer func() { _ = svc.Stop(context.Background(), subagent) }()
+				defer func() { _ = svc.Stop(context.Background(), id) }()
 				if _, err := svc.Start(ctx, chatsvc.StartConfig{
-					SessionID: subagent, ProjectID: testProject, Kind: domain.KindSubagent, Harness: domain.HarnessClaudeCode,
+					SessionID: id, ProjectID: testProject, Kind: domain.KindSubagent, Harness: domain.HarnessClaudeCode,
 					WorkspacePath: t.TempDir(), ProviderConversationID: threadID, Permissions: ports.PermissionModeBypassPermissions,
 				}); err != nil {
 					t.Fatal(err)
 				}
 				if threadID == "" {
-					return started.Permissions, started.NoFileEdits
+					return started.Permissions, started.NoFileEdits, stops
 				}
-				return resumed.Permissions, resumed.NoFileEdits
+				return resumed.Permissions, resumed.NoFileEdits, stops
 			}
-			for _, threadID := range []string{"", "claude-thread"} {
-				if mode, noEdits := start(threadID); mode != ports.PermissionModeBypassPermissions || !noEdits {
-					t.Fatalf("V2 start of %q = %q, no edits %v; want bypass without edits", threadID, mode, noEdits)
+			for _, id := range []domain.SessionID{subagent, nested} {
+				for _, threadID := range []string{"", "claude-thread"} {
+					if mode, noEdits, _ := start(id, threadID); mode != tc.want || noEdits {
+						t.Fatalf("V2 start of %s %q = %q, no edits %v; want %q with edits", id, threadID, mode, noEdits, tc.want)
+					}
 				}
+			}
+			stopsWant := 1
+			if tc.want == ports.PermissionModeBypassPermissions {
+				stopsWant = 0
+			}
+			if mode, noEdits, stops := start(old, "claude-thread"); mode != tc.want || noEdits || stops != stopsWant {
+				t.Fatalf("V2 resume of a subagent bypassed before = %q, no edits %v, %d stops; want %q with edits, %d stops", mode, noEdits, stops, tc.want, stopsWant)
 			}
 			v2 = false
-			if mode, noEdits := start("claude-thread"); mode != tc.want || noEdits {
+			if mode, noEdits, _ := start(subagent, "claude-thread"); mode != tc.want || noEdits {
 				t.Fatalf("V1 resume = %q, no edits %v; want %q with edits", mode, noEdits, tc.want)
 			}
 		})
