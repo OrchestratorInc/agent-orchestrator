@@ -626,12 +626,20 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
 export type CloudCpProjectEnvironment = ProjectEnvironment;
+export type CloudCpSecret = Secret;
+export type CloudCpSecretList = SecretList;
+export type CloudCpSecretMode = SecretMode;
+export type CloudCpSecretInjection = SecretInjection;
+export type CloudCpCreateSecretRequest = CreateSecretInput;
+export type CloudCpUpdateSecretRequest = UpdateSecretInput;
+/** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
+export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
@@ -2232,6 +2240,11 @@ export interface CloudCpDataRetention {
 	options: number[];
 	/** When the user last chose the period; null while they never chose one. */
 	updatedAt: string | null;
+	/**
+	 * False while the deployment only records what retention would remove and
+	 * removes nothing. Absent from a control plane that does not say.
+	 */
+	enforced?: boolean;
 }
 
 /** PUT /me/default-interface: the user's current default worker session interface. */
@@ -2251,6 +2264,61 @@ export interface CloudCpPutDataRetentionRequest {
 export interface CloudCpDataRetentionChange extends CloudCpDataRetention {
 	/** The user's sessions older than the requested period whose content is not deleted yet. */
 	sessionsToDelete: number;
+}
+
+/** GET /me/profile: the signed-in person's name and picture, as Cloud shows them. */
+export interface CloudCpProfile {
+	id: string;
+	email: string;
+	/** The name Cloud shows: the person's own, or the sign-in provider's. */
+	displayName: string;
+	providerDisplayName: string;
+	/** True while the person chose a name of their own. */
+	displayNameCustom: boolean;
+	avatarUrl: string | null;
+	avatarSource: "uploaded" | "provider" | "none";
+	avatarUpload: {
+		/** False when the control plane stores no pictures. */
+		enabled: boolean;
+		maxBytes: number;
+		/** The most pixels on each side. */
+		maxDimension: number;
+		contentTypes: string[];
+	};
+}
+
+/** An organization deleting the account deletes, leaves or is blocked by. */
+export interface CloudCpAccountDeletionOrganization {
+	id: string;
+	displayName: string;
+	kind: string;
+	role: string;
+	/** The organization is deleted with the account and its subscription is canceled. */
+	subscriptionCanceled?: boolean;
+	/** The others in an organization the account is the only owner of. */
+	otherMembers?: number;
+}
+
+/** GET /me/deletion: what deleting the account deletes, and what blocks it. */
+export interface CloudCpAccountDeletionPreview {
+	/** What the person types to confirm: their email. */
+	confirmation: string;
+	organizationsDeleted: CloudCpAccountDeletionOrganization[];
+	organizationsLeft: CloudCpAccountDeletionOrganization[];
+	blockers: CloudCpAccountDeletionOrganization[];
+	sessions: number;
+	personalSkills: number;
+	/**
+	 * True until the person has signed in within the last few minutes, which
+	 * deleting requires. Absent from a control plane that does not require it.
+	 */
+	reauthenticationRequired?: boolean;
+}
+
+/** POST /me/deletion's answer: deleted, or deleted with cleanup still running. */
+export interface CloudCpAccountDeletion {
+	status: "deleted" | "finishing";
+	deletedAt: string;
 }
 export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	/** Restrict the listing to one project. */
@@ -2894,6 +2962,78 @@ export interface CloudCpBillingSummary {
 	nudgeSignals?: CloudCpNudgeSignals;
 	/** The account's usage credits; absent from a control plane without them. */
 	credits?: CloudCpCreditSummary;
+	/** Collaborator seats; absent from a control plane without them. */
+	seats?: CloudCpSeatSummary;
+}
+
+/**
+ * Collaborator seats: what lets a guest (someone a session or project was
+ * shared with who is not in the workspace) use an editor share without a plan
+ * of their own. The workspace pays; a seat carries no credits.
+ */
+export interface CloudCpSeatSummary {
+	/** Seats apply to this workspace's guests (false for contract, internal and grandfathered workspaces). */
+	enabled: boolean;
+	/** Price of one seat, in minor units of currency; absent when Stripe could not be read. */
+	unitAmount?: number;
+	currency?: string;
+	interval?: "month" | "year";
+	/** Seats paid for this billing period: how many can be given now. */
+	purchased: number;
+	/** Seats the next renewal bills, when fewer than purchased: a lower count takes effect then. */
+	renewing?: number;
+	/** Seats given out, including ones waiting for their first payment. */
+	assigned: number;
+	subscriptionStatus?: string;
+	renewsAt?: string;
+	/** When the seat subscription ends; absent while it renews. */
+	cancelAt?: string;
+	/** The reader may buy and give seats: an owner or admin on an active plan, while seats are sold. */
+	canBuy: boolean;
+	/** Guests start needing a seat at this time; absent once they do. */
+	enforcedFrom?: string;
+}
+
+export type CloudCpSeatStatus = "requested" | "pending_payment" | "active";
+
+/** One seat, or one guest's request for a seat. */
+export interface CloudCpSeatAssignment {
+	id: string;
+	userId?: string;
+	email?: string;
+	name?: string;
+	status: CloudCpSeatStatus;
+	/** The holder has a plan of their own, so the seat does nothing for them now. */
+	redundant: boolean;
+	/** The holder still has an editor share in the workspace. */
+	hasAccess?: boolean;
+	createdAt: string;
+}
+
+/** GET /orgs/{orgId}/billing/seats */
+export interface CloudCpSeatList {
+	seats: CloudCpSeatSummary;
+	items: CloudCpSeatAssignment[];
+}
+
+/** Who a seat is for: an AO account, or an email without one yet. */
+export type CloudCpSeatTarget = { userId: string } | { email: string };
+/** A seat to give; confirmPurchase once the caller agreed to the price of buying one. */
+export type CloudCpSeatAssignInput = CloudCpSeatTarget & { confirmPurchase?: boolean };
+
+/** POST /orgs/{orgId}/billing/seats: the seat, and for the first one a Stripe Checkout to pay for it. */
+export interface CloudCpSeatAssignResult {
+	seat: CloudCpSeatAssignment;
+	checkoutUrl?: string;
+}
+
+/** Whether the caller can use a shared project's editor share. */
+export interface CloudCpSharedProjectSeat {
+	/** They need a seat from the workspace, or a plan of their own. */
+	required: boolean;
+	coveredBy: "own_plan" | "seat" | "not_needed" | "none";
+	/** They already asked the workspace for a seat. */
+	requested?: boolean;
 }
 
 /** The account's usage credits (one credit is one session-hour; amounts in credit-minutes). */
@@ -3072,6 +3212,8 @@ export interface CloudCpSessionLive {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** This person's editor share reads as a viewer's until they have a seat or a plan of their own. */
+	youSeatRequired?: boolean;
 }
 
 /** A session's owner-set turn settings; an absent field means the default. */
@@ -3195,6 +3337,8 @@ export interface CloudCpSharedProject {
 	viaTeamName?: string;
 	/** How the caller got it: from a link, shared directly, or through a team. */
 	source?: "link" | "direct" | "team";
+	/** Whether the caller can use an editor share; absent from a control plane without seats. */
+	seat?: CloudCpSharedProjectSeat;
 }
 
 /** A named group of people in a workspace that sessions and projects are shared with. */

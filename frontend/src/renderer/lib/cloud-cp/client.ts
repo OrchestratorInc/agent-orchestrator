@@ -11,6 +11,10 @@ import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./erro
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
+	CloudCpSeatAssignResult,
+	CloudCpSeatAssignInput,
+	CloudCpSeatList,
+	CloudCpSeatSummary,
 	CloudCpSideChat,
 	CloudCpSideChatEventPage,
 	CloudCpSideChatEvent,
@@ -78,9 +82,11 @@ import type { CloudCpCreditLedger,
 	CloudCpNotificationListQuery,
 	CloudCpNotificationListResponse,
 	CloudCpOrgCoderConfigResponse,
+	CloudCpAccountDeletionPreview,
 	CloudCpDataRetention,
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
+	CloudCpProfile,
 	CloudCpPutDefaultInterfaceRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
@@ -97,6 +103,11 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionReviewState,
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
+	CloudCpSecret,
+	CloudCpSecretList,
+	CloudCpSecretScope,
+	CloudCpCreateSecretRequest,
+	CloudCpUpdateSecretRequest,
 	CloudCpProjectIntakeStatus,
 	CloudCpAutomation,
 	CloudCpAutomationList,
@@ -298,6 +309,12 @@ export interface CloudCpNotificationEventsOptions {
 	after?: number;
 }
 
+export interface CloudCpSideChatEventsOptions extends Omit<CloudCpNotificationEventsOptions, "onEvent"> {
+	onEvent: (event: CloudCpSideChatEvent) => void;
+	/** Invoked once the control plane accepted the stream, before any event. */
+	onOpen?: () => void;
+}
+
 export interface CloudCpClient {
 	me(options?: CloudCpRequestOptions): Promise<CloudCpMeResponse>;
 	createOrganization(
@@ -324,6 +341,11 @@ export interface CloudCpClient {
 	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
 	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
 	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
+	/** Write-only secrets (offered when offering.features lists secrets): no route returns a value. */
+	listSecrets(orgId: string, scope: CloudCpSecretScope, options?: CloudCpRequestOptions): Promise<CloudCpSecretList>;
+	createSecret(orgId: string, scope: CloudCpSecretScope, body: CloudCpCreateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	updateSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, body: CloudCpUpdateSecretRequest, options?: CloudCpRequestOptions): Promise<CloudCpSecret>;
+	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
@@ -527,6 +549,16 @@ export interface CloudCpClient {
 	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
 	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
 	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
+	/** The workspace's collaborator seats and requests (owners and admins; 404 SEATS_DISABLED without seats). */
+	listBillingSeats(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSeatList>;
+	/** Gives a guest a seat: an unused one, one more charged now, or for the first a Checkout to pay. */
+	assignBillingSeat(orgId: string, input: CloudCpSeatAssignInput, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
+	/** Takes a seat back, or declines a request; the paid seat stays for someone else. */
+	releaseBillingSeat(orgId: string, seatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Sets how many seats the workspace pays for (0 ends them at the period's end). */
+	setBillingSeatQuantity(orgId: string, quantity: number, options?: CloudCpRequestOptions): Promise<CloudCpSeatSummary>;
+	/** A guest asks the workspace for a seat. */
+	requestBillingSeat(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/**
 	 * Whether the deployment offers the free first hour, and how long it is.
 	 * Public: it needs no sign-in (main reads it without a token).
@@ -580,6 +612,10 @@ export interface CloudCpClient {
 	 * `dryRun` nothing changes; both modes count the sessions the period deletes.
 	 */
 	putDataRetention(body: CloudCpPutDataRetentionRequest, options?: CloudCpRequestOptions): Promise<CloudCpDataRetentionChange>;
+	/** The signed-in person's profile. An older control plane answers 404 or 405. */
+	getProfile(options?: CloudCpRequestOptions): Promise<CloudCpProfile>;
+	/** What deleting the person's account deletes, and the organizations that block it. */
+	getAccountDeletion(options?: CloudCpRequestOptions): Promise<CloudCpAccountDeletionPreview>;
 	/**
 	 * Records the user's current default worker session interface, which the
 	 * workers their orchestrators spawn start in. An older control plane
@@ -758,6 +794,8 @@ export interface CloudCpClient {
 	updateSideChat(orgId: string, sessionId: string, sideChatId: string, body: { label?: string; model?: string; reasoningEffort?: string }, options?: CloudCpRequestOptions): Promise<{ sideChat: CloudCpSideChat }>;
 	closeSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	listSideChatEvents(orgId: string, sessionId: string, sideChatId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpSideChatEventPage>;
+	/** Follows one side chat's events live; only where the client can hold a stream open. */
+	subscribeSideChatEvents?(orgId: string, sessionId: string, sideChatId: string, options: CloudCpSideChatEventsOptions): Promise<void>;
 	sendSideChatMessage(orgId: string, sessionId: string, sideChatId: string, body: CloudCpSideChatMessageRequest, options?: CloudCpMutationOptions): Promise<{ turn: CloudCpSideChatTurn; event: CloudCpSideChatEvent }>;
 	interruptSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelSideChatTurn(orgId: string, sessionId: string, sideChatId: string, turnId: string, options?: CloudCpRequestOptions): Promise<void>;
@@ -1121,6 +1159,16 @@ export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"WEEKLY_LIMIT_REACHED",
 ]);
 
+/**
+ * A guest needs a seat from the workspace (or a plan of their own) to do
+ * this. Not a plan refusal: their own upgrade page is not the answer.
+ */
+export const SEAT_REQUIRED_CODE = "SEAT_REQUIRED";
+
+export function isSeatRefusal(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === SEAT_REQUIRED_CODE;
+}
+
 /** A move export's answer: the move, or (202) the export still running with when to ask again. */
 async function moveExportResult(answer: Promise<Response>): Promise<CloudCpMoveExportResult> {
 	const response = await answer;
@@ -1390,6 +1438,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
 		putProjectEnvironment: (orgId, projectId, variables, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
+		listSecrets: (orgId, scope, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { signal: o?.signal }),
+		createSecret: (orgId, scope, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}${secretsPath(scope)}`, { body, signal: o?.signal }),
+		updateSecret: (orgId, scope, name, revision, body, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { body, headers: { "If-Match": revision }, signal: o?.signal }),
+		deleteSecret: (orgId, scope, name, revision, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}${secretsPath(scope)}/${seg(name)}`, { headers: { "If-Match": revision }, signal: o?.signal }),
 		getProjectIntakeStatus: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
@@ -1579,6 +1635,17 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		// stale org, so it does not re-resolve the org.
 		setCreditOverflow: (orgId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
+		// Seat refusals (ORG_ADMIN_REQUIRED and the like) are the role's, not a stale org.
+		listBillingSeats: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/billing/seats`, { signal: o?.signal, resourceForbidden: true }),
+		assignBillingSeat: (orgId, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/seats`, { body: input, signal: o?.signal, resourceForbidden: true }),
+		releaseBillingSeat: (orgId, seatId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/billing/seats/${seg(seatId)}`, { signal: o?.signal, resourceForbidden: true }),
+		setBillingSeatQuantity: (orgId, quantity, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/billing/seats/quantity`, { body: { quantity }, signal: o?.signal, resourceForbidden: true }),
+		requestBillingSeat: (orgId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/billing/seats/request`, { signal: o?.signal, resourceForbidden: true }),
 		getPublicFreeCloud: (o) => requestJson("GET", "/public/free-cloud", { signal: o?.signal }),
 		getPublicPlans: (o) => requestJson("GET", "/public/plans", { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
@@ -1603,6 +1670,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
+		getProfile: (o) => requestJson("GET", "/me/profile", { signal: o?.signal }),
+		getAccountDeletion: (o) => requestJson("GET", "/me/deletion", { signal: o?.signal }),
 		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
@@ -2104,4 +2173,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/orchestrator/ensure-chat`, { body: body ?? {}, signal: o?.signal }),
 	};
+}
+
+function secretsPath(scope: CloudCpSecretScope): string {
+	return scope === "me" ? "/me/secrets" : `/projects/${encodeURIComponent(scope.projectId)}/secrets`;
 }

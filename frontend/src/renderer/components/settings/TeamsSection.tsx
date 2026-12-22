@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Folder, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "@/components/app-icons";
+import { BadgeCheck, ChevronLeft, ChevronRight, CircleMinus, Folder, LogOut, MessageSquare, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "@/components/app-icons";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -19,7 +19,10 @@ import {
 	useTeams,
 } from "../../hooks/useTeams";
 import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDeparture, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
+import type { CloudCpSeatAssignment } from "../../lib/cloud-cp/types";
+import { useCloudSeats } from "../../hooks/useCloudSeats";
 import { useUiStore } from "../../stores/ui-store";
+import { seatErrorText, seatStateText, takeBackText, useSeatGiving } from "./SeatsSection";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { AccessMenu } from "../share/AccessMenu";
 import { defaultCap, listNames, roleLabel } from "../share/accessLabels";
@@ -271,6 +274,20 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState<Confirming | null>(null);
 	const [showAll, setShowAll] = useState(false);
+	// Collaborator seats are the workspace's billing admins' (not the team's owners'): only they see and change them here.
+	const seats = useCloudSeats(team.external ? undefined : team.orgId);
+	const seatList = seats.list.data;
+	const seatsOn = seats.enabled && seatList?.seats.enabled === true;
+	const [seatError, setSeatError] = useState<string | null>(null);
+	const [takingBackSeat, setTakingBackSeat] = useState<{ seat: CloudCpSeatAssignment; member: CloudCpTeamMember } | null>(null);
+	const seatOf = (member: CloudCpTeamMember) => seatList?.items.find((seat) =>
+		(member.userId !== undefined && seat.userId === member.userId) ||
+		(!seat.userId && member.email !== undefined && seat.email?.toLowerCase() === member.email.toLowerCase()));
+	const seatGiving = useSeatGiving(seats, seatList?.seats, setSeatError);
+	const giveSeat = (member: CloudCpTeamMember) => {
+		if (member.userId) seatGiving.request({ userId: member.userId }, memberName(t, member));
+		else if (member.email) seatGiving.request({ email: member.email }, memberName(t, member));
+	};
 	const backRef = useRef<HTMLButtonElement>(null);
 	const teamKey = teamQueryKey(baseUrl, team.orgId, team.teamId, team.external);
 	const teamChange = ["team-change", team.teamId] as const;
@@ -617,23 +634,34 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 					</div>
 				) : null}
 				{add.error ? <p role="alert" className="settings-content-row text-caption text-error">{teamErrorMessage(add.error, t("teams.addFailed"))}</p> : null}
-				{members.map((member) => (
-					<MemberRow
-						key={member.id}
-						member={member}
-						manage={manage}
-						lastOwner={member.role === "owner" && owners <= 1}
-						left={leftBy.get(member.id)}
-						reinviting={reinviting.has(member.id)}
-						onReinvite={() => {
-							if (reinviting.has(member.id)) return;
-							changeRole.reset();
-							reinvite.mutate(member);
-						}}
-						onRole={(role) => changeRole.mutate({ member, role })}
-						onRemove={() => setConfirming({ kind: "remove", member })}
-					/>
-				))}
+				{seatError ? <p role="alert" className="settings-content-row text-caption text-error">{seatError}</p> : null}
+				{members.map((member) => {
+					const seat = seatOf(member);
+					return (
+						<MemberRow
+							key={member.id}
+							member={member}
+							manage={manage}
+							lastOwner={member.role === "owner" && owners <= 1}
+							left={leftBy.get(member.id)}
+							reinviting={reinviting.has(member.id)}
+							onReinvite={() => {
+								if (reinviting.has(member.id)) return;
+								changeRole.reset();
+								reinvite.mutate(member);
+							}}
+							onRole={(role) => changeRole.mutate({ member, role })}
+							onRemove={() => setConfirming({ kind: "remove", member })}
+							seats={seatsOn && !member.workspaceMember && !member.you ? {
+								seat,
+								canGive: seatList?.seats.canBuy === true,
+								busy: seats.assign.isPending || seats.release.isPending,
+								onGive: () => giveSeat(member),
+								onTakeBack: () => { if (seat) setTakingBackSeat({ seat, member }); },
+							} : undefined}
+						/>
+					);
+				})}
 				{hidden > 0 ? (
 					<Pressable className="settings-row-bar w-full text-control text-(--color-text-markdown-link) hover:underline" onClick={() => setShowAll(true)}>
 						{t("teams.showAll", { count: hidden })}
@@ -706,6 +734,26 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 					}}
 				/>
 			) : null}
+			{seatGiving.dialog}
+			<ConfirmDialog
+				open={takingBackSeat !== null && seats.enabled}
+				destructive
+				initialFocus="cancel"
+				title={t("settings.seats.takeBackTitle", { name: takingBackSeat ? memberName(t, takingBackSeat.member) : "" })}
+				description={takeBackText(takingBackSeat?.seat ?? null, t)}
+				confirmLabel={t("settings.seats.takeBack")}
+				busy={seats.release.isPending}
+				onConfirm={() => {
+					const target = takingBackSeat;
+					if (!target) return;
+					setSeatError(null);
+					seats.release.mutate(target.seat.id, {
+						onSuccess: () => setTakingBackSeat(null),
+						onError: (cause) => { setSeatError(seatErrorText(cause, t)); setTakingBackSeat(null); },
+					});
+				}}
+				onOpenChange={(next) => { if (!next && !seats.release.isPending) setTakingBackSeat(null); }}
+			/>
 		</div>
 	);
 }
@@ -744,7 +792,16 @@ function memberName(t: TFunction, member: CloudCpTeamMember): string {
 	return member.name || member.email || t("teams.someone");
 }
 
-function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, onRole, onRemove }: {
+/** A guest's collaborator seat, for a workspace billing admin: its state, and giving or taking it back. */
+type MemberSeats = {
+	seat: CloudCpSeatAssignment | undefined;
+	canGive: boolean;
+	busy: boolean;
+	onGive: () => void;
+	onTakeBack: () => void;
+};
+
+function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, onRole, onRemove, seats }: {
 	member: CloudCpTeamMember;
 	manage: boolean;
 	lastOwner: boolean;
@@ -753,6 +810,7 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 	onReinvite: () => void;
 	onRole: (role: "owner" | "member") => void;
 	onRemove: () => void;
+	seats?: MemberSeats;
 }) {
 	const { t } = useTranslation();
 	const roleOptions = useMemo(() => [
@@ -764,12 +822,18 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 		role === "owner" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
 	const name = member.name || member.email || t("teams.invitedPerson");
 	const leftSomething = manage && (left?.length ?? 0) > 0;
-	const detail = member.invited
+	const identity = member.invited
 		? t("teams.addedByEmail")
 		: member.name && member.email ? member.email : undefined;
+	const seat = seats?.seat;
+	const seatText = seats ? (seat ? seatStateText(seat, t) : t("teams.seatNone")) : undefined;
+	const detail = [identity, seatText].filter(Boolean).join(" · ") || undefined;
 	const description = leftSomething
 		? <>{detail ? <span className="block">{detail}</span> : null}<span className="block">{leftText(t, left!)}</span></>
 		: detail;
+	const holdsSeat = seat !== undefined && seat.status !== "requested";
+	const seatGivable = seats !== undefined && seats.canGive && !holdsSeat;
+	const actions = (manage && !member.you) || seatGivable || holdsSeat;
 	return (
 		<SettingsRow
 			leading={<PersonAvatar name={member.name} email={member.email} invited={member.invited} />}
@@ -811,7 +875,7 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 				) : (
 					<span className="text-control text-settings-muted">{member.role === "owner" ? t("teams.roleOwner") : t("teams.roleMember")}</span>
 				)}
-				{manage && !member.you ? (
+				{actions ? (
 					<DropdownMenu modal={false}>
 						<DropdownMenuTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-sm" aria-label={t("teams.memberActions", { name })} data-member-actions="">
@@ -819,10 +883,25 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="w-44">
-							<DropdownMenuItem onSelect={onRemove} disabled={lastOwner} className="text-destructive focus:text-destructive [&_svg]:text-destructive!">
-								<Trash2 aria-hidden="true" />
-								{t("teams.removeFromTeam")}
-							</DropdownMenuItem>
+							{seatGivable ? (
+								<DropdownMenuItem onSelect={seats.onGive} disabled={seats.busy} data-seat-action="give">
+									<BadgeCheck aria-hidden="true" />
+									{t("teams.giveSeat")}
+								</DropdownMenuItem>
+							) : null}
+							{holdsSeat && seats ? (
+								<DropdownMenuItem onSelect={seats.onTakeBack} disabled={seats.busy} data-seat-action="take-back">
+									<CircleMinus aria-hidden="true" />
+									{t("teams.takeBackSeat")}
+								</DropdownMenuItem>
+							) : null}
+							{(seatGivable || holdsSeat) && manage && !member.you ? <DropdownMenuSeparator /> : null}
+							{manage && !member.you ? (
+								<DropdownMenuItem onSelect={onRemove} disabled={lastOwner} className="text-destructive focus:text-destructive [&_svg]:text-destructive!">
+									<Trash2 aria-hidden="true" />
+									{t("teams.removeFromTeam")}
+								</DropdownMenuItem>
+							) : null}
 						</DropdownMenuContent>
 					</DropdownMenu>
 				) : null}

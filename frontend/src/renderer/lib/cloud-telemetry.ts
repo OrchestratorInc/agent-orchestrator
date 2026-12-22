@@ -191,7 +191,8 @@ export type CloudUpgradeSource =
 	| "artifact_limit"
 	| "free_cloud_used"
 	| "checkout_return"
-	| "nudge";
+	| "nudge"
+	| "seat_required";
 /** A noted source counts for a Plans page that opens within this long. */
 const UPGRADE_SOURCE_TTL_MS = 10_000;
 let upgradeSource: { source: CloudUpgradeSource; expires: number } | undefined;
