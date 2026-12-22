@@ -7279,7 +7279,7 @@ export interface components {
             /** @enum {string} */
             scope: "project" | "personal";
             mode: components["schemas"]["SecretMode"];
-            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is refused, since anyone can own a subdomain there. */
+            /** @description The hosts the secret proxy may send it to; *.example.com matches subdomains only. A wildcard is refused where others can own hosts, by the public suffix list's ICANN and private sections: on a suffix (*.co.uk, *.vercel.app), above one (*.amazonaws.com, *.run.app) or under a private one (*.storage.googleapis.com). */
             hosts: string[];
             /** @description The HTTP methods the secret proxy allows; empty is any. */
             methods: string[];
@@ -7315,7 +7315,7 @@ export interface components {
             file?: boolean;
             rateLimitPerMinute?: number;
         };
-        /** @description The secret's whole rules, as CreateSecretInput's; value to rotate it. A change that lets the value go somewhere it could not before (to machine mode, a host the old list did not match, or a different injection) needs the value again: without it the answer is 422 SECRET_VALUE_REQUIRED. */
+        /** @description The secret's whole rules, as CreateSecretInput's; value to rotate it. A change of where the value goes (its mode, hosts or injection, in either direction) needs the value again: without it the answer is 422 SECRET_VALUE_REQUIRED. A proxy secret sent in a header refuses a value with a line break or another control character. */
         UpdateSecretInput: {
             value?: string;
             mode?: components["schemas"]["SecretMode"];
@@ -14675,7 +14675,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            /** @description SECRET_VALUE_REQUIRED: the change moves where the value goes and the value was not sent again; invalid_request for rules the proxy cannot apply. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14837,7 +14837,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description SECRET_VALUE_REQUIRED: the change widens where the value can go and the value was not sent again; invalid_request for rules the proxy cannot apply. */
+            /** @description SECRET_VALUE_REQUIRED: the change moves where the value goes and the value was not sent again; invalid_request for rules the proxy cannot apply. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -39,12 +39,12 @@ const secret = (over: Partial<CloudCpSecret> = {}): CloudCpSecret => ({
 	...over,
 });
 
-function renderSection() {
+function renderSection({ titleHidden = false }: { titleHidden?: boolean } = {}) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const tree = (orgId: string) => (
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<SecretsSection orgId={orgId} scope={{ projectId: "p1" }} />
+				<SecretsSection orgId={orgId} scope={{ projectId: "p1" }} titleHidden={titleHidden} />
 			</TooltipProvider>
 		</QueryClientProvider>
 	);
@@ -60,8 +60,9 @@ describe("SecretsSection", () => {
 
 	it("lists names, hosts and the hint, and is listed only when the control plane offers secrets", async () => {
 		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: false });
-		renderSection();
+		renderSection({ titleHidden: true });
 		const row = await screen.findByTestId("secret");
+		expect(screen.getByText(/Sessions of this project get each proxy secret as ao-secret:\/\/NAME/)).toBeInTheDocument();
 		expect(row).toHaveTextContent("STRIPE_KEY");
 		expect(row).toHaveTextContent("api.stripe.com · …cdef");
 		expect(screen.queryByRole("button", { name: "Add secret" })).not.toBeInTheDocument();
@@ -116,10 +117,39 @@ describe("SecretsSection", () => {
 		expect(mocks.updateSecret).not.toHaveBeenCalled();
 
 		await user.clear(hosts);
-		await user.type(hosts, "api.stripe.com, files.stripe.net");
+		await user.type(hosts, "api.stripe.com");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter the value again to change where it can go.");
+		expect(mocks.updateSecret).not.toHaveBeenCalled();
+
+		await user.clear(hosts);
+		await user.type(hosts, "*.STRIPE.net, api.stripe.com");
+		await user.type(within(dialog).getByLabelText("Allowed methods"), "GET");
 		await user.click(within(dialog).getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
 		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("value");
+	});
+
+	it("asks for the value again before a machine secret goes through the proxy", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret({ name: "DB_PASSWORD", mode: "machine", hosts: [], injection: undefined, rateLimitPerMinute: 6000 })], editable: true });
+		mocks.updateSecret.mockResolvedValue(secret());
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit DB_PASSWORD" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][4]).not.toHaveProperty("rateLimitPerMinute");
+
+		await user.click(screen.getByRole("button", { name: "Edit DB_PASSWORD" }));
+		const edit = await screen.findByRole("dialog");
+		await user.click(within(edit).getByRole("button", { name: "Where it goes" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Through the secret proxy" }));
+		fireEvent.change(within(edit).getByLabelText("Requests per minute"), { target: { value: "60" } });
+		await user.type(within(edit).getByLabelText("Allowed hosts"), "db.example.com");
+		await user.click(within(edit).getByRole("button", { name: "Save" }));
+		expect(await within(edit).findByRole("alert")).toHaveTextContent("Enter the value again to change where it can go.");
+		expect(mocks.updateSecret).toHaveBeenCalledTimes(1);
 	});
 
 	it("asks for the value again before a proxy secret is written to the machine", async () => {
@@ -229,10 +259,80 @@ describe("SecretsSection", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Written to the machine" }));
 		expect(within(dialog).getByText("Sessions get the value in DEPLOY_KEY, or in ~/.ao-secrets/DEPLOY_KEY as a file.")).toBeInTheDocument();
 		const key = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n";
-		fireEvent.change(within(dialog).getByLabelText("Value"), { target: { value: key } });
+		fireEvent.paste(within(dialog).getByLabelText("Value"), { clipboardData: { getData: () => key } });
+		expect(within(dialog).getByRole("status")).toHaveTextContent("A value of 5 lines is ready to save.");
+		expect(dialog).not.toHaveTextContent("abc");
+		expect(dialog.querySelector("textarea")).toBeNull();
 		await user.click(within(dialog).getByRole("button", { name: "Add" }));
 		await waitFor(() => expect(mocks.createSecret).toHaveBeenCalledTimes(1));
 		expect(mocks.createSecret.mock.calls[0][2]).toMatchObject({ name: "DEPLOY_KEY", mode: "machine", value: key });
+		expect(mocks.createSecret.mock.calls[0][2]).not.toHaveProperty("rateLimitPerMinute");
+	});
+
+	it("loads a machine secret's value from a file without showing it", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret({ name: "DEPLOY_KEY", mode: "machine", hosts: [], injection: undefined })], editable: true });
+		mocks.updateSecret.mockResolvedValue(secret());
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit DEPLOY_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		const key = "-----BEGIN KEY-----\nfrom-file\n-----END KEY-----";
+		await user.upload(within(dialog).getByTestId("secret-value-file"), new File([key], "id_ed25519"));
+		expect(await within(dialog).findByRole("status")).toHaveTextContent("A value of 3 lines is ready to save.");
+		expect(dialog).not.toHaveTextContent("from-file");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mocks.updateSecret).toHaveBeenCalledTimes(1));
+		expect(mocks.updateSecret.mock.calls[0][4]).toMatchObject({ value: key });
+	});
+
+	it("refuses a value of several lines for a secret sent in a header", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [], editable: true });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Add secret" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.type(within(dialog).getByLabelText("Name"), "TOKEN");
+		await user.type(within(dialog).getByLabelText("Allowed hosts"), "api.example.com");
+		fireEvent.paste(within(dialog).getByLabelText("Value"), { clipboardData: { getData: () => "first\nsecond" } });
+		await user.click(within(dialog).getByRole("button", { name: "Add" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("A value sent in a header must be one line.");
+		expect(mocks.createSecret).not.toHaveBeenCalled();
+	});
+
+	it("says a secret someone removed is gone, and drops its row", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValueOnce({ secrets: [secret()], editable: true }).mockResolvedValue({ secrets: [], editable: true });
+		mocks.updateSecret.mockRejectedValue(new CloudCpError("The secret was not found.", { status: 404, code: "not_found" }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Someone removed this secret.");
+		await waitFor(() => expect(screen.queryByTestId("secret")).not.toBeInTheDocument());
+	});
+
+	it("closes a removal of a secret that is already gone", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValueOnce({ secrets: [secret()], editable: true }).mockResolvedValue({ secrets: [], editable: true });
+		mocks.deleteSecret.mockRejectedValue(new CloudCpError("The secret was not found.", { status: 404, code: "not_found" }));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Remove STRIPE_KEY" }));
+		await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByTestId("secret")).not.toBeInTheDocument());
+	});
+
+	it("says Cloud could not be reached instead of the app's internal error", async () => {
+		const user = userEvent.setup();
+		mocks.listSecrets.mockResolvedValue({ secrets: [secret()], editable: true });
+		mocks.updateSecret.mockRejectedValue(new Error("Error invoking remote method 'cloud-cp:fetch': TypeError: fetch failed"));
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Edit STRIPE_KEY" }));
+		const dialog = await screen.findByRole("dialog");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		const alert = await within(dialog).findByRole("alert");
+		expect(alert).toHaveTextContent("Couldn't reach AO Cloud. Check your connection, then retry.");
+		expect(alert).not.toHaveTextContent("invoking remote method");
 	});
 
 	it("warns that a machine secret can be read by the agent", async () => {
@@ -241,7 +341,7 @@ describe("SecretsSection", () => {
 		renderSection();
 		expect(await screen.findByTestId("secret")).toHaveTextContent("Written to the machine");
 		await user.click(screen.getByRole("button", { name: "Edit DB_PASSWORD" }));
-		expect(await screen.findByRole("note")).toHaveTextContent("The agent and anyone using the session can read this value.");
+		expect(await screen.findByRole("note")).toHaveTextContent("The agent and anyone using the session can read this value. AO hides it, best effort, from the chat and terminal output it shows and from the conversation history and work it saves.");
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		await user.click(await screen.findByRole("button", { name: "Remove DB_PASSWORD" }));
 		expect(await screen.findByText(/Sessions already running keep the value written to their machine/)).toBeInTheDocument();
