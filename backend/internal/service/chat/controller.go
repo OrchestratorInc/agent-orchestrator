@@ -2882,6 +2882,14 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		if err != nil {
 			return err
 		}
+		c.mu.Lock()
+		c.queuedSwitchAsked = preview[0].ProviderSwitchJSON != ""
+		if c.stopCleanups > 0 {
+			c.queuedSwitchDeferred = true
+			c.mu.Unlock()
+			return nil
+		}
+		c.mu.Unlock()
 		if preview[0].ProviderSwitchJSON != "" {
 			// The message was sent to another agent. A chat that is moving to another
 			// interface cannot switch agents on the way, so the message fails where
@@ -2892,14 +2900,6 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 				}
 				continue
 			}
-			c.mu.Lock()
-			c.queuedSwitchAsked = true
-			if c.stopCleanups > 0 {
-				c.queuedSwitchDeferred = true
-				c.mu.Unlock()
-				return nil
-			}
-			c.mu.Unlock()
 			c.queuedSwitch(c.sessionID)
 			return nil
 		}

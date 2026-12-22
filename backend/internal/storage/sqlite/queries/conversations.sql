@@ -1584,9 +1584,17 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
 -- name: ReleaseQueuedComposerSwitch :exec
 UPDATE conversation_turns
 SET provider_switch_json = ''
-WHERE conversation_id = sqlc.arg(conversation_id)
-  AND state = 'queued'
-  AND provider_switch_json = sqlc.arg(provider_switch_json);
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.provider_switch_json = sqlc.arg(provider_switch_json)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS boundary
+      WHERE boundary.conversation_id = conversation_turns.conversation_id
+        AND boundary.state = 'queued'
+        AND boundary.provider_switch_json <> ''
+        AND boundary.provider_switch_json <> sqlc.arg(provider_switch_json)
+        AND (boundary.requested_at, boundary.rowid) < (conversation_turns.requested_at, conversation_turns.rowid)
+  );
 
 -- Claim one selected queue item before contacting the provider. execrows is the
 -- compare-and-set result: zero means the turn is absent, settled, or already being

@@ -2676,9 +2676,17 @@ func (q *Queries) ReleaseConversationQueueHeldByTurn(ctx context.Context, arg Re
 const releaseQueuedComposerSwitch = `-- name: ReleaseQueuedComposerSwitch :exec
 UPDATE conversation_turns
 SET provider_switch_json = ''
-WHERE conversation_id = ?1
-  AND state = 'queued'
-  AND provider_switch_json = ?2
+WHERE conversation_turns.conversation_id = ?1
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.provider_switch_json = ?2
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS boundary
+      WHERE boundary.conversation_id = conversation_turns.conversation_id
+        AND boundary.state = 'queued'
+        AND boundary.provider_switch_json <> ''
+        AND boundary.provider_switch_json <> ?2
+        AND (boundary.requested_at, boundary.rowid) < (conversation_turns.requested_at, conversation_turns.rowid)
+  )
 `
 
 type ReleaseQueuedComposerSwitchParams struct {

@@ -2354,7 +2354,7 @@ func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.Sessio
 		}
 		controller.mu.Unlock()
 		if release {
-			controller.queuedSwitch(id)
+			controller.triggerDrain()
 		}
 	}()
 	if err := controller.InterruptTurn(ctx, turnID); err != nil {

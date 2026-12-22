@@ -1173,6 +1173,21 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 
+	it("applies a picker change while the first queued send awaits acknowledgement", async () => {
+		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }]);
+		const send = Promise.withResolvers<{ turnId: string; state: string }>();
+		conversationCommandState.send.mockReturnValueOnce(send.promise);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			void sideMocks.workspaceSend?.("First follow-up", undefined, "follow-up");
+		});
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "latest" }));
+		await act(async () => send.resolve({ turnId: "waiting", state: "queued" }));
+		expect(providerSwitchMock).toHaveBeenCalledWith(expect.objectContaining({
+			targetHarness: "codex", model: "latest", queueWhenBusy: true,
+		}));
+	});
+
 	it("updates waiting messages when the composer changes without sending another message", async () => {
 		withTurns([{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]);
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
