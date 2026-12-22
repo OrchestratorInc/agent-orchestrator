@@ -182,7 +182,8 @@ func SplitTell(message string) (string, string) {
 	}
 	truncated := false
 	for at, shown := 0, 0; at < cut; {
-		size, width := 0, 1
+		var size int
+		width := 1
 		if link := linkOver(at); link != nil {
 			size, width = link[1]-at, utf8.RuneCountInString(message[link[2]:link[3]])
 		} else {
