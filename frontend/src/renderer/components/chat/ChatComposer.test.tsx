@@ -2575,6 +2575,18 @@ describe("slash commands", () => {
 		expect(reachedPage).not.toHaveBeenCalled();
 	});
 
+	it("says why the skills failed, without a spinner, and asks again from Retry", async () => {
+		const onRetrySkills = vi.fn();
+		const { field } = renderComposer({ skills: [], skillsFailed: true, skillsError: "The session is busy or still starting.", onRetrySkills });
+		await typeInComposer(field, "/");
+		const note = screen.getByRole("status");
+		expect(note).toHaveTextContent("Couldn't load this session's skills. The session is busy or still starting.");
+		expect(within(note).queryByRole("button")).toBeNull();
+		expect(note.parentElement?.querySelector(".animate-spin")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(onRetrySkills).toHaveBeenCalledTimes(1);
+	});
+
 	it("says the files are loading on the first @, and closes with Escape", async () => {
 		const { field } = renderComposer({ filePaths: [], filePathsLoading: true });
 		await typeInComposer(field, "@src");
@@ -4476,7 +4488,17 @@ describe("sending a dictated message", () => {
 		});
 		return () => chooser.mockRestore();
 	});
-	it("shows dictated words only when each recording finishes, in order across restarts", async () => {
+	it("offers the microphone without Developer Mode", async () => {
+		const previous = useUiStore.getState();
+		useUiStore.setState({ developerMode: false, dictation: true });
+		try {
+			render(<ChatComposer onSend={vi.fn()} />);
+			expect(screen.getByRole("button", { name: /^Dictate$/ })).toBeEnabled();
+		} finally {
+			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
+	it("streams dictated words and keeps each recording's words in order across restarts", async () => {
 		const listeners = new Set<(event: DictationEvent) => void>();
 		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
 		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
@@ -4490,18 +4512,40 @@ describe("sending a dictated message", () => {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "First sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence.");
 			emit({ type: "text", text: "First sentence. Second sentence." });
-			expect(composerWireText(field)).toBe("");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			emit({ type: "end", text: "First sentence. Second sentence." });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
 			emit({ type: "listening" });
 			emit({ type: "text", text: "Third sentence." });
-			expect(composerWireText(field)).toBe("First sentence. Second sentence.");
+			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
 			emit({ type: "end", text: "Third sentence." });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
 			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("takes back a finished dictation in one step", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previous = useUiStore.getState().developerMode;
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ developerMode: true, dictation: true });
+		const view = render(<ChatComposer onSend={vi.fn()} />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			const field = screen.getByLabelText("Message the agent");
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			emit({ type: "listening" });
+			emit({ type: "text", text: "Hello" });
+			emit({ type: "end", text: "Hello." });
+			expect(composerWireText(field)).toBe("Hello.");
+			await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+			expect(composerWireText(field)).toBe("");
 		} finally {
 			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
 		}

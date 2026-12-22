@@ -1,5 +1,4 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
@@ -106,6 +105,7 @@ import {
 	loadChatSessionDraft,
 	readChatSessionDraft,
 	getChatComposerMutation,
+	markChatComposerDeliveryAsSend,
 	subscribeChatDraftRuntime,
 	writeChatInlineEdit,
 	writeChatExcerptReferences,
@@ -786,6 +786,10 @@ export interface ChatWorkspaceProps {
 	skillsLoading?: boolean;
 	/** The agent's skills could not be read and none are cached. */
 	skillsFailed?: boolean;
+	/** Why the skills could not be read. */
+	skillsError?: string;
+	/** Asks for the skills again after a failure. */
+	onRetrySkills?: () => void;
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
@@ -1159,6 +1163,8 @@ function ChatWorkspaceContent({
 	skills,
 	skillsLoading,
 	skillsFailed,
+	skillsError,
+	onRetrySkills,
 	filePaths,
 	filePathsTruncated,
 	filePathsLoading,
@@ -1837,6 +1843,7 @@ function ChatWorkspaceContent({
 			displayText?: string,
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
+			plain?: boolean,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -1892,8 +1899,9 @@ function ChatWorkspaceContent({
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
 			// Unsent comments go ahead of the text so the agent reads them and the typed text in one turn.
+			// A plain send is exactly what was typed (a steer's fallback): no comments added since.
 			const retry = Boolean(clientMessageId && readCarriedByMessage()[clientMessageId]);
-			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			const carried = onSend && !plain ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
 			// Sent for its notes alone, which have since gone or are held: there is nothing to send.
 			if (!carried && !text.trim() && !attachments?.length && !excerpts?.length && !fileReferences?.length && !mentions?.length) return SENT_OUTSIDE_TRANSCRIPT;
 			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
@@ -1939,6 +1947,8 @@ function ChatWorkspaceContent({
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
+	const onSteerRef = useRef(onSteer);
+	onSteerRef.current = onSteer;
 	const beginQueuedEdit = useCallback(
 		(turnId: string, text: string) => {
 			if (newWorkDisabled || queueEditRef.current?.clientMessageId) return;
@@ -2021,7 +2031,10 @@ function ChatWorkspaceContent({
 			// A steer that recovers an earlier one asks again; it does not cancel anything.
 			let openQuestion = recoverOnly ? undefined : openQuestionRequestId();
 			try {
-				let outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				// No steer handler means no turn is running (a Retry after it ended): never read that as accepted.
+				let outcome: ChatSteerOutcome | void = onSteerRef.current
+					? await stableSteer(steerText, attachments, id, recoverOnly, mentions)
+					: { status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "CHAT_NO_ACTIVE_TURN" };
 				// An agent that takes a steer only between steps (Qwen) can't take one while it waits on a
 				// question: end the question, then steer once more, under a new id (the refusal is kept by id).
 				if (outcome?.status === "not-accepted" && outcome.code === "CHAT_TURN_NOT_STEERABLE" && openQuestion) {
@@ -2040,10 +2053,13 @@ function ChatWorkspaceContent({
 					// (a quick reply does). The message was meant for the agent either way: send it
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
-					if (outcome.code === "CHAT_NO_ACTIVE_TURN" && !attachments?.length && !carried) {
+					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
+						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
+						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
 						try {
-							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions);
+							await sendWithRoute(undefined, text, undefined, id, undefined, undefined, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
 							if (!code || !SEND_REJECTIONS.has(code)) throw error;
@@ -2067,7 +2083,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -3317,6 +3333,8 @@ function ChatWorkspaceContent({
 										skills={skills}
 										skillsLoading={skillsLoading}
 										skillsFailed={skillsFailed}
+										skillsError={skillsError}
+										onRetrySkills={onRetrySkills}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
 										filePathsLoading={filePathsLoading}
@@ -4309,14 +4327,12 @@ const MARKER_REAIM_MAX_FRAMES = 30;
  * Whether the minimap, in the timeline's gutter, would sit over the
  * centered text column: the chat is too narrow for both.
  */
-function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left" | "right"): boolean {
+function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
 	const trackRect = track.getBoundingClientRect();
 	const contentRect = content.getBoundingClientRect();
 	// Not laid out yet: nothing on screen to overlap.
 	if (!trackRect.width || !contentRect.width) return false;
-	return side === "left"
-		? contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX
-		: trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
+	return contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX;
 }
 
 /**
@@ -4472,7 +4488,6 @@ export function Timeline({
 	onFindRequestHandled?: ChatWorkspaceProps["onFindRequestHandled"];
 }) {
 	useTelemetrySurface("chat");
-	const minimapSide = useModularSidebarEnabled() ? "left" : "right";
 	const findSurface = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pauseFindFollow = useRef<() => void>(() => {});
@@ -5212,7 +5227,7 @@ export function Timeline({
 		const crowdsText = () => {
 			const track = scrollTrack.current;
 			const content = scrollContent.current;
-			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content, minimapSide));
+			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
 		};
 		setCrowded(crowdsText());
 		const node = scroller.current;
@@ -5232,7 +5247,7 @@ export function Timeline({
 		return () => {
 			observer.disconnect();
 		};
-	}, [minimapEnabled, minimapSide]);
+	}, [minimapEnabled]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
 	const retryableTurns = useMemo(
@@ -7632,7 +7647,7 @@ export function Timeline({
 					role="scrollbar"
 					data-testid="chat-conversation-minimap"
 					data-crowded={minimapCrowdedRef.current}
-					data-minimap-side={minimapSide}
+					data-minimap-side="left"
 					tabIndex={minimapEnabled && !minimapCrowdedRef.current ? 0 : -1}
 					aria-hidden={minimapCrowdedRef.current}
 				aria-label="Conversation scrollbar"
@@ -7658,8 +7673,7 @@ export function Timeline({
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
-						"group/scroll absolute inset-y-3 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
-						minimapSide === "left" ? "left-1" : "right-1",
+						"group/scroll absolute inset-y-3 left-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
 							? "opacity-100"
@@ -7680,7 +7694,7 @@ export function Timeline({
 						role="tooltip"
 						className={cn(
 							"chat-scroll-preview pointer-events-none absolute z-20 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)",
-							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
+							"left-full ml-3",
 						)}
 						style={{
 							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,

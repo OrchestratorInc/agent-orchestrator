@@ -29,7 +29,7 @@ import {
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
+import type { ChatSteerOutcome, ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
@@ -2716,6 +2716,84 @@ describe("ChatWorkspace timeline", () => {
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
+	});
+
+	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		openQuestionChat({ onSteer, onSend });
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Neither");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSend.mock.calls[0]?.[0]).toBe("Neither");
+	});
+
+	it("resends a fallback send that got no answer when Retry finds the turn gone, never clearing it unsent", async () => {
+		const snapshot = { ...chatFixtureEmpty, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("network down")).mockResolvedValue(undefined);
+		const view = render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Keep this");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [] }} onSend={onSend} onSteer={undefined} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1]?.[0]).toBe("Keep this");
+		expect(onSend.mock.calls[1]?.[2]).toBe(onSend.mock.calls[0]?.[2]);
+		expect(onSteer).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a steered /btw in the composer when its turn has ended, rather than opening a side chat", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		openQuestionChat({ onSteer, onSend });
+		const field = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(field, "/btw is this safe");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(field).toHaveTextContent("/btw is this safe"));
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("sends a steer's fallback exactly as typed, without artifact comments added after the steer went out", async () => {
+		const snapshot = { ...chatFixtureEmpty, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+		let refuse: (value: ChatSteerOutcome) => void = () => {};
+		const onSteer = vi.fn(() => new Promise<ChatSteerOutcome>((resolve) => { refuse = resolve; }));
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		try {
+			render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+			await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Keep this");
+			await userEvent.keyboard("{Control>}{Enter}{/Control}");
+			await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+			act(() => {
+				useArtifactCommentsStore.getState().add(key, { sessionId: snapshot.sessionId, path: "notes.md", name: "notes.md" }, { place: { kind: "file" }, feedback: "Shorter." });
+			});
+			await act(async () => refuse({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" }));
+			await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+			expect(onSend.mock.calls[0]?.[0]).toBe("Keep this");
+			expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: [] });
+		}
+	});
+
+	it("retries a fallback send as a message even when another turn has started", async () => {
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot = { ...chatFixtureEmpty, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: at, startedAt: at }], items: [] };
+		const onSteer = vi.fn().mockResolvedValueOnce({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" }).mockResolvedValue({ status: "accepted" });
+		const onSend = vi.fn().mockRejectedValueOnce(new Error("network down")).mockResolvedValue(undefined);
+		const view = render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Keep this");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [{ id: "t2", state: "running" as const, requestedAt: at, startedAt: at }] }} onSend={onSend} onSteer={onSteer} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1]?.[0]).toBe("Keep this");
+		expect(onSend.mock.calls[1]?.[2]).toBe(onSend.mock.calls[0]?.[2]);
+		expect(onSteer).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a question's answers so far when the chat switches between bubbles and the full chat", () => {
@@ -8369,11 +8447,11 @@ describe("ChatWorkspace message actions", () => {
 		view.unmount();
 
 		class Boundary extends Component<{ children: ReactNode }, { caught: boolean }> {
-			state = { caught: false };
+			override state = { caught: false };
 			static getDerivedStateFromError() {
 				return { caught: true };
 			}
-			render() {
+			override render() {
 				return this.state.caught ? <div role="alert">discarded</div> : this.props.children;
 			}
 		}

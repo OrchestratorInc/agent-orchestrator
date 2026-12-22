@@ -3797,6 +3797,39 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: setSessionPausedAutoResume
+      tags: [Sessions]
+      description: >-
+        Turns on or off whether the work of a session the usage enforcer
+        paused for its plan's usage window or week (pausedReason window_limit
+        or weekly_limit, paused with a turn in flight) resumes on its own once the plan
+        admits it again. Off ("Stop auto-resume"), the session stays paused
+        until someone resumes it; on again, it resumes at the next pass. The
+        setting is the session's own: the organization's other paused
+        sessions keep theirs, and a new pause starts with it on. A viewer gets
+        403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that
+        way with work to resume (it was idle, it was resumed, or it is paused
+        for another reason).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionPausedAutoResumeInput"
+      responses:
+        "200":
+          description: The session's auto-resume.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPausedAutoResumeResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4114,6 +4147,16 @@ paths:
                         format: int64
                         description: The transcript and its sidecar folder.
                       subagents: { type: integer }
+                  artifacts:
+                    type: object
+                    description: >-
+                      The session's artifact files as AO Cloud last synced
+                      them, which move/export lists. Absent from an older
+                      control plane or one that keeps no artifacts.
+                    required: [files, bytes]
+                    properties:
+                      files: { type: integer }
+                      bytes: { type: integer, format: int64 }
         "409":
           description: >-
             MOVE_WORKER_TOO_OLD: the session's worker is too old to move it;
@@ -4152,6 +4195,16 @@ paths:
             its result instead of starting another.
           schema: { type: string, format: uuid }
         - $ref: "#/components/parameters/MoveMaxTranscriptBytes"
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4236,6 +4289,16 @@ paths:
         once it can no longer finish.
       parameters:
         - $ref: "#/components/parameters/MoveMaxTranscriptBytes"
+        - name: copyArtifacts
+          in: query
+          required: false
+          description: >-
+            true when the caller copies the session's artifact files before it
+            deletes the session. Only then does the answer list them
+            (SessionMoveExport.artifacts). Without it the answer has no
+            artifacts, as before they could move, and the files stay with the
+            session.
+          schema: { type: boolean }
       responses:
         "200":
           description: The pushed branch, in the shape an AO daemon's move/import takes.
@@ -4369,6 +4432,127 @@ paths:
               description: >-
                 A gzipped tar of regular files at paths relative to the
                 folder, at most 32 MiB gzipped and 64 MiB unzipped.
+      responses:
+        "204":
+          description: Stored.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Chosen by the caller; createSession names it as artifactImportId.
+    put:
+      operationId: putSessionArtifactImport
+      tags: [Sessions]
+      description: >-
+        Declares the artifact files of a session moving here from another
+        machine, before createSession starts it, and answers with the ones
+        still to upload (putSessionArtifactImportFile). The list replaces an
+        earlier one under the same id. A file keeps its upload only while its
+        path, size and sha256 stay the same; one declared again with another
+        size or sha256 is missing until those bytes arrive. So repeating the
+        list is how to retry and to check that everything arrived. A file AO
+        Cloud cannot hold is left out and named in skipped; it never fails the
+        others. Another user's id is 409 conflict. An import is one move's:
+        use a new id for each move, and declare, upload and create from the
+        one place, because createSession takes the list as last declared
+        under the id.
+        A person keeps 5 unused imports at once (429 artifact_import_limit),
+        and an import no create uses is dropped after a day. Available when
+        /me offering.features lists session.artifactImport.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  maxItems: 10000
+                  description: More than 10000 is 413 artifact_import_too_many_files.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, size, sha256]
+                    properties:
+                      path:
+                        type: string
+                        description: Relative to the session's artifact folder, with / between folders.
+                      size: { type: integer, format: int64, minimum: 0 }
+                      sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+                      modifiedAt: { type: string, format: date-time }
+                      registered:
+                        type: boolean
+                        description: The agent registered the file as a deliverable.
+      responses:
+        "200":
+          description: The import as it stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [missing, skipped, expiresAt]
+                properties:
+                  missing:
+                    type: array
+                    items: { type: string }
+                    description: >-
+                      The declared paths still to upload, in NFC (a path sent
+                      decomposed, as macOS stores it, is answered composed;
+                      either form uploads).
+                  skipped:
+                    type: array
+                    description: Files the session will not have.
+                    items:
+                      type: object
+                      required: [path, reason]
+                      properties:
+                        path: { type: string, description: As it was sent. }
+                        reason:
+                          type: string
+                          description: >-
+                            invalid_path (a name AO Cloud cannot store),
+                            path_too_long, excluded_folder (inside .git,
+                            node_modules or a nested .versions, which are not
+                            artifacts), duplicate_path, or too_large (over 5
+                            GiB). New reasons may be added.
+                  expiresAt: { type: string, format: date-time }
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}/files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: importId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: path
+        in: query
+        required: true
+        schema: { type: string }
+        description: A path the import declares.
+    put:
+      operationId: putSessionArtifactImportFile
+      tags: [Sessions]
+      description: >-
+        Uploads one declared file, streamed, with its Content-Length. It must
+        have the declared size (400 artifact_import_size_mismatch) and SHA-256
+        (422 checksum_mismatch). Uploading it again is safe. An upload may
+        take as long as its bytes keep arriving. 404
+        artifact_import_file_not_found means that the import does not declare
+        the path, expired, or was used; declare the files again.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
       responses:
         "204":
           description: Stored.
@@ -6264,7 +6448,7 @@ paths:
     get:
       operationId: listProjectMergeRequests
       tags: [Sessions]
-      description: A project's merge requests, pending first, then newest first. A member of the organization sees them all; someone the project was shared with sees their own.
+      description: A project's merge requests, pending first, then newest first. A private orchestrator's or standalone agent's are its owner's alone; anyone else gets 404, people it was shared with included (a share reaches it through the /shared routes, not this one). For a team project, a member of the organization sees them all and someone the project was shared with sees their own.
       responses:
         "200":
           description: The merge requests.
@@ -6341,6 +6525,152 @@ paths:
                 properties:
                   mergeRequest:
                     $ref: "#/components/schemas/MergeRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/repository-requests:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectRepositoryRequests
+      tags: [Projects]
+      description: >-
+        The project's repository requests, pending first, then newest first.
+        A session asks for a repository when it needs to change one that is
+        not among the project's repositories: GitHub writes outside the
+        project are refused, apart from opening issues and posting comments
+        as the person the session works for, so pushing, opening a pull
+        request, reviewing, labelling or editing there needs the repository
+        added to the project first. The control plane records the request
+        itself when it refuses such a write (there is no route to create
+        one), once per session and repository while it is pending, and tells
+        the agent it is waiting for a decision. A private orchestrator's or
+        standalone agent's requests are its owner's alone; anyone else gets
+        404, people it was shared with included (a share reaches it through
+        the /shared routes, not this one), as on every project route. For a
+        team project, a member of the organization sees every request and
+        someone the project was shared with sees the requests made on their
+        behalf.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, pending]
+            default: all
+        - name: sessionId
+          in: query
+          required: false
+          description: Only this session's requests.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The repository requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequests]
+                properties:
+                  repositoryRequests:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RepositoryRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: approveRepositoryRequest
+      tags: [Projects]
+      description: >-
+        Add the requested repository to the project, as addProjectRepository
+        does and with its rules: only the owner of a private orchestrator or
+        an organization owner or admin decides (403 admin_required), the
+        repository must be one the organization's GitHub App grants (404
+        until the App is installed on it), and a project already at its limit
+        of additional repositories is refused with 422 validation_error. A
+        project with no repository gains it as its main repository; otherwise
+        it becomes an additional repository, listed with the others in the
+        project's settings, and every new session checks it out. A session
+        that is already running is not changed: the session that asked may
+        push and open pull requests there at once, and its agent checks the
+        repository out beside the session's other repositories by running
+        `ao repo-request`. If that session is a running Chat session, its
+        agent is also sent a message with the decision; other sessions learn
+        it when the agent runs `ao repo-request`. Other running sessions keep
+        their checkouts. The decision and the change to the project are made
+        together: a request declined meanwhile adds nothing. A repository
+        added to the project another way since the request was made still
+        approves it. A request already decided is refused with 409
+        repository_request_decided. Pending requests of other sessions for
+        the same repository are approved with it.
+      responses:
+        "200":
+          description: The approved request, and the project and its repositories after the change.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequest, project, repositories]
+                properties:
+                  repositoryRequest:
+                    $ref: "#/components/schemas/RepositoryRequest"
+                  project:
+                    $ref: "#/components/schemas/Project"
+                  repositories:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProjectRepositoryEntry"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: declineRepositoryRequest
+      tags: [Projects]
+      description: >-
+        Decline a pending repository request. The session's agent works
+        without the repository: a running Chat session's agent is sent a
+        message with the decision, and any session's agent learns it when it
+        runs `ao repo-request`. A declined request stands for the rest of
+        that session: asking again, or another refused write to the
+        repository, returns the declined request rather than asking again.
+        Only this request is decided; other sessions' pending requests for
+        the same repository stay pending. The same people who may approve it
+        may decline it (403 admin_required otherwise). A request already
+        decided is refused with 409 repository_request_decided.
+      responses:
+        "200":
+          description: The declined request.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [repositoryRequest]
+                properties:
+                  repositoryRequest:
+                    $ref: "#/components/schemas/RepositoryRequest"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/session-participants:
@@ -7025,6 +7355,10 @@ paths:
               properties:
                 kind:
                   $ref: "#/components/schemas/TerminalKind"
+                terminalId:
+                  type: string
+                  format: uuid
+                  description: Reviewer terminal ID for agent tickets or pending pane.split request ID for workspace tickets.
       responses:
         "201":
           description: Short-lived, single-use terminal access ticket.
@@ -7066,6 +7400,12 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/TerminalKind"
+        - name: terminalId
+          in: query
+          description: Must match the terminalId supplied when minting the ticket.
+          schema:
+            type: string
+            format: uuid
       responses:
         "101":
           description: WebSocket protocol upgrade accepted.
@@ -10591,6 +10931,36 @@ components:
                 URLs of the session's open pull requests (its own or claimed
                 by it; not merged or closed); absent when it has none.
         handoffNote: { type: string }
+        artifacts:
+          type: object
+          description: >-
+            The session's artifact files, which are not on the branch, when
+            the request asked with copyArtifacts=true. The caller downloads
+            them (createSessionArtifactAccess) before it deletes the session,
+            and checks each against its size and sha256 (a file's ETag is its
+            SHA-256). One that differs changed after the export, for example
+            by an edit saved in the app: it did not arrive, and the caller
+            keeps the session. Absent without copyArtifacts, from an older
+            control plane, or from one that keeps no artifacts.
+          required: [complete, files]
+          properties:
+            complete:
+              type: boolean
+              description: >-
+                The files are the ones the session had on disk. False when the
+                last changes could not be confirmed as synced, or the worker
+                is too old to say: some may be missing or out of date.
+            files:
+              type: array
+              items:
+                type: object
+                required: [path, size, sha256, modifiedAt, registered]
+                properties:
+                  path: { type: string }
+                  size: { type: integer, format: int64 }
+                  sha256: { type: string }
+                  modifiedAt: { type: string, format: date-time }
+                  registered: { type: boolean }
         transcript:
           type: object
           description: >-
@@ -11208,6 +11578,15 @@ components:
             properties:
               metadata:
                 $ref: "#/components/schemas/AsideReplyNotificationMetadata"
+        - if:
+            required: [type]
+            properties:
+              type:
+                const: repository_requested
+          then:
+            properties:
+              metadata:
+                $ref: "#/components/schemas/RepositoryRequestNotificationMetadata"
       properties:
         id:
           type: string
@@ -11250,6 +11629,10 @@ components:
             session or, for a run that got none, the session of the
             automation's latest run that had one (no notification when no run
             had one).
+            `repository_requested`: a session asked for a repository outside
+            its project (RepositoryRequest); it goes to the people who may
+            approve it, and is resolved once the request is decided. Its
+            metadata is a RepositoryRequestNotificationMetadata.
         title:
           type: string
         body:
@@ -11270,13 +11653,15 @@ components:
           description: >-
             Detail by type: a `mentioned` row's is a
             MentionNotificationMetadata, an `aside_reply` row's an
-            AsideReplyNotificationMetadata. An automation run's notification
+            AsideReplyNotificationMetadata, a `repository_requested` row's a
+            RepositoryRequestNotificationMetadata. An automation run's notification
             carries automationId, runId, status (AutomationRunStatus) and
             errorCode (AutomationRun.errorCode, empty when it completed);
             other kinds carry their own keys.
           anyOf:
             - $ref: "#/components/schemas/MentionNotificationMetadata"
             - $ref: "#/components/schemas/AsideReplyNotificationMetadata"
+            - $ref: "#/components/schemas/RepositoryRequestNotificationMetadata"
             - type: object
               additionalProperties: true
         resolvedAt:
@@ -11353,6 +11738,23 @@ components:
             $ref: "#/components/schemas/CloudNotificationEvent"
         hasMore:
           type: boolean
+    RepositoryRequestNotificationMetadata:
+      type: object
+      additionalProperties: true
+      required: [repositoryRequestId, repository, action]
+      description: >-
+        The metadata of a `repository_requested` notification. title is
+        "{session} asks for {owner/name}"; body says what it was doing
+        (RepositoryRequest.action).
+      properties:
+        repositoryRequestId:
+          type: string
+          format: uuid
+        repository:
+          type: string
+          description: owner/name.
+        action:
+          type: string
     MentionNotificationMetadata:
       type: object
       additionalProperties: true
@@ -12113,8 +12515,9 @@ components:
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
-            (customCoder), session.branch and session.transcriptImport for
-            sessions moving here from another machine, session.nameFromPrompt
+            (customCoder), session.branch, session.transcriptImport and
+            session.artifactImport for sessions moving here from another
+            machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
@@ -15949,8 +16352,31 @@ components:
           const: workspace.startup
         payload:
           $ref: "#/components/schemas/WorkerWorkspaceStartupPayload"
+    PaneSplitPayload:
+      type: object
+      additionalProperties: false
+      required: [requestId, side]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: One-time workspace terminal request, valid for 30 seconds in the requesting sandbox.
+        side:
+          type: string
+          enum: [left, right, top, bottom]
+    WorkerPaneSplitInput:
+      type: object
+      additionalProperties: false
+      required: [type, payload]
+      properties:
+        type:
+          type: string
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
     WorkerEventInput:
       oneOf:
+        - $ref: "#/components/schemas/WorkerPaneSplitInput"
         - $ref: "#/components/schemas/WorkerActivityEventInput"
         - $ref: "#/components/schemas/WorkerReadyEventInput"
         - $ref: "#/components/schemas/WorkerOutputEventInput"
@@ -15966,6 +16392,7 @@ components:
           workspace.setup: "#/components/schemas/WorkerSetupEventInput"
           workspace.startup: "#/components/schemas/WorkerWorkspaceStartupEventInput"
           workspace.script.step: "#/components/schemas/WorkerScriptStepEventInput"
+          pane.split: "#/components/schemas/WorkerPaneSplitInput"
     WorkerOKResponse:
       type: object
       additionalProperties: false
@@ -17833,7 +18260,34 @@ components:
             Why the control plane paused the session's sandbox, other than
             for being idle: free_cloud_used while the organization's free
             first hour is used (its work is kept, and it resumes on its own
-            once the organization is entitled). Absent for any other session.
+            once the organization is entitled); window_limit or weekly_limit
+            while the usage enforcer holds it paused because the
+            organization used its plan's usage window or week (its work is
+            kept; see pausedResetsAt and pausedAutoResume). A plan pause
+            nothing resumes on its own (paused while idle, or its auto-resume
+            stopped) keeps window_limit or weekly_limit past pausedResetsAt
+            until the session is woken: a client says the limit has reset
+            and offers to resume it. Absent for any other session. A client
+            reads an unknown value as a pause it has no words for.
+        pausedResetsAt:
+          type: string
+          format: date-time
+          description: >-
+            With pausedReason window_limit or weekly_limit, when that window
+            or week resets. Absent otherwise, and from a control plane that
+            does not record it.
+        pausedAutoResume:
+          type: boolean
+          description: >-
+            With pausedReason window_limit or weekly_limit, for a session
+            paused with a turn in flight that is still left to run: whether
+            that work resumes on its own once the plan admits it again (the window or week reset, the
+            plan changed, or the organization runs on usage credits past its
+            limits). True unless someone stopped it for this session
+            (setSessionPausedAutoResume). Absent for a session paused while
+            idle or whose turn finished before the pause took hold (nothing
+            resumes it on its own), for any other session, and from a control
+            plane without auto-resume.
         startupError:
           $ref: "#/components/schemas/SessionStartupError"
         coderWorkspaceUrl:
@@ -19894,6 +20348,17 @@ components:
             caller's and for this harness, else 422
             transcript_import_not_found; a create uses it up. Send it only
             when /me offering.features lists session.transcriptImport.
+        artifactImportId:
+          type: string
+          format: uuid
+          description: >-
+            Files uploaded to artifact-imports/{importId}. They are the
+            session's artifacts from its creation, and its worker puts them in
+            its artifact folder. Every declared file must have arrived, else
+            409 artifact_import_incomplete; one that is not the caller's, or
+            that expired or was used, is 422 artifact_import_not_found. A
+            create uses it up; one that fails leaves it for another try. Send
+            it only when /me offering.features lists session.artifactImport.
     CreateStandaloneAgentInput:
       type: object
       additionalProperties: false
@@ -20024,6 +20489,23 @@ components:
           minLength: 1
           maxLength: 100
           description: The session's new title, trimmed.
+    SessionPausedAutoResumeInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    SessionPausedAutoResumeResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, autoResume]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        autoResume:
+          type: boolean
     SessionAgentUsageLimit:
       type: object
       additionalProperties: false
@@ -20972,6 +21454,9 @@ components:
         mergeRequestsVersion:
           type: string
           description: Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none.
+        repositoryRequestsVersion:
+          type: string
+          description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
         you:
           type: string
           format: uuid
@@ -21038,6 +21523,68 @@ components:
           type: string
         name:
           type: string
+    RepositoryRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A session's request that a repository outside its project be added to
+        the project (listProjectRepositoryRequests).
+      required: [id, projectId, sessionId, sessionName, repository, action, requestedBy, status, canDecide, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        repository:
+          type: object
+          additionalProperties: false
+          required: [fullName, url]
+          properties:
+            fullName:
+              type: string
+              description: owner/name, as GitHub names it.
+            url:
+              type: string
+              format: uri
+              description: https://github.com/<owner>/<name>.
+            githubRepositoryId:
+              type: string
+              pattern: "^[1-9][0-9]*$"
+              description: >-
+                Present when the organization's GitHub App grants the
+                repository, so approving can add it. Absent otherwise:
+                approving is refused until the App is installed on it.
+        action:
+          type: string
+          description: >-
+            What the session was doing when it was refused: push (pushing
+            commits), pull_request (opening a pull request), review (reviewing
+            a pull request or commenting on its code), label (adding or
+            removing labels), edit (changing, closing, reopening or deleting
+            an issue, pull request or comment), or other. Clients show a value
+            they do not know as other.
+        requestedBy:
+          $ref: "#/components/schemas/MergeRequestPerson"
+          description: The person the session works for, on whose behalf it asked.
+        status:
+          type: string
+          enum: [pending, approved, declined]
+        canDecide:
+          type: boolean
+          description: Whether the caller may approve or decline it (approveRepositoryRequest).
+        decidedBy:
+          $ref: "#/components/schemas/MergeRequestPerson"
+        decidedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
     SharedSessionParticipants:
       type: object
       additionalProperties: false
@@ -21675,12 +22222,17 @@ components:
               description: 0 for a turn stopped while still queued, before the agent started on it.
             reason:
               type: string
-              enum: [deleted, interface_switch, session_ended, steered]
+              enum: [deleted, interface_switch, session_ended, steered, plan_limit]
               description: >-
                 Why the turn ended, for any end other than a person's Stop of
                 the running turn: deleted, interface_switch and steered end a
                 queued turn before it started, and session_ended ends a
-                running or queued one. deleted: the person took
+                running or queued one. plan_limit: the usage enforcer paused
+                the session while the turn ran, because the organization
+                reached its plan's limit (limit says which, resetsAt when it
+                resets); the work is kept, and when the session resumes (on
+                its own or by hand) the same turn starts again with a new
+                chat.turn_started, so a client shows it running again then. deleted: the person took
                 the queued message back (cancelTurn), so a client drops it from
                 the transcript. interface_switch: a stop-now switch to the
                 terminal ended the queued message, which a client keeps, shown
@@ -21695,6 +22247,20 @@ components:
                 running turn a person stopped (stoppedBy says who) and for
                 events written before reasons existed; a client reads a missing
                 or unknown reason as a plain interruption and keeps the message.
+            limit:
+              type: string
+              description: >-
+                With reason plan_limit, the plan refusal the session was
+                paused for: WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED,
+                WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, PLAN_REQUIRED or
+                FREE_CLOUD_USED. A client reads an unknown value as a plan
+                limit.
+            resetsAt:
+              type: string
+              format: date-time
+              description: >-
+                With reason plan_limit and a usage window or week, when it
+                resets.
             endedBy:
               type: object
               additionalProperties: false
@@ -22532,8 +23098,27 @@ components:
         createdAt:
           type: string
           format: date-time
+    PaneSplitEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: pane.split
+        payload:
+          $ref: "#/components/schemas/PaneSplitPayload"
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
+        - $ref: "#/components/schemas/PaneSplitEvent"
         - $ref: "#/components/schemas/UserMessageEvent"
         - $ref: "#/components/schemas/UserMessageEditedEvent"
         - $ref: "#/components/schemas/ChatBranchActivatedEvent"

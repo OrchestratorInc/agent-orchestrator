@@ -1,5 +1,6 @@
 import { render } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { BotView } from "./bot-ops";
 
@@ -36,4 +37,14 @@ it("shows a host's chat as away while the host is not connected", () => {
 it("leaves this computer's chat as it was", () => {
 	show();
 	expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: undefined, assetBaseUrl: undefined, daemonReady: undefined }));
+});
+
+it("marks a later reply read when the preview arrives after the chat opens", () => {
+	const { rerender } = show();
+	const updated = Date.parse(home.updatedAt);
+	const key = sessionReadKey(home);
+	expect(useSessionReadStore.getState().readAt[key]).toBe(updated);
+	const replyAt = updated + 1000;
+	rerender(<BotChatReader style="bubbles" bot={bot} home={home} setupActive={false} hideStartup={false} assistantMessageTimes={[replyAt]} />);
+	expect(useSessionReadStore.getState().readAt[key]).toBe(replyAt);
 });

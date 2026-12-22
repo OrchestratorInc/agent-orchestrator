@@ -269,6 +269,10 @@ type Manager struct {
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]bool
+	// heldFeedback is the last observation of each PR whose comment-only
+	// review waits for AO's review pass; the review sweep re-runs it from
+	// stored state. Guarded by mu.
+	heldFeedback map[string]heldObservation
 	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
 	archiveOnMerge func(context.Context) bool
 	reportsPrompts func(domain.AgentHarness) bool
