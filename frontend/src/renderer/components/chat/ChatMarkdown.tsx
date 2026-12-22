@@ -42,6 +42,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
+import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
+import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
@@ -801,7 +804,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// is still encoded, so a name's own "#" or "?" (%23, %3F) stays.
 	const linkedFile = hrefTarget && sessionId && onFileOpen ? explicitWorkspaceFilePath(hrefTarget) : undefined;
 	const ownArtifact = linkedFile && sessionId && sessionArtifactPath(linkedFile, sessionId) ? linkedFile : undefined;
-	const openInFiles = ownArtifact ?? (filePath && hrefTarget && !/\.html?$/i.test(filePath) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+	const line = filePath && hrefTarget ? workspaceFileReferenceLine(hrefTarget, href?.match(/#.*$/)?.[0] ?? "") : undefined;
+	const openInFiles = ownArtifact ?? (filePath && hrefTarget && (!/\.html?$/i.test(filePath) || line != null) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
 	if (remoteHost && href && ((isHostLocalWebLink(href) && !hostLocalLinks) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
 		const unavailable = <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
 			{children}<span className="sr-only"> (remote preview unavailable)</span>
@@ -867,7 +871,6 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				if (openInFiles && onFileOpen) {
 					event.preventDefault();
-					const line = workspaceFileReferenceLine(href ?? "");
 					if (line == null) onFileOpen(openInFiles);
 					else onFileOpen(openInFiles, line);
 					return;
@@ -1428,17 +1431,34 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
  * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
  * chat: the artifact's picture, then its name. A card opens the artifact as its
  * link does, and hovering shows the link's own preview. A link whose artifact is
- * not listed (yet) gets no card; the link in the text still stands.
+ * not listed yet gets no card and has the list read again, once, so the card of a
+ * file a worker has just made does not wait for the list's next refresh.
  */
+const artifactListsAsked = new Set<string>();
+
 export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
 	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const queryClient = useContext(QueryClientContext);
 	const cards = hrefs.flatMap((href) => {
 		const target = parseArtifactLink(href);
 		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
 		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
 		return session && artifact ? [{ href, session, artifact }] : [];
 	});
+	const unlisted = hrefs.filter((href) => parseArtifactLink(href) && !cards.some((card) => card.href === href)).join("\n");
+	const remoteHostId = sessionLinkHostId && sessionLinkHostId !== LOCAL_HOST ? sessionLinkHostId : undefined;
+	useEffect(() => {
+		if (!unlisted || !source.ready || !queryClient) return;
+		const fresh = unlisted.split("\n").filter((href) => !artifactListsAsked.has(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`));
+		if (fresh.length === 0) return;
+		for (const href of fresh) artifactListsAsked.add(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`);
+		void queryClient.invalidateQueries({ queryKey: remoteHostId ? remoteWorkspaceQueryKey(remoteHostId) : sessionLinkSourceKind === "cloud" ? cloudSessionsQueryKey : workspaceQueryKey });
+		// A Cloud session's file list is its own read: one that failed is asked again too.
+		if (remoteHostId || sessionLinkSourceKind !== "cloud") return;
+		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
+		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
+	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
 	if (cards.length === 0) return null;
 	return (
 		// Small cards: a pointer to the artifact, not a preview to read. Hovering shows the larger one.

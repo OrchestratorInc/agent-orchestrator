@@ -4,6 +4,7 @@ import { KeyboardChatScrollView } from "react-native-keyboard-controller";
 import Animated, {
 	runOnJS,
 	scrollTo,
+	useAnimatedReaction,
 	useAnimatedRef,
 	useAnimatedStyle,
 	useEvent,
@@ -12,6 +13,7 @@ import Animated, {
 	type AnimatedRef,
 	type SharedValue,
 } from "react-native-reanimated";
+import type { CardGlide } from "./cardGlide";
 import { glideStep } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
@@ -40,6 +42,10 @@ type ScrollEvent = { eventName: string; contentOffset: { y: number } };
 
 export type FollowGlide = {
 	scrollRef: AnimatedRef<ScrollHost>;
+	/** Where the list is, on the UI thread. */
+	position: SharedValue<number>;
+	/** Whether a finger is on the list, on the UI thread. */
+	touching: SharedValue<boolean>;
 	/** Glides to `target`; one already under way takes the new target without starting over. */
 	glideTo(target: number, reach: number): void;
 	/** The list was put at `offset` by something else (an instant scroll of ours, a drag that came to rest). */
@@ -126,6 +132,8 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 
 	return useMemo(() => ({
 		scrollRef,
+		position,
+		touching,
 		commitStyle,
 		glideTo(next: number, distance: number) {
 			asked.current += 1;
@@ -146,7 +154,32 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 		active() {
 			return gliding.value;
 		},
-	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket]);
+	}), [commitStyle, frames, gliding, parked, position, reach, scrollRef, target, ticket, touching]);
+}
+
+/**
+ * Keeps the conversation against a request card while the card changes height.
+ * keyboard-controller adds each frame's step to a scroll offset it has not
+ * heard back yet, so most of a glide is lost; this one counts from its start.
+ * A finger on the conversation takes it for the rest of the glide.
+ */
+export function useCardFollow({ scrollRef, position, touching }: FollowGlide, { top, range, growth, card }: { top: number; range: SharedValue<number>; growth?: SharedValue<number>; card?: CardGlide }): void {
+	const start = useSharedValue<{ offset: number; height: number } | null>(null);
+	const taken = useSharedValue(false);
+	useAnimatedReaction(() => ({ height: card ? card.height.value : 0, moving: card ? card.moving.value : false }), (next, previous) => {
+		if (!previous || !next.moving) {
+			start.value = null;
+			taken.value = false;
+			return;
+		}
+		if (touching.value) taken.value = true;
+		if (taken.value || next.height === previous.height) return;
+		const from = start.value ?? { offset: position.value, height: previous.height };
+		start.value = from;
+		const end = range.value + (growth ? growth.value : 0);
+		position.value = Math.max(top, Math.min(from.offset + next.height - from.height, end));
+		scrollTo(scrollRef, 0, position.value, false);
+	});
 }
 
 export const glideStyles = StyleSheet.create({

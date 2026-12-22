@@ -585,6 +585,7 @@ export function createBrowserViewHost(
     syncNativeOnActivate = false,
     preferredTabId?: string,
     popupOptions?: BrowserPopupOptions,
+    initialPendingNavigation?: BrowserEntry["pendingNavigation"],
   ): BrowserEntry => {
     if (session.tabs.size > 0) session.livePreviewPending = false;
     const tabId = preferredTabId ?? `t${session.nextTabNumber++}`;
@@ -668,6 +669,7 @@ export function createBrowserViewHost(
       driver: () => tabDriver(session, entry),
       ready: Promise.resolve(),
       state,
+      ...(initialPendingNavigation ? { pendingNavigation: initialPendingNavigation } : {}),
       findState: {
         viewId: session.viewId,
         tabId,
@@ -804,11 +806,19 @@ export function createBrowserViewHost(
       (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
+        const popupPendingUrl =
+          details.url && details.url !== "about:blank" && isAllowedBrowserURL(details.url, options.rendererOrigin)
+            ? details.url
+            : undefined;
+        const popupPending = popupPendingUrl
+          ? { url: popupPendingUrl, ...(windowOptions.webContents ? { adopted: true } : {}) }
+          : undefined;
         // Adopt Electron's exact guest, rather than creating an unrelated
         // WebContents. Chromium then preserves the WindowProxy and opener.
         const popup = createTab(
           session, false, false, undefined,
           windowOptions.webContents ? windowOptions : undefined,
+          popupPending,
         );
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
         // In that case the main process must perform the original navigation.
@@ -822,7 +832,17 @@ export function createBrowserViewHost(
                   extraHeaders: `content-type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ""}`,
                 }
               : {}),
-          }).catch(() => undefined);
+          })
+            .catch(() => undefined)
+            .finally(() => {
+              if (popupPending && popup.pendingNavigation === popupPending) {
+                popup.pendingNavigation = undefined;
+                if (isCurrentEntry()) {
+                  pushTabsState(options, session);
+                  if (session.activeTabId === popup.tabId) pushNavState(options, popup);
+                }
+              }
+            });
         }
         // The native guest is still being initialized inside createWindow.
         // Defer queries/layout until Electron has returned from that callback.
@@ -1598,31 +1618,52 @@ export function createBrowserViewHost(
         }
         normalizedURL = normalized.href;
       }
-      const entry = createTab(session, activate, syncNativeOnActivate);
+      const initialPending = normalizedURL ? { url: normalizedURL } : undefined;
+      const entry = createTab(
+        session,
+        activate,
+        syncNativeOnActivate,
+        undefined,
+        undefined,
+        initialPending,
+      );
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
       if (preview || forAgent) session.agentTargetTabId = entry.tabId;
       registerBrowserSignalWatcher(session);
-      await entry.ready;
       if (normalizedURL) {
-        const navigation = navigateEntry(entry, normalizedURL);
         pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
-        // A failed load still yields a real, usable tab, exactly like
-        // navigating an *existing* tab to a dead URL — navigateEntry sets
-        // `.error` on the nav state (surfaced separately via
-        // browser:navState) and resolves normally rather than throwing.
-        // pushTabsState above already told the renderer this tab exists, so
-        // rejecting afterward corrupted every caller that inferred "tab
-        // exists" from "call succeeded": a dead localhost dev server (the
-        // overwhelmingly common case for Recently Closed entries — that's
-        // what ao preview produces) left reopenClosedTab's cap-failure
-        // rollback treating the failed load as "nothing happened," which
-        // resurrected the entry and restored it, forever, on every retry,
-        // while the tab it claimed didn't exist sat open with an error page.
-        await navigation;
-      } else {
-        pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+      }
+      try {
+        await entry.ready;
+        if (normalizedURL) {
+          if (entry.pendingNavigation !== initialPending) return entry;
+          const navigation = navigateEntry(entry, normalizedURL);
+          // A failed load still yields a real, usable tab, exactly like
+          // navigating an *existing* tab to a dead URL — navigateEntry sets
+          // `.error` on the nav state (surfaced separately via
+          // browser:navState) and resolves normally rather than throwing.
+          // pushTabsState above already told the renderer this tab exists, so
+          // rejecting afterward corrupted every caller that inferred "tab
+          // exists" from "call succeeded": a dead localhost dev server (the
+          // overwhelmingly common case for Recently Closed entries — that's
+          // what ao preview produces) left reopenClosedTab's cap-failure
+          // rollback treating the failed load as "nothing happened," which
+          // resurrected the entry and restored it, forever, on every retry,
+          // while the tab it claimed didn't exist sat open with an error page.
+          await navigation;
+        } else {
+          pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+        }
+      } finally {
+        if (initialPending && entry.pendingNavigation === initialPending) {
+          entry.pendingNavigation = undefined;
+          if (entries.get(session.viewId) === session && session.tabs.get(entry.tabId) === entry) {
+            pushTabsState(options, session);
+            if (session.activeTabId === entry.tabId) pushNavState(options, entry);
+          }
+        }
       }
       return entry;
     });
@@ -1822,13 +1863,23 @@ export function createBrowserViewHost(
     const { webContents } = entry.view;
     if (entry.agentTab === undefined)
       return {
-        page: () => ({
-          url: webContents.getURL(),
-          title: webContents.getTitle(),
-          canGoBack: webContents.canGoBack(),
-          canGoForward: webContents.canGoForward(),
-          isLoading: webContents.isLoading(),
-        }),
+        page: () => {
+          const url = webContents.getURL();
+          const blank = !url || url === "about:blank";
+          const pendingUrl = entry.pendingNavigation?.url ?? entry.navigatingUrl;
+          // Suppress the internal about:blank bootstrap load on a fresh blank tab
+          // so clicking "+" or clearing a preview never flashes a loading indicator.
+          const isLoading = blank
+            ? Boolean(pendingUrl)
+            : webContents.isLoading() || Boolean(entry.pendingNavigation) || Boolean(entry.navigatingUrl);
+          return {
+            url,
+            title: webContents.getTitle(),
+            canGoBack: webContents.canGoBack(),
+            canGoForward: webContents.canGoForward(),
+            isLoading,
+          };
+        },
         nav: (command) => {
           if (command === "back") {
             if (webContents.canGoBack()) webContents.goBack();
@@ -2775,11 +2826,27 @@ export function createBrowserViewHost(
     };
     const pendingNavigation = { url: href };
     entry.pendingNavigation = pendingNavigation;
+    const clearPending = () => {
+      if (entry.pendingNavigation === pendingNavigation)
+        entry.pendingNavigation = undefined;
+    };
+    const syncTabsIfCurrent = () => {
+      const current = entries.get(entry.state.viewId);
+      if (current && current.tabs.get(entry.tabId) === entry)
+        pushTabsState(options, current);
+    };
+    syncTabsIfCurrent();
+    announce(readNavState(entry));
     try {
       if (owner?.hostId) await options.routeBrowserPartition?.(owner.profilePartition, owner.hostId);
+      if (entry.pendingNavigation !== pendingNavigation) {
+        return readNavState(entry);
+      }
       if (loadOptions) await entry.view.webContents.loadURL(href, loadOptions);
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
+      clearPending();
+      syncTabsIfCurrent();
       if ((err as { errorCode?: number })?.errorCode === -3)
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);
@@ -2788,12 +2855,12 @@ export function createBrowserViewHost(
         error: String((err as Error)?.message || "Unable to load page"),
       });
     } finally {
-      if (entry.pendingNavigation === pendingNavigation)
-        entry.pendingNavigation = undefined;
+      clearPending();
     }
     const session = entries.get(entry.state.viewId);
     if (session?.activeTabId === entry.tabId)
       applySessionBounds(session, entry);
+    syncTabsIfCurrent();
     return announce(readNavState(entry));
   };
 
@@ -3396,7 +3463,12 @@ export function createBrowserViewHost(
     if (cancelForNavigation || reapplyBounds) {
       applySessionBounds(session, entry);
     }
+    if (command === "stop") {
+      entry.navigatingUrl = undefined;
+      entry.pendingNavigation = undefined;
+    }
     entry.driver().nav(command);
+    if (command === "stop") pushTabsState(options, session);
     return pushNavState(options, entry);
   };
 
