@@ -4,13 +4,21 @@ package grokacp
 import (
 	"context"
 	"log/slog"
+	"runtime"
+	"slices"
 	"strings"
+	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/grok"
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
 
 // New launches the executable resolved by the Grok agent plugin. Grok keeps
@@ -22,9 +30,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityHistory: true,
 		},
-		Configure:      configure,
-		SessionOptions: sessionOptions,
-		SessionMeta:    sessionMeta,
+		Configure:       configure,
+		AfterInitialize: authenticate,
+		SessionOptions:  sessionOptions,
+		SessionMeta:     sessionMeta,
 		// Subagents are announced over ACP; see subagents.go.
 		AnnouncedSubagents:   announcedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
@@ -44,7 +53,7 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 	if err := validateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{Approval: cfg.Permissions}); err != nil {
 		return nil, nil, err
 	}
-	args := []string{"agent"}
+	args := []string{"--no-auto-update", "agent"}
 	if ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeBypassPermissions {
 		// Only explicit bypass disables Grok's command review. Auto uses the
 		// native reviewer via session metadata, matching the TUI's auto mode.
@@ -98,4 +107,69 @@ func sessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		meta["rules"] = rules
 	}
 	return meta
+}
+
+func authenticate(ctx context.Context, conn *acpsdk.ClientSideConnection, init acpsdk.InitializeResponse, cfg acpdriver.LaunchConfig) error {
+	env := processenv.Merge(cfg.Env)
+	hasKey := slices.ContainsFunc(env, func(entry string) bool {
+		name, value, _ := strings.Cut(entry, "=")
+		return (name == "XAI_API_KEY" || runtime.GOOS == "windows" && strings.EqualFold(name, "XAI_API_KEY")) && strings.TrimSpace(value) != ""
+	})
+	methods := authMethods(init, hasKey, func() string {
+		if cfg.ResolvedBinary == "" {
+			return ""
+		}
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		cmd := aoprocess.CommandContext(probe, cfg.ResolvedBinary, "--version")
+		cmd.Env = env
+		cmd.WaitDelay = time.Second
+		output, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return grok.BannerVersion(string(output))
+	})
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var err error
+	for _, method := range methods {
+		_, err = conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: method, Meta: map[string]any{"headless": true}})
+		var rejected *acpsdk.RequestError
+		if !errors.As(err, &rejected) || rejected.Code != -32000 {
+			return err
+		}
+	}
+	return err
+}
+
+func authMethods(init acpsdk.InitializeResponse, hasKey bool, version func() string) []string {
+	var cached, apiKey, login bool
+	for _, method := range init.AuthMethods {
+		if method.Agent == nil {
+			continue
+		}
+		switch method.Agent.Id {
+		case "cached_token":
+			cached = true
+		case "xai.api_key":
+			apiKey = true
+		case "grok.com":
+			login = true
+		}
+	}
+	if cached && apiKey && hasKey {
+		return []string{"cached_token", "xai.api_key"}
+	}
+	if cached {
+		return []string{"cached_token"}
+	}
+	if apiKey {
+		return []string{"xai.api_key"}
+	}
+	// Grok 1.0.116 accepts an environment key but advertises only browser login.
+	if login && hasKey && strings.HasPrefix(version(), "1.") {
+		return []string{"xai.api_key"}
+	}
+	return nil
 }

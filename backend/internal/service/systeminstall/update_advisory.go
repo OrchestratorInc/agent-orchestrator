@@ -300,7 +300,11 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		// No package manager provably owns the binary, so compare against the
 		// vendor's own release channel, unless the binary sits in another
 		// tool's layout whose channel may differ from the vendor's.
-		official, ok := officialSourceFor(target, s.goos, runtime.GOARCH)
+		feed := target
+		if target == TargetGrok && current.core[0] == 2 {
+			feed = grokUnifiedFeed
+		}
+		official, ok := officialSourceFor(feed, s.goos, runtime.GOARCH)
 		if !ok {
 			return advisory, nil
 		}
@@ -309,7 +313,7 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 			return advisory, nil
 		}
 		advisory.Source = officialReleaseSource
-		latest, err = s.officialVersion(ctx, target)
+		latest, err = s.officialVersion(ctx, feed)
 	}
 	if err != nil {
 		if errors.Is(err, errLatestUnparseable) {
