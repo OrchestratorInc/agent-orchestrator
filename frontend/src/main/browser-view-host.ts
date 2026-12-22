@@ -478,6 +478,8 @@ export function createBrowserViewHost(
     const session = sessionById(sessionId);
     if (!session || options.mainWindow.isDestroyed?.()) return;
     const hold = control.hold(sessionId);
+    // The agent answers no dialogs while a person has the browser.
+    if (fresh) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
     if (fresh && hold?.reason) emitAgentBrowserActivity(session, "handoff", hold.id, "started");
     else emitAgentBrowserActivity(session, "person-control");
   });
@@ -1088,8 +1090,8 @@ export function createBrowserViewHost(
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
       () =>
-        entry.openedByAgent === true ||
-        replSessions.isRunDrivingTab(entry.sessionId, entry.tabId),
+        !control.hold(entry.sessionId) &&
+        (entry.openedByAgent === true || replSessions.isRunDrivingTab(entry.sessionId, entry.tabId)),
     );
     // The preview is a separate WebContentsView, so renderer-window keydown
     // listeners never see keys typed here. Forward application shortcuts to the

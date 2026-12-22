@@ -53,6 +53,11 @@ class FakeContents extends EventEmitter {
 	isLoading = () => this.loading;
 	isAudioMuted = () => false;
 	popup = () => {};
+	nativeBox = vi.fn();
+	constructor() {
+		super();
+		this.on("-run-dialog", this.nativeBox);
+	}
 	setWindowOpenHandler = (handler: (details: { url: string }) => { createWindow?: (opts: object) => unknown }) => {
 		this.popup = () => { handler({ url: "about:blank" }).createWindow?.({}); };
 	};
@@ -123,6 +128,18 @@ describe("browser_run openTab", () => {
 		expect(opened.value).toMatchObject({ url: FAST });
 	});
 	afterEach(() => void vi.useRealTimers());
+
+	it("shows a page's dialogs to the person while they have the browser", async () => {
+		await test.invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: true, composer: true }]);
+		const page = test.last();
+		page.emit("-run-dialog", { messageText: "already open" }, noop);
+		expect(page.nativeBox).not.toHaveBeenCalled();
+		void test.host.execute("sess-1", "run", { handoff: "Please sign in" });
+		await tick();
+		expect(page.nativeBox).toHaveBeenCalledOnce();
+		page.emit("-run-dialog", { messageText: "opened later" }, noop);
+		expect(page.nativeBox).toHaveBeenCalledTimes(2);
+	});
 
 	it.each(["cancel", "close", "destroy"])("never dispatches after %s during pending preparation", async how => {
 		const page = test.last();
