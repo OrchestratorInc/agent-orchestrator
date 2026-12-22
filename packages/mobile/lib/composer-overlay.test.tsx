@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 }, keysUp: false, keysShown: new Set<() => void>() }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), os: "ios", shown: { value: 0 }, keysUp: false, reduceMotion: false, keys: new Map<string, () => void>() }));
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: () => {} }) }));
 vi.mock("react-native", async () => {
@@ -11,7 +11,7 @@ vi.mock("react-native", async () => {
 		DeviceEventEmitter: { addListener: () => ({ remove: () => {} }) },
 		Keyboard: {
 			isVisible: () => fixtures.keysUp,
-			addListener: (event: string, listener: () => void) => { if (event === "keyboardDidShow") fixtures.keysShown.add(listener); return { remove: () => fixtures.keysShown.delete(listener) }; },
+			addListener: (event: string, listener: () => void) => { fixtures.keys.set(event, listener); return { remove: () => fixtures.keys.delete(event) }; },
 		},
 		Platform: { get OS() { return fixtures.os; }, Version: 34 },
 		Pressable: host("Pressable"),
@@ -47,12 +47,12 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./effort-slider-veil", () => ({ EffortSliderVeil: "EffortSliderVeil" }));
 vi.mock("./gradient-text", () => ({ GradientText: "GradientText" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
-vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
+vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 
 import { ComposerOverlay, overlayStages, VEIL_LEAD } from "./composer-overlay";
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.keysShown.clear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.os = "ios"; fixtures.keysUp = false; fixtures.reduceMotion = false; fixtures.keys.clear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -81,17 +81,32 @@ describe("composer overlay over the keyboard", () => {
 		beforeEach(() => { vi.useFakeTimers(); });
 		afterEach(() => { vi.useRealTimers(); });
 
-		it("attaches on iOS only once the keys are up, or they cover it", () => {
+		it("attaches on iOS only once the keys start up, or they cover it", () => {
 			open();
 			expect(attached()).toBe(false);
-			act(() => { for (const listener of [...fixtures.keysShown]) listener(); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
 			expect(attached()).toBe(true);
 		});
 
 		it("waits for the keys too when it mounts already open", () => {
 			act(() => { renderer = create(overlay(true)); });
 			expect(attached()).toBe(false);
-			act(() => { for (const listener of [...fixtures.keysShown]) listener(); });
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("attaches when the keys were already on their way as it opened", () => {
+			open();
+			act(() => fixtures.keys.get("keyboardDidShow")!());
+			expect(attached()).toBe(true);
+		});
+
+		it("keeps its deadline when reduced motion resolves during the wait", () => {
+			open();
+			act(() => { vi.advanceTimersByTime(600); });
+			fixtures.reduceMotion = true;
+			act(() => renderer!.update(overlay(true)));
+			act(() => { vi.advanceTimersByTime(150); });
 			expect(attached()).toBe(true);
 		});
 
@@ -105,7 +120,7 @@ describe("composer overlay over the keyboard", () => {
 			open();
 			act(() => renderer!.update(overlay(false)));
 			act(() => { vi.advanceTimersByTime(1000); });
-			expect(fixtures.keysShown.size).toBe(0);
+			expect(fixtures.keys.size).toBe(0);
 			expect(attached()).toBe(false);
 		});
 
