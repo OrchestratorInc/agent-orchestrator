@@ -33,8 +33,8 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 	const snapshot = data ? toSnapshot(data as Parameters<typeof toSnapshot>[0]) : undefined;
 	const messages = snapshot ? shownChatMessages(snapshot, hideWakes) : [];
 	const preview = latestBotMessagePreview(messages);
-	// A tail of only wakes the chat hides has nothing unread, not the session's own unread mark.
-	if (!preview) return hideWakes && snapshot?.items.some((item) => item.kind === "message") ? { text: "", at: "", fromUser: false, assistantMessageTimes: [] } : null;
+	// A whole chat of only wakes the chat hides has nothing unread; a longer one keeps the session's own unread mark.
+	if (!preview) return hideWakes && snapshot?.items.some((item) => item.kind === "message") ? { text: "", at: "", fromUser: false, ...(data?.hasMoreBefore ? {} : { assistantMessageTimes: [] }) } : null;
 	return {
 		...preview,
 		assistantMessageTimes: assistantMessageTimes(messages),
