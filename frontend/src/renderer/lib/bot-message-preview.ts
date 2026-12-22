@@ -37,8 +37,9 @@ export type BotMessagePreview = {
 };
 
 /**
- * A local chat's messages as its chat draws them: a tell or digest reads as a
- * reply, and with `hideWakes` (an orchestrator in Orchestrator V2) a turn AO
+ * A local chat's messages as its chat draws them: a tell, digest or mentioned
+ * bot's answer reads as a reply, and with `hideWakes`
+ * (an orchestrator in Orchestrator V2) a turn AO
  * opened keeps only those, as `shownWakeItems` does, so a reply the chat hides
  * is neither the preview nor unread.
  */
@@ -57,8 +58,10 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
 		if (!item) continue;
 		if (item.kind === "message") messages.push(item);
-		else if (isOrchestratorMessage(item) && item.detail?.orchestratorMessage) {
-			messages.push({ role: "assistant", origin: "provider", text: orchestratorMessageText(item.detail.orchestratorMessage), createdAt: item.createdAt, sequence: item.sequence });
+		else if (isOrchestratorMessage(item)) {
+			const tell = item.detail?.orchestratorMessage;
+			const text = tell ? orchestratorMessageText(tell) : item.detail?.botReply?.text;
+			if (text) messages.push({ role: "assistant", origin: "provider", text, createdAt: item.createdAt, sequence: item.sequence });
 		}
 	}
 	return messages;

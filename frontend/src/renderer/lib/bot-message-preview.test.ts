@@ -171,4 +171,12 @@ describe("shownChatMessages", () => {
 		expect(said(tell(5, "wake", replies[0]!, `${replies[1]}\n\nThree PRs merged overnight.`))).toEqual([...replies, "Three PRs merged overnight."]);
 		expect(said(tell(5, "wake", "The build passed.", "Version 2.4 shipped."))).toEqual([...replies, "Version 2.4 shipped."]);
 	});
+
+	it("reads a mentioned bot's answer as a reply", () => {
+		const answer: ConversationItem = {
+			kind: "activity", id: "a5", sequence: 5, revision: 1, activityKind: "system", status: "completed", summary: "", createdAt: at(5),
+			detail: { event: "bot_reply", botReply: { name: "Ada", projectId: "api", sessionId: "api-1", status: "answered", text: "The API is ready." } },
+		};
+		expect(read([...chat, answer], true)).toEqual({ text: "The API is ready.", unread: 1 });
+	});
 });
