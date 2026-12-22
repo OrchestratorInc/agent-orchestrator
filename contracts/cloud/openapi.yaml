@@ -13664,7 +13664,11 @@ components:
             without it a client reads no details, offers none of those writes
             and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. cloud-desktop when the control plane serves Cloud
+            no Fork. orchestrator.objectives when createOrchestrator takes
+            objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
+            prWatch, prWatchLimit and morningBrief; without it a client sends
+            none of them.
+            cloud-desktop when the control plane serves Cloud
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
@@ -16211,6 +16215,17 @@ components:
           type: string
         objective:
           type: string
+        objectiveRules:
+          type: string
+          description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        prWatch:
+          type: boolean
+          description: Whether the orchestrator has the PR watch tool.
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many different PRs it may watch at once. Absent means the default, 5.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16227,7 +16242,9 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB;
+        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
+        objectiveRules, prWatch and prWatchLimit.
       properties:
         name:
           type: string
@@ -16240,6 +16257,18 @@ components:
         objective:
           type: string
           maxLength: 16384
+        objectiveTemplate:
+          type: string
+          description: The ready objective it was made from, empty for one the user wrote.
+        objectiveRules:
+          type: string
+          maxLength: 8192
+        prWatch:
+          type: boolean
+        prWatchLimit:
+          type: integer
+          minimum: 1
+          maximum: 50
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16249,13 +16278,19 @@ components:
       description: >-
         name, color and objective are trimmed, then held to OrchestratorIdentity's
         limits (name must not be empty); a value that breaks them is refused
-        with 422 validation_error.
+        with 422 validation_error. objectiveTemplate, sent only with an
+        objective and only to a control plane whose offering lists
+        orchestrator.objectives, names the ready objective it was made from:
+        the orchestrator starts with that template's objectiveRules, prWatch
+        and objective-managed routines. An unknown template is ignored.
       properties:
         name:
           type: string
         color:
           type: string
         objective:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           $ref: "#/components/schemas/OrchestratorId"
@@ -16313,6 +16348,27 @@ components:
         lastRunAt:
           type: string
           format: date-time
+        lastResult:
+          type: string
+          enum: [woke, skipped_unchanged, held_paused, failed]
+          description: >-
+            What the last due run did: it ran (woke), was skipped because
+            nothing in the project changed, waits while the orchestrator is
+            paused, or could not start and is being tried again (failed). Absent when it has not come due, and from an older control
+            plane.
+        objectiveManaged:
+          type: boolean
+          description: >-
+            Set up by the control plane for the orchestrator's objective, such
+            as its morning brief, rather than asked for by the user. A client
+            lists only the others. Absent means false.
+        runAs:
+          type: string
+          enum: [worker, orchestrator]
+          description: >-
+            worker runs it in a hidden worker that reports back to the
+            orchestrator; orchestrator runs it in the orchestrator's own
+            conversation. Absent means orchestrator.
     ProjectRoutineList:
       type: object
       required: [routines]
@@ -16342,6 +16398,13 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
+        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        a control plane whose offering lists orchestrator.objectives. They
+        need an objective: objectiveRules that are not empty, prWatch true,
+        a prWatchLimit or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. prWatchLimit is
+        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        daily 9 am brief and false removes it.
       properties:
         name:
           type: [string, "null"]
@@ -16349,6 +16412,16 @@ components:
           type: [string, "null"]
         objective:
           type: [string, "null"]
+        objectiveRules:
+          type: [string, "null"]
+        prWatch:
+          type: [boolean, "null"]
+        prWatchLimit:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 50
+        morningBrief:
+          type: [boolean, "null"]
         setUp:
           type: [boolean, "null"]
     ProjectRepositoryEntry:
