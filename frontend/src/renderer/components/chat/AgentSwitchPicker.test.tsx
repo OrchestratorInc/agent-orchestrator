@@ -269,6 +269,22 @@ describe("AgentModelPicker", () => {
 		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
 	});
 
+	it("keeps a queued empty catalog loading until the pending agent's models arrive", async () => {
+		catalogOverrides.set("codex", () => ({ models: [], refreshState: "queued" }));
+		const user = userEvent.setup();
+		const { client } = open({ harness: "codex" });
+		const queryKey = ["agent-models", "codex"];
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("success"));
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(modelsLoading()).toHaveAttribute("aria-disabled", "true");
+		catalogOverrides.set("codex", () => ({ models: [{ id: "gpt-x", label: "GPT X" }] }));
+		await act(async () => { await client.refetchQueries({ queryKey }); });
+		expect(await screen.findByRole("menuitemradio", { name: /^GPT X/ })).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
 	it("shows loading for a pending catalog until it settles empty", async () => {
 		const { promise, resolve } = Promise.withResolvers<CatalogFixture>();
 		catalogOverrides.set("claude-code", () => promise);
