@@ -7287,6 +7287,8 @@
 	"bots.sessions.empty": "Henüz oturum yok.",
 	"bots.sessions.loading": "Oturumlar yükleniyor…",
 	"bots.sessions.loadFailed": "Oturumlar yüklenemedi.",
+	"bots.sessions.noMatch": "Bu filtrelere uyan oturum yok",
+	"bots.sessions.sortLabel": "Sıralama",
 	"orchestratorView.loading": "Orkestratör yükleniyor…",
 	"bots.noHome": "Bu botun sohbeti başlamadı. Botu silip yeniden oluşturun.",
 	"orchestratorView.details": "Orkestratör ayrıntıları",

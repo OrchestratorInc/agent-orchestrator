@@ -6601,6 +6601,8 @@
 	"bots.sessions.empty": "No sessions yet.",
 	"bots.sessions.loading": "Loading sessions…",
 	"bots.sessions.loadFailed": "Couldn't load sessions.",
+	"bots.sessions.noMatch": "No sessions match these filters",
+	"bots.sessions.sortLabel": "Sort",
 	"orchestratorView.loading": "Loading orchestrator…",
 	"bots.noHome": "This bot's chat didn't start. Delete the bot and create it again.",
 	"orchestratorView.details": "Orchestrator details",

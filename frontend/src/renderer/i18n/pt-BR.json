@@ -6738,6 +6738,8 @@
 	"bots.sessions.empty": "Nenhuma sessão ainda.",
 	"bots.sessions.loading": "Carregando sessões…",
 	"bots.sessions.loadFailed": "Não foi possível carregar as sessões.",
+	"bots.sessions.noMatch": "Nenhuma sessão corresponde a esses filtros",
+	"bots.sessions.sortLabel": "Ordenar",
 	"orchestratorView.loading": "Carregando orquestrador…",
 	"bots.noHome": "O chat deste bot não iniciou. Exclua o bot e crie-o novamente.",
 	"orchestratorView.details": "Detalhes do orquestrador",
