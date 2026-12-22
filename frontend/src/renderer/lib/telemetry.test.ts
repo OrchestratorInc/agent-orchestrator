@@ -325,13 +325,11 @@ describe("telemetry sanitizers", () => {
 		expect(config.disable_scroll_properties).toBe(true);
 	});
 
-	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
+	it("does not autocapture clicks and configures replay safely while defaulting it off", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
-		expect(config.autocapture).toEqual({
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		});
+		expect(config.autocapture).toBe(false);
+		expect(config.rageclick).toBe(false);
 		expect(config.mask_all_text).toBe(true);
 		expect(config.mask_all_element_attributes).toBe(true);
 
@@ -684,6 +682,15 @@ describe("telemetry sanitizers", () => {
 				source: "other",
 			}),
 		).toEqual({ opens_orchestrator: true });
+	});
+
+	it("keeps only the boolean and known source of an archive-on-merge change", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: false, source: "notice_modal", project_id: "secret" }),
+		).toEqual({ enabled: false, source: "notice_modal" });
+		expect(await sanitizeRendererProperties("ao.sessions.archive_on_merge_changed", { enabled: "true", source: "cmdk" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: true })).toEqual({ channel: "renderer", archive_on_merge: true });
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
 	});
 
 	it("keeps only bounded session-state fallback diagnostics", async () => {

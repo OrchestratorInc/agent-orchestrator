@@ -98,6 +98,8 @@ vi.mock("../lib/telemetry", () => ({
 vi.mock("./NotificationCenter", () => ({
 	NotificationCenter: () => <button aria-label="Notifications" type="button" />,
 }));
+// The move buttons decide for themselves whether a session can move; here they
+// only mark where the top bar mounts them.
 
 const worker: WorkspaceSession = {
 	id: "sess-1",

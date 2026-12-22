@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
-import { TextInput } from "react-native";
+import { TextInput, type TextInputInstance } from "react-native";
 
 /** Long enough for the field's focus event to arrive; past it, stop holding. */
 const FOCUS_SETTLE_MS = 500;
@@ -15,7 +15,7 @@ const FOCUS_SETTLE_MS = 500;
  * gap rather than starting to close for the frame where the draft has cleared
  * but focus has not yet returned.
  */
-export function useKeyboardSendRefocus(inputRef: RefObject<TextInput | null>, submitting: boolean) {
+export function useKeyboardSendRefocus(inputRef: RefObject<TextInputInstance | null>, submitting: boolean) {
 	const [phase, setPhase] = useState<"idle" | "sending" | "refocusing">("idle");
 	useEffect(() => {
 		if (phase !== "sending" || submitting) return;

@@ -85,10 +85,6 @@ func TestBrowserRemoteCommandRoute(t *testing.T) {
 	if resp, _ := post(`{"sessionId":"s1","args":[]}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("empty args status %d", resp.StatusCode)
 	}
-	runtime.err = apierr.Forbidden("BROWSER_ACTION_DENIED", "The user denied this action")
-	if resp, body := post(`{"sessionId":"s1","args":["click","@e2"]}`); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "BROWSER_ACTION_DENIED") {
-		t.Fatalf("deny status %d body %s", resp.StatusCode, body)
-	}
 	runtime.err = apierr.Unavailable("BROWSER_REMOTE_UNREACHABLE", "down")
 	if resp, _ := post(`{"sessionId":"s1","args":["snapshot"]}`); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unreachable status %d", resp.StatusCode)
@@ -196,6 +192,18 @@ func TestBrowserCommandValidationAndErrors(t *testing.T) {
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"run"}`)
 	if status != http.StatusRequestTimeout || !containsAll(body, `"error":"cancelled"`, `"code":"BROWSER_COMMAND_CANCELLED"`) {
 		t.Fatalf("request canceled = %d body=%s", status, body)
+	}
+}
+
+func TestBrowserLendErrorsAre503(t *testing.T) {
+	runtime := &fakeBrowserRuntime{}
+	srv := browserServer(t, runtime)
+	for _, code := range []string{"LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED"} {
+		runtime.err = browserruntime.CommandError{Code: code, Message: "MacBook Pro is not connected. Open Orchestrator on MacBook Pro, or turn off its row."}
+		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"snapshot"}`)
+		if status != http.StatusServiceUnavailable || !containsAll(body, `"code":"`+code+`"`, `"message":"MacBook Pro is not connected. Open Orchestrator on MacBook Pro, or turn off its row."`) {
+			t.Fatalf("%s = %d body=%s", code, status, body)
+		}
 	}
 }
 

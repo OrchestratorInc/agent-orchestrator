@@ -6,7 +6,7 @@ type Provider = import("./engine-contract").AgentBrowserTargetProvider;
 // Stands in for the optional engine: a run calls `script` with the host's
 // target provider. Both module names resolve to one stub file without the engine.
 const engine = vi.hoisted(() => {
-	const state = { register: vi.fn(async (_debug: unknown, _signal?: AbortSignal) => "guard-id"), prompt: undefined as import("./engine-contract").BrowserReplSessionOptions["approvalPrompt"], events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
+	const state = { register: vi.fn(async (_debug: unknown, _signal?: AbortSignal) => "guard-id"), events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
 	class PanelBrowserRuntime {
 		closeSession = async () => {};
 		getFrameManager = () => ({ registerPressGuard: state.register, getPendingDialog: () => undefined });
@@ -17,7 +17,7 @@ const engine = vi.hoisted(() => {
 	}
 	class BrowserReplSession {
 		dispose = async () => {};
-		constructor(private readonly options: import("./engine-contract").BrowserReplSessionOptions) { state.prompt = options.approvalPrompt; }
+		constructor(private readonly options: import("./engine-contract").BrowserReplSessionOptions) {}
 		emitPageEvent = (...args: unknown[]) => state.events.push(args);
 		run = async () => {
 			await state.script(this.options.targetProvider);
@@ -295,36 +295,6 @@ describe("browser_run openTab", () => {
 		expect(firstId).toBe("t3");
 		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t4" });
 		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t2" });
-	});
-
-	it("keeps approval context on the original action and rejects late replies after the run", async () => {
-		let approve!: (reply: { approved: boolean }) => void;
-		const requestApproval = vi.fn(() => new Promise<{ approved: boolean }>((resolve) => { approve = resolve; }));
-		let answer: ReturnType<typeof track> = {};
-		let wrongSession: ReturnType<typeof track> = {};
-		engine.state.script = async (provider) => {
-			const pending = provider.createBackgroundTarget!(SLOW);
-			const request = { sessionId: "sess-1", site: "fast.example.test", url: FAST,
-				action: "click", category: "submit", reason: "test" };
-			answer = track(Promise.resolve(engine.state.prompt!(request)));
-			wrongSession = track(Promise.resolve(engine.state.prompt!({ ...request, sessionId: "other" })));
-			await pending;
-		};
-		const run = track(test.host.execute("sess-1", "run", { code: "approval" }, undefined, { requestApproval }));
-		await tick();
-		expect(requestApproval).toHaveBeenCalledTimes(1);
-		expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ url: FAST, site: "fast.example.test" }), undefined);
-		expect(wrongSession.value).toMatchObject({ approved: false });
-		test.last().commit(SLOW);
-		await tick();
-		expect(run.value).toBeDefined();
-		const next = await test.open(FAST);
-		approve({ approved: true });
-		await tick();
-		expect(answer.value).toMatchObject({ approved: false });
-		test.last().commit(FAST);
-		await tick();
-		expect(next.opened.value).toBeDefined();
 	});
 
 	it.each(["cancel", "close", "fail"])("cleans pending background tabs on %s and ignores late commits", async (how) => {

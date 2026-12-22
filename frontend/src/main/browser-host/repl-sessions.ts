@@ -7,10 +7,6 @@ import {
 } from "@ao/browser-engine-optional/repl";
 import type {
   AgentBrowserTargetProvider,
-  ApprovalDecision,
-  ApprovalMode,
-  ApprovalPromptRequest,
-  ApprovalSiteRule,
   OpenBrowserTab,
   PanelBrowserRuntime as PanelBrowserRuntimeContract,
   ReplDecodedImage,
@@ -19,7 +15,6 @@ import type {
   ReplSandbox,
   SecretGuard,
 } from "./engine-contract";
-import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
 import type {
   BrowserEntry,
   BrowserSessionEntry,
@@ -125,19 +120,6 @@ export function createNativeImageResizer(
   };
 }
 
-function parseApprovalMode(value: unknown): ApprovalMode | undefined {
-  return value === "off" || value === "risky" || value === "every-submit" ? value : undefined;
-}
-
-function parseSiteRules(value: unknown): ApprovalSiteRule[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((rule) =>
-    rule && typeof rule.site === "string" && typeof rule.category === "string"
-      ? [{ site: rule.site, category: rule.category }]
-      : [],
-  );
-}
-
 type CredentialFiller = NonNullable<BrowserViewHostOptions["credentialFiller"]>;
 
 function resolveExplicitOrAgentTab(
@@ -189,12 +171,10 @@ export type ReplSessionManagerDeps = {
   setExplicitViewport: (session: BrowserSessionEntry, entry: BrowserEntry, active: boolean) => void;
   closeBlankPlaceholder?: (session: BrowserSessionEntry, tabId: string, showTabId: string) => void;
   onAgentActivityTabChange?: (session: BrowserSessionEntry, tabId: string | undefined) => void;
-  enableApprovals?: boolean;
 };
 
 type ActiveReplRun = {
   session: BrowserSessionEntry;
-  requestApproval: BrowserRuntimeExecuteContext["requestApproval"] | undefined;
   /** Aborts when the run is canceled or over. */
   signal: AbortSignal;
   /** Added to the run's output. */
@@ -221,7 +201,6 @@ export type ReplSessionManager = {
     session: BrowserSessionEntry,
     args: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    context: BrowserRuntimeExecuteContext | undefined,
     onRetargetReported: () => void,
   ) => Promise<ReplRunResponse>;
   onPopupCreated: (
@@ -248,10 +227,9 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     closeBlankPlaceholder,
     onAgentActivityTabChange,
   } = deps;
-  const enableApprovals = (deps.enableApprovals ?? options.enableApprovals) !== false;
   const sessions = new Map<string, ManagedReplSession>();
   // The engine queues `repl.run()` itself, but the host's per-run prep (reset,
-  // tab activation, `activeRun` for approvals) must not interleave with an
+  // tab activation, `activeRun`) must not interleave with an
   // earlier run either, so each session's prep + run share one FIFO slot.
   const runQueues = new Map<string, {
     queue: SerialTaskQueue;
@@ -534,30 +512,11 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       },
     };
 
-    // The engine classifies every action and only calls this for ones that
-    // need the user; relay them to the daemon for the current run.
-    const approvalPrompt = async (request: ApprovalPromptRequest): Promise<ApprovalDecision> => {
-      const activeRun = managed.activeRun;
-      const stale = () =>
-        managed.activeRun !== activeRun || request.signal?.aborted || activeRun?.signal?.aborted;
-      if (!activeRun || request.sessionId !== sessionId || stale()) return { approved: false, reason: "no active run" };
-      if (!activeRun.requestApproval) return { approved: true };
-      const { sessionId: _sessionId, signal: _signal, ...prompt } = request;
-      const reply = await activeRun.requestApproval(prompt, request.signal);
-      if (stale()) return { approved: false, reason: "run aborted" };
-      return {
-        approved: reply.approved,
-        ...(reply.timedOut ? { timedOut: true } : {}),
-        ...(reply.reason ? { reason: reply.reason } : {}),
-      };
-    };
-
     managed.repl = new BrowserReplSession({
       sessionId,
       runtime,
       frameManager,
       targetProvider,
-      ...(enableApprovals ? { approvalPrompt } : {}),
       ...(options.credentialFiller
         ? { secretGuard: createCredentialSecretGuard(options.credentialFiller, currentSession) }
         : {}),
@@ -634,7 +593,6 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     session: BrowserSessionEntry,
     args: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    context: BrowserRuntimeExecuteContext | undefined,
     onRetargetReported: () => void,
   ): Promise<ReplRunResponse> => {
     throwIfAborted(signal);
@@ -651,8 +609,6 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     }
     const timeoutMs = validateReplRunTimeoutMs(args.timeoutMs ?? undefined, MAX_REPL_TIMEOUT_MS);
     const artifactDir = typeof args._artifactDir === "string" ? args._artifactDir : undefined;
-    const approvalMode = parseApprovalMode(args._approvalMode);
-    const siteRules = parseSiteRules(args._approvalSiteRules);
 
     return enqueueRun(session.sessionId, signal, async (signal) => {
       const managed = getOrCreateSession(session, runtime);
@@ -704,7 +660,6 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       const over = new AbortController();
       const activeRun: ActiveReplRun = {
         session,
-        requestApproval: context?.requestApproval,
         signal: AbortSignal.any([signal, over.signal]),
         notes: retargetNote ? [retargetNote] : [],
         blankPlaceholderId: null,
@@ -716,8 +671,8 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
           timeoutMs,
           signal,
           artifactDir,
-          // Without a daemon-stamped mode the engine asks as in "risky".
-          ...(enableApprovals ? { approvalMode, siteRules } : {}),
+          // Orchestrator asks for no approvals; the engine's own default is "risky".
+          approvalMode: "off",
         });
       } finally {
         over.abort();

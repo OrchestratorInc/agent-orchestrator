@@ -90,13 +90,13 @@ describe("gateAgentCommands", () => {
     control.take("s1");
     await new Promise((resolve) => setTimeout(resolve, 5));
     control.giveBack("s1");
-    const context = { requestApproval: vi.fn(), receivedAt } as never;
+    const context = { receivedAt } as never;
     await expect(gated("s1", "click", {}, undefined, context)).rejects.toMatchObject({ code: "BROWSER_USER_TOOK_OVER", message: expect.stringContaining("did not run") });
     await expect(gated("s1", "snapshot", {}, undefined, context)).rejects.toMatchObject({ code: "BROWSER_USER_TOOK_OVER" });
     await expect(gated("s1", "run", { code: "1" }, undefined, context)).resolves.toMatchObject({ userControl: "interrupted", notice: expect.stringContaining("did not run") });
     expect(execute).not.toHaveBeenCalled();
     // Sent after the person gave the browser back: runs.
-    await expect(gated("s1", "click", {}, undefined, { requestApproval: vi.fn(), receivedAt: Date.now() + 1 } as never)).resolves.toBe("done");
+    await expect(gated("s1", "click", {}, undefined, { receivedAt: Date.now() + 1 } as never)).resolves.toBe("done");
     // Another session is unaffected.
     await expect(gated("s2", "click", {}, undefined, context)).resolves.toBe("done");
   });
@@ -107,7 +107,7 @@ describe("gateAgentCommands", () => {
     control.touch("s1", "t2");
     control.touch("s1", "t5");
     control.giveBack("s1");
-    const result = (await gated("s1", "run", { code: "1" }, undefined, { requestApproval: vi.fn(), receivedAt: Date.now() + 1 } as never)) as Record<string, unknown>;
+    const result = (await gated("s1", "run", { code: "1" }, undefined, { receivedAt: Date.now() + 1 } as never)) as Record<string, unknown>;
     expect(result).toMatchObject({ userControl: "interrupted", notice: expect.stringContaining("did not run") });
     expect(result.output).toBe("Page now: http://a.test/form\nPage the user worked in: http://tabs.test/t2\nPage the user worked in: http://tabs.test/t5");
     expect(execute).not.toHaveBeenCalled();

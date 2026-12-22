@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,6 +55,7 @@ type fakeConversationService struct {
 	viewCalls         int
 	snapshot          chatsvc.Snapshot
 	sendErr           error
+	activateBranchErr error
 	sendCtxErr        error
 	switchCtxErr      error
 	skills            []ports.ChatSkill
@@ -156,7 +158,7 @@ func (f *fakeConversationService) EditMessage(context.Context, domain.SessionID,
 }
 
 func (f *fakeConversationService) ActivateBranch(context.Context, domain.SessionID, string) (string, error) {
-	return "", nil
+	return "", f.activateBranchErr
 }
 
 func (f *fakeConversationService) Snapshot(context.Context, domain.SessionID) (chatsvc.Snapshot, error) {
@@ -985,6 +987,52 @@ func TestContinuationUnavailableIsAConflict(t *testing.T) {
 	mustJSON(t, body, &response)
 	if status != http.StatusConflict || response.Code != "CHAT_CONTINUATION_UNAVAILABLE" {
 		t.Fatalf("stale Continue response: %d %s", status, body)
+	}
+}
+
+func TestImportedWakeAuthRejectionIsADefinitiveSignInRefusal(t *testing.T) {
+	service := &fakeConversationService{sendErr: fmt.Errorf("%w: reload imported conversation: %w", ports.ErrChatResumeFailed, ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RESUME_FAILED" || !strings.Contains(response.Message, "not signed in") {
+		t.Fatalf("imported wake auth rejection: %d %s", status, body)
+	}
+}
+
+func TestRuntimeSettingUnsupportedSurfacesRestartHint(t *testing.T) {
+	service := &fakeConversationService{
+		sendErr: fmt.Errorf("%w: Muse ACP sandbox is fixed at process launch (default); restart Chat to run it in bypass-permissions", ports.ErrChatRuntimeSettingUnsupported),
+	}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_RUNTIME_SETTING_UNSUPPORTED" || !strings.Contains(response.Message, "restart Chat") {
+		t.Fatalf("runtime setting refusal: %d %s", status, body)
+	}
+}
+
+func TestBranchResumeAuthRejectionIsAuthRequired(t *testing.T) {
+	service := &fakeConversationService{activateBranchErr: fmt.Errorf("resume conversation branch b1: %w", ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/branches/b1/activate", ``)
+	var response struct {
+		Code string `json:"code"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_AUTH_REQUIRED" {
+		t.Fatalf("branch resume auth rejection: %d %s", status, body)
 	}
 }
 

@@ -26,12 +26,6 @@ const (
 	BrowserToolAO = "ao_browser"
 )
 
-// BrowserToolFamilies is every family that is sent, in a stable order.
-var BrowserToolFamilies = []string{
-	BrowserToolPlaywrightMCP, BrowserToolChromeDevToolsMCP, BrowserToolClaudeInChrome,
-	BrowserToolComputerUse, BrowserToolPlaywrightScript, BrowserToolHeadlessChrome, BrowserToolOtherMCP,
-}
-
 // aoComputerUseTools are Orchestrator's own computer-use MCP tools.
 var aoComputerUseTools = map[string]bool{
 	"list_windows": true, "launch_app": true, "bring_to_front": true, "get_window_state": true,

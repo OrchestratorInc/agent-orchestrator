@@ -85,6 +85,7 @@ export type BrowserIpcContext = {
   focusLocation: (session: BrowserSessionEntry) => void;
   activateTab: (session: BrowserSessionEntry, tabId: string) => void;
   closeUserTab: (session: BrowserSessionEntry, tabId: string) => Promise<BrowserTabsState>;
+  detachAgentTabs: (session: BrowserSessionEntry) => BrowserTabsState;
   setLastUsedViewId: (viewId: string) => void;
   forgetBrowserShortcutTarget: (viewId: string) => void;
   withBrowserOperation: <T>(
@@ -166,6 +167,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     focusLocation,
     activateTab,
     closeUserTab,
+    detachAgentTabs,
     forgetBrowserShortcutTarget,
     withBrowserOperation,
     devtoolsAction,
@@ -213,7 +215,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     pushProfileState(session);
     // After the reply, so a renderer that only learns its viewId from it still hears.
     setImmediate(() => pushPersonControl(session));
-    return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
+    const nav = session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
+    return { ...nav, instanceId: session.instanceId };
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
     if (!input || !isRendererOwned(event, input.viewId)) return;
@@ -493,6 +496,16 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         t && typeof t.sessionId === "string" ? [{ sessionId: t.sessionId, turn: t.turn === true, composer: t.composer === true }] : [],
       ),
     );
+  });
+  handle("browser:detachAgentTabs", (event, viewId: string) => {
+    const session = entries.get(viewId);
+    if (!session || !isRendererOwned(event, viewId))
+      return emptyTabsState(viewId);
+    if (session.profileSwitching) {
+      session.pendingAgentTabDetach = true;
+      return listTabs(session);
+    }
+    return detachAgentTabs(session);
   });
   handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
     const session = entries.get(input.viewId);

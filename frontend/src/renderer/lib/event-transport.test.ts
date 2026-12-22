@@ -94,12 +94,14 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 	return {
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
+		isMutating: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
 		getQueryCache: () => ({
 			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
 			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: () => () => undefined,
 		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
@@ -110,7 +112,7 @@ const remoteLivePage = (sessionId: string) => ({
 
 function cdcSources() {
 	// The local stream has no path prefix; remote hosts are mounted under /<host>/.
-	return EventSourceStub.instances.filter((source) => /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/events\?after=latest$/.test(source.url));
+	return EventSourceStub.instances.filter((source) => /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/events\?after=latest&deltas=1$/.test(source.url));
 }
 
 beforeEach(() => {
@@ -189,9 +191,12 @@ describe("createEventTransport", () => {
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", payload: { conversationId: "remote-conversation" } }));
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "closed", payload: { conversationId: "closed-conversation" } }));
 		remoteA.emit("review_run_updated", JSON.stringify({ sessionId: "same", payload: { reviewId: "review-1", conversationId: "review-conversation" } }));
-		// Conversation events refresh only the open chat, not the host's lists.
+		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", type: "session_updated", payload: { id: "same", sessionId: "same", reviewId: "review-2", reviewSurface: true, reviewerHandleId: "" } }));
+		// Conversation and review-surface events refresh only their target caches, not the host's lists.
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a", "same"] }, { cancelRefetch: false });
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-2"] }, { cancelRefetch: false });
 		await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("same")));
 		expect(remoteGetMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("closed"));
 		remoteA.emit("pr_updated", JSON.stringify({ sessionId: "same", payload: { id: "pr-1" } }));
@@ -415,7 +420,7 @@ describe("createEventTransport", () => {
 
 		expect(EventSourceStub.instances).toHaveLength(1);
 		expect(cdcSources()).toHaveLength(1);
-		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
+		expect(cdcSources()[0].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
 		// All CDC event types plus onmessage are wired up.
 		expect(cdcSources()[0].listeners).toContain("session_updated");
 		expect(cdcSources()[0].listeners).toContain("review_run_created");
@@ -524,7 +529,7 @@ describe("createEventTransport", () => {
 		pushStatus({ state: "ready", port: 3001, pid: 10 });
 
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
 	});
 
 	it("leaves a scheduled retry's backoff alone on a status echo", () => {
@@ -577,7 +582,7 @@ describe("createEventTransport", () => {
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:3099/api/v1/events?after=latest&deltas=1");
 	});
 
 	it("does not make a new daemon port serve the dead port's backoff delay", () => {
@@ -746,6 +751,80 @@ describe("createEventTransport", () => {
 				}, { cancelRefetch: false });
 				disconnect();
 			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes the session's reviews on review-surface and reviewer-config CDC", () => {
+		vi.useFakeTimers();
+		try {
+			const surfaceClient = fakeQueryClient();
+			const disconnectSurface = createEventTransport(surfaceClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 8,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						sessionId: "worker-1",
+						reviewId: "review-1",
+						reviewSurface: true,
+						harness: "codex",
+						reviewerHandleId: "",
+						reviewerActivityState: "idle",
+						interfaceMode: "tui",
+						isArchived: false,
+					},
+					createdAt: "2026-12-20T21:55:00Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["reviewer-conversation", "review-1"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			expect(surfaceClient.invalidateQueries).not.toHaveBeenCalledWith({
+				queryKey: ["conversation", "worker-1"],
+			}, { cancelRefetch: false });
+			disconnectSurface();
+
+			const configClient = fakeQueryClient();
+			const disconnectConfig = createEventTransport(configClient).connect();
+			cdcSources().at(-1)!.emit(
+				"session_updated",
+				JSON.stringify({
+					seq: 9,
+					projectId: "proj-1",
+					sessionId: "worker-1",
+					type: "session_updated",
+					payload: {
+						id: "worker-1",
+						activity: "idle",
+						isTerminated: false,
+						autoReviewEnabled: true,
+						reviewerHarness: "claude-code",
+						reviewerConfigChanged: true,
+					},
+					createdAt: "2026-12-20T21:55:01Z",
+				}),
+			);
+			vi.advanceTimersByTime(200);
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["session-reviews", "worker-1"],
+			}, { cancelRefetch: false });
+			expect(configClient.invalidateQueries).toHaveBeenCalledWith({
+				queryKey: ["workspaces"],
+			}, { cancelRefetch: false });
+			disconnectConfig();
 		} finally {
 			vi.useRealTimers();
 		}
@@ -1014,7 +1093,7 @@ describe("createEventTransport", () => {
 			expect(cdcSources()).toHaveLength(1);
 			vi.advanceTimersByTime(5_000);
 			expect(cdcSources()).toHaveLength(2);
-			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
+			expect(cdcSources()[1].url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1032,11 +1111,11 @@ describe("createEventTransport", () => {
 			// An older daemon answers 400, so the stream closes without ever opening.
 			source.readyState = 2;
 			source.onerror?.();
-			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest", expect.anything());
+			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1", expect.anything());
 
 			await vi.advanceTimersByTimeAsync(5_000);
 			const latest = EventSourceStub.instances.filter((s) => s.url.includes("/api/v1/events")).at(-1);
-			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events");
+			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events?deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1065,13 +1144,21 @@ describe("createEventTransport", () => {
 		expect(subscribeApiBaseUrlMock).toHaveBeenCalledTimes(1);
 		const onBaseUrlChange = subscribeApiBaseUrlMock.mock.calls[0][0] as () => void;
 		const first = cdcSources()[0];
+		first.readyState = 1;
+		first.onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 
 		getApiBaseUrlMock.mockReturnValue("http://127.0.0.1:4555");
 		onBaseUrlChange();
 
 		expect(first.closed).toBe(true);
 		expect(cdcSources()).toHaveLength(2);
-		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("http://127.0.0.1:4555/api/v1/events?after=latest&deltas=1");
+		expect(getEventsConnectionState()).toBe("idle");
+
+		cdcSources()[1].readyState = 1;
+		cdcSources()[1].onopen?.();
+		expect(getEventsConnectionState()).toBe("connected");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {
@@ -1088,6 +1175,32 @@ describe("createEventTransport", () => {
 	});
 });
 
+
+describe("turn settings changed elsewhere", () => {
+	it("reads the open chat's agent options again, and only when flagged", async () => {
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1" } }));
+		await Promise.resolve();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		vi.mocked(client.invalidateQueries).mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false }));
+		disconnect();
+	});
+
+	it("reads nothing while a pick of the chat's options is being saved", async () => {
+		const client = fakeQueryClient();
+		vi.mocked(client.isMutating).mockImplementation((filters) => (JSON.stringify(filters?.mutationKey) === JSON.stringify(["conversation-config-options", "chat-1", "write"]) ? 1 : 0));
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(client.invalidateQueries).toHaveBeenCalled();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
+		disconnect();
+	});
+});
 
 describe("bounded live refresh", () => {
 	const emit = (sessionId = "chat-1") => cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId, payload: { conversationId: "conv-1" } }));
@@ -1237,6 +1350,10 @@ describe("id-only session updates", () => {
 		const disconnect = createEventTransport(client).connect();
 		const taskRefreshes = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks"]').length;
 		const initialTasks = taskRefreshes();
+		cdcSources()[0].emit("background_tasks_changed", JSON.stringify("busy"));
+		await vi.advanceTimersByTimeAsync(150);
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["background-tasks", "busy"] }, { cancelRefetch: false });
+		expect(taskRefreshes()).toBe(initialTasks);
 		idOnly("busy");
 		await vi.advanceTimersByTimeAsync(1_000);
 		idOnly("busy");
@@ -1260,6 +1377,23 @@ describe("id-only session updates", () => {
 		// Those refreshes already covered the waiting id-only update.
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(workspaceRefreshes(client)).toBe(4);
+		disconnect();
+	});
+
+	it("reads tasks again on a session update only while they could not be read", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		let availability = "unavailable";
+		vi.mocked(client.getQueryData).mockImplementation((key) => JSON.stringify(key) === '["background-tasks","a"]' ? { availability } : undefined);
+		const disconnect = createEventTransport(client).connect();
+		const taskReads = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks","a"]').length;
+		sessionRow("a", "active");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
+		availability = "ready";
+		sessionRow("a", "idle");
+		await vi.advanceTimersByTimeAsync(150);
+		expect(taskReads()).toBe(1);
 		disconnect();
 	});
 
@@ -1532,6 +1666,248 @@ describe("local chat tail refresh", () => {
 			disconnect();
 			unsubscribe();
 			client.clear();
+		}
+	});
+});
+
+describe("board PR summaries and kept artifacts", () => {
+	const scmCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls
+			.map(([filters]) => JSON.stringify(filters?.queryKey))
+			.filter((key) => key?.startsWith('["session-scm-summary"'));
+	const keptCalls = (client: ReturnType<typeof fakeQueryClient>) =>
+		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+	const emitLocal = (type: string, event: Record<string, unknown>) =>
+		cdcSources()[0].emit(type, JSON.stringify({ seq: 1, type, createdAt: "2026-11-29T00:00:00Z", ...event }));
+
+	// A PR check on one session used to refetch every board card's PR summary.
+	it("refreshes only the PR summary of the session a PR event names", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_check_recorded", { projectId: "proj-1", sessionId: "worker-1", payload: { pr: "https://github.com/o/r/pull/1", name: "ci", status: "in_progress" } });
+			vi.advanceTimersByTime(200);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspaces"] }, { cancelRefetch: false });
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes both sessions when a PR moves from one to another", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_session_changed", { projectId: "proj-1", sessionId: "worker-2", payload: { url: "https://github.com/o/r/pull/1", fromSession: "worker-1", toSession: "worker-2" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client).sort()).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept for an event that names no session", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("pr_updated", { projectId: "proj-1", payload: { url: "https://github.com/o/r/pull/1" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still refreshes every PR summary and what is kept when the stream reopens", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			cdcSources()[0].onopen?.();
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary"]']);
+			expect(keptCalls(client)).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes only the named summary on the workspace schedule for id-only PR reports", async () => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const update = (id: string) => emitLocal("session_updated", { projectId: "proj-1", sessionId: id, payload: { id } });
+			update("worker-1");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			update("worker-2");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]', '["session-scm-summary","local","worker-2"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			disconnect();
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes the PR summary of the session that reported a PR", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1", reportedPR: "https://github.com/o/r/pull/5" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes what is kept when a session leaves the list or a project leaves or returns, and PR summaries when a project leaves", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const kept = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
+		const allSummaries = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["session-scm-summary"]').length;
+		const list = (projects: Array<[string, string[]]>) => projects.map(([id, sessions]) => ({ id, name: id, sessions: sessions.map((sessionId) => ({ id: sessionId })) }));
+		// A key gets one refresh in flight and one queued catch-up; let each settle.
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+		client.setQueryData(["workspaces"], list([["p1", ["a", "b"]], ["p2", ["c"]]]));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			client.setQueryData(["workspaces"], list([["p1", ["a", "b", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(1);
+			expect(allSummaries()).toBe(0);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
+			await settle();
+			expect(kept()).toBe(2);
+			expect(allSummaries()).toBe(1);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(3);
+			expect(allSummaries()).toBe(1);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("patches active conversation cache at 0ms on chat_delta and decouples conversation flush from global lastFlushAt", () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const key = ["conversation", "chat-1"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-1",
+				sessionId: "chat-1",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [{ id: "t1", state: "running", requestedAt: "2026-12-18T12:00:00Z" }],
+				items: [{ kind: "message", id: "u1", turnId: "t1", sequence: 1, revision: 0, role: "user", origin: "human", text: "hi", streaming: false, createdAt: "2026-12-18T12:00:00Z" }],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const observer = new InfiniteQueryObserver(client, {
+			queryKey: key,
+			queryFn: async () => ({}),
+			initialPageParam: undefined as number | undefined,
+			getNextPageParam: () => undefined,
+			staleTime: Infinity,
+			refetchOnMount: false,
+		});
+		const unsub = observer.subscribe(() => {});
+		const disconnect = createEventTransport(client).connect();
+		try {
+			emitLocal("session_created", { sessionId: "chat-1", payload: { id: "chat-1" } });
+			vi.advanceTimersByTime(10);
+			cdcSources()[0].emit("chat_delta", JSON.stringify({
+				sessionId: "chat-1",
+				conversationId: "conv-1",
+				branchId: "b1",
+				turnId: "t1",
+				messageId: "a1",
+				sequence: 2,
+				revision: 0,
+				delta: "Hello",
+				streaming: true,
+				createdAt: "2026-12-18T12:00:01Z",
+			}));
+			const pageAfterDelta = (client.getQueryData(key) as { pages: Array<{ items: Array<{ id: string; text?: string; revision: number }> }> }).pages[0];
+			expect(pageAfterDelta.items.at(-1)).toMatchObject({ id: "a1", text: "Hello", revision: 0 });
+
+			invalidate.mockClear();
+			emitLocal("session_updated", { sessionId: "chat-2", payload: { conversationId: "conv-2" } });
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["conversation", "chat-2"] }, { cancelRefetch: false });
+		} finally {
+			unsub();
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("marks a closed cached conversation stale once instead of repeatedly invalidating on bursts", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const key = ["conversation", "bg-chat"] as const;
+		client.setQueryData(key, {
+			pages: [{
+				conversationId: "conv-bg",
+				sessionId: "bg-chat",
+				harness: "claude-code",
+				mode: "chat",
+				controller: { state: "busy" },
+				turns: [],
+				items: [],
+				latestSequence: 1,
+				oldestSequence: 1,
+				hasMoreBefore: false,
+				settings: {},
+				activeBranchId: "b1",
+				nativeForkAvailableAfterSequence: 0,
+			}],
+			pageParams: [undefined],
+		});
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const emitBg = () => emitLocal("session_updated", { sessionId: "bg-chat", payload: { conversationId: "conv-bg" } });
+			emitBg();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+
+			for (let i = 0; i < 6; i += 1) {
+				emitBg();
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(invalidate).toHaveBeenCalledTimes(1);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
 		}
 	});
 });

@@ -85,7 +85,6 @@ func (s *Service) notifyHandoff(session domain.Session) func() {
 		err := s.handoffs.Resolve(context.Background(), ports.NotificationResolution{
 			Type:      domain.NotificationNeedsInput,
 			SessionID: session.ID,
-			SourceKey: key,
 		})
 		if err != nil {
 			s.handoffLog.Warn("browser handoff notification resolve failed", "session", session.ID, "err", err)

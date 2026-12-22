@@ -41,6 +41,7 @@ export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
 export type BrowserNavState = {
   viewId: string;
+  instanceId?: number;
   url: string;
   title: string;
   canGoBack: boolean;
@@ -118,6 +119,7 @@ export type BrowserAgentActivityState = {
   personControl?: { holdId: string; reason?: string };
   /** The tab the agent used last in its current turn, while it thinks between commands. */
   turnTabId?: string;
+  reveal?: boolean;
 };
 
 export type BrowserRuntimeState = {
@@ -210,21 +212,6 @@ export type BrowserShortcutAction =
   | "reload"
   | "back"
   | "forward";
-
-
-export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
-
-// Input actions the approval binding (tab, document, element) is checked for.
-// type is bound because a typed line break presses Enter in the field.
-// drag is bound to its drop target, which decides what the drag does.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
-
-export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
-
-// The optional element crop in an approval prompt never holds up a command.
-export const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
-
-/** The daemon's record of what the user approved, if this action was gated. */
 
 export type BrowserWebContents = Pick<
   WebContents,
@@ -388,6 +375,7 @@ export type BrowserViewHostOptions = {
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
+  openSessionLink?: (url: string) => void;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -407,9 +395,6 @@ export type BrowserViewHostOptions = {
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
-  // Enable browser REPL approval-check round-trips for consequential DOM/dialog/fetch actions.
-  // Enabled by default (true); pass false to disable approval round-trips.
-  enableApprovals?: boolean;
 };
 
 export type BrowserViewHost = {
@@ -596,6 +581,7 @@ export type BrowserEntry = {
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  instanceId: number;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
@@ -622,6 +608,8 @@ export type BrowserSessionEntry = {
   lastAgentActivityTabId?: string;
   lastAgentActivityAction?: string;
   lastAgentActivityCommandId?: string;
+  agentNavigatingCommands: number;
+  agentPreserveShellFocus?: boolean;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;
@@ -631,6 +619,7 @@ export type BrowserSessionEntry = {
   // may still open and close tabs; profileSwitching refuses only new work.
   profileReplacing: boolean;
   profileSwitchTargetId: BrowserProfileId | null;
+  pendingAgentTabDetach?: boolean;
   // The tab agent commands act on, apart from the tab the person has in front
   // (activeTabId): selecting or opening a tab in the panel never moves it.
   // Bound to the tab in front by the agent's first command; only the agent's
@@ -646,6 +635,7 @@ export type BrowserSessionEntry = {
   // `tabs` (no target) leaves it pending.
   agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
+  nativeFrameScoped?: boolean;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed
   // (closePage) stays closed for as long as reports still list it.
@@ -808,7 +798,7 @@ export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
 // How long an agent command waits for a person to give the browser back. The
-// daemon must allow more than this plus the longest script (BrowserCommandBudget).
+// daemon must allow more than this plus the longest script (browserCommandBudget).
 export const PERSON_CONTROL_WAIT_MS = 6 * 60_000;
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;
 // A screencast keeps Chromium drawing a view parked outside the window, so CDP

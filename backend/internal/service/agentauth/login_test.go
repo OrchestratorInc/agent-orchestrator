@@ -17,7 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -93,6 +96,17 @@ func TestEveryCommandPlanHasAnInlineLoginMethod(t *testing.T) {
 		if got := loginMethods(plan.AgentID); len(got) == 0 {
 			t.Errorf("%s has no inline login method", plan.AgentID)
 		}
+	}
+}
+
+func TestMemcodeLoginMethodsOmitNativeDetour(t *testing.T) {
+	got := loginMethods("memcode")
+	want := []LoginMethod{
+		{ID: "env_OPENAI_API_KEY", Label: "OpenAI API key", Secret: true},
+		{ID: "env_ANTHROPIC_API_KEY", Label: "Anthropic API key", Secret: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("loginMethods(memcode) = %+v, want %+v", got, want)
 	}
 }
 
@@ -218,6 +232,32 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 	}
 }
 
+func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
+	valid := "https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789&prompt=login"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk", false},
+		{"https://auth.augmentcode.com/other?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"http://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"https://auth.augmentcode.com.evil.test/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+	} {
+		if got := safeLoginURL("auggie", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(auggie, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	svc := New(nil, nil)
+	op := &loginOperation{snapshot: LoginSnapshot{AgentID: "auggie", Method: "browser", Status: "running"}}
+	output := &loginOutput{service: svc, operation: op}
+	_, _ = output.Write([]byte("Open this link in your browser to sign in:\n" + valid + "\nhttps://evil.example/authorize?state=1\n"))
+	if op.snapshot.LoginURL != valid {
+		t.Fatalf("LoginURL = %q, want %q", op.snapshot.LoginURL, valid)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
@@ -233,6 +273,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -243,6 +285,68 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	} {
 		if kind, _, _, _ := nativePrompt(tc.output); kind != tc.kind {
 			t.Errorf("nativePrompt(%q) = %q, want %q", tc.output, kind, tc.kind)
+		}
+	}
+}
+
+func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
+	piCanonical := "Select provider to configure:\n\n" +
+		"→ GitHub Copilot [subscription] • not configured\n" +
+		"  Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ := nativePrompt(piCanonical)
+	if kind != "menu" || selected != "GitHub Copilot" || options != nil {
+		t.Fatalf("piCanonical: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piUnreviewed := "Select provider to configure:\n\n" +
+		"→ Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piUnreviewed)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piBulletedCustom := "Select provider to configure:\n\n" +
+		"→ OpenAI • Enterprise [API key] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piBulletedCustom)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piConfiguredCheck := "Select provider to configure:\n\n" +
+		"→ OpenAI [API key] ✓ logged in\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piConfiguredCheck)
+	if kind != "menu" || selected != "OpenAI" || options != nil {
+		t.Fatalf("piConfiguredCheck: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	for name, screen := range map[string]string{
+		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
+		"piCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piEmbeddedTagCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI [subscription] ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
+			"→ OpenAI [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"Paste your API key:\n",
+		"piLoginFirstScreen": "Select authentication method:\n\n" +
+			"→ Sign in with an account\n" +
+			"  Sign in with an API key\n",
+	} {
+		kind, selected, options, _ = nativePrompt(screen)
+		if kind != "terminal_required" || selected != "" || options != nil {
+			t.Fatalf("%s: kind=%q selected=%q options=%v", name, kind, selected, options)
 		}
 	}
 }
@@ -258,7 +362,8 @@ func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
 }
 
 type signInProberFake struct {
-	state domain.AgentAuthenticationState
+	state   domain.AgentAuthenticationState
+	account *domain.AgentAccountIdentity
 }
 
 func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
@@ -266,7 +371,7 @@ func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string)
 }
 func (f *signInProberFake) InvalidateAgentAuthentication(string) {}
 func (f *signInProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
+	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh, Account: f.account}}, nil
 }
 
 // The hidden PTY reports no exit status: Esc, Ctrl+C or a CLI error also end
@@ -457,9 +562,9 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
-		{"kiro", "browser", []string{"login"}, false},
+		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
@@ -490,13 +595,20 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
+		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "browser", ""}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
 		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
@@ -568,9 +680,21 @@ func TestUILoginHelper(t *testing.T) {
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
+	case "kiro_already_logged_in":
+		fmt.Fprintln(os.Stderr, "error: Already logged in, please logout with kiro-cli logout first")
+		os.Exit(1)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
+	case "agy-login-help":
+		// Agy 1.5.30's `agy login --help`.
+		fmt.Println("Usage: agy login [flags]\n\nSign in to your account\n\nFlags:\n  -h            Show help\n  --help        Show help\n" +
+			"  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\n" +
+			"  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)")
+	case "agy-old-help":
+		// An Agy without a login subcommand.
+		fmt.Println("Error: unknown command \"login\"")
+		os.Exit(2)
 	}
 	os.Exit(0)
 }
@@ -656,14 +780,31 @@ func TestOpenCodeV2KeyIsImportedAndSelectedInIsolatedNativeHome(t *testing.T) {
 		t.Skip("needs /bin/sh")
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", t.TempDir())
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
 	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
+	command := svc.commandContext
+	var syncErr error
+	svc.commandContext = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		if args[1] == "switch" {
+			// A simultaneous launch after import must not switch the old
+			// account back before the user's explicit selection commits.
+			probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			syncErr = opencode.SyncV2Credentials(probe, bin, filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home"), "", nil)
+		}
+		return command(ctx, bin, args...)
+	}
 	login, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
 	if err != nil || login.Status != "succeeded" {
 		t.Fatalf("login = %+v, %v", login, err)
 	}
 	checkOpenCodeV2Import(t, *calls, capture, "anthropic", "test-secret")
+	if !errors.Is(syncErr, context.DeadlineExceeded) {
+		t.Fatalf("credential sync entered during sign-in: %v", syncErr)
+	}
 
 	// A key OpenCode 2 stored but could not select is not reported as saved:
 	// the provider's earlier credential stays in use.
@@ -686,6 +827,142 @@ func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {
 	result := awaitLogin(t, svc, started.ID, func(s LoginSnapshot) bool { return s.Status != "running" })
 	if result.Status != "failed" {
 		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestKiroBrowserLoginTreatsAlreadyLoggedInAsSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		state   domain.AgentAuthenticationState
+		account *domain.AgentAccountIdentity
+		want    string
+	}{
+		{
+			name:    "already logged in with native account",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Email: "user@example.com", Method: domain.AgentAccountMethodAccount},
+			want:    "succeeded",
+		},
+		{
+			name:    "already logged in with api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "KIRO_API_KEY"},
+			want:    "failed",
+		},
+		{
+			name:    "already logged in with command-sourced api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceCommand, Source: "kiro-cli"},
+			want:    "failed",
+		},
+		{
+			name:    "other failure",
+			mode:    "fail",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAccount},
+			want:    "failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &signInProberFake{state: tc.state, account: tc.account}, nil, t.TempDir())
+			svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+			}
+			t.Setenv("AO_TEST_UI_LOGIN", tc.mode)
+			t.Cleanup(svc.Close)
+
+			started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			var result LoginSnapshot
+			for time.Now().Before(deadline) {
+				result, err = svc.Login(t.Context(), "kiro", started.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Status != "running" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if result.Status != tc.want {
+				t.Fatalf("status = %q, want %q (%+v)", result.Status, tc.want, result)
+			}
+		})
+	}
+}
+
+type kiroWhoamiProber struct {
+	signInProberFake
+	plugin *kiro.Plugin
+}
+
+func (p *kiroWhoamiProber) EnsureAgentReadiness(ctx context.Context, _ string, _ domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+	status, account, _, err := p.plugin.AuthStatusWithDiagnostics(ctx)
+	if err != nil {
+		return domain.AgentReadinessSnapshot{}, err
+	}
+	if status == "authorized" && account.SourceKind == "" {
+		account.SourceKind = domain.AgentCredentialSourceCommand
+		account.Source = "kiro-cli"
+	}
+	state := domain.AgentAuthenticationUnauthorized
+	if status == "authorized" {
+		state = domain.AgentAuthenticationAuthorized
+	}
+	return domain.AgentReadinessSnapshot{
+		Authentication: domain.AgentAuthenticationObservation{
+			State:     state,
+			Freshness: domain.AgentReadinessFresh,
+			Account:   &account,
+		},
+	}, nil
+}
+
+func TestKiroBrowserLoginRejectsWhoamiApiKeyPayload(t *testing.T) {
+	binDir := t.TempDir()
+	binPath := binDir + "/kiro-cli"
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	originalRunner := authprobe.CmdRunner
+	authprobe.CmdRunner = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"accountType":"ApiKey"}`), nil
+	}
+	t.Cleanup(func() { authprobe.CmdRunner = originalRunner })
+
+	svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &kiroWhoamiProber{plugin: kiro.New()}, nil, t.TempDir())
+	svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+	}
+	t.Setenv("AO_TEST_UI_LOGIN", "kiro_already_logged_in")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var result LoginSnapshot
+	for time.Now().Before(deadline) {
+		result, err = svc.Login(t.Context(), "kiro", started.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != "running" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if result.Status != "failed" {
+		t.Fatalf("status = %q, want failed for ApiKey whoami payload (%+v)", result.Status, result)
 	}
 }
 

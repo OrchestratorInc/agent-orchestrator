@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"strings"
 	"testing"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
 
 func TestMCPBrowserRunHandoff(t *testing.T) {
@@ -53,10 +51,4 @@ func TestMCPBrowserRunHandoff(t *testing.T) {
 			t.Fatalf("invalid handoff reached the daemon: %#v", daemon.gotBody)
 		}
 	})
-}
-
-func TestBrowserBudgetFitsTheMCPCall(t *testing.T) {
-	if approval.BrowserCommandBudget >= browserRunMCPTimeout {
-		t.Fatalf("daemon budget %s must stay under the MCP call timeout %s", approval.BrowserCommandBudget, browserRunMCPTimeout)
-	}
 }

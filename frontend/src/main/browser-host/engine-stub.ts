@@ -6,6 +6,7 @@
 import type {
 	Annotation,
 	BrowserAutomationResult,
+	BrowserAutomationRuntime,
 	BrowserAutomationScreenshotResult,
 	BrowserReplSessionOptions,
 	PanelBrowserRuntime as PanelBrowserRuntimeContract,
@@ -86,11 +87,11 @@ export class PanelBrowserRuntime implements PanelBrowserRuntimeContract {
 
 	async dispose(): Promise<void> {}
 
-	async runAction(): Promise<BrowserAutomationResult> {
+	async runAction(..._args: Parameters<BrowserAutomationRuntime["runAction"]>): Promise<BrowserAutomationResult> {
 		throw engineUnavailableError();
 	}
 
-	async screenshot(): Promise<BrowserAutomationScreenshotResult> {
+	async screenshot(..._args: Parameters<BrowserAutomationRuntime["screenshot"]>): Promise<BrowserAutomationScreenshotResult> {
 		throw engineUnavailableError();
 	}
 }

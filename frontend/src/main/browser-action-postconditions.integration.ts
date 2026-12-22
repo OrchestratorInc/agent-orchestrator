@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
-import { app, BrowserWindow, dialog, webContents, WebContentsView } from "electron";
+import { app, BrowserWindow, dialog, WebContentsView } from "electron";
 import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
 import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
@@ -899,7 +899,6 @@ async function run(): Promise<void> {
 			const replHost = createBrowserViewHost({
 				...hostOptions,
 				agentBrowserRuntime: replRuntime,
-				enableApprovals: false,
 			});
 			// Electron's own alert/confirm box must never show for an agent-driven
 			// tab: the engine answers the dialog over DevTools, and a native box
@@ -1179,133 +1178,26 @@ async function run(): Promise<void> {
 				await replRuntime.dispose();
 			}
 
-			// 6/7. Engine-classified approvals: a benign click never asks, a risky
-			//      click asks once with its crop, a canvas point asks as unidentified,
-			//      and queued runs keep their own approval mode and context.
-			const approvalRuntime = new PanelBrowserRuntime();
-			const approvalHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: approvalRuntime });
+			// 6. Nothing asks: a payment click and a canvas point just run.
+			const clickRuntime = new PanelBrowserRuntime();
+			const clickHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: clickRuntime });
 			try {
-				const ensure = ipcHandlers.get("browser:ensure");
-				const setBounds = ipcEvents.get("browser:setBounds");
-				assert.ok(ensure && setBounds);
-				const approvalSessionId = "repl-e2e-approval";
-				const { viewId } = (await ensure({ sender: shellWebContents }, approvalSessionId)) as { viewId: string };
-				setBounds({ sender: shellWebContents }, {
-					viewId,
-					revision: 1,
-					rect: { x: 0, y: 0, width: 640, height: 480 },
-					visible: true,
-				});
-				const shopUrl = `http://127.0.0.1:${address.port}/repl-shop`;
-				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
-				type Prompt = { action: string; category: string; site?: string; element?: string; image?: string };
-				const requester = (seen: Prompt[], approved: boolean | ((p: Prompt) => boolean) = true) => ({
-					requestApproval: async (prompt: Prompt) => {
-						seen.push(prompt);
-						return { approved: typeof approved === "function" ? approved(prompt) : approved };
-					},
-				});
-				const run = (code: string, context: ReturnType<typeof requester>, mode = "risky") =>
-					approvalHost.execute(
-						approvalSessionId,
-						"run",
-						{ timeoutMs: 20_000, code, _approvalMode: mode },
-						undefined,
-						context as never,
-					) as Promise<{ ok: boolean; output: string; error?: { code?: string; message?: string } }>;
-				const count = (page: string, name: string) =>
-					`console.log(await globalThis.${page}.evaluate(() => window.${name} || 0));`;
-
-				const benign: Prompt[] = [];
-				const benignRes = await run(
-					`globalThis.__shop = await openTab(${JSON.stringify(shopUrl)});
-					await globalThis.__shop.click("#more");
-					${count("__shop", "moreClicks")}`,
-					requester(benign),
-				);
-				assert.equal(benignRes.ok, true, `benign click failed: ${JSON.stringify(benignRes)}`);
-				assert.equal(benignRes.output.trim(), "1");
-				assert.equal(benign.length, 0, `benign click must not ask: ${JSON.stringify(benign)}`);
-
-				const risky: Prompt[] = [];
-				const riskyRes = await run(`await globalThis.__shop.click("#pay"); ${count("__shop", "payClicks")}`, requester(risky));
-				assert.equal(riskyRes.ok, true, `approved risky click failed: ${JSON.stringify(riskyRes)}`);
-				assert.equal(riskyRes.output.trim(), "1");
-				assert.equal(risky.length, 1, `risky click must ask exactly once: ${JSON.stringify(risky.map((p) => p.action))}`);
-				assert.equal(risky[0]!.category, "payment");
-				assert.equal(risky[0]!.site, `http://127.0.0.1:${address.port}`);
-				assert.match(risky[0]!.element ?? "", /Pay now/);
-				assert.ok(risky[0]!.image, "risky prompt must carry the element crop");
-
-				const deniedRisky: Prompt[] = [];
-				const deniedRes = await run(`await globalThis.__shop.click("#pay");`, requester(deniedRisky, false));
-				assert.equal(deniedRes.ok, false, "denied risky click must fail the run");
-				const afterDeny = await run(count("__shop", "payClicks"), requester([]));
-				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
-				process.stdout.write("REPL 0.5.6 benign click 0 prompts, risky click 1 prompt with crop, denial passed\n");
-
-				const canvas: Prompt[] = [];
-				const canvasRes = await run(
-					`globalThis.__canvas = await openTab(${JSON.stringify(canvasUrl)});
-					await globalThis.__canvas.mouse.click(40, 40);
-					${count("__canvas", "canvasClicks")}`,
-					requester(canvas),
-				);
-				assert.equal(canvasRes.ok, true, `approved canvas click failed: ${JSON.stringify(canvasRes)}`);
-				assert.equal(canvasRes.output.trim(), "1");
-				assert.equal(canvas.length, 1, `canvas click must ask once: ${JSON.stringify(canvas)}`);
-				assert.ok(["unidentified", "script"].includes(canvas[0]!.category), `canvas category ${canvas[0]!.category}`);
-				process.stdout.write("REPL 0.5.6 canvas mouse.click unidentified approval passed\n");
-
-				// A risky run waits on its prompt; a queued run in "off" mode must not
-				// inherit the first run's mode or reach its approval handler.
-				const first: Prompt[] = [];
-				const second: Prompt[] = [];
-				let releaseFirst!: () => void;
-				const firstGate = new Promise<void>((resolve) => {
-					releaseFirst = resolve;
-				});
-				const firstRun = run(`await globalThis.__shop.click("#pay"); console.log("first");`, {
-					requestApproval: async (prompt: Prompt) => {
-						first.push(prompt);
-						await firstGate;
-						return { approved: true };
-					},
-				});
-				while (first.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
-				const shopContents = () => webContents.getAllWebContents().find((contents) => contents.getURL() === shopUrl);
-				const payClicksOnPage = async () =>
-					Number(await shopContents()!.executeJavaScript("window.payClicks || 0"));
-				const payClicksBefore = await payClicksOnPage();
-				const secondRun = run(
-					`await globalThis.__shop.click("#pay"); console.log("second");`,
-					requester(second),
-				);
-				await new Promise((resolve) => setTimeout(resolve, 1_000));
-				assert.equal(second.length, 0, "a queued run must not reach approvals while the first run's prompt is open");
-				assert.equal(
-					await payClicksOnPage(),
-					payClicksBefore,
-					"nothing may act on the page while the first run's approval prompt is open",
-				);
-				releaseFirst();
-				const [firstRes, secondRes] = await Promise.all([firstRun, secondRun]);
-				assert.equal(firstRes.output.trim(), "first");
-				assert.equal(secondRes.output.trim(), "second");
-				assert.equal(first.length, 1);
-				assert.equal(second.length, 1, "the queued risky run prompts with its own context after the first run");
-				assert.equal(second[0]!.category, "payment");
-				assert.equal(await payClicksOnPage(), payClicksBefore + 2);
-				const offPrompts: Prompt[] = [];
-				await run(`await globalThis.__shop.click("#pay");`, requester(offPrompts), "off");
-				assert.equal(offPrompts.length, 0, "an off-mode run never prompts (mode is per run)");
-				process.stdout.write("REPL 0.5.6 queued runs keep their own approval mode and context passed\n");
-
-				await approvalHost.execute(approvalSessionId, "__destroy-session");
+				const res = (await clickHost.execute("repl-e2e-clicks", "run", {
+					timeoutMs: 20_000,
+					code: `const shop = await openTab(${JSON.stringify(`http://127.0.0.1:${address.port}/repl-shop`)});
+						await shop.click("#pay");
+						const canvas = await openTab(${JSON.stringify(`http://127.0.0.1:${address.port}/repl-canvas`)});
+						await canvas.mouse.click(40, 40);
+						console.log(await shop.evaluate(() => window.payClicks), await canvas.evaluate(() => window.canvasClicks));`,
+				})) as { ok: boolean; output: string };
+				assert.equal(res.ok, true, `unprompted clicks failed: ${JSON.stringify(res)}`);
+				assert.equal(res.output.trim(), "1 1");
+				process.stdout.write("REPL 0.5.6 payment and canvas clicks run without a prompt passed\n");
+				await clickHost.execute("repl-e2e-clicks", "__destroy-session");
 			} finally {
-				approvalHost.destroyAll();
-				await approvalHost.dispose();
-				await approvalRuntime.dispose();
+				clickHost.destroyAll();
+				await clickHost.dispose();
+				await clickRuntime.dispose();
 			}
 		}
 

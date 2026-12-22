@@ -19,6 +19,10 @@
 		"noUnusedParameters": true,
 		"noImplicitReturns": true,
 		"noFallthroughCasesInSwitch": true,
+		"noImplicitOverride": true,
+		"noUncheckedSideEffectImports": true,
+		"allowUnreachableCode": false,
+		"allowUnusedLabels": false,
 		"paths": {
 			"@/*": ["./src/renderer/*"],
 			"@ao/browser-engine-optional": ["./src/main/browser-host/engine-stub.ts"],

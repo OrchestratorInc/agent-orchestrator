@@ -51,11 +51,11 @@ const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 describe("desktop command admission", () => {
 	it.each([1_000, 12_000, 15_000, 21_000, 120_000, undefined])("bounds only the queue for timeout %s and never runs an expired write", async timeout => {
-		const approval = { action: "click", category: "submit", reason: "PRIVATE-REASON" };
+		const gate = deferred();
 		const ran: string[] = [];
-		const h = setup(async (command, _, ctx) => {
+		const h = setup(async command => {
 			ran.push(command.requestId);
-			if (command.requestId === "first") await ctx!.requestApproval(approval);
+			if (command.requestId === "first") await gate.promise;
 			return { ok: true };
 		});
 		h.run("first", 1000);
@@ -74,7 +74,7 @@ describe("desktop command admission", () => {
 		} }]);
 		expect(h.results("first")).toEqual([]);
 		await tick(50_000);
-		h.send({ type: "approval-reply", checkId: h.frames.find(f => f.type === "approval-check")!.checkId, approved: false });
+		gate.release();
 		h.run("next");
 		await tick();
 		expect(ran).toEqual(["first", "other", "next"]);
@@ -167,77 +167,8 @@ describe("desktop command admission", () => {
 		expect(h.results("destroy")).toMatchObject([{ ok: true }]);
 	});
 
-	it("accounts overlapping approval checks once and gives the next script its full execution budget", async () => {
-		const gate = deferred();
-		const h = setup(async (c, _, ctx) => {
-			if (c.requestId === "first") {
-				const check = { action: "click", category: "submit", reason: "PRIVATE-REASON" };
-				await Promise.all([ctx!.requestApproval(check), ctx!.requestApproval(check)]);
-			} else {
-				expect(c.args?.timeoutMs).toBe(15_000);
-				await gate.promise;
-			}
-			return { ok: true, durationMs: 999 };
-		});
-		h.run("first");
-		await tick(1000);
-		h.run("second", 15_000);
-		const checks = h.frames.filter(f => f.type === "approval-check");
-		await tick(5000);
-		h.send({ type: "approval-reply", checkId: checks[0]!.checkId, approved: false });
-		await tick(5005);
-		h.send({ type: "approval-reply", checkId: checks[1]!.checkId, approved: false });
-		await tick(12_000);
-		gate.release();
-		await tick();
-		expect(h.results("second")).toMatchObject([{ ok: true }]);
-		expect(h.timings()).toMatchObject([
-			{ requestId: "first", queueMs: 0, approvalMs: 11005, approvalChecks: 2, dispatchMs: 11005 },
-			{ requestId: "second", queueMs: 10005, approvalMs: 0, approvalChecks: 0, dispatchMs: 12000 },
-		]);
-		expect(h.logs.join(" ")).not.toContain("PRIVATE");
-	});
-	it("does not revive a request cancelled during the second approval or admit the next until cleanup", async () => {
-		const cleanup = deferred();
-		const ran: string[] = [];
-		const effects: string[] = [];
-		const h = setup(async (c, _, ctx) => {
-			ran.push(c.requestId);
-			const check = { action: "click", category: "submit" };
-			try {
-				if (c.requestId === "old") await ctx!.requestApproval(check);
-				if ((await ctx!.requestApproval(check)).approved) effects.push(c.requestId);
-			} finally {
-				if (c.requestId === "old") await cleanup.promise;
-			}
-		});
-		const checks = () => h.frames.filter(f => f.type === "approval-check");
-		h.run("old");
-		await tick(90_000);
-		h.send({ type: "approval-reply", checkId: checks()[0]!.checkId, approved: false, timedOut: true });
-		await tick(84_644);
-		h.send({ type: "cancel", requestId: "old" });
-		h.run("new");
-		await tick(40);
-		expect(ran).toEqual(["old"]);
-		cleanup.release();
-		await tick();
-		expect(ran).toEqual(["old", "new"]);
-		h.send({ type: "approval-reply", checkId: checks()[1]!.checkId, approved: true });
-		await tick();
-		expect(effects).toEqual([]);
-		expect(h.results("new")).toEqual([]);
-		h.send({ type: "approval-reply", checkId: checks()[2]!.checkId, approved: false });
-		await tick();
-		expect(effects).toEqual([]);
-		expect(h.results("old")).toHaveLength(1);
-		expect(h.timings()[0]).toMatchObject({
-			outcome: "cancelled", approvalMs: 174644, approvalChecks: 2, dispatchMs: 174684, cancelToSettleMs: 40,
-		});
-	});
-
-	it("drops all waiting payloads, deadlines and pending approvals on disconnect", async () => {
-		const h = setup(async (_, __, ctx) => ctx!.requestApproval({ action: "click", category: "submit" }));
+	it("drops all waiting payloads, and deadlines on disconnect", async () => {
+		const h = setup((_, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
 		h.run("active");
 		await tick();
 		h.run("queued", 500);
@@ -246,7 +177,6 @@ describe("desktop command admission", () => {
 		await tick(5000);
 		expect(h.results("queued")).toHaveLength(1);
 		expect(h.results("active")).toHaveLength(1);
-		expect(h.frames.filter(f => f.type === "approval-check")).toHaveLength(1);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import net from "node:net";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
@@ -86,7 +87,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ requestId: "r1" }),
 				expect.any(AbortSignal),
-				expect.objectContaining({ requestApproval: expect.any(Function) }),
+				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		await vi.waitFor(() =>
@@ -96,6 +97,28 @@ describe("browser runtime link", () => {
 				ok: true,
 				result: { text: "button Save [ref=e1]" },
 			}),
+		);
+	});
+
+	it("runs a command whose empty session ID the daemon left out", async () => {
+		const execute = vi.fn(async () => []);
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const handle = connectBrowserRuntime(await listen(server), { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "command", requestId: "r1", action: "__computer-use-tools" })}\n`);
+
+		await vi.waitFor(() =>
+			expect(execute).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: "r1", sessionId: "" }),
+				expect.any(AbortSignal),
+				expect.anything(),
+			),
 		);
 	});
 
@@ -242,7 +265,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ args: { text: "café 🎉" } }),
 				expect.any(AbortSignal),
-				expect.objectContaining({ requestApproval: expect.any(Function) }),
+				expect.objectContaining({ receivedAt: expect.any(Number) }),
 			),
 		);
 		serverSocket!.destroy();
@@ -662,140 +685,34 @@ describe("browser runtime link", () => {
 		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
 	});
 
-	it("multiplexes v4 approval-check / approval-reply with ping/pong while a command runs", async () => {
-		let serverSocket: net.Socket | null = null;
-		const received: Array<Record<string, unknown>> = [];
+	it("dials through a supplied stream, sends rows in the hello, and sends row changes", async () => {
+		const toDaemon = new PassThrough();
+		const fromDaemon = new PassThrough();
+		const lines: unknown[] = [];
 		let inbound = "";
-		const address = await listen(
-			net.createServer((socket) => {
-				serverSocket = socket;
-				ackHello(socket);
-				socket.on("data", (chunk) => {
-					inbound += chunk.toString("utf8");
-					const lines = inbound.split("\n");
-					inbound = lines.pop() ?? "";
-					for (const line of lines) {
-						if (!line.trim()) continue;
-						const parsed = JSON.parse(line) as Record<string, unknown>;
-						received.push(parsed);
-						if (parsed.type === "approval-check") {
-							// A ping while approval is pending confirms out-of-band pongs keep flowing.
-							socket.write(`${JSON.stringify({ type: "ping" })}\n`);
-							socket.write(
-								`${JSON.stringify({
-									type: "approval-reply",
-									checkId: parsed.checkId,
-									approved: false,
-									needImage: true,
-									code: "BROWSER_ACTION_DENIED",
-									reason: "denied",
-								})}\n`,
-							);
-						}
-					}
-				});
-			}),
-		);
-
-		const handle = connectBrowserRuntime(address, {
-			execute: async (_command, signal, context) => {
-				expect(context?.requestApproval).toBeTypeOf("function");
-				const reply = await context!.requestApproval(
-					{
-						site: "https://shop.example",
-						url: "https://shop.example/checkout",
-						action: 'Click "Pay now" on shop.example',
-						category: "payment",
-						reason: "It reads like a payment.",
-						element: 'button "Pay now"',
-						image: "crop-b64",
-					},
-					signal,
-				);
-				// Unknown reply fields such as a stale needImage are dropped.
-				expect(reply).toEqual({ approved: false, code: "BROWSER_ACTION_DENIED", reason: "denied" });
-				return { ok: true };
+		toDaemon.on("data", (chunk: Buffer) => {
+			inbound += chunk.toString("utf8");
+			for (let newline = inbound.indexOf("\n"); newline >= 0; newline = inbound.indexOf("\n")) {
+				lines.push(JSON.parse(inbound.slice(0, newline)));
+				inbound = inbound.slice(newline + 1);
+			}
+		});
+		const stream = new Duplex({
+			read() {},
+			write(chunk, _encoding, callback) {
+				toDaemon.write(chunk);
+				callback();
 			},
 		});
+		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
+		const dial = vi.fn(() => stream);
+		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
 		handles.push(handle);
-		await until(() => handle.state.connected, "connected");
-
-		serverSocket!.write(
-			`${JSON.stringify({ type: "command", requestId: "run-1", sessionId: "s1", action: "run", args: { code: "1" } })}\n`,
-		);
-
-		await vi.waitFor(() =>
-			expect(received).toContainEqual({
-				type: "result",
-				requestId: "run-1",
-				ok: true,
-				result: { ok: true },
-			}),
-		);
-		expect(received).toContainEqual({ type: "pong" });
-		const checks = received.filter((m) => m.type === "approval-check");
-		expect(checks).toHaveLength(1);
-		expect(checks[0]).toMatchObject({
-			requestId: "run-1",
-			sessionId: "s1",
-			site: "https://shop.example",
-			category: "payment",
-			element: 'button "Pay now"',
-			image: "crop-b64",
-		});
-	});
-
-	it("rejects pending approval-check requests on cancel and disconnect", async () => {
-		let serverSocket: net.Socket | null = null;
-		const received: Array<Record<string, unknown>> = [];
-		let inbound = "";
-		const address = await listen(
-			net.createServer((socket) => {
-				serverSocket = socket;
-				ackHello(socket);
-				socket.on("data", (chunk) => {
-					inbound += chunk.toString("utf8");
-					const lines = inbound.split("\n");
-					inbound = lines.pop() ?? "";
-					for (const line of lines) {
-						if (line.trim()) received.push(JSON.parse(line) as Record<string, unknown>);
-					}
-				});
-			}),
-		);
-
-		let cancelErr: unknown;
-		let disconnectErr: unknown;
-		const handle = connectBrowserRuntime(address, {
-			execute: async (command, signal, context) => {
-				try {
-					await context!.requestApproval(
-						{ category: "script", action: "Send POST request to example.com", url: "https://example.com" },
-						signal,
-					);
-				} catch (error) {
-					if (command.requestId === "run-cancel") cancelErr = error;
-					else disconnectErr = error;
-					throw error;
-				}
-				return {};
-			},
-		});
-		handles.push(handle);
-		await until(() => handle.state.connected, "connected");
-
-		serverSocket!.write(
-			`${JSON.stringify({ type: "command", requestId: "run-cancel", sessionId: "s1", action: "run", args: {} })}\n`,
-		);
-		await vi.waitFor(() => expect(received.some((m) => m.type === "approval-check" && m.requestId === "run-cancel")).toBe(true));
-		serverSocket!.write(`${JSON.stringify({ type: "cancel", requestId: "run-cancel" })}\n`);
-		await vi.waitFor(() => expect((cancelErr as { code?: string })?.code).toBe("BROWSER_COMMAND_CANCELED"));
-
-		serverSocket!.write(
-			`${JSON.stringify({ type: "command", requestId: "run-drop", sessionId: "s1", action: "run", args: {} })}\n`,
-		);
-		await vi.waitFor(() => expect(received.some((m) => m.type === "approval-check" && m.requestId === "run-drop")).toBe(true));
-		serverSocket!.destroy();
-		await vi.waitFor(() => expect((disconnectErr as { code?: string })?.code).toBe("BROWSER_COMMAND_CANCELED"));
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 4, rows: ["browser"] }));
+		expect(dial).toHaveBeenCalledOnce();
+		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		await handle.sendRows(["browser", "screen"]);
+		expect(lines).toContainEqual({ type: "rows", rows: ["browser", "screen"] });
 	});
 });

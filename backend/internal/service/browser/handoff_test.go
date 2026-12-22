@@ -35,7 +35,7 @@ func (n *recordingNotifier) Resolve(_ context.Context, res ports.NotificationRes
 
 func TestRunHandoffValidationAndTargets(t *testing.T) {
 	panel := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: browserruntime.ProtocolVersion}}
-	svc, _, token := newRunTestService(t, panel, "proj")
+	svc, token := newRunTestService(t, panel, "proj")
 
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"handoff": "  Sign in  "}); err != nil {
 		t.Fatalf("handoff run: %v", err)
@@ -92,7 +92,7 @@ func TestHandoffNotifiesOnlyAfterTheDelayAndResolves(t *testing.T) {
 	}
 	intent := notes.notified[0]
 	if intent.Type != domain.NotificationNeedsInput || intent.SessionID != "s1" || intent.SessionDisplayName != "Fix login" ||
-		!strings.HasPrefix(intent.SourceKey, "browser_handoff:s1:") || notes.resolved[0].SourceKey != intent.SourceKey {
+		!strings.HasPrefix(intent.SourceKey, "browser_handoff:s1:") || notes.resolved[0].SessionID != "s1" || notes.resolved[0].Type != intent.Type {
 		t.Fatalf("intent=%+v resolved=%+v", intent, notes.resolved[0])
 	}
 }

@@ -3,6 +3,7 @@ import type { BrowserControl, Hold, HoldEnd } from "./browser-control";
 import { browserError, throwIfAborted } from "./utils";
 
 type Execute = ReturnType<typeof createAgentCommandExecutor>;
+type GatedExecute = (...args: [...Parameters<Execute>, context?: { receivedAt?: number }]) => ReturnType<Execute>;
 
 export type AgentGateHost = {
   control: BrowserControl;
@@ -30,10 +31,10 @@ export const HANDOFF_REASON_MAX = 300;
  * `browser_run` gets a result with a trusted `notice` (not an error): it was
  * interrupted, not broken. Other actions fail with a code.
  */
-export function gateAgentCommands(execute: Execute, host: AgentGateHost): Execute {
+export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedExecute {
   const { control, pageUrl } = host;
   return async (sessionId, action, args = {}, signal, context) => {
-    if (UNGATED.has(action)) return execute(sessionId, action, args, signal, context);
+    if (UNGATED.has(action)) return execute(sessionId, action, args, signal);
     const missed = control.hold(sessionId) ? undefined : control.claimReturn(sessionId, context?.receivedAt);
     if (missed) {
       const notice = `The user took over the browser for ${Math.round((missed.endedAt - missed.since) / 1000)} s and gave it back. This command did not run. ${AFTER_RETURN}`;
@@ -48,7 +49,7 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): Execut
     if (started) {
       const both = signal ? AbortSignal.any([signal, taken]) : taken;
       try {
-        const result = await execute(sessionId, action, args, both, context);
+        const result = await execute(sessionId, action, args, both);
         if (!taken.aborted) return result;
       } catch (error) {
         if (!taken.aborted) throw error;

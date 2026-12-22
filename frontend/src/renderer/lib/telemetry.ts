@@ -18,8 +18,6 @@ import {
 import { sanitizeSensitiveString } from "../../shared/telemetry-text";
 import { ONBOARDING_EVENTS, onboardingRateLimitKey, sanitizeOnboardingProperties } from "./onboarding-telemetry-schema";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
-import { CHAT_FIRST_KILL_SWITCH_FLAG, onboardingVariant } from "./onboarding-experiment";
-import { APP_HIGHLIGHT_TARGETS } from "../../shared/app-highlight";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
@@ -36,6 +34,7 @@ import { reserveException } from "./reported-errors";
 import { installRendererErrorHandlers } from "../../shared/renderer-error-handlers";
 import { launchProperties, takeLaunchStart } from "./launch-telemetry";
 import { PERFORMANCE_EVENTS, sanitizePerformanceProperties } from "./performance-telemetry-properties";
+import { archiveOnMergeSnapshot } from "./archive-on-merge-snapshot";
 import { DAEMON_EXIT_REASONS } from "../../shared/daemon-exit-reason";
 import { EXIT_FEEDBACK_EVENTS, sanitizeExitFeedbackProperties } from "../../shared/exit-feedback";
 
@@ -53,6 +52,8 @@ const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
 // without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
 const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
 const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
+const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
+export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -389,37 +390,6 @@ async function readUpdateSettingsForTelemetry(): Promise<{ channel?: unknown; fe
 	} catch {
 		return null;
 	}
-}
-
-/**
- * `onboarding_variant` on every onboarding event and on ao.projects.added once
- * the install was exposed to the chat-first test, so each insight splits by
- * variant with no join. Read from local storage, never from the caller.
- */
-export function withOnboardingVariant(event: string, properties: TelemetryProperties): TelemetryProperties {
-	if (!event.startsWith("ao.onboarding.") && event !== "ao.projects.added") return properties;
-	const variant = onboardingVariant();
-	return variant ? { ...properties, onboarding_variant: variant } : properties;
-}
-
-/**
- * The chat-first test's off switch: true only when PostHog has loaded the
- * `onboarding-chat-first` flag and it is off. A missing flag, flags not loaded
- * yet, or no client at all leave the choice to the cohort.
- */
-export function onboardingChatKillSwitchOff(): boolean {
-	if (!posthogReady || analyticsOptedOut) return false;
-	try {
-		return posthog.getFeatureFlag(CHAT_FIRST_KILL_SWITCH_FLAG) === false;
-	} catch {
-		return false;
-	}
-}
-
-/** The install's 0-99 experiment bucket, once telemetry has started. */
-export function experimentCohort(): number | undefined {
-	const cohort = telemetryContext.experiment_cohort;
-	return typeof cohort === "number" ? cohort : undefined;
 }
 
 export function withTelemetryContext(properties: TelemetryProperties): TelemetryProperties {
@@ -1111,7 +1081,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 
 // Values the cloud funnel events may carry. Anything outside a vocabulary is
 // reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
+const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "boat", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
 const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
@@ -1314,7 +1284,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1416,6 +1386,7 @@ export async function sanitizeRendererProperties(
 			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
 				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
 			}
+			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1440,11 +1411,12 @@ export async function sanitizeRendererProperties(
 			if (source) safe.source = source;
 			break;
 		}
-		case "ao.app.highlight_shown":
-			if (typeof properties?.target === "string" && (APP_HIGHLIGHT_TARGETS as readonly string[]).includes(properties.target)) safe.target = properties.target;
-			if (properties?.source === "onboarding_chat" || properties?.source === "session") safe.source = properties.source;
-			if (properties?.outcome === "clicked" || properties?.outcome === "timed_out" || properties?.outcome === "not_visible") safe.outcome = properties.outcome;
+		case "ao.sessions.archive_on_merge_changed": {
+			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
+			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
+			if (source) safe.source = source;
 			break;
+		}
 		case "ao.exit_feedback.shown":
 		case "ao.exit_feedback.answered":
 		case "ao.exit_feedback.dismissed":
@@ -1800,15 +1772,10 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		// UI content stays masked. before_send adds the clicked control's existing
-		// data-telemetry-id as control_id; there is no second label system.
-		autocapture: {
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		},
+		autocapture: false,
 		mask_all_text: true,
 		mask_all_element_attributes: true,
-		rageclick: true,
+		rageclick: false,
 		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
@@ -2015,6 +1982,7 @@ export async function initTelemetry(): Promise<boolean> {
 							await sanitizeRendererProperties("ao.app.active", {
 								channel: "renderer",
 								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								archive_on_merge: archiveOnMergeSnapshot(),
 								...(await heartbeatSessionStates()),
 							}),
 						),
@@ -2080,7 +2048,7 @@ export function captureRendererEventOnUnload(event: string, properties?: Record<
 	const sanitizedProperties = isPerformanceEvent ? sanitizePerformanceProperties(event, properties) : sanitizeOnboardingProperties(event, properties);
 	if (!reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) return false;
 	try {
-		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(withOnboardingVariant(event, sanitizedProperties)), { send_instantly: true, transport: "sendBeacon" }));
+		return Boolean(posthog.capture(postHogEventName(event), withTelemetryContext(sanitizedProperties), { send_instantly: true, transport: "sendBeacon" }));
 	} catch {
 		return false;
 	}
@@ -2144,7 +2112,7 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		}
 	}
 	if (storage && event === "ao.updates.downloaded") clearUpdateFailures(storage, sanitizedProperties.to_version);
-	const safeProperties = withTelemetryContext(withOnboardingVariant(event, sanitizedProperties));
+	const safeProperties = withTelemetryContext(sanitizedProperties);
 	let captured = false;
 	try {
 		exitFeedbackHandedOff = false;
@@ -2176,6 +2144,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 			: source === "script-load" ? "RENDERER_SCRIPT_LOAD_FAILED"
 			: source === "unhandledrejection" ? "UNHANDLED_REJECTION" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	}, event);
 }

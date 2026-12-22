@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -25,10 +26,9 @@ import (
 
 const (
 	// ProtocolVersion identifies the daemon-to-Electron browser bridge contract.
-	// v3 adds broker-issued ping frames answered by pong; v4 adds bidirectional
-	// approval-check / approval-reply frames during in-flight commands; v2 peers
-	// (desktop builds older than the heartbeat) are still accepted and simply
-	// not probed.
+	// v3 adds broker-issued ping frames answered by pong; v4 adds the
+	// "run" command; v2 peers (desktop builds older than the heartbeat) are
+	// still accepted and simply not probed.
 	ProtocolVersion = 4
 	// minLivenessProtocolVersion is the oldest protocol that answers ping frames.
 	minLivenessProtocolVersion = 3
@@ -54,7 +54,7 @@ func ReadRuntimeToken(r io.Reader) (string, error) {
 	const maxTokenBytes = 256
 	line, err := bufio.NewReader(io.LimitReader(r, maxTokenBytes+1)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return "", fmt.Errorf("read browser runtime token: %w", err)
+		return "", errors.Errorf("read browser runtime token: %w", err)
 	}
 	token := strings.TrimSpace(line)
 	if token == "" {
@@ -79,8 +79,7 @@ var ErrReconnecting = errors.New("browser runtime is reconnecting")
 var ErrUnresponsive = errors.New("browser runtime is unresponsive")
 
 // ErrProtocolUpgradeRequired indicates that the connected desktop runtime speaks
-// an older wire protocol that does not support the requested action (such as
-// protocol v4 mid-run approval checks for "run").
+// an older wire protocol without the requested action ("run" needs v4).
 var ErrProtocolUpgradeRequired = errors.New("browser runtime protocol upgrade required")
 
 // livenessConfig tunes the broker heartbeat. A runtime whose desktop process
@@ -109,34 +108,9 @@ type Status struct {
 	ProtocolVersion int
 	// Target is set by the session router: which browser the session uses.
 	Target string
+	// RunsOn names the lending Mac while one serves this runtime.
+	RunsOn string
 }
-
-// ApprovalCheckRequest is a mid-command approval prompt sent by a v4 runtime
-// after the browser engine has classified the action as needing the user.
-type ApprovalCheckRequest struct {
-	CheckID   string           `json:"checkId"`
-	RequestID string           `json:"requestId"`
-	SessionID domain.SessionID `json:"sessionId"`
-	Site      string           `json:"site,omitempty"`
-	URL       string           `json:"url,omitempty"`
-	PageTitle string           `json:"pageTitle,omitempty"`
-	Action    string           `json:"action"`
-	Category  string           `json:"category"`
-	Reason    string           `json:"reason,omitempty"`
-	Element   string           `json:"element,omitempty"`
-	Image     string           `json:"image,omitempty"`
-}
-
-// ApprovalCheckReply is the daemon's decision returned in an approval-reply frame.
-type ApprovalCheckReply struct {
-	Approved bool   `json:"approved"`
-	TimedOut bool   `json:"timedOut,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-}
-
-// ApprovalHandler decides a mid-command approval check from a v4 runtime.
-type ApprovalHandler func(ctx context.Context, req ApprovalCheckRequest) (ApprovalCheckReply, error)
 
 // Command is one session-scoped operation sent to the Electron browser runtime.
 type Command struct {
@@ -179,15 +153,7 @@ type wireMessage struct {
 	OK            bool                   `json:"ok,omitempty"`
 	Result        json.RawMessage        `json:"result,omitempty"`
 	Error         *CommandError          `json:"error,omitempty"`
-}
-
-type approvalReplyWireMessage struct {
-	Type     string `json:"type"`
-	CheckID  string `json:"checkId"`
-	Approved bool   `json:"approved"`
-	TimedOut bool   `json:"timedOut,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	Rows          []string               `json:"rows,omitempty"`
 }
 
 type pendingResult struct {
@@ -210,21 +176,28 @@ type pendingCommand struct {
 type Broker struct {
 	log *slog.Logger
 
-	mu                sync.Mutex
-	conn              net.Conn
-	connectedAt       time.Time
-	pending           map[string]*pendingCommand
-	writeGate         chan struct{}
-	connectionChanged chan struct{}
-	token             string
-	transport         string
-	client            string
-	clientVersion     string
-	protocolVersion   int
-	verifyPeer        func(net.Conn) error
-	approvalHandler   ApprovalHandler
-	exclusive         bool
-	pongAt            time.Time
+	mu                    sync.Mutex
+	conn                  net.Conn
+	connDone              chan struct{}
+	closeConnDone         func()
+	connGen               uint64
+	connectedAt           time.Time
+	pending               map[string]*pendingCommand
+	pendingForceDestroys  map[domain.SessionID]struct{}
+	drainingForceDestroys bool
+	writeGate             chan struct{}
+	writing               net.Conn
+	connectionChanged     chan struct{}
+	token                 string
+	transport             string
+	client                string
+	clientVersion         string
+	protocolVersion       int
+	verifyPeer            func(net.Conn) error
+	exclusive             bool
+	pongAt                time.Time
+	onRows                func(net.Conn, []string)
+	admit                 func(net.Conn, []string) bool
 
 	liveness livenessConfig
 }
@@ -240,7 +213,16 @@ func New(log *slog.Logger, token ...string) *Broker {
 	if len(token) > 0 {
 		runtimeToken = token[0]
 	}
-	return &Broker{log: log, pending: make(map[string]*pendingCommand), writeGate: gate, connectionChanged: make(chan struct{}), token: runtimeToken, transport: TransportElectron, liveness: defaultLiveness}
+	return &Broker{
+		log:                  log,
+		pending:              make(map[string]*pendingCommand),
+		pendingForceDestroys: make(map[domain.SessionID]struct{}),
+		writeGate:            gate,
+		connectionChanged:    make(chan struct{}),
+		token:                runtimeToken,
+		transport:            TransportElectron,
+		liveness:             defaultLiveness,
+	}
 }
 
 // TransportElectron is the desktop app's WebContentsView runtime.
@@ -272,12 +254,36 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 	b.mu.Unlock()
 }
 
-// SetApprovalHandler installs the daemon handler that answers mid-command
-// approval-check frames from protocol v4 runtimes.
-func (b *Broker) SetApprovalHandler(fn ApprovalHandler) {
+// OnRows is called with the connection and the rows a lending runtime reports
+// in its hello and in every later rows message. Call before ServeConn.
+func (b *Broker) OnRows(fn func(conn net.Conn, rows []string)) {
 	b.mu.Lock()
-	b.approvalHandler = fn
+	b.onRows = fn
 	b.mu.Unlock()
+}
+
+// OnHello decides whether a connection whose hello is valid replaces the
+// current one; false refuses it. Call before ServeConn.
+func (b *Broker) OnHello(admit func(conn net.Conn, rows []string) bool) {
+	b.mu.Lock()
+	b.admit = admit
+	b.mu.Unlock()
+}
+
+func (b *Broker) reportRows(conn net.Conn, rows []string) {
+	b.mu.Lock()
+	fn := b.onRows
+	b.mu.Unlock()
+	if fn != nil {
+		fn(conn, rows)
+	}
+}
+
+// ServeConn serves one already-accepted runtime connection and returns when it ends.
+func (b *Broker) ServeConn(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b.serveConn(ctx, conn)
 }
 
 // NewToken returns a per-daemon-launch secret used to authenticate the desktop
@@ -285,7 +291,7 @@ func (b *Broker) SetApprovalHandler(fn ApprovalHandler) {
 func NewToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate browser runtime token: %w", err)
+		return "", errors.Errorf("generate browser runtime token: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
@@ -357,12 +363,20 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 			cancelErr = cmdCtx.Err()
 		}
 		b.removePending(requestID)
-		if !canceled {
-			b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
+		if ctx.Err() == nil {
+			// A connection detached mid-write already answered this command.
+			select {
+			case result := <-resultCh:
+				if result.err != nil {
+					return Result{}, result.err
+				}
+			default:
+			}
 		}
 		if canceled {
 			return Result{}, cancelErr
 		}
+		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
@@ -395,7 +409,7 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		if err != nil {
 			b.log.Warn("browser runtime cancel frame failed", "requestId", requestID, "err", err)
 			if outcome == writePartial {
-				b.disconnect(conn, fmt.Errorf("write browser cancel: %w", err))
+				b.disconnect(conn, errors.Errorf("write browser cancel: %w", err))
 			}
 		}
 		return Result{}, cmdCtx.Err()
@@ -436,6 +450,104 @@ func (b *Broker) DestroySession(ctx context.Context, sessionID domain.SessionID)
 	return err
 }
 
+// ForceDestroySession tears down sessionID's browser view even if it is currently visible.
+func (b *Broker) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	b.mu.Lock()
+	gen := b.connGen
+	b.mu.Unlock()
+	_, err := b.Execute(ctx, sessionID, "__destroy-session", map[string]any{"force": true})
+	if err == nil {
+		b.clearPendingForceDestroy(sessionID)
+		return nil
+	}
+	b.queuePendingForceDestroy(sessionID, gen)
+	if errors.Is(err, ErrUnavailable) {
+		return nil
+	}
+	return err
+}
+
+func (b *Broker) clearPendingForceDestroy(sessionID domain.SessionID) {
+	b.mu.Lock()
+	delete(b.pendingForceDestroys, sessionID)
+	b.mu.Unlock()
+}
+
+func (b *Broker) queuePendingForceDestroy(sessionID domain.SessionID, failedGen uint64) {
+	b.mu.Lock()
+	if b.pendingForceDestroys == nil {
+		b.pendingForceDestroys = make(map[domain.SessionID]struct{})
+	}
+	b.pendingForceDestroys[sessionID] = struct{}{}
+	if b.conn != nil && b.connGen != failedGen {
+		b.triggerPendingForceDestroyDrainLocked()
+	}
+	b.mu.Unlock()
+}
+
+func (b *Broker) triggerPendingForceDestroyDrainLocked() {
+	if b.conn == nil || b.drainingForceDestroys || len(b.pendingForceDestroys) == 0 {
+		return
+	}
+	b.drainingForceDestroys = true
+	conn := b.conn
+	connDone := b.connDone
+	go b.drainPendingForceDestroys(conn, connDone)
+}
+
+func (b *Broker) drainPendingForceDestroys(conn net.Conn, connDone <-chan struct{}) {
+	attempted := make(map[domain.SessionID]struct{})
+	for {
+		b.mu.Lock()
+		if b.conn != conn {
+			b.drainingForceDestroys = false
+			if b.conn != nil && len(b.pendingForceDestroys) > 0 {
+				b.triggerPendingForceDestroyDrainLocked()
+			}
+			b.mu.Unlock()
+			return
+		}
+		batch := make([]domain.SessionID, 0, len(b.pendingForceDestroys))
+		for id := range b.pendingForceDestroys {
+			if _, seen := attempted[id]; !seen {
+				batch = append(batch, id)
+			}
+		}
+		if len(batch) == 0 {
+			b.drainingForceDestroys = false
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+
+		for _, id := range batch {
+			attempted[id] = struct{}{}
+			callCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			stopWatch := make(chan struct{})
+			go func() {
+				select {
+				case <-connDone:
+					cancel()
+				case <-stopWatch:
+				}
+			}()
+			_, err := b.Execute(callCtx, id, "__destroy-session", map[string]any{"force": true})
+			close(stopWatch)
+			cancel()
+			if err == nil {
+				b.clearPendingForceDestroy(id)
+				continue
+			}
+			b.mu.Lock()
+			stillSame := b.conn == conn
+			b.mu.Unlock()
+			if !stillSame {
+				break
+			}
+		}
+	}
+}
+
 // Serve accepts Electron runtime connections until ctx is cancelled. A new
 // valid runtime replaces an older connection and fails its in-flight commands;
 // this makes renderer reload/restart recovery deterministic.
@@ -450,7 +562,7 @@ func (b *Broker) Serve(ctx context.Context, ln net.Listener) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil //nolint:nilerr // listener closure is the expected shutdown path
 			}
-			return fmt.Errorf("accept browser runtime: %w", err)
+			return errors.Errorf("accept browser runtime: %w", err)
 		}
 		go b.serveConn(ctx, conn)
 	}
@@ -490,6 +602,14 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	b.mu.Lock()
+	admit := b.admit
+	b.mu.Unlock()
+	if admit != nil && !admit(conn, hello.Rows) {
+		_ = writeHelloReply(conn, wireMessage{Type: "hello-rejected", Error: errRuntimeBusy})
+		_ = conn.Close()
+		return
+	}
 	_ = conn.SetReadDeadline(time.Time{})
 	// Nothing else can write to conn until it is published below, so hello-ok is
 	// always the first frame the runtime reads.
@@ -508,8 +628,16 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	connDone := make(chan struct{})
+	closeConnDone := sync.OnceFunc(func() { close(connDone) })
+	defer closeConnDone()
+
 	old := b.conn
+	oldClose := b.closeConnDone
 	b.conn = conn
+	b.connDone = connDone
+	b.closeConnDone = closeConnDone
+	b.connGen++
 	b.connectedAt = time.Now().UTC()
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
@@ -521,11 +649,18 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		b.pongAt = time.Now()
 	}
 	b.mu.Unlock()
+	if oldClose != nil {
+		oldClose()
+	}
 	if old != nil && old != conn {
 		_ = old.Close()
 	}
 	failPending(pending, ErrUnavailable)
+	b.reportRows(conn, hello.Rows)
 	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion, "protocolVersion", hello.Version)
+	b.mu.Lock()
+	b.triggerPendingForceDestroyDrainLocked()
+	b.mu.Unlock()
 
 	if hello.Version >= minLivenessProtocolVersion {
 		go b.runLiveness(ctx, conn)
@@ -537,9 +672,8 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	}()
 
 	for scanner.Scan() {
-		raw := scanner.Bytes()
 		var msg wireMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
+		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			continue
 		}
 		if msg.Type == "pong" {
@@ -550,12 +684,8 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 			b.mu.Unlock()
 			continue
 		}
-		if msg.Type == "approval-check" {
-			var req ApprovalCheckRequest
-			if err := json.Unmarshal(raw, &req); err != nil {
-				continue
-			}
-			b.dispatchApprovalCheck(ctx, conn, req)
+		if msg.Type == "rows" {
+			b.reportRows(conn, msg.Rows)
 			continue
 		}
 		if msg.Type != "result" || msg.RequestID == "" {
@@ -564,77 +694,6 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		b.resolve(msg)
 	}
 	b.disconnect(conn, scanner.Err())
-}
-
-// dispatchApprovalCheck validates that req belongs to an active in-flight
-// command on conn and evaluates it in a goroutine so serveConn never stalls
-// reading pong heartbeats or other frames.
-func (b *Broker) dispatchApprovalCheck(connCtx context.Context, conn net.Conn, req ApprovalCheckRequest) {
-	if req.CheckID == "" {
-		return
-	}
-	b.mu.Lock()
-	active := b.conn == conn
-	cmd := b.pending[req.RequestID]
-	handler := b.approvalHandler
-	b.mu.Unlock()
-
-	if !active || cmd == nil || cmd.conn != conn || cmd.sessionID != req.SessionID {
-		go b.writeApprovalReply(connCtx, conn, req.CheckID, ApprovalCheckReply{
-			Approved: false,
-			Code:     "BROWSER_APPROVAL_INVALID",
-			Reason:   "Approval check does not match an active browser command",
-		})
-		return
-	}
-	if handler == nil {
-		go b.writeApprovalReply(cmd.ctx, conn, req.CheckID, ApprovalCheckReply{
-			Approved: false,
-			Code:     "BROWSER_APPROVAL_UNAVAILABLE",
-			Reason:   "Browser approval handler is unavailable",
-		})
-		return
-	}
-	go b.handleApprovalCheck(cmd.ctx, conn, req, handler)
-}
-
-func (b *Broker) handleApprovalCheck(cmdCtx context.Context, conn net.Conn, req ApprovalCheckRequest, handler ApprovalHandler) {
-	reply, err := handler(cmdCtx, req)
-	if cmdCtx.Err() != nil {
-		return
-	}
-	if err != nil {
-		reply = ApprovalCheckReply{
-			Approved: false,
-			Code:     "BROWSER_APPROVAL_UNAVAILABLE",
-			Reason:   err.Error(),
-		}
-	}
-	b.writeApprovalReply(cmdCtx, conn, req.CheckID, reply)
-}
-
-func (b *Broker) writeApprovalReply(parentCtx context.Context, conn net.Conn, checkID string, reply ApprovalCheckReply) {
-	if parentCtx.Err() != nil {
-		return
-	}
-	writeCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
-	defer cancel()
-	msg := approvalReplyWireMessage{
-		Type:     "approval-reply",
-		CheckID:  checkID,
-		Approved: reply.Approved,
-		TimedOut: reply.TimedOut,
-		Code:     reply.Code,
-		Reason:   reply.Reason,
-	}
-	if outcome, err := b.writeFrame(writeCtx, conn, msg); err != nil {
-		if parentCtx.Err() == nil {
-			b.log.Debug("browser runtime approval-reply write failed", "checkId", checkID, "err", err)
-			b.disconnect(conn, fmt.Errorf("write browser approval reply: %w", err))
-		} else if outcome == writePartial {
-			b.disconnect(conn, fmt.Errorf("write partial browser approval reply: %w", err))
-		}
-	}
 }
 
 // runLiveness probes a protocol v3 runtime until the connection goes away. An
@@ -667,7 +726,7 @@ func (b *Broker) runLiveness(ctx context.Context, conn net.Conn) {
 		if err != nil {
 			b.log.Debug("browser runtime ping failed", "err", err)
 			if outcome == writePartial {
-				b.disconnect(conn, fmt.Errorf("write browser ping: %w", err))
+				b.disconnect(conn, errors.Errorf("write browser ping: %w", err))
 				return
 			}
 		}
@@ -682,12 +741,7 @@ const (
 	writeComplete
 )
 
-func (b *Broker) write(ctx context.Context, conn net.Conn, msg any) error {
-	_, err := b.writeFrame(ctx, conn, msg)
-	return err
-}
-
-func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeOutcome, error) {
+func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg wireMessage) (writeOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return writeNone, err
 	}
@@ -697,14 +751,33 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeO
 	case <-b.writeGate:
 	}
 	defer func() { b.writeGate <- struct{}{} }()
-
+	b.mu.Lock()
+	if msg.Type == "command" {
+		_, queued := b.pending[msg.RequestID]
+		if b.conn != conn {
+			b.mu.Unlock()
+			return writeNone, ErrUnavailable
+		}
+		if !queued { // CancelSession took it before it was sent.
+			b.mu.Unlock()
+			return writeNone, context.Canceled
+		}
+	}
 	deadline := time.Now().Add(30 * time.Second)
 	if requested, ok := ctx.Deadline(); ok && requested.Before(deadline) {
 		deadline = requested
 	}
 	if err := conn.SetWriteDeadline(deadline); err != nil {
+		b.mu.Unlock()
 		return writeNone, err
 	}
+	b.writing = conn
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.writing = nil
+		b.mu.Unlock()
+	}()
 	interruptDone := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.SetWriteDeadline(time.Now())
@@ -712,7 +785,7 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeO
 	})
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
-		err = fmt.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
 	}
 	totalWritten := 0
 	if err == nil {
@@ -759,7 +832,9 @@ func (b *Broker) writeFrame(ctx context.Context, conn net.Conn, msg any) (writeO
 	if outcome == writePartial {
 		// Invalidate and close the corrupted connection before defer releases
 		// b.writeGate so no waiting writer can append bytes onto the partial line.
-		b.disconnect(conn, fmt.Errorf("write partial browser frame: %w", writeErr))
+		if b.detach(conn) {
+			b.log.Warn("browser runtime disconnected", "err", errors.Errorf("write partial browser frame: %w", writeErr))
+		}
 		_ = conn.Close()
 	}
 	return outcome, writeErr
@@ -845,22 +920,51 @@ func (b *Broker) resolve(msg wireMessage) {
 	cmd.cancel()
 }
 
-func (b *Broker) disconnect(conn net.Conn, cause error) {
+// Detach stops sending commands to conn and fails the ones in flight on it,
+// without closing it, so its owner can close it with its own status. A write
+// under way on conn is cut short, and Detach returns only once it has ended.
+func (b *Broker) Detach(conn net.Conn) bool {
+	if !b.detach(conn) {
+		return false
+	}
+	<-b.writeGate
+	b.writeGate <- struct{}{}
+	return true
+}
+
+// detach is Detach without the wait, for a writer that holds writeGate itself.
+func (b *Broker) detach(conn net.Conn) bool {
 	b.mu.Lock()
 	if b.conn != conn {
 		b.mu.Unlock()
-		return
+		return false
 	}
+	closeConnDone := b.closeConnDone
 	b.conn = nil
+	b.connDone = nil
+	b.closeConnDone = nil
 	b.connectedAt = time.Time{}
 	b.client = ""
 	b.clientVersion = ""
 	b.protocolVersion = 0
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
+	if b.writing == conn {
+		_ = conn.SetWriteDeadline(time.Now())
+	}
 	b.mu.Unlock()
-	_ = conn.Close()
+	if closeConnDone != nil {
+		closeConnDone()
+	}
 	failPending(pending, ErrUnavailable)
+	return true
+}
+
+func (b *Broker) disconnect(conn net.Conn, cause error) {
+	if !b.Detach(conn) {
+		return
+	}
+	_ = conn.Close()
 	if cause != nil && !errors.Is(cause, io.EOF) && !errors.Is(cause, net.ErrClosed) {
 		b.log.Warn("browser runtime disconnected", "err", cause)
 	} else {
@@ -884,7 +988,7 @@ func (b *Broker) waitForConnection(ctx context.Context) (net.Conn, error) {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
+			return nil, errors.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
 		case <-changed:
 		}
 	}

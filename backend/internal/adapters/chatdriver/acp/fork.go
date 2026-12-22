@@ -40,7 +40,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		SystemPrompt: cfg.SystemPrompt, ProviderScopeID: cfg.ProviderScopeID,
 		SkillSessionID: ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
-	conv, init, live, browserEnv, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
+	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(withLiveBrowserCapability(cfg.MCPServers, browserEnv), init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServersWithBrowserCapability(cfg.MCPServers, init.AgentCapabilities.McpCapabilities, conv.browserCapability(launchCfg.Env))
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -87,7 +87,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		}
 	}
 	// Cancellation tears down the destination host before releasing the source.
-	forkCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	forkCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.UnstableForkSession(forkCtx, acpsdk.UnstableForkSessionRequest{
 		SessionId: acpsdk.SessionId(sourceID), Cwd: cfg.WorkspacePath,
@@ -114,6 +114,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		return nil, normalizeACPError("ACP session/fork", err)
 	}
 	childID := string(resp.SessionId)
+	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
 	if childID == "" || childID == sourceID {
 		conv.discard()
 		return nil, errors.Errorf("ACP session/fork returned no independent session id")
@@ -146,7 +147,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		Model: cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
 		SystemPrompt: cfg.SystemPrompt, AdditionalDirectories: cfg.AdditionalDirectories,
 		MCPServers: cfg.MCPServers, ProviderScopeID: cfg.ProviderScopeID,
-	}, reportedID, browserEnv)
+	}, reportedID)
 	if err != nil {
 		return nil, err
 	}

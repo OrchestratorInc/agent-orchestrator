@@ -1,20 +1,17 @@
-import { randomUUID } from "node:crypto";
 import net from "node:net";
+import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
 
-// v3 answers broker liveness pings. v4 adds bidirectional approval-check /
-// approval-reply frames while a command (such as `run`) is in flight.
+// v3 answers broker liveness pings. v4 adds the `run` command.
 const PROTOCOL_VERSION = 4;
 const BACKOFF_INIT_MS = 200;
 const BACKOFF_MAX_MS = 2_000;
 const MAX_COMMAND_BYTES = 1 << 20;
 const MAX_RESULT_BYTES = 8 << 20;
 
-// Separate admission budget. The script retains its full execution timeout,
-// including the existing pause while the daemon handles approval checks.
+// Separate admission budget. The script retains its full execution timeout.
 // Match the desktop run maximum and default. MCP sends 120000 for both
 // omitted and explicit maximum timeouts; direct commands may omit the field.
 const MAX_RUN_QUEUE_MS = 120_000;
@@ -22,7 +19,7 @@ const MAX_RUN_QUEUE_MS = 120_000;
 type CommandJob = {
 	command: BrowserRuntimeCommand;
 	controller: AbortController;
-	target: net.Socket;
+	target: Duplex;
 	epoch: number;
 	enqueued: number;
 	/** Wall-clock arrival, before the job waited behind its session's earlier commands. */
@@ -32,10 +29,6 @@ type CommandJob = {
 	queueLimit?: number;
 	timer?: ReturnType<typeof setTimeout>;
 	cancelled?: number;
-	approvalChecks: number;
-	pendingChecks: number;
-	approvalSince: number;
-	approvalMs: number;
 };
 
 export type BrowserRuntimeCommand = {
@@ -55,39 +48,9 @@ type BrowserRuntimePing = {
 	type: "ping";
 };
 
-/** A prompt the browser engine already classified as needing the user. */
-export type BrowserRuntimeApprovalCheckRequest = {
-	site?: string;
-	url?: string;
-	pageTitle?: string;
-	action: string;
-	category: string;
-	reason?: string;
-	element?: string;
-	image?: string;
-};
-
-export type BrowserRuntimeApprovalReply = {
-	approved: boolean;
-	timedOut?: boolean;
-	code?: string;
-	reason?: string;
-};
-
-export type BrowserRuntimeApprovalRequester = (
-	request: BrowserRuntimeApprovalCheckRequest,
-	signal?: AbortSignal,
-) => Promise<BrowserRuntimeApprovalReply>;
-
 export type BrowserRuntimeExecuteContext = {
-	requestApproval: BrowserRuntimeApprovalRequester;
 	/** When the command arrived, before it waited behind its session's earlier commands. */
 	receivedAt?: number;
-};
-
-type BrowserRuntimeApprovalReplyFrame = BrowserRuntimeApprovalReply & {
-	type: "approval-reply";
-	checkId: string;
 };
 
 // The daemon's answer to the hello (backend/internal/browserruntime/broker.go).
@@ -114,6 +77,7 @@ export interface BrowserRuntimeLinkHandle {
 	readonly state: BrowserRuntimeState;
 	/** Tears the link down without reporting a state; the caller publishes one. */
 	dispose(): void;
+	sendRows(rows: string[]): Promise<void>;
 }
 
 type BrowserRuntimeLinkOptions = {
@@ -132,6 +96,8 @@ type BrowserRuntimeLinkOptions = {
 	 * it merely adopted; see browserRuntimeRecoveryDecision.
 	 */
 	onHandshakeRejected?: (reason: string) => void;
+	dial?: () => Duplex;
+	rows?: () => string[];
 };
 
 /**
@@ -153,7 +119,7 @@ export function connectBrowserRuntime(
 	let disposed = false;
 	let state = CONNECTING;
 	let unansweredStreak = 0;
-	let socket: net.Socket | null = null;
+	let socket: Duplex | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
 	let buffer = "";
@@ -163,31 +129,13 @@ export function connectBrowserRuntime(
 	// cancellation or reconnection. Waiting entries can be removed in O(1).
 	const lanes = new Map<string, { jobs: Set<CommandJob>; closing: boolean }>();
 	const activeCommands = new Map<string, CommandJob>();
-	const pendingApprovalChecks = new Map<
-		string,
-		{
-			requestId: string;
-			resolve: (reply: BrowserRuntimeApprovalReply) => void;
-			reject: (error: Error) => void;
-			cleanup: () => void;
-		}
-	>();
 	const setState = (next: BrowserRuntimeState) => {
 		if (disposed || state === next) return;
 		state = next;
 		options.onStateChange?.(state);
 	};
 
-	const rejectPendingApprovals = (predicate: (requestId: string) => boolean, code: string, message: string) => {
-		for (const [checkId, pending] of [...pendingApprovalChecks.entries()]) {
-			if (!predicate(pending.requestId)) continue;
-			pendingApprovalChecks.delete(checkId);
-			pending.cleanup();
-			pending.reject(new AoError(code, message));
-		}
-	};
-
-	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: net.Socket) => {
+	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: Duplex) => {
 		if (target.destroyed) return;
 		const frame = `${JSON.stringify({
 			type: "result",
@@ -202,15 +150,13 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	// Only the broker's opaque request ID and timing data. Approval is the
-	// union of outstanding v4 checks, including transport and policy decisions.
-	// Both approval and the engine's reported wall time overlap dispatchMs.
+	// Only the broker's opaque request ID and timing data. The engine's reported
+	// wall time overlaps dispatchMs.
 	const recordTiming = (job: CommandJob, outcome: string, result?: unknown) => {
 		if (job.command.action !== "run") return;
 		try {
 			const now = job.settled ?? performance.now();
 			const repl = result as { durationMs?: unknown; ok?: unknown } | undefined;
-			const approval = job.approvalMs + (job.pendingChecks ? now - job.approvalSince : 0);
 			log(`browser-runtime-link: run-timing ${JSON.stringify({
 				requestId: job.command.requestId,
 				outcome: outcome === "completed" && repl?.ok === false ? "script-error" : outcome,
@@ -218,8 +164,6 @@ export function connectBrowserRuntime(
 				queueMs: Math.round((job.started ?? now) - job.enqueued),
 				dispatchMs: job.started === undefined ? 0 : Math.round(now - job.started),
 				replWallMs: typeof repl?.durationMs === "number" ? repl.durationMs : undefined,
-				approvalChecks: job.approvalChecks,
-				approvalMs: Math.round(approval),
 				cancelToSettleMs: job.cancelled === undefined ? undefined : Math.round(now - job.cancelled),
 			})}`);
 		} catch {
@@ -228,7 +172,6 @@ export function connectBrowserRuntime(
 	};
 
 	const cancelConnectionCommands = () => {
-		rejectPendingApprovals(() => true, "BROWSER_COMMAND_CANCELED", "Browser runtime link closed");
 		for (const job of activeCommands.values()) {
 			if (job.settled === undefined) sendCancelledResultOnTarget(job.command, job.target);
 			clearTimeout(job.timer);
@@ -258,7 +201,7 @@ export function connectBrowserRuntime(
 		socket = null;
 	};
 
-	const send = async (message: unknown, target: net.Socket, epoch: number): Promise<void> => {
+	const send = async (message: unknown, target: Duplex, epoch: number): Promise<void> => {
 		if (socket !== target || connectionEpoch !== epoch || target.destroyed) return;
 		const frame = `${JSON.stringify(message)}\n`;
 		if (Buffer.byteLength(frame, "utf8") > MAX_RESULT_BYTES) {
@@ -282,7 +225,7 @@ export function connectBrowserRuntime(
 
 	const sendCancelledResult = async (
 		command: BrowserRuntimeCommand,
-		target: net.Socket,
+		target: Duplex,
 		epoch: number,
 	) => {
 		try {
@@ -301,72 +244,13 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	const createApprovalRequester = (job: CommandJob): BrowserRuntimeApprovalRequester => {
-		const { command, target, epoch, controller: { signal: commandSignal } } = job;
-		return async (request, signal) => {
-			if (job.settled !== undefined || activeCommands.get(command.requestId) !== job || commandSignal.aborted || signal?.aborted) {
-				throw new AoError("BROWSER_COMMAND_CANCELED", "Browser command canceled");
-			}
-			if (socket !== target || connectionEpoch !== epoch || target.destroyed) {
-				throw new AoError("BROWSER_COMMAND_CANCELED", "Browser runtime link closed");
-			}
-			const checkId = randomUUID();
-			return new Promise<BrowserRuntimeApprovalReply>((resolve, reject) => {
-				const onAbort = () => {
-					const pending = pendingApprovalChecks.get(checkId);
-					if (!pending) return;
-					pendingApprovalChecks.delete(checkId);
-					pending.cleanup();
-					reject(new AoError("BROWSER_COMMAND_CANCELED", "Browser command canceled"));
-				};
-				job.approvalChecks++;
-				if (job.pendingChecks++ === 0) job.approvalSince = performance.now();
-				const cleanup = () => {
-					if (--job.pendingChecks === 0) job.approvalMs += performance.now() - job.approvalSince;
-					commandSignal.removeEventListener("abort", onAbort);
-					signal?.removeEventListener("abort", onAbort);
-				};
-				commandSignal.addEventListener("abort", onAbort, { once: true });
-				signal?.addEventListener("abort", onAbort, { once: true });
-				pendingApprovalChecks.set(checkId, {
-					requestId: command.requestId,
-					resolve,
-					reject,
-					cleanup,
-				});
-				void send(
-					{
-						...request,
-						type: "approval-check",
-						checkId,
-						requestId: command.requestId,
-						sessionId: command.sessionId,
-					},
-					target,
-					epoch,
-				).catch((error: unknown) => {
-					const pending = pendingApprovalChecks.get(checkId);
-					if (!pending) return;
-					pendingApprovalChecks.delete(checkId);
-					pending.cleanup();
-					reject(
-						error instanceof Error
-							? error
-							: new AoError("BROWSER_APPROVAL_UNAVAILABLE", String(error)),
-					);
-				});
-			});
-		};
-	};
-
 	const respond = async (job: CommandJob) => {
 		const { command, target, epoch, controller } = job;
 		let result: unknown;
 		let outcome = "completed";
 		try {
 			controller.signal.throwIfAborted();
-			const requestApproval = createApprovalRequester(job);
-			result = await options.execute(command, controller.signal, { requestApproval, receivedAt: job.receivedAt });
+			result = await options.execute(command, controller.signal, { receivedAt: job.receivedAt });
 			controller.signal.throwIfAborted();
 			job.settled = performance.now();
 			await send({ type: "result", requestId: command.requestId, ok: true, result }, target, epoch);
@@ -389,11 +273,6 @@ export function connectBrowserRuntime(
 			}
 		} finally {
 			if (activeCommands.get(command.requestId) === job) {
-				rejectPendingApprovals(
-					(requestId) => requestId === command.requestId,
-					"BROWSER_COMMAND_CANCELED",
-					"Browser command ended before approval completed",
-				);
 				activeCommands.delete(command.requestId);
 			}
 			recordTiming(job, outcome, result);
@@ -442,14 +321,13 @@ export function connectBrowserRuntime(
 		lanes.delete(sessionId);
 	};
 
-	const enqueue = (command: BrowserRuntimeCommand, target: net.Socket, epoch: number) => {
+	const enqueue = (command: BrowserRuntimeCommand, target: Duplex, epoch: number) => {
 		const { sessionId, requestId } = command;
 		if (activeCommands.has(requestId)) return;
 		const existing = lanes.get(sessionId);
 		const lane = existing ?? { jobs: new Set<CommandJob>(), closing: false };
 		const job: CommandJob = {
 			command, target, epoch, controller: new AbortController(), enqueued: performance.now(), receivedAt: Date.now(),
-			approvalChecks: 0, pendingChecks: 0, approvalSince: 0, approvalMs: 0,
 		};
 		activeCommands.set(requestId, job);
 		if (lane.closing) {
@@ -457,7 +335,7 @@ export function connectBrowserRuntime(
 			return;
 		}
 		if (command.action === "__destroy-session") {
-			// Do not wait behind an outstanding prompt or execute stale writes.
+			// Do not wait behind running work or execute stale writes.
 			lane.closing = true;
 			for (const prior of lane.jobs) cancelJob(prior);
 		}
@@ -474,21 +352,19 @@ export function connectBrowserRuntime(
 		}
 	};
 
-	const consumeLine = (line: string, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consumeLine = (line: string, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (!line.trim()) return;
 		let message:
 			| BrowserRuntimeCommand
 			| BrowserRuntimeCancel
 			| BrowserRuntimeHelloReply
-			| BrowserRuntimePing
-			| BrowserRuntimeApprovalReplyFrame;
+			| BrowserRuntimePing;
 		try {
 			message = JSON.parse(line) as
 				| BrowserRuntimeCommand
 				| BrowserRuntimeCancel
 				| BrowserRuntimeHelloReply
-				| BrowserRuntimePing
-				| BrowserRuntimeApprovalReplyFrame;
+				| BrowserRuntimePing;
 		} catch {
 			return;
 		}
@@ -508,26 +384,13 @@ export function connectBrowserRuntime(
 			});
 			return;
 		}
-		if (message.type === "approval-reply" && typeof message.checkId === "string") {
-			const pending = pendingApprovalChecks.get(message.checkId);
-			if (pending) {
-				pendingApprovalChecks.delete(message.checkId);
-				pending.cleanup();
-				pending.resolve({
-					approved: message.approved === true,
-					...(message.timedOut ? { timedOut: true } : {}),
-					...(typeof message.code === "string" && message.code ? { code: message.code } : {}),
-					...(typeof message.reason === "string" && message.reason ? { reason: message.reason } : {}),
-				});
-			}
-			return;
-		}
 		if (message.type === "cancel" && typeof message.requestId === "string") {
 			const job = activeCommands.get(message.requestId);
 			if (job) cancelJob(job);
 			return;
 		}
 		const command = message as BrowserRuntimeCommand;
+		command.sessionId ??= "";
 		if (
 			command.type !== "command" ||
 			typeof command.requestId !== "string" ||
@@ -539,7 +402,7 @@ export function connectBrowserRuntime(
 		enqueue(command, target, epoch);
 	};
 
-	const consume = (chunk: Buffer, target: net.Socket, epoch: number, handshake: Handshake) => {
+	const consume = (chunk: Buffer, target: Duplex, epoch: number, handshake: Handshake) => {
 		if (socket !== target || connectionEpoch !== epoch) return;
 		buffer += decoder.write(chunk);
 		for (;;) {
@@ -576,7 +439,7 @@ export function connectBrowserRuntime(
 		buffer = "";
 		decoder = new StringDecoder("utf8");
 		const epoch = ++connectionEpoch;
-		const next = typeof address === "string" ? net.connect(address) : net.connect(address);
+		const next: Duplex = options.dial ? options.dial() : typeof address === "string" ? net.connect(address) : net.connect(address);
 		socket = next;
 		let opened = false;
 		let accepted = false;
@@ -609,17 +472,20 @@ export function connectBrowserRuntime(
 				options.onHandshakeRejected?.(handshakeRejectionReason(error));
 			},
 		};
-		next.on("connect", () => {
+		const hello = () => {
 			if (disposed) {
 				next.destroy();
 				return;
 			}
 			opened = true;
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token }, next, epoch).catch((error) => {
+			const rows = options.rows?.();
+			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
-		});
+		};
+		if (options.dial) hello();
+		else next.on("connect", hello);
 		next.on("data", (chunk) => consume(chunk, next, epoch, handshake));
 		next.on("error", (error) => log(`browser-runtime-link: error: ${error.message}`));
 		let connectionTornDown = false;
@@ -666,6 +532,10 @@ export function connectBrowserRuntime(
 			disposed = true;
 			clearRetry();
 			destroySocket();
+		},
+		async sendRows(rows: string[]) {
+			if (!socket) return;
+			await send({ type: "rows", rows }, socket, connectionEpoch).catch(() => undefined);
 		},
 	};
 }
