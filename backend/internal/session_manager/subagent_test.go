@@ -292,3 +292,67 @@ func TestSessionStartedByAWorkerIsHeldToTheWorkersMode(t *testing.T) {
 		})
 	}
 }
+
+// A V2 orchestrator's subagent, and its own subagent, are held to the mode V2
+// replaced for the orchestrator, as in V1, never to its bypass.
+func TestV2OrchestratorSubagentIsHeldToTheModeV2Replaced(t *testing.T) {
+	const bypass, auto, edits = ports.PermissionModeBypassPermissions, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits
+	for _, tc := range []struct {
+		name      string
+		mode      domain.OrchestratorMode
+		parent    domain.SessionID
+		replaced  *domain.PermissionMode
+		requested domain.PermissionMode
+		want      domain.PermissionMode
+	}{
+		{"V2, the user chose accept-edits", domain.OrchestratorModeV2, "mer-orch", new(edits), "", edits},
+		{"V2, bypass requested", domain.OrchestratorModeV2, "mer-orch", new(edits), bypass, ""},
+		{"V2, the user never chose a mode", domain.OrchestratorModeV2, "mer-orch", new(domain.PermissionMode("")), "", auto},
+		{"V2, the user chose bypass", domain.OrchestratorModeV2, "mer-orch", nil, "", bypass},
+		{"V2, nested under a subagent bypassed before", domain.OrchestratorModeV2, "mer-sub", new(auto), "", auto},
+		{"V1, the mode V2 replaced", domain.OrchestratorModeV1, "mer-orch", new(edits), "", edits},
+		{"V1, bypass", domain.OrchestratorModeV1, "mer-orch", nil, "", bypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(t, launcher)
+			deferred := deferredBackground(m)
+			mode := tc.mode
+			m.SetOrchestratorMode(modeSetting(&mode))
+			folder := t.TempDir()
+			for id, kind := range map[domain.SessionID]domain.SessionKind{"mer-orch": domain.KindOrchestrator, "mer-sub": domain.KindSubagent} {
+				rec := domain.SessionRecord{
+					ID: id, ProjectID: chatTestProject, Kind: kind, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+					Activity: domain.Activity{State: domain.ActivityIdle}, Metadata: domain.SessionMetadata{WorkspacePath: folder, Branch: "orchestrator/mer-0/root"},
+				}
+				if kind == domain.KindSubagent {
+					rec.ParentSessionID, rec.Metadata = "mer-orch", domain.SessionMetadata{}
+				}
+				st.sessions[id] = rec
+				conversation := domain.ConversationRecord{SessionID: id, Settings: domain.ConversationSettings{ApprovalMode: bypass}}
+				if id == tc.parent {
+					conversation.ReplacedApprovalMode = tc.replaced
+				}
+				st.conversations[id] = conversation
+			}
+			cfg := subagentConfig(tc.parent)
+			cfg.Harness, cfg.AgentConfig.Permissions = domain.HarnessClaudeCode, tc.requested
+			_, _, _, err := m.Spawn(context.Background(), cfg)
+			if tc.want == "" {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, work := range *deferred {
+				work()
+			}
+			if len(launcher.started) != 1 || launcher.started[0].Permissions != tc.want {
+				t.Fatalf("started = %+v, want one subagent in %q", launcher.started, tc.want)
+			}
+		})
+	}
+}

@@ -89,3 +89,22 @@ func TestStartupRelaunchesOrchestratorsWhoseLaunchChanged(t *testing.T) {
 		})
 	}
 }
+
+// A V2 orchestrator's subagent launched with the old edit limit can never be
+// adopted: startup stops its host and leaves it stopped and resumable.
+func TestStartupStopsASubagentWhoseHostCannotBeAdopted(t *testing.T) {
+	launcher := &relaunchLauncher{err: fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, persistenthost.ErrIncompatible)}
+	m, st, _ := newChatManager(t, launcher)
+	parent := subagentParent(t, st, ports.PermissionModeAuto)
+	st.sessions["mer-sub"] = domain.SessionRecord{
+		ID: "mer-sub", ProjectID: chatTestProject, Kind: domain.KindSubagent, ParentSessionID: parent.ID, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, Metadata: domain.SessionMetadata{ProviderConversationID: "thread-1"},
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	if err := m.checkSessionHealth(context.Background(), st.sessions["mer-sub"]); err != nil {
+		t.Fatalf("startup check: %v", err)
+	}
+	if got := st.sessions["mer-sub"].Activity.State; got != domain.ActivityExited {
+		t.Fatalf("activity = %q, want exited", got)
+	}
+}

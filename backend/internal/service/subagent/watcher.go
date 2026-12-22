@@ -60,6 +60,7 @@ type Watcher struct {
 	chat     Chat
 	sessions Sessions
 	reports  Reports
+	hidden   func(context.Context, domain.SessionRecord) (bool, error)
 	log      *slog.Logger
 	now      func() time.Time
 
@@ -79,8 +80,11 @@ type Deps struct {
 	Chat     Chat
 	Sessions Sessions
 	Reports  Reports
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Hidden reports a subagent the user does not see, such as one working for an
+	// Orchestrator V2 orchestrator. Its approvals go to its parent. Nil hides none.
+	Hidden func(context.Context, domain.SessionRecord) (bool, error)
+	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 // New builds an idle Watcher.
@@ -92,7 +96,7 @@ func New(d Deps) *Watcher {
 		d.Now = time.Now
 	}
 	return &Watcher{
-		store: d.Store, chat: d.Chat, sessions: d.Sessions, reports: d.Reports, log: d.Logger, now: d.Now,
+		store: d.Store, chat: d.Chat, sessions: d.Sessions, reports: d.Reports, hidden: d.Hidden, log: d.Logger, now: d.Now,
 		due: map[domain.SessionID]time.Time{}, other: map[domain.SessionID]bool{},
 		stopped: map[domain.SessionID]bool{}, wake: make(chan struct{}, 1),
 	}
@@ -374,7 +378,8 @@ func (w *Watcher) askedByParent(ctx context.Context, rec domain.SessionRecord) (
 }
 
 // fileQuestions tells the parent what a subagent asks. A chat already shows the
-// user an approval, so only a terminal hears of one.
+// user an approval, so only a terminal, or the parent of a subagent the user
+// does not see, hears of one.
 func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) error {
 	pending, err := w.store.PendingInteractions(ctx, rec.ID)
 	if err != nil {
@@ -388,12 +393,22 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 		return err
 	}
 	chat := domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeChat
+	hidden := false
+	if w.hidden != nil && chat {
+		if hidden, err = w.hidden(ctx, rec); err != nil {
+			return err
+		}
+	}
 	for _, item := range pending {
-		if chat && item.Kind == domain.ActivityKindApproval {
+		if chat && !hidden && item.Kind == domain.ActivityKindApproval {
 			continue
 		}
 		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
 			". Answer it with pending_respond when the answer follows from the task or from what the user said; otherwise ask the user."
+		if item.Kind == domain.ActivityKindApproval {
+			note = "It waits for an approval: " + item.Summary + "\nThe user does not see it. Read it with pending_list and sessionId " + string(rec.ID) +
+				". Approve it with pending_respond only when the task or the user's words clearly cover it; otherwise ask the user."
+		}
 		if !chat {
 			note = "It asks: " + item.Summary + "\nRead the question with `ao session answer " + string(rec.ID) +
 				"`. Answer it when the answer follows from the task or from what the user said; otherwise ask the user."

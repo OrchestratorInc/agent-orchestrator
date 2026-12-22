@@ -188,7 +188,8 @@ func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
 	for _, want := range []string{
 		"Start subagents freely",
 		"`ao subagent start \"<brief>\"`",
-		"it reads and reports, and never changes code",
+		"A subagent is not held to your limits",
+		"Code changes, tests, builds and PRs still go to a worker",
 		"The default, `--run-as worker`, starts a hidden worker for each run",
 		"never to start a visible worker",
 	} {
