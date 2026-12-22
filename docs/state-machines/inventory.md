@@ -119,13 +119,15 @@ keyed by session, not by transition.
 `session_manager/transfer.go`, `storage/sqlite/queries/session_transfers.sql`,
 `domain/session_transfer.go`.
 
-Source: none → `pending` (no destination session) → `moved` (destination recorded).
+Source: none → `pending` (no destination recorded) → `moved` (destination recorded).
+`pending` is saved before the source agent stops and lasts until the commit, so the
+agent may still be stopping, or the destination may already have the session.
 Destination: a receive is keyed by `transfer-<id>` as the spawn's client request id,
 with `cancelled-receives/<id>` as a tombstone file.
 
 | Transition                | Trigger                                    | Code                                      |
 | ------------------------- | ------------------------------------------ | ----------------------------------------- |
-| none → pending            | Move started; the source agent is stopped  | `PrepareTransfer`, `RecordPendingTransfer` |
+| none → pending            | Move started; the source agent stops next  | `PrepareTransfer`, `RecordPendingTransfer` |
 | pending → none            | Prepare failed, or "Keep it here"          | `CancelTransfer`                          |
 | destination spawned       | Client forwards the payload                | `ReceiveTransfer`, `receivedSession`      |
 | destination refused       | Client cancels before giving up            | `CancelReceive`                           |
