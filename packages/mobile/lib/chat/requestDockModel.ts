@@ -30,6 +30,8 @@ export type RequestDockFreeText = {
 	placeholder: string;
 	numeric: boolean;
 	maxLength?: number;
+	/** The limits the answer is held to before it is sent. */
+	property: InputProperty;
 };
 
 export type RequestDockPage = {
@@ -207,6 +209,7 @@ function freeTextFor(name: string, property: InputProperty): RequestDockFreeText
 		placeholder: property.title?.trim() || "Type your answer…",
 		numeric: property.type === "number" || property.type === "integer",
 		maxLength: property.maxLength,
+		property,
 	};
 }
 

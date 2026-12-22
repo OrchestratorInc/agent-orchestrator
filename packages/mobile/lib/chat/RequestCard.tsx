@@ -18,7 +18,7 @@ import type { CardGlide } from "./cardGlide";
 import { composerGlassSupported } from "./composer-glass";
 import { COMPOSER_DISC, stopDiscFill } from "./composerStyles";
 import { ElicitationInputField } from "./ElicitationInputField";
-import { initialInputValue, inputProblem, toggleInputValue } from "./elicitationModel";
+import { initialInputValue, inputProblem, toggleInputValue, validateInput } from "./elicitationModel";
 import { CardButton, ChoiceMark } from "./request-card-controls";
 import { CHOICE_MARK, useCardFontScale } from "./requestCardMetrics";
 import { RequestCardFrame } from "./RequestCardFrame";
@@ -118,6 +118,13 @@ function QuestionRequest({ model, growth, glide, onResolveInput, onDismiss }: Re
 		if (missing >= 0) {
 			goTo(missing);
 			refuse("This question needs an answer.");
+			return;
+		}
+		for (const [index, { freeText }] of model.pages.entries()) {
+			const problem = freeText && validateInput(freeText.property, content[freeText.name]);
+			if (!problem) continue;
+			goTo(index);
+			refuse(`Your answer ${problem}.`);
 			return;
 		}
 		run("answer", onResolveInput(model.requestId ?? "", "accept", content));

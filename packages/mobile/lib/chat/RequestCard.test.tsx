@@ -156,7 +156,7 @@ const insideScroll = (node: ReactTestInstance) => {
 	return false;
 };
 const cardMaxHeight = () => {
-	const style = renderer!.root.findAll((node) => (node.type as unknown) === "View")[0].props.style as object[];
+	const style = renderer!.root.findAll((node) => (node.type as unknown) === "AnimatedView")[0].props.style as object[];
 	return Object.assign({}, ...style).maxHeight as number;
 };
 
@@ -179,7 +179,7 @@ it("caps the card at half the screen, and at half of what the keyboard leaves", 
 });
 
 it("scrolls a question's options with it and pins the typed answer and the send for several answers", () => {
-	render({ model: model({ pages: [page({ freeText: { name: "question_1_custom", placeholder: "Type your answer…", numeric: false } })] }) });
+	render({ model: model({ pages: [page({ freeText: { name: "question_1_custom", placeholder: "Type your answer…", numeric: false, property: { type: "string" as const } } })] }) });
 	expect(insideScroll(byLabel("develop"))).toBe(true);
 	expect(insideScroll(renderer!.root.findByProps({ accessibilityLabel: "Type your answer…" }))).toBe(false);
 	act(() => renderer!.unmount());
@@ -188,7 +188,7 @@ it("scrolls a question's options with it and pins the typed answer and the send 
 	expect(insideScroll(byLabel("Send answers"))).toBe(false);
 });
 
-const other = (name: string) => ({ name, placeholder: "Other", numeric: false });
+const other = (name: string) => ({ name, placeholder: "Other", numeric: false, property: { type: "string" as const } });
 const otherField = () => renderer!.root.findByProps({ accessibilityLabel: "Other" });
 
 it("sends ticked and typed answers together from one button", async () => {
@@ -218,6 +218,18 @@ it("goes back to a required question left unanswered instead of sending", async 
 	expect(props.onResolveInput).not.toHaveBeenCalled();
 	expect(renderer!.root.findByProps({ children: "Which branch?" })).toBeTruthy();
 	expect(renderer!.root.findByProps({ accessibilityRole: "alert" }).props.children).toBe("This question needs an answer.");
+});
+
+it("holds back a typed number outside the question's limits", async () => {
+	const freeText = { name: "question_1", placeholder: "Hour", numeric: true, property: { type: "integer" as const, maximum: 23 } };
+	const props = render({ model: model({ pages: [page({ options: [], freeText })] }) });
+	const type = (text: string) => act(() => renderer!.root.findByType("TextInput" as never).props.onChangeText(text));
+	type("99");
+	await act(async () => byLabel("Send answer").props.onPress());
+	expect(props.onResolveInput).not.toHaveBeenCalled();
+	type("9");
+	await act(async () => byLabel("Send answer").props.onPress());
+	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_1: 9 });
 });
 
 it("drops a skipped question's answer", async () => {

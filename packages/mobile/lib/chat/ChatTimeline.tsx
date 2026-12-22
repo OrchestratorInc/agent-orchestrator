@@ -798,8 +798,16 @@ function Timeline({
 	// It runs a frame after it was asked for, so it checks again: a drag that
 	// began in between has stopped the follow, and scrolling to the end then
 	// carried the person back mid-fling.
+	const cardRest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(cardRest.current), []);
 	const followTail = () => {
 		if (!followsTail.current || dragging.current) return;
+		const cardRests = (cardGlide?.restsAt.value ?? 0) - Date.now();
+		if (cardRests > 0) {
+			clearTimeout(cardRest.current);
+			cardRest.current = setTimeout(() => latestFollowTail.current(), cardRests);
+			return;
+		}
 		if (keyboardOffset !== undefined && keyboardMoving.value) {
 			followAfterKeyboard.current = true;
 			return;

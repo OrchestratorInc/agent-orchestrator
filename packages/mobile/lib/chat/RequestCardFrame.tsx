@@ -20,6 +20,8 @@ import { requestCardMaxHeight } from "./requestDockModel";
 const PINNED_TITLE_SHARE = 0.45;
 /** How long past the glide its last scroll takes to be heard back. */
 const LANDING_MS = 100;
+/** How long past the glide the conversation's padding takes to settle (the screens' COMPOSER_SETTLE_MS, and its render). */
+const PADDING_MS = 250;
 const RIM = composerGlassSupported ? 0 : rowDividerWidth;
 
 /**
@@ -37,7 +39,7 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	forward?: boolean;
 	/** How far the card has grown past its shortest page so far, for the conversation above it. */
 	growth?: SharedValue<number>;
-	/** The height as drawn; moving until the last frame of a glide has landed. */
+	/** The card's height as drawn; moving until the last frame of a glide has landed. */
 	glide?: CardGlide;
 	error?: string;
 	footer?: ReactNode;
@@ -60,11 +62,12 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	const bodyKey = `${page}:${titleScrolls}`;
 	const headShown = Boolean(pager) || titleScrolls;
 	const scrolls = titleScrolls || Boolean(children);
-	const room = Math.max(0, maxHeight - (headShown ? headHeight : 0) - footHeight - RIM * 2);
+	const around = (headShown ? headHeight : 0) + footHeight + RIM * 2;
+	const room = Math.max(0, maxHeight - around);
 	const titleHeight = titleScrolls || !title ? 0 : titleHeights[bodyKey];
 	const bodyHeight = scrolls ? bodyHeights[bodyKey] : 0;
 	const natural = titleHeight === undefined || bodyHeight === undefined ? undefined : titleHeight + bodyHeight;
-	const target = natural === undefined ? undefined : Math.min(natural, room);
+	const target = natural === undefined ? undefined : Math.min(natural, room) + around;
 	const clipped = natural !== undefined && natural > room + 1;
 
 	const height = useSharedValue(-1);
@@ -81,7 +84,10 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 			height.value = target;
 			return;
 		}
-		if (glide) glide.moving.value = true;
+		if (glide) {
+			glide.moving.value = true;
+			glide.restsAt.value = Date.now() + PAGE_SLIDE_MS + PADDING_MS;
+		}
 		height.value = withSteadyTiming(target, { duration: PAGE_SLIDE_MS, easing: Easing.out(Easing.cubic) });
 		const landed = setTimeout(() => { if (glide) glide.moving.value = false; }, PAGE_SLIDE_MS + LANDING_MS);
 		return () => {
@@ -89,7 +95,7 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 			if (glide) glide.moving.value = false;
 		};
 	}, [glide, height, keyboardHeight, page, reduceMotion, target]);
-	const viewport = useAnimatedStyle(() => (height.value < 0 ? {} : { height: height.value }));
+	const sized = useAnimatedStyle(() => (height.value < 0 ? {} : { height: height.value }));
 	useAnimatedReaction(() => height.value, (next, previous) => {
 		if (next < 0 || next === previous) return;
 		if (baseHeight.value < 0 || next < baseHeight.value) baseHeight.value = next;
@@ -127,14 +133,14 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	const heading = title ? <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, headShown && styles.titleUnderHead]}>{title}</Text> : null;
 
 	return (
-		<View style={[styles.card, { maxHeight }]}>
+		<Animated.View style={[styles.card, { maxHeight }, sized]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
 			<View style={styles.clip}>
 				{headShown ? <View style={styles.head} onLayout={(event) => setHeadHeight(event.nativeEvent.layout.height)}>
 					{pager ?? <Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.eyebrow}>{eyebrow}</Text>}
 					{trailing}
 				</View> : null}
-				<Animated.View style={[styles.viewport, viewport]}>
+				<View style={styles.viewport}>
 					<LayoutAnimationConfig skipEntering skipExiting>
 						<Animated.View
 							key={page}
@@ -160,13 +166,13 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 							</ScrollView> : null}
 						</Animated.View>
 					</LayoutAnimationConfig>
-				</Animated.View>
+				</View>
 				<View style={[styles.foot, clipped && styles.footEdge]} onLayout={(event) => setFootHeight(event.nativeEvent.layout.height)}>
 					{error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null}
 					{footer ?? <View style={styles.footSpace} />}
 				</View>
 			</View>
-		</View>
+		</Animated.View>
 	);
 }
 
@@ -181,10 +187,10 @@ const makeStyles = (t: Theme) =>
 			borderColor: t.borderDefault,
 			backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated,
 		},
-		clip: { flexShrink: 1, borderRadius: COMPOSER_RADIUS - RIM, borderCurve: "continuous", overflow: "hidden" },
+		clip: { flexGrow: 1, flexShrink: 1, borderRadius: COMPOSER_RADIUS - RIM, borderCurve: "continuous", overflow: "hidden" },
 		head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: touchTarget, paddingLeft: space.lg, paddingRight: space.xxs },
 		eyebrow: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
-		viewport: { flexShrink: 1, overflow: "hidden" },
+		viewport: { flexGrow: 1, flexShrink: 1, overflow: "hidden" },
 		page: { flexShrink: 1 },
 		titleRow: { flexDirection: "row", alignItems: "flex-start", paddingLeft: space.lg, paddingRight: space.xxs, paddingTop: space.xxs },
 		titleRowUnderHead: { paddingRight: space.lg, paddingTop: 0 },
