@@ -384,7 +384,10 @@ func (t *Tracker) ObserveExit(ctx context.Context, r agentexit.Report) {
 		}
 		m, blamed := t.machine(rec)
 		m.MemoryCritical = m.MemoryCritical || r.MemoryCritical
-		t.record(rec, ClassifyExit(r, output, m), r.At, blamed)
+		cause := ClassifyExit(r, output, m)
+		t.deps.Logger.Debug("local agent ended by itself", "session", rec.ID, "code", r.ExitCode, "signal", r.Signal, "cause", cause,
+			"diskLow", m.DiskLow, "diskCritical", m.DiskCritical, "memoryCritical", m.MemoryCritical, "oomKill", m.OOMKill)
+		t.record(rec, cause, r.At, blamed)
 	})
 }
 
