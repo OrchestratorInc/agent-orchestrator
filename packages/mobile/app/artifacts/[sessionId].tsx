@@ -7,6 +7,7 @@ import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { relativeTime } from "../../lib/notificationView";
 import type { ArtifactsBackend } from "../../lib/artifactsBackend";
@@ -127,7 +128,7 @@ function SessionArtifactsContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	const machine = !backend && !cloud ? machineState(app) : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="Artifacts load once the app reconnects." /></View>;
+	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
 	if (!artifacts && (loading || !backend)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
 	if (!artifacts) return <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 

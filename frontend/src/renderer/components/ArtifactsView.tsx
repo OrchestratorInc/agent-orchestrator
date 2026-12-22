@@ -5,7 +5,7 @@ import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars"
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useTranslation } from "react-i18next";
@@ -66,6 +66,7 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -84,6 +85,19 @@ import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
+import { artifactRenameContext, listArtifactPaths, type ListedArtifact, type ListedArtifactPaths } from "../lib/artifact-note-paths";
+
+/** A row's session's files, all it lists, for which notes kept by path are a file's. */
+type SessionFilesOf = (row: ArtifactRow) => readonly (ListedArtifact & { name: string })[];
+const SessionFilesContext = createContext<SessionFilesOf>((row) => [row]);
+const listedPathsByFiles = new WeakMap<readonly ListedArtifact[], ListedArtifactPaths>();
+
+/** Whether another of the row's session's files was renamed from its path. */
+function notesPathShared(row: ArtifactRow, files: readonly ListedArtifact[]): boolean {
+	let listed = listedPathsByFiles.get(files);
+	if (!listed) listedPathsByFiles.set(files, listed = listArtifactPaths(files));
+	return artifactRenameContext(row, listed).pathShared;
+}
 
 // Three previews a row; narrow panels drop to two, then one.
 const ARTIFACT_GRID_CLASS = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-cols-3";
@@ -128,7 +142,10 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts } = useAllArtifacts();
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
+	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
+	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
+		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
 	const [query, setQuery] = useState("");
 	// Each filter keeps several values at once; an empty list shows every artifact.
 	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
@@ -164,8 +181,15 @@ export function ArtifactsView() {
 	const previewRow = useMemo(() => {
 		if (!preview) return null;
 		const key = artifactKey(preview.row);
-		return groups.flatMap((group) => group.rows).find((row) => artifactKey(row) === key) ?? preview.row;
+		const rows = groups.flatMap((group) => group.rows);
+		// A tracked file renamed while it is open is found by its identity.
+		const { id, sessionId, hostId } = preview.row;
+		return rows.find((row) => artifactKey(row) === key)
+			?? (id ? rows.find((row) => row.id === id && row.sessionId === sessionId && (row.hostId ?? "") === (hostId ?? "")) : undefined)
+			?? preview.row;
 	}, [groups, preview]);
+	// The previewed file's session's files, for which notes kept by path are its own.
+	const previewSessionFiles = useMemo(() => (previewRow && !previewRow.kept ? sessionFilesOf(previewRow) : undefined), [previewRow, sessionFilesOf]);
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
 	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
@@ -302,6 +326,11 @@ export function ArtifactsView() {
 			const results = await Promise.allSettled(rows.map((row) => row.cloud
 				? cloudClient.deleteSessionArtifact(row.cloud.orgId, row.sessionId, row.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: row.path, sessionId: row.sessionId, hostId: row.hostId })));
+			// Unsent comments on a deleted file have nothing left to point at.
+			rows.forEach((row, index) => {
+				if (results[index]?.status !== "fulfilled") return;
+				useArtifactCommentsStore.getState().pruneArtifact(row.sessionId, row.path, row.hostId, row.id, notesPathShared(row, sessionFilesOf(row)));
+			});
 			const linksLive = await Promise.all(links.map((link, index) => results[index]?.status === "fulfilled" ? link.unpublish() : 0));
 			warnLinksStillLive(t, linksLive.reduce((sum, count) => sum + count, 0));
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
@@ -520,6 +549,7 @@ export function ArtifactsView() {
 	);
 
 	return (
+		<SessionFilesContext.Provider value={sessionFilesOf}>
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
@@ -776,6 +806,7 @@ export function ArtifactsView() {
 			</ScrollArea.Root>
 			<ArtifactPreviewModal
 				artifact={previewRow}
+				sessionArtifacts={previewSessionFiles}
 				projectName={preview?.projectName ?? ""}
 				onClose={() => setPreview(null)}
 				onSharedViewed={recordSharedView}
@@ -811,6 +842,7 @@ export function ArtifactsView() {
 				</ul>
 			</ConfirmDialog>
 		</div>
+		</SessionFilesContext.Provider>
 	);
 }
 
@@ -910,6 +942,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	const id = artifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(row);
+	const sessionFilesOf = useContext(SessionFilesContext);
+	const pathShared = !row.kept && notesPathShared(row, sessionFilesOf(row));
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const navigateToSession = useNavigateToSession();
 	const startSession = useStartSessionFromArtifact();
@@ -1015,6 +1049,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
 							hostId={row.hostId}
+							notesPathShared={pathShared}
 							session={{ id: row.sessionId, cloud: row.cloud }}
 							iconOnly
 							share={share}
@@ -1044,6 +1079,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 				<DeferredArtifactActionsMenu
 					artifact={row}
 					hostId={row.hostId}
+					notesPathShared={pathShared}
 					session={{ id: row.sessionId, cloud: row.cloud }}
 					iconOnly
 					share={share}

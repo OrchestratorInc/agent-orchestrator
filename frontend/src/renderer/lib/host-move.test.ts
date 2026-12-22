@@ -435,7 +435,7 @@ describe("hostsWithRepo", () => {
 	it("lists this computer first, then each remote host once", () => {
 		const local = [project("web", "github.com/acme/web"), project("api", "github.com/acme/api")];
 		const remote = [project("web", "github.com/acme/web", "a"), project("web-2", "github.com/acme/web", "a"), project("site", "github.com/acme/web", "b")];
-		expect(hostsWithRepo(local, remote, "github.com/acme/web")).toEqual([
+		expect(hostsWithRepo(local, remote, local[0])).toEqual([
 			{ hostId: "local", projectId: "web", projectName: "web" },
 			{ hostId: "a", projectId: "web", projectName: "web" },
 			{ hostId: "b", projectId: "site", projectName: "site" },

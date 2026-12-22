@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
@@ -1298,7 +1299,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						// New task opens the new chat page (a cloud project, the New task
 						// modal), like ⌘N, after the palette closes.
 						closePalette();
-						useUiStore.getState().requestNewTask(action.projectId, params.hostId);
+						openNewTask({
+							projectId: action.projectId,
+							hostId: params.hostId,
+							isNewChatRoute: isNewChatLocation(),
+							localWorkspaces: workspaces,
+							navigate,
+						});
 						break;
 					case "open-new-project":
 						openNewProject();
@@ -1674,7 +1681,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
-					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateStandaloneAgent={() =>
+						openNewTask({
+							projectId: STANDALONE_WORKSPACE_ID,
+							isNewChatRoute: isNewChatLocation(),
+							navigate,
+						})
+					}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					existingProjectPaths={workspaces.map((workspace) => workspace.path)}

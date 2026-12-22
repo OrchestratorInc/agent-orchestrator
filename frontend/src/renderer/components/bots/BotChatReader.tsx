@@ -1,13 +1,13 @@
-import { type CSSProperties, type DragEvent, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
-import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
+import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -22,6 +22,7 @@ export type BotChatReaderProps = {
 	hostId?: string;
 	/** The bot's home session: the conversation every style reads. */
 	home: WorkspaceSession;
+	assistantMessageTimes?: readonly number[];
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
@@ -43,23 +44,19 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
 	const { baseUrl: hostBase } = useHostConnection(hostId);
-	const markRead = useSessionReadStore((state) => state.markRead);
-	useEffect(() => {
-		const updated = Date.parse(home.updatedAt);
-		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
-	}, [home, markRead]);
+	useMarkBotChatRead(home, assistantMessageTimes);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
 		welcomeHeading: bot.objective || t("orchestratorView.pageTitle"),
-		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />,
+		welcomeLead: <BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating || ops.readOnly} onChange={(color) => ops.update({ color })} />,
 		welcomePrompts: false,
-		composerTray: <BotRepoTray bot={bot} />,
+		composerTray: ops.readOnly ? undefined : <BotRepoTray bot={bot} />,
 		timelineStart,
 		// An open setup question shows even while older messages are still unread.
 		timelineStartWithOlder: setupActive,
@@ -76,6 +73,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
 			<TurnActionsCopyOnly.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
+				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
 					{/* Every message goes straight to the bot: none waits in a queue. */}
 					<SendsDirectly.Provider value>
@@ -102,6 +100,7 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 						</div>
 					</SendsDirectly.Provider>
 					</HideLiveStartup.Provider>
+				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
