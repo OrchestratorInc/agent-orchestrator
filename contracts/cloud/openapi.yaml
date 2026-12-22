@@ -18041,6 +18041,24 @@ components:
             added for the session (sessionOnly). A Claude Code list without it
             does not become the user's catalog.
           type: boolean
+        newSessionDefault:
+          $ref: "#/components/schemas/NewSessionDefault"
+    NewSessionDefault:
+      description: >-
+        On listUserAgentModels, the model and effort the control plane starts
+        a new session on when the request, the project and the orchestrator
+        that spawned it name no model. The model is an id in models. Present
+        only while the control plane applies it; a client then shows it and
+        leaves model and reasoningEffort out of a session nobody chose them
+        for. An effort named without a model still applies to it.
+      type: object
+      additionalProperties: false
+      required: [model]
+      properties:
+        model:
+          type: string
+        reasoningEffort:
+          type: string
     SendMessageInput:
       type: object
       additionalProperties: false

@@ -8554,6 +8554,12 @@ export interface components {
             accountListed?: boolean;
             /** @description On a session's list, true when its worker marks the models it added for the session (sessionOnly). A Claude Code list without it does not become the user's catalog. */
             sessionOnlyMarked?: boolean;
+            newSessionDefault?: components["schemas"]["NewSessionDefault"];
+        };
+        /** @description On listUserAgentModels, the model and effort the control plane starts a new session on when the request, the project and the orchestrator that spawned it name no model. The model is an id in models. Present only while the control plane applies it; a client then shows it and leaves model and reasoningEffort out of a session nobody chose them for. An effort named without a model still applies to it. */
+        NewSessionDefault: {
+            model: string;
+            reasoningEffort?: string;
         };
         SendMessageInput: {
             text: string;
