@@ -5773,7 +5773,8 @@ export function Timeline({
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
 	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
-	const groups = useStableList(grouped, groupKey, sameGroup);
+	const visibleGroups = useMemo(() => collapseEmptyModeSwitches(grouped), [grouped]);
+	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
 	const subagentPanelEnabled = subagentPanel !== undefined;
@@ -9847,6 +9848,22 @@ function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: Readonl
 		runPullRequest = pullRequest;
 	}
 	return merged.length === groups.length ? groups : merged;
+}
+
+function collapseEmptyModeSwitches(groups: TimelineGroup[]): TimelineGroup[] {
+	const modeOf = (group?: TimelineGroup) => group?.items[0] && orchestratorModeMarker(group.items[0]);
+	if (!groups.some(modeOf)) return groups;
+
+	let mode: "v1" | "v2" | undefined;
+	return groups.flatMap((group, index) => {
+		const target = modeOf(group);
+		if (!target) return [group];
+		mode ??= target === "v1" ? "v2" : "v1";
+		if (group.items.length === 1 && modeOf(groups[index + 1])) return [];
+		if (target === mode) return group.items.length === 1 ? [] : [{ ...group, items: group.items.slice(1) }];
+		mode = target;
+		return [group];
+	});
 }
 
 /**
