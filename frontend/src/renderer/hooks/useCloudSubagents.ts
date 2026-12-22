@@ -40,6 +40,8 @@ function subagentChatEvent(event: CloudCpClientEvent): CloudCpClientEvent {
 	};
 }
 
+const isUnfinished = ({ state }: CloudCpSubagent) => state === "working" || state === "needs_input";
+
 const listKey = (orgId: string | undefined, sessionId: string) => ["cloud-subagents", orgId ?? "", sessionId];
 
 export function useCloudSubagentStarts(session: WorkspaceSession, items: ConversationSnapshot["items"] | undefined) {
@@ -63,7 +65,7 @@ export function useCloudSubagents(
 			queryKey: listKey(orgId, session.id),
 			queryFn: async ({ signal }) => (await client.listSubagents(orgId, session.id, { signal })).subagents,
 			enabled: enabled && wanted,
-			refetchInterval: ({ state }) => state.data?.some((subagent) => subagent.state === "working") ? LIST_WORKING_POLL_MS : LIST_IDLE_POLL_MS,
+			refetchInterval: ({ state }) => state.data?.some(isUnfinished) ? LIST_WORKING_POLL_MS : LIST_IDLE_POLL_MS,
 		}).data;
 		const eventsKey = (id: string | undefined) => [...listKey(orgId, session.id), "events", id];
 		return {
@@ -76,7 +78,12 @@ export function useCloudSubagents(
 			},
 			useConversation: (id) => {
 				const queryClient = useQueryClient();
-				const agent = useList(Boolean(id))?.find((subagent) => subagent.id === id)?.agent as WorkspaceSession["provider"] | undefined;
+				const subagent = useList(Boolean(id))?.find((each) => each.id === id);
+				const agent = subagent?.agent as WorkspaceSession["provider"] | undefined;
+				const state = subagent?.state;
+				useEffect(() => {
+					if (id && state) void queryClient.invalidateQueries({ queryKey: eventsKey(id) });
+				}, [id, queryClient, state]);
 				const query = useQuery({
 					queryKey: eventsKey(id),
 					queryFn: async ({ queryKey, signal }) => {
@@ -91,7 +98,7 @@ export function useCloudSubagents(
 						}
 					},
 					enabled: enabled && Boolean(id),
-					refetchInterval: CONVERSATION_POLL_MS,
+					refetchInterval: !subagent || isUnfinished(subagent) ? CONVERSATION_POLL_MS : LIST_IDLE_POLL_MS,
 					structuralSharing: false,
 				});
 				const snapshot = useMemo(
