@@ -179,7 +179,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, namedModel, usingStandIn, cloudSelected);");
 	});
 });
 

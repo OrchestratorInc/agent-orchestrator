@@ -8,10 +8,11 @@ import { adoptLastRunModel, useLastModels } from "../lib/last-models";
  * "". A model that only ran by default is never one. `lastRun` stands in once for picks made before
  * they were remembered, unless it is a default.
  */
-export function useLastPickedModel({ agent, scope, models, ready, lastRun, agentDefault, newSessionDefault }: {
+export function useLastPickedModel({ agent, scope, models, cloudModels, ready, lastRun, agentDefault, newSessionDefault }: {
 	agent: string;
 	scope: string;
 	models: Array<{ id: string; label: string }>;
+	cloudModels?: ReadonlyArray<{ id: string; description?: string; providerId?: string }>;
 	ready: boolean;
 	lastRun: string;
 	agentDefault?: string;
@@ -23,8 +24,9 @@ export function useLastPickedModel({ agent, scope, models, ready, lastRun, agent
 		if (agent && ready) adoptLastRunModel(scope, agent, ranByDefault ? "" : lastRun);
 	}, [agent, lastRun, ranByDefault, ready, scope]);
 	if (!picked) return "";
+	const cloudID = scope === "cloud" ? cloudCatalogModel(cloudModels ?? [], picked)?.id ?? picked : "";
 	const listed = scope === "cloud"
-		? cloudCatalogModel(models, picked)
+		? models.find((model) => model.id === cloudID)
 		: models.find((model) => model.id === picked) ?? (agent === "claude-code" ? claudeChoiceModel(models)?.(picked) : undefined);
 	return listed?.id ?? "";
 }

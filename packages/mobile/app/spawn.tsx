@@ -613,13 +613,16 @@ function SpawnPage() {
 	const variantModel = variantEffortModel(harness, currentModels, runningModel?.id);
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort), [effort, effortModel, variantModel]);
+	// A model named by the project runs at its own effort; one picked here is sent with the level shown.
+	const namedModel = displayedModel ? loadedCatalog?.models.find((item) => item.id === effortModel?.id) ?? effortModel : effortModel;
+	const shownEffortModel = modelTouched ? effortModel : variantModel ?? namedModel;
+	const effortChoices = useMemo(() => spawnEffortChoices(shownEffortModel, variantModel ? undefined : effort), [effort, shownEffortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
 	// A variant's level is in its model id, so none is sent, as on desktop.
-	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, namedModel, usingStandIn, cloudSelected);
 	// The level the person picked, of the one sent: what a Start's identity compares.
 	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Fast mode on a machine's own task (a Cloud worker has none). A model with

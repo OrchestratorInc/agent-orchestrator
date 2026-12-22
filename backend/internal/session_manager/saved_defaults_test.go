@@ -399,3 +399,17 @@ func TestARefusedDefaultGivesWayToTheNext(t *testing.T) {
 		})
 	}
 }
+
+func TestARefusedInheritedEffortLeavesTheModelsOwn(t *testing.T) {
+	for effort, want := range map[string]string{"max": "", "high": "high"} {
+		m := savedDefaultsManager(savedDefaultsFake{})
+		m.modelCatalog = &refreshCountingCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "claude-x", Efforts: []string{"low", "high"}}}}}
+		got, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeTUI,
+			AgentConfig: ports.AgentConfig{Model: "claude-x", Effort: effort}, ModelFromSettings: true, EffortFromSettings: true, ModelInherited: true,
+		}, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "low"}})
+		if err != nil || got.Model != "claude-x" || got.Effort != want {
+			t.Errorf("%s: got %q %q (%v), want effort %q", effort, got.Model, got.Effort, err, want)
+		}
+	}
+}

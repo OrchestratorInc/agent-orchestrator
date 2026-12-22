@@ -2506,6 +2506,7 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 			m.logger.Warn("spawn: default effort is unsupported; using the model's default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "effort", cfg.AgentConfig.Effort, "error", err)
 			cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
+			cfg.EffortOverride = cfg.EffortOverride || cfg.ModelInherited
 			return m.resolveAgentConfig(ctx, cfg, project)
 		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
 			m.logger.Warn("spawn: default model is unavailable; using the next default",

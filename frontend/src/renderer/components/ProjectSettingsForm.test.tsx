@@ -938,6 +938,7 @@ describe("ProjectSettingsForm", () => {
 	});
 
 	it("shows a role without a model the default its sessions start on: ours, then the person's own", async () => {
+		let worker: Record<string, unknown> = { agent: "claude-code" };
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents") return agentCatalogResponse;
 			if (path === "/api/v1/agents/{agent}/models") return { data: {
@@ -950,12 +951,18 @@ describe("ProjectSettingsForm", () => {
 			} };
 			return { data: { status: "ok", project: {
 				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
-				repo: "", defaultBranch: "main", config: { worker: { agent: "claude-code" }, orchestrator: { agent: "codex" } },
+				repo: "", defaultBranch: "main", config: { worker, orchestrator: { agent: "codex" } },
 			} } };
 		});
 		renderSettings("proj-1", undefined, "agents");
 		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Opus 5.6"));
 		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
+		cleanup();
+		worker = { agent: "claude-code", agentConfig: { model: "claude-opus-5-6" } };
+		renderSettings("proj-1", undefined, "agents");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("Low"));
+		cleanup();
+		worker = { agent: "claude-code" };
 		cleanup();
 		Object.assign(savedModelGate, { defaultModel: "claude-sonnet-5-6", defaultEffort: "low" });
 		renderSettings("proj-1", undefined, "agents");

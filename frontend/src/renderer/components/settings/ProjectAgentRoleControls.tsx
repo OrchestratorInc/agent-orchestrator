@@ -101,8 +101,8 @@ export function AgentModelField({
 	const { settings } = useSettings(hostId);
 	// What a session starts on when this names no model. A reviewer runs its agent's own default.
 	const localCatalog = useMemo(() => !query.data || role === "reviewer" || cloudOrgId ? query.data
-		: newSessionCatalog(query.data, role === "default" ? undefined : settingsDefaultModel(settings, agentId, projectId === "")),
-	[agentId, cloudOrgId, projectId, query.data, role, settings]);
+		: newSessionCatalog(query.data, role === "default" ? undefined : settingsDefaultModel(settings, agentId, projectId === ""), model),
+	[agentId, cloudOrgId, model, projectId, query.data, role, settings]);
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
 		: localWanted ? localCatalog : undefined;

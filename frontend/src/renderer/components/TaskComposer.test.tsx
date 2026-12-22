@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetLastModels } from "../lib/last-models";
+import { forgetLastModels, rememberLastModel } from "../lib/last-models";
 
 const h = vi.hoisted(() => ({
 	routerNavigate: vi.fn(),
@@ -3562,6 +3562,21 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("model");
 	});
 
+	it("starts a Cloud project on the model last picked, listed there under its short name", async () => {
+		const queryClient = cloudFixture("claude-code");
+		rememberLastModel("claude-code", "claude-opus-5-6");
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([
+			{ id: "sonnet", displayName: "Sonnet", description: "Sonnet 5.6 · Everyday tasks", default: true },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: false },
+		]));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus 5.6"));
+		fireEvent.change(task(), { target: { value: "A cloud task" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ model: "opus" });
+	});
+
 	it("keeps Scratchpad's choices when the composer leaves a Cloud project", async () => {
 		const queryClient = cloudFixture("codex");
 		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-6-luna", displayName: "GPT-6-Luna", default: true }], "0.165.0"));
@@ -4477,7 +4492,28 @@ describe("TaskComposer AO default model", () => {
 		const { model } = await open();
 		await userEvent.click(model);
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
-		expect(await launched()).toMatchObject({ model: OPUS.id });
+		expect(await launched()).toMatchObject({ model: OPUS.id, effort: "high" });
+	});
+
+	it.each(["High", "Medium"])("sends %s when the person picks it with the model", async (level) => {
+		daemon();
+		const { model } = await open();
+		await userEvent.click(model);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Opus 5.6" }));
+		await userEvent.click(screen.getByRole("button", { name: "Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: level }));
+		expect(await launched()).toMatchObject({ model: OPUS.id, effort: level.toLowerCase() });
+	});
+
+	it.each([
+		["the project", { config: { model: OPUS.id } }],
+		["Settings", { settings: { harnessDefaults: { "claude-code": { defaultModel: OPUS.id } } } }],
+	])("shows the agent's own effort when %s names the model without one", async (_, given) => {
+		daemon(given);
+		const { model } = await open();
+		await waitFor(() => expect(model).toHaveTextContent("Opus 5.6"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium"));
+		expect((await launched()).effort).toBeUndefined();
 	});
 
 	it.each([
