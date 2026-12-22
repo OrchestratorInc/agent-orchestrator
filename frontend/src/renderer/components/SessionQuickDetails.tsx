@@ -27,7 +27,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { REVIEW_SUMMARY_POLL_MS, useCloudWorkspaceSummaryEvents } from "../hooks/useCloudWorkspaceReview";
+import { cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceSummaryEvents } from "../hooks/useCloudWorkspaceReview";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -45,6 +45,7 @@ import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
+import { formatRelativeTime } from "../lib/usage-format";
 import { cn } from "../lib/utils";
 import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
@@ -77,7 +78,6 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/contex
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
-import { cloudPoll } from "../lib/cloud-poll";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
 export const QUICK_DETAILS_DOCK_MIN_WIDTH_PX = 940;
@@ -146,13 +146,34 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
 	return [...byPath.values()];
 }
 
+type SessionDiffStats = {
+	files: number;
+	additions: number;
+	deletions: number;
+	loaded: boolean;
+	/**
+	 * When the worker read a Cloud summary the control plane kept and served
+	 * while it reads a fresh one (epoch ms); undefined for a fresh summary.
+	 */
+	readAt?: number;
+};
+
+/** A kept summary at least this old shows its age; a younger one reads as current between polls. */
+const CHANGES_AGE_SHOWN_MS = 60_000;
+
+/** How long ago a kept Cloud summary was read ("2 min. ago"), once it is a minute old; otherwise null. */
+function keptChangesAge(readAt: number | undefined, locale: string, now = Date.now()): string | null {
+	if (readAt === undefined || now - readAt < CHANGES_AGE_SHOWN_MS) return null;
+	return formatRelativeTime(new Date(readAt).toISOString(), new Date(now), locale, "short");
+}
+
 /**
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
  * committed yet counts; a Cloud session has no such split and keeps its totals.
  */
-function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
+function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string): SessionDiffStats {
 	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
 	const localQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
@@ -162,20 +183,23 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
 	const cloudOrgId = session.cloud?.orgId;
 	const cloudEnabled = !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true;
+	// The Changes panel's read, cache entry and polling policy: a summary that
+	// keeps failing backs off and then stops for every reader at once.
 	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: cloudEnabled,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-		refetchInterval: (query) => cloudPoll(query, REVIEW_SUMMARY_POLL_MS),
+		...cloudWorkspaceReviewSummaryQueryOptions({
+			client: cloudClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session.id,
+			enabled: cloudEnabled,
+		}),
 	});
 	// The session's event stream says when the totals may have changed; the poll is the fallback.
 	useCloudWorkspaceSummaryEvents({ baseUrl: cloudBaseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: cloudEnabled });
 
 	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
+		const review = cloudQuery.data;
+		if (!review?.summary) return { files: 0, additions: 0, deletions: 0, loaded: false };
+		const { files, additions, deletions } = review.summary;
+		const readAt = review.resultAgeSeconds === undefined ? undefined : cloudQuery.dataUpdatedAt - review.resultAgeSeconds * 1000;
+		return { files, additions, deletions, loaded: true, readAt };
 	}
 
 	const data: WorkspaceFilesResponse | undefined = localQuery.data;
@@ -227,7 +251,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	onOpenSession,
 	botRoutines,
 }: SessionQuickDetailsProps) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	const uiSessionId = sessionUiKey(session.id, hostId);
@@ -249,6 +273,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	// Every PR merged or closed: what the branch holds has shipped or been dropped.
 	const shipped = prs.length > 0 && prs.every((p) => p.state === "merged" || p.state === "closed");
 	const diff = useSessionDiffStats(session, orchestrator, shipped, hostId);
+	const changesAge = keptChangesAge(diff.readAt, i18n.language);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
 	// The session's PR summary has each PR's title and lists its checks, so a row
@@ -481,7 +506,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
 						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
-						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
+						{/* A kept summary's age takes the file count's place, so the row is never wider than without it. */}
+						{changesAge ? (
+							<span className="shrink-0 text-caption text-passive" data-testid="quick-details-changes-age">
+								{changesAge}
+							</span>
+						) : diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
 							<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 								{t("quickDetails.filesChanged", { count: diff.files })}
 							</span>

@@ -1158,7 +1158,23 @@ function seg(value: string): string {
 
 /** A view of another branch or a pull request still being prepared: asked again after Retry-After. */
 const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
+/**
+ * A review summary the worker is still reading, with no recent one kept to
+ * show meanwhile: asked again after Retry-After, as a view is.
+ */
+export const WORKSPACE_REVIEW_PREPARING_CODE = "WORKSPACE_REVIEW_PREPARING";
 const VIEW_PREPARING_RETRIES = 3;
+/**
+ * How old a review summary is, in whole seconds, when the control plane
+ * serves the one it kept while the worker reads a fresh one.
+ */
+const RESULT_AGE_HEADER = "X-AO-Result-Age";
+
+/** A result-age header's whole seconds; undefined when it is absent or not a count. */
+function resultAgeSeconds(value: string | null): number | undefined {
+	const seconds = value?.trim();
+	return seconds && /^\d+$/.test(seconds) ? Number(seconds) : undefined;
+}
 
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
@@ -1301,13 +1317,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	// session's git proxy for longer than the load balancer waits; the control
 	// plane then answers WORKSPACE_VIEW_PREPARING (429, a busy answer with
 	// Retry-After, not a server error) and keeps the fetch running, so asking
-	// again shortly finds it done.
-	async function requestView<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
+	// again shortly finds it done. A review summary's WORKSPACE_REVIEW_PREPARING
+	// is asked again the same way.
+	async function sendPreparing(method: string, path: string, init: SendOptions, preparingCode: string): Promise<Response> {
 		for (let attempt = 0; ; attempt++) {
 			try {
-				return await requestJson<T>(method, path, init);
+				return await send(method, path, init);
 			} catch (error) {
-				if (!(error instanceof CloudCpError) || error.code !== VIEW_PREPARING_CODE || attempt >= VIEW_PREPARING_RETRIES || init.signal?.aborted) throw error;
+				if (!(error instanceof CloudCpError) || error.code !== preparingCode || attempt >= VIEW_PREPARING_RETRIES || init.signal?.aborted) throw error;
 				await new Promise<void>((resolve) => {
 					const timer = setTimeout(resolve, error.retryAfterMs ?? 3_000);
 					init.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -1315,6 +1332,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				if (init.signal?.aborted) throw error;
 			}
 		}
+	}
+
+	async function requestView<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
+		const response = await sendPreparing(method, path, init, VIEW_PREPARING_CODE);
+		return (await response.json()) as T;
 	}
 
 	async function requestVoid(method: string, path: string, init: SendOptions = {}): Promise<void> {
@@ -1770,10 +1792,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { path },
 				signal: o?.signal,
 			}),
-		getWorkspaceReview: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review`, {
+		getWorkspaceReview: async (orgId, sessionId, o) => {
+			const response = await sendPreparing("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review`, {
 				query: repositoryQuery(o), signal: o?.signal,
-			}),
+			}, WORKSPACE_REVIEW_PREPARING_CODE);
+			const review = (await response.json()) as CloudCpWorkspaceReviewResponse;
+			const age = resultAgeSeconds(response.headers.get(RESULT_AGE_HEADER));
+			return age === undefined ? review : { ...review, resultAgeSeconds: age };
+		},
 		getWorkspaceReviewTree: (orgId, sessionId, path, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/tree`, {
 				query: { path, ...repositoryQuery(o) }, signal: o?.signal,
