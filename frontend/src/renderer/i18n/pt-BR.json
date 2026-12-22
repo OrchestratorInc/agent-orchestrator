@@ -5292,7 +5292,7 @@
 	"remote.shareThisComputerFailed": "Não foi possível alterar o acesso dos seus dispositivos.",
 	"remote.cloudAgents": "Agentes da nuvem neste computador",
 	"remote.cloudAgents.off": "Desativado",
-	"remote.cloudAgents.offDescription": "Agentes da nuvem não podem iniciar nada nem enviar mensagens aqui.",
+	"remote.cloudAgents.offDescription": "Agentes da nuvem não podem iniciar nada nem enviar mensagens aqui. As sessões já em execução continuam até você pará-las.",
 	"remote.cloudAgents.start": "Iniciar sessões",
 	"remote.cloudAgents.recommended": "Recomendado",
 	"remote.cloudAgents.startDescription": "Cada sessão roda isolada no próprio worktree. Ela não pode ler seus outros arquivos nem senhas e não tem tela. Ela só fala com as sessões que iniciou. Sem confirmações.",

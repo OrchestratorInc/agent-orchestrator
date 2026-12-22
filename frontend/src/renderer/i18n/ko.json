@@ -5150,7 +5150,7 @@
 	"remote.shareThisComputerFailed": "기기의 접근 설정을 변경하지 못했습니다.",
 	"remote.cloudAgents": "이 컴퓨터의 클라우드 에이전트",
 	"remote.cloudAgents.off": "끔",
-	"remote.cloudAgents.offDescription": "클라우드 에이전트는 여기서 아무것도 시작하거나 메시지를 보낼 수 없습니다.",
+	"remote.cloudAgents.offDescription": "클라우드 에이전트는 여기서 아무것도 시작하거나 메시지를 보낼 수 없습니다. 이미 실행 중인 세션은 중지할 때까지 계속됩니다.",
 	"remote.cloudAgents.start": "세션 시작",
 	"remote.cloudAgents.recommended": "권장",
 	"remote.cloudAgents.startDescription": "각 세션은 자체 워크트리에서 격리되어 실행됩니다. 다른 파일이나 비밀번호를 읽을 수 없고 화면도 없습니다. 자신이 시작한 세션과만 대화합니다. 확인을 묻지 않습니다.",

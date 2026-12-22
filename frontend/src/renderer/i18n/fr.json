@@ -5292,7 +5292,7 @@
 	"remote.shareThisComputerFailed": "Impossible de modifier l’accès depuis vos appareils.",
 	"remote.cloudAgents": "Agents cloud sur cet ordinateur",
 	"remote.cloudAgents.off": "Désactivé",
-	"remote.cloudAgents.offDescription": "Les agents cloud ne peuvent rien démarrer ni envoyer de message ici.",
+	"remote.cloudAgents.offDescription": "Les agents cloud ne peuvent rien démarrer ni envoyer de message ici. Les sessions déjà en cours continuent jusqu’à ce que vous les arrêtiez.",
 	"remote.cloudAgents.start": "Démarrer des sessions",
 	"remote.cloudAgents.recommended": "Recommandé",
 	"remote.cloudAgents.startDescription": "Chaque session s'exécute isolée dans son propre worktree. Elle ne peut pas lire vos autres fichiers ni vos mots de passe et n'a pas d'écran. Elle ne parle qu'aux sessions qu'elle a démarrées. Aucune demande.",

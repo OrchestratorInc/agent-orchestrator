@@ -5150,7 +5150,7 @@
 	"remote.shareThisComputerFailed": "Der Zugriff von Ihren Geräten konnte nicht geändert werden.",
 	"remote.cloudAgents": "Cloud-Agenten auf diesem Computer",
 	"remote.cloudAgents.off": "Aus",
-	"remote.cloudAgents.offDescription": "Cloud-Agenten können hier nichts starten und keine Nachrichten senden.",
+	"remote.cloudAgents.offDescription": "Cloud-Agenten können hier nichts starten und keine Nachrichten senden. Bereits laufende Sitzungen laufen weiter, bis du sie beendest.",
 	"remote.cloudAgents.start": "Sitzungen starten",
 	"remote.cloudAgents.recommended": "Empfohlen",
 	"remote.cloudAgents.startDescription": "Jede Sitzung läuft abgeschottet in ihrem eigenen Worktree. Sie kann Ihre anderen Dateien und Passwörter nicht lesen und hat keinen Bildschirm. Sie spricht nur mit den Sitzungen, die sie gestartet hat. Keine Rückfragen.",

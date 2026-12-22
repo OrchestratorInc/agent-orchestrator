@@ -5093,7 +5093,7 @@
 	"remote.shareThisComputerFailed": "Cihazlarınızdan erişim ayarı değiştirilemedi.",
 	"remote.cloudAgents": "Bu bilgisayardaki bulut aracıları",
 	"remote.cloudAgents.off": "Kapalı",
-	"remote.cloudAgents.offDescription": "Bulut aracıları burada hiçbir şey başlatamaz ve mesaj gönderemez.",
+	"remote.cloudAgents.offDescription": "Bulut aracıları burada hiçbir şey başlatamaz ve mesaj gönderemez. Zaten çalışan oturumlar siz durdurana kadar devam eder.",
 	"remote.cloudAgents.start": "Oturum başlatma",
 	"remote.cloudAgents.recommended": "Önerilen",
 	"remote.cloudAgents.startDescription": "Her oturum kendi çalışma ağacında yalıtılmış olarak çalışır. Diğer dosyalarınızı ve parolalarınızı okuyamaz, ekranı yoktur. Yalnızca başlattığı oturumlarla konuşur. Onay sormaz.",

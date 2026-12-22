@@ -5216,7 +5216,7 @@
 	"remote.shareThisComputerFailed": "Could not change access from your devices.",
 	"remote.cloudAgents": "Cloud agents on this computer",
 	"remote.cloudAgents.off": "Off",
-	"remote.cloudAgents.offDescription": "Cloud agents can't start or message anything here.",
+	"remote.cloudAgents.offDescription": "Cloud agents can't start or message anything here. Sessions already running continue until you stop them.",
 	"remote.cloudAgents.start": "Start sessions",
 	"remote.cloudAgents.recommended": "Recommended",
 	"remote.cloudAgents.startDescription": "Each session runs walled off in its own worktree. It can't read your other files or passwords and has no screen. It talks only to the sessions it started. No prompts.",

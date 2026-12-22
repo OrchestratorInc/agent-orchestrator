@@ -5150,7 +5150,7 @@
 	"remote.shareThisComputerFailed": "デバイスからのアクセスを変更できませんでした。",
 	"remote.cloudAgents": "このコンピューターでのクラウドエージェント",
 	"remote.cloudAgents.off": "オフ",
-	"remote.cloudAgents.offDescription": "クラウドエージェントはここで何も開始できず、メッセージも送れません。",
+	"remote.cloudAgents.offDescription": "クラウドエージェントはここで何も開始できず、メッセージも送れません。すでに実行中のセッションは、停止するまで続行されます。",
 	"remote.cloudAgents.start": "セッションを開始",
 	"remote.cloudAgents.recommended": "推奨",
 	"remote.cloudAgents.startDescription": "各セッションは専用のワークツリー内で隔離されて実行されます。ほかのファイルやパスワードは読めず、画面も使えません。自分が開始したセッションとだけやり取りします。確認は求めません。",

@@ -5132,7 +5132,7 @@
 	"remote.shareThisComputerFailed": "无法更改设备的访问设置。",
 	"remote.cloudAgents": "此电脑上的云端智能体",
 	"remote.cloudAgents.off": "关闭",
-	"remote.cloudAgents.offDescription": "云端智能体无法在此启动任何内容或发送消息。",
+	"remote.cloudAgents.offDescription": "云端智能体无法在此启动任何内容或发送消息。已在运行的会话会继续，直到你将其停止。",
 	"remote.cloudAgents.start": "启动会话",
 	"remote.cloudAgents.recommended": "推荐",
 	"remote.cloudAgents.startDescription": "每个会话都在自己的工作树中隔离运行。它无法读取你的其他文件或密码，也没有屏幕。它只与自己启动的会话通信。不会询问确认。",
