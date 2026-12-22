@@ -8552,7 +8552,7 @@ func (m *Manager) browserSection(chat bool) string {
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
 			"To inspect or control the live page the user sees, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots). " +
 			"Scope reads to the requested records. For authorized writes, check state first, act once and verify a fresh change on the target. Never automatically repeat a write. " +
-			"The `ao` tool `browser` runs single `ao browser` actions: use it for `tab select <id> --show` when the user asks to see a tab, saved credentials, Chrome mode, or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; read `commands/browser.md` first. " +
+			"The `ao` tool `browser` runs single `ao browser` actions: use it for `tab select <id> --show` when the user asks to see a tab, saved credentials, the user's own Chrome (first run `ao browser target chrome` in the shell; `browser_run` is panel-only), or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; read `commands/browser.md` first. " +
 			"Network capture is off by default; never enable it for routine actions. " + ownBrowser
 	}
 	if m.agentBrowserURL != "" {

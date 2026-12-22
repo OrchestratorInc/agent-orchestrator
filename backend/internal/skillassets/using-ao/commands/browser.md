@@ -42,8 +42,12 @@ the optional browser engine) or `LEND_ACTION_REFUSED` (a Mac is lending this
 computer its browser), fall back to the `ao browser` CLI commands below
 (`ao browser snapshot`, `click`, `fill`, `batch`, ...) for the same Browser panel.
 
-Use **`ao browser batch`** or single commands instead when driving **Chrome mode**
-(`--target chrome`), a **remote browser host** (`AO_AGENT_BROWSER_URL` — see
+`browser_run` works only in the Browser panel. For the user's own Chrome, run
+`ao browser target chrome` in the shell first, then use `ao browser batch` or the
+`browser` tool; run `ao browser target panel` before using `browser_run` again
+(see [Chrome mode](#chrome-mode-the-users-own-chrome)).
+
+Use **`ao browser batch`** or single commands instead when driving **Chrome mode**, a **remote browser host** (`AO_AGENT_BROWSER_URL` — see
 [browser-remote.md](browser-remote.md)), saved-credential fills (`ao browser login` /
 `ao browser fill-secret`), or terminal shell workflows.
 

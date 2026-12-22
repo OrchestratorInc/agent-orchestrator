@@ -182,7 +182,7 @@ func (s *Service) Execute(
 	if action == "run" && target == TargetChrome {
 		return browserruntime.Result{}, action, apierr.Invalid(
 			"BROWSER_REPL_CHROME_UNSUPPORTED",
-			"ao browser run currently supports the Orchestrator Browser panel; use ao browser batch or single commands in Chrome mode",
+			"browser_run works only in the Orchestrator Browser panel; use ao browser batch or single commands in Chrome mode, or switch back with ao browser target panel",
 			nil,
 		)
 	}
