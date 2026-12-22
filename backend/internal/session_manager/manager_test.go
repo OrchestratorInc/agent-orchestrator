@@ -8164,7 +8164,7 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-7"))
+	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "$AO_SESSION_ID"))
 	if !strings.Contains(sp, "Run `ao artifact add <path>`") {
 		t.Fatal("artifact guidance does not say how to register a deliverable")
 	}
@@ -8286,7 +8286,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
 		}
-		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
+		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "$AO_SESSION_ID"))
 		for _, want := range []string{
 			"## Session Artifacts", wantDir, "Run `ao artifact add <path>`",
 			"needs to review it to make a decision",
