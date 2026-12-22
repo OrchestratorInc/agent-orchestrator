@@ -43,7 +43,7 @@ describe("completeOnboarding", () => {
 		expect(pair).toMatch(/method: "qr", from_onboarding: fromOnboarding \}\);[\s\S]*?if \(fromOnboarding\) mobileTelemetry\(\)\?\.capture\(MOBILE_EVENTS\.onboardingCompleted\);/);
 		expect(pair).toContain("connectRoute(() => void finish(), repairHost?.id, fromOnboarding)");
 		const connect = readFileSync(fileURLToPath(new URL("../app/connect.tsx", import.meta.url)), "utf8");
-		const onConnected = connect.slice(connect.indexOf("onConnected={() => {"));
+		const onConnected = connect.slice(connect.indexOf("onConnected={(connection) => {"));
 		const report = onConnected.indexOf("MOBILE_EVENTS.onboardingCompleted");
 		expect(report).toBeGreaterThan(0);
 		// Before the early return for a page the person already left.

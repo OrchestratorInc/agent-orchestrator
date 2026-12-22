@@ -1,5 +1,5 @@
 import { aoBridge } from "./bridge";
-import { decodePath } from "./workspace-file-path";
+import { decodePath, isBareFileLineReference } from "./workspace-file-path";
 
 export function isWebLink(url: string): boolean {
 	try {
@@ -73,9 +73,10 @@ export function isPotentialWorkspaceFileLink(url: string): boolean {
 
 	const path = decodedPath(trimmed);
 	if (!path || hasParentTraversal(path) || path.startsWith("//")) return false;
+	if (isBareFileLineReference(path)) return true;
 	if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:\//i.test(path)) return false;
 
-	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d._-]*$/i.test(path);
+	return path.includes("/") || /^\.[^/]+$/.test(path) || /\.[a-z\d][a-z\d_-]*$/i.test(path);
 }
 
 export async function openLinkInSystemBrowser(url: string): Promise<void> {

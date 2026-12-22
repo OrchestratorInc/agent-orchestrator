@@ -46,6 +46,13 @@ describe("spawn page", () => {
 });
 
 describe("spawn composer", () => {
+	// A machine with no projects used to leave the picker on "Choose project"
+	// with Start disabled and nothing saying why.
+	it("starts a standalone agent where there are no projects to pick", () => {
+		expect(spawn).toContain("const noProjects = projectsKnown && projects.length === 0;");
+		expect(spawn).toContain("resolved ?? (noProjects && (!cloudSelected || cloudStandaloneOffered) ? STANDALONE_PROJECT : null)");
+	});
+
 	it("puts Standalone agent after projects with a section break", () => {
 		expect(spawn).toContain('...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }');
 		expect(spawn).not.toContain('label: "Standalone worker"');
@@ -172,7 +179,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);");
 	});
 });
 

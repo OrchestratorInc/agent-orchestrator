@@ -20,7 +20,17 @@ function render(ui: ReactElement, options?: RenderOptions) {
 		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
 	});
 }
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown, UserMarkdown } from "./ChatMarkdown";
+import {
+	ActivityTitle,
+	ArtifactPathCode,
+	ChatLinkProvider,
+	ChatLinkSessionScope,
+	ChatMarkdown,
+	getSettledMarkdownCacheStatsForTests,
+	resetSettledMarkdownCacheForTests,
+	SETTLED_MARKDOWN_CACHE_MAX_CHARS,
+	UserMarkdown,
+} from "./ChatMarkdown";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -421,18 +431,68 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
-	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+	it("opens a top-level file link or inline path with a line suffix in Files", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
+			"See [README.md:5](README.md:5) and `main.go:42:3`.",
 			vi.fn(),
+			["README.md", "main.go"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "README.md:5" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open main.go in Files" }));
+
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "README.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
+	});
+
+	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler("See [index.html:5](index.html:5).", onLinkOpen, ["index.html"], onFileOpen);
+
+		await userEvent.click(screen.getByRole("link", { name: "index.html:5" }));
+
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("index.html", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+	});
+
+	it("routes HTML links by their file location while preserving the preview query", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"[preview](docs/index.html?server=http://localhost:3000) and [source](docs/index.html?time=12:30#L5)",
+			onLinkOpen,
+			["docs/index.html"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "preview" }));
+		await userEvent.click(screen.getByRole("link", { name: "source" }));
+
+		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html?server=http://localhost:3000");
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html", 5);
+	});
+
+	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {
@@ -619,7 +679,7 @@ describe("ChatMarkdown", () => {
 		expect(openExternal).not.toHaveBeenCalled();
 	});
 
-	it("preserves Windows workspace paths and offers the verified file in Files", async () => {
+	it("keeps the absolute Windows path when opening an HTML link in Files", async () => {
 		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const onFileOpen = vi.fn();
@@ -634,7 +694,7 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(link);
 		await user.click(await screen.findByRole("menuitem", { name: "Open in Orchestrator" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("reports/final.html");
+		expect(onFileOpen).toHaveBeenCalledWith("C:/worktree/reports/final.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
@@ -1179,6 +1239,43 @@ describe("ChatMarkdown", () => {
 		}
 	});
 
+	it.each([
+		["a plain chat", () => render(<ChatMarkdown text={"Hosting runs `~\\$235/mo` today."} />)],
+		["a chat that opens session links", () => renderWithSessionLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn())],
+		["a workspace holding a file named like its tail", () => renderWithLinkHandler("Hosting runs `~\\$235/mo` today.", vi.fn(), ["billing/mo"], vi.fn())],
+	])("offers no path actions for an escaped amount in inline code in %s", async (_, renderAmount) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			renderAmount();
+			const amount = screen.getByText("~\\$235/mo");
+			expect(amount.tagName).toBe("CODE");
+			expect(screen.queryByRole("link")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button")).not.toBeInTheDocument();
+			fireEvent.contextMenu(amount);
+			expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+			expect(copy).not.toHaveBeenCalled();
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
+	it.each([
+		["`C:\\$Recycle.Bin\\S-1\\notes.txt`", "C:\\$Recycle.Bin\\S-1\\notes.txt", "C:/$Recycle.Bin/S-1/notes.txt"],
+		["`src/routes/$id.tsx`", "src/routes/$id.tsx", "src/routes/$id.tsx"],
+		["`docs\\$2024\\report.md`", "docs\\$2024\\report.md", "docs/$2024/report.md"],
+		["`C:/build\\$2\\out.txt`", "C:/build\\$2\\out.txt", "C:/build/$2/out.txt"],
+	])("still offers Copy path for a path that names a $ file: %s", async (text, shown, copied) => {
+		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ChatMarkdown text={text} />);
+			fireEvent.contextMenu(screen.getByText(shown));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			expect(copy).toHaveBeenCalledExactlyOnceWith(copied);
+		} finally {
+			copy.mockRestore();
+		}
+	});
+
 	it("leaves malformed session-like text inert", () => {
 		renderWithSessionLinkHandler("ao://sessions/project/session/kill", vi.fn());
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();
@@ -1358,9 +1455,16 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
 	});
 
-	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
+	it("opens a clicked image at full size and restores the focused editor on Escape", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(
+			<>
+				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<textarea aria-label="Draft" />
+			</>,
+		);
+		const editor = screen.getByRole("textbox", { name: "Draft" });
+		await user.click(editor);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
@@ -1370,6 +1474,19 @@ describe("ChatMarkdown images", () => {
 
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(editor).toHaveFocus());
+	});
+
+	it("returns focus to the image button when opened from the keyboard", async () => {
+		const user = userEvent.setup();
+		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		const button = screen.getByRole("button", { name: "Open image: diagram" });
+
+		await user.tab();
+		await user.keyboard("{Enter}");
+		await screen.findByRole("dialog", { name: "diagram" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(button).toHaveFocus());
 	});
 
 	it("falls back to the alt text when an image fails to load", () => {
@@ -1742,5 +1859,137 @@ describe("ChatLinkSessionScope", () => {
 			</ChatLinkProvider>,
 		);
 		expect(screen.getByText("kid:true")).toBeInTheDocument();
+	});
+});
+
+describe("ChatMarkdown settled LRU cache", () => {
+	beforeEach(() => {
+		resetSettledMarkdownCacheForTests();
+		useUiStore.setState({ renderMath: false });
+	});
+
+	it("reuses cached settled markdown across remounts and isolates renderMath and sourceOffset keys", () => {
+		const text = "## Summary\n\nCheck `src/app.ts:7` and [docs](https://example.com).";
+		const first = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		first.unmount();
+
+		const second = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		expect(screen.getByRole("heading", { name: "Summary" })).toBeInTheDocument();
+		second.unmount();
+
+		const offsetView = render(<ChatMarkdown text={text} sourceOffset={25} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+		expect(offsetView.container.querySelector("[data-excerpt-start]")).toHaveAttribute("data-excerpt-start", "28");
+		offsetView.unmount();
+
+		useUiStore.setState({ renderMath: true });
+		const mathView = render(<ChatMarkdown text={text} />);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+		mathView.unmount();
+	});
+
+	it("bypasses the shared cache when custom remarkPlugins or rehypePlugins are passed", () => {
+		const customRemark = () => (tree: unknown) => tree;
+		const text = "Custom plugin text";
+		const first = render(<ChatMarkdown text={text} remarkPlugins={[customRemark]} />);
+		expect(getSettledMarkdownCacheStatsForTests().entries).toBe(0);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(0);
+		first.unmount();
+	});
+
+	it("evicts least-recently-used entries to stay within the character budget", () => {
+		const chunkSize = Math.floor(SETTLED_MARKDOWN_CACHE_MAX_CHARS / 2) - 10;
+		const a = `A${"a".repeat(chunkSize - 1)}`;
+		const b = `B${"b".repeat(chunkSize - 1)}`;
+		const c = `C${"c".repeat(chunkSize - 1)}`;
+
+		const viewA = render(<ChatMarkdown text={a} />);
+		viewA.unmount();
+		const viewB = render(<ChatMarkdown text={b} />);
+		viewB.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+		expect(getSettledMarkdownCacheStatsForTests().entries).toBe(2);
+		expect(getSettledMarkdownCacheStatsForTests().chars).toBeLessThanOrEqual(SETTLED_MARKDOWN_CACHE_MAX_CHARS);
+
+		const hitA = render(<ChatMarkdown text={a} />);
+		hitA.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(2);
+
+		const viewC = render(<ChatMarkdown text={c} />);
+		viewC.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+		expect(getSettledMarkdownCacheStatsForTests().chars).toBeLessThanOrEqual(SETTLED_MARKDOWN_CACHE_MAX_CHARS);
+
+		const hitA2 = render(<ChatMarkdown text={a} />);
+		hitA2.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(3);
+
+		const missB = render(<ChatMarkdown text={b} />);
+		missB.unmount();
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(4);
+	});
+
+	it("keeps per-session callbacks, workspace paths, and session context fresh on cache hits", async () => {
+		const text = "Open `src/app.ts:12`, [docs](https://example.com), and [worker](ao://sessions/proj/sess-1).";
+		const openFileA = vi.fn();
+		const openLinkA = vi.fn();
+		const openSessionA = vi.fn();
+		const openFileB = vi.fn();
+		const openLinkB = vi.fn();
+		const openSessionB = vi.fn();
+
+		const sessionA = render(
+			<ChatLinkProvider
+				sessionId="sess-a"
+				workspacePaths={["src/app.ts"]}
+				onFileOpen={openFileA}
+				onLinkOpen={openLinkA}
+				onSessionLinkOpen={openSessionA}
+			>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "docs" }));
+		await userEvent.click(screen.getByRole("link", { name: "worker" }));
+		expect(openFileA).toHaveBeenCalledExactlyOnceWith("src/app.ts", 12);
+		expect(openLinkA).toHaveBeenCalledExactlyOnceWith("https://example.com");
+		expect(openSessionA).toHaveBeenCalledExactlyOnceWith("ao://sessions/proj/sess-1");
+		sessionA.unmount();
+
+		const sessionB = render(
+			<ChatLinkProvider
+				sessionId="sess-b"
+				workspacePaths={["src/app.ts"]}
+				onFileOpen={openFileB}
+				onLinkOpen={openLinkB}
+				onSessionLinkOpen={openSessionB}
+			>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		await userEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "docs" }));
+		await userEvent.click(screen.getByRole("link", { name: "worker" }));
+		expect(openFileA).toHaveBeenCalledTimes(1);
+		expect(openLinkA).toHaveBeenCalledTimes(1);
+		expect(openSessionA).toHaveBeenCalledTimes(1);
+		expect(openFileB).toHaveBeenCalledExactlyOnceWith("src/app.ts", 12);
+		expect(openLinkB).toHaveBeenCalledExactlyOnceWith("https://example.com");
+		expect(openSessionB).toHaveBeenCalledExactlyOnceWith("ao://sessions/proj/sess-1");
+		sessionB.unmount();
+
+		const sessionC = render(
+			<ChatLinkProvider sessionId="sess-c" workspacePaths={[]} onFileOpen={vi.fn()}>
+				<ChatMarkdown text={text} />
+			</ChatLinkProvider>,
+		);
+		expect(getSettledMarkdownCacheStatsForTests().parses).toBe(1);
+		expect(screen.queryByRole("button", { name: "Open src/app.ts in Files" })).not.toBeInTheDocument();
+		sessionC.unmount();
 	});
 });

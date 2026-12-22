@@ -39,7 +39,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
-import { AO_PIERRE_CALM_CSS, CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./pierreTheme";
+import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
@@ -201,6 +201,7 @@ function useViewedFiles(sessionId: string, selectionKey: string, files: readonly
 }
 
 export function WorkspaceReviewPane({
+	allowVerticalScrollChaining = false,
 	annotation,
 	target,
 	onRetry,
@@ -222,6 +223,7 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 }: {
+	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
 	target: ReviewTarget;
@@ -1018,7 +1020,10 @@ export function WorkspaceReviewPane({
 					<CodeView<"feedback">
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
-						className="ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto overscroll-contain px-1"
+						className={cn(
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1",
+							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
+						)}
 						disableWorkerPool={typeof Worker === "undefined"}
 						items={items}
 						renderCodeViewFooter={renderFallbackFiles}
@@ -1045,7 +1050,7 @@ export function WorkspaceReviewPane({
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? AO_PIERRE_CALM_CSS : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? pierreCalmCSS(t) : ""),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;

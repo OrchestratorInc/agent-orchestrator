@@ -33,15 +33,3 @@ export function formatNudgeLeft(minutes: number, t: TFunction): string {
 export function nudgePlanName(plan: string): string {
 	return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
-
-/** A day such as "Dec 14", for when a plan renews. */
-export function formatNudgeDay(iso: string | undefined, locale: string): string {
-	if (!iso) return "";
-	const at = new Date(iso);
-	if (Number.isNaN(at.getTime())) return "";
-	try {
-		return at.toLocaleDateString(locale, { month: "short", day: "numeric" });
-	} catch {
-		return at.toLocaleDateString();
-	}
-}

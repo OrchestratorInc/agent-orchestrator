@@ -117,6 +117,11 @@ ao artifact share proof/index.html
   share it with people, from the Share menu in the desktop app. You never make a
   link public or share it with anyone. An HTML page goes with the images and
   other files it uses from its own folder; the command names any it left out.
+  Write each image's path in the markup, or as one whole string in a script
+  (`"icons/logo.png"`). A path a script builds from parts
+  (`` `icons/${name}` ``) goes only when the file names in the script complete
+  it. The command lists a path it could not complete as `script_path`: fix the
+  page and share it again.
 - Sharing the file again updates the same link while it is still private, so
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the

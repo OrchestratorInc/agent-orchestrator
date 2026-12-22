@@ -5,23 +5,21 @@ beforeEach(() => {
 	vi.resetModules();
 });
 
-it("defaults to one ungrouped list of detailed rows, and compact orchestrators by recency", async () => {
+it("defaults to one ungrouped list of detailed rows and sorts orchestrators by recency", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed", orchestratorDensity: "compact", orchestratorSort: "recent" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed", orchestratorSort: "recent" });
 });
 
 it("restores the view choices after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
 	useSidebarViewStore.getState().setGroupBy("projects");
 	useSidebarViewStore.getState().setDensity("compact");
-	useSidebarViewStore.getState().setOrchestratorDensity("detailed");
 	useSidebarViewStore.getState().setOrchestratorSort("name");
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
 	expect(restarted.groupBy).toBe("projects");
 	expect(restarted.density).toBe("compact");
-	expect(restarted.orchestratorDensity).toBe("detailed");
 	expect(restarted.orchestratorSort).toBe("name");
 });
 
@@ -39,6 +37,22 @@ it("leaves the Orchestrators list unset until it is edited, and keeps an emptied
 
 	vi.resetModules();
 	expect((await import("./sidebar-view-store")).useSidebarViewStore.getState().orchestratorProjectIds).toEqual([]);
+});
+
+it("persists a manual orchestrator order across restarts and drops removed projects from it", async () => {
+	const { useSidebarViewStore } = await import("./sidebar-view-store");
+	useSidebarViewStore.getState().setOrchestratorOrder(["proj-2", "proj-1", "proj-2"]);
+	expect(useSidebarViewStore.getState()).toMatchObject({
+		orchestratorOrder: ["proj-2", "proj-1"],
+		orchestratorSort: "manual",
+	});
+
+	useSidebarViewStore.getState().removeOrchestrator("proj-2", ["proj-2", "proj-1"]);
+
+	vi.resetModules();
+	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
+	expect(restarted.orchestratorOrder).toEqual(["proj-1"]);
+	expect(restarted.orchestratorSort).toBe("manual");
 });
 
 it("counts orchestrators messaged within four weeks of the latest one, skipping shared projects", async () => {

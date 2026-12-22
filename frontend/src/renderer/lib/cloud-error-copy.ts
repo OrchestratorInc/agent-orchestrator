@@ -28,6 +28,7 @@ export function describeCloudError(error: unknown, t: TFunction, fallback: strin
 	// not the server's reason.
 	const ownMessage = error.message.trim() !== "" && error.message !== statusOnlyCloudCpMessage(error.status);
 	if (error.code === "WORKSPACE_FILE_STALE") return copy(t("cloudError.conflict"), true);
+	if (error.code === "TURN_FINISHED" || error.code === "turn_finished" || error.code === "STALE_TURN") return copy(t("cloudError.turnFinished"), false);
 	if (["WORKER_SLOTS_FULL", "ORCHESTRATOR_SLOTS_FULL", "SESSION_LIMIT_REACHED", "NO_RESETS_LEFT", "WEEKLY_LIMIT_REACHED", "WINDOW_LIMIT_REACHED"].includes(error.code ?? "")) {
 		return copy(ownMessage ? error.message : t("cloud.planLimit.title"), false);
 	}

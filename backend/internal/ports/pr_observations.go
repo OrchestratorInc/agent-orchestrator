@@ -1,7 +1,6 @@
 package ports
 
 import (
-	"context"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -11,11 +10,6 @@ import (
 // the provider-neutral SCM sentinel so old PRObservation callers and new SCM
 // callers compose under errors.Is.
 var ErrSCMPRNotFound = ErrSCMNotFound
-
-// PRObserver fetches one legacy PR observation by canonical PR URL.
-type PRObserver interface {
-	Observe(ctx context.Context, prURL string) (PRObservation, error)
-}
 
 // PRObservation is what the SCM poller reports for one PR. Fetched is the
 // failed-fetch guard: when false the rest is meaningless and lifecycle must not
