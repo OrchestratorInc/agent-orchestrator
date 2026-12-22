@@ -126,7 +126,7 @@ describe("shownChatMessages", () => {
 		kind: "activity", id: `a${sequence}`, turnId, sequence, revision: 1, activityKind: "system", status: "completed", summary: "",
 		detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text } }, createdAt: at(sequence),
 	});
-	const turns: ConversationTurn[] = [{ id: "you", state: "completed" }, { id: "wake", state: "completed" }];
+	const turns: ConversationTurn[] = [{ id: "you", state: "completed", requestedAt: at(1) }, { id: "wake", state: "completed", requestedAt: at(3) }];
 	const chat: ConversationItem[] = [
 		item(1, "you", "user", "human", "deploy"),
 		item(2, "you", "assistant", "provider", "PR #12 is deployed."),
