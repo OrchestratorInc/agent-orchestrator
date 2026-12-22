@@ -136,10 +136,11 @@ export function claudeModelName(id: string): string | undefined {
 	return `${family[0].toUpperCase()}${family.slice(1)} ${version.join(".")}`;
 }
 
-/** The model a Claude Code entry says it runs: its description before "·". */
+/** The model a Claude Code entry says it runs: its description before "·", unless that is a note ("Newer version available"). */
 function describedModel(description: string | undefined): string {
 	const at = description?.indexOf("·") ?? -1;
-	return at < 0 || !description ? "" : description.slice(0, at).trim();
+	const name = at < 0 || !description ? "" : description.slice(0, at).trim();
+	return /^(claude )?\p{L}+ \d/iu.test(name) ? name : "";
 }
 
 /**

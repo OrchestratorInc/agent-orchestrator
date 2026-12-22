@@ -3988,8 +3988,8 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: 12, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
 			{ sessionId: session.id, sequence: 13, type: end, payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
 		];
-		const open = (native: { model?: string; reasoningEffort?: string }) => {
-			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		const open = (native: { model?: string; reasoningEffort?: string }, readEvents: (...args: any[]) => Promise<unknown> = async () => ({ events: [], hasMore: false, nextAfter: 0 })) => {
+			cloudMocks.listChatEvents.mockReset().mockImplementation(readEvents);
 			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: claudeModels, ...native });
 			cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -4039,6 +4039,65 @@ describe("CloudSessionChatSurface", () => {
 			await chat.report({});
 			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
 			expect(shownModel()).toBe("haiku");
+		});
+
+		it("keeps a pick when a report without a model comes between two naming the same one", async () => {
+			const chat = open({ model: "opus", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("opus"));
+			act(() => props().onChooseConfigOption("model", { value: "haiku" }));
+			await chat.report({ model: "opus", reasoningEffort: "high" });
+			await chat.report({ reasoningEffort: "medium" });
+			await chat.report({ model: "opus", reasoningEffort: "medium" });
+			expect(shownModel()).toBe("haiku");
+			await chat.report({ model: "claude-sonnet-5-6", reasoningEffort: "medium" });
+			expect(shownModel()).toBe("claude-sonnet-5-6");
+		});
+
+		describe("when the first page of history starts after the last report", () => {
+			const update = { sessionId: session.id, sequence: 50, type: "session.updated", payload: {}, createdAt: session.updatedAt } as CloudCpClientEvent;
+			const reopen = (older: () => Promise<unknown>) => {
+				localStorage.setItem(settingsKey, JSON.stringify({ model: "haiku" }));
+				localStorage.setItem(`cloud-chat-native:org-1:${session.id}:claude-code`, JSON.stringify({ model: "claude-sonnet-5-6", reasoningEffort: "high", sequence: 10 }));
+				open({ model: "opus", reasoningEffort: "high" }, async (_org: string, _session: string, query: { before?: number; after?: number }) => {
+					if (query.after !== undefined) return { events: [], hasMore: false, nextAfter: query.after, hasOlder: false };
+					if (query.before === 9007199254740991) return { events: [update], hasMore: false, nextAfter: 50, hasOlder: true, nextBefore: 50 };
+					return older();
+				});
+			};
+			const saved = () => JSON.parse(localStorage.getItem(settingsKey) ?? "{}").model;
+			const baseline = () => JSON.parse(localStorage.getItem(`cloud-chat-native:org-1:${session.id}:claude-code`) ?? "{}").model;
+
+			it("keeps the pick once older pages show Chat ran that model", async () => {
+				reopen(async () => ({ events: turnEvents("opus"), hasMore: false, nextAfter: 13, hasOlder: true, nextBefore: 11 }));
+				await waitFor(() => expect(baseline()).toBe("opus"));
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+			});
+
+			it("follows a model Chat never ran once older pages show it", async () => {
+				reopen(async () => ({ events: turnEvents("haiku"), hasMore: false, nextAfter: 13, hasOlder: true, nextBefore: 11 }));
+				await waitFor(() => expect(shownModel()).toBe("opus"));
+			});
+
+			it("keeps the pick, and stops asking, when older pages can't be read", async () => {
+				const older = vi.fn(async () => { throw new Error("offline"); });
+				reopen(older);
+				await waitFor(() => expect(older).toHaveBeenCalled());
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				// The recent half hour, the chat's own read back, and the reads to explain the report.
+				expect(older.mock.calls.length).toBeLessThanOrEqual(11);
+				expect(shownModel()).toBe("haiku");
+				expect(saved()).toBe("haiku");
+				expect(baseline()).toBe("claude-sonnet-5-6");
+			});
+		});
+
+		it("shows a pick the list offers without naming it, not the default", async () => {
+			localStorage.setItem(settingsKey, JSON.stringify({ model: "opusplan" }));
+			open({ model: "claude-sonnet-5-6", reasoningEffort: "high" });
+			await waitFor(() => expect(shownModel()).toBe("opusplan"));
+			expect(props().commandError).toBeUndefined();
+			expect(props().configOptions.find((option: { id: string }) => option.id === "model").choices).toContainEqual({ value: "opusplan", name: "opusplan" });
 		});
 
 		it("follows /model in the terminal back to the model reported before Chat ran another", async () => {

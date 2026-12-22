@@ -46,7 +46,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
@@ -2678,8 +2678,12 @@ export function CloudSessionChatSurface({
 		});
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
-	const selectedModel: (typeof listedModels)[number] | undefined = unavailablePick
-		? { id: unavailablePick, displayName: unavailablePick, default: false }
+	// Offered without an entry of its own ("opusplan" where opus is listed).
+	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
+		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
+	const ownPick = unavailablePick || unnamedPick;
+	const selectedModel: (typeof listedModels)[number] | undefined = ownPick
+		? { id: ownPick, displayName: ownPick, default: false }
 		: cloudCatalogModel(listedModels, shownSettings.model) ?? listedModels.find((model) => model.default);
 	// The session's approval modes the selected model can run: Claude offers
 	// Auto-approve only for models that support it (not Haiku).
@@ -2743,6 +2747,8 @@ export function CloudSessionChatSurface({
 		const timer = setTimeout(() => setPlanNow(Date.now()), Math.min(wait, 2 ** 31 - 1) + 50);
 		return () => clearTimeout(timer);
 	}, [planPauseResetsAt]);
+	const oldestSequence = eventsQuery.data?.[0]?.sequence;
+	const historyReadsRef = useRef({ key: settingsKey, count: 0 });
 	useEffect(() => {
 		const native = modelsQuery.data;
 		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
@@ -2760,15 +2766,27 @@ export function CloudSessionChatSurface({
 			Boolean(seen?.reasoningEffort && native.reasoningEffort && seen.reasoningEffort !== native.reasoningEffort);
 		if (picked && differs && !seen?.terminal && !eventsSettled) return;
 		const turns = seen?.terminal ? [] : chatTurnSelections(eventsQuery.data ?? [], seen?.sequence);
+		const historyReachesReport = seen?.terminal || (eventsQuery.data !== undefined && (!history?.hasOlder ||
+			(oldestSequence !== undefined && seen?.sequence !== undefined && oldestSequence <= seen.sequence + 1)));
 		const modelChanged = Boolean(seen?.model && native.model) &&
 			![seen!.model, ...turns.map((turn) => turn.model)].some((model) => model !== undefined && same(model, native.model!));
 		const effortChanged = Boolean(seen?.reasoningEffort && native.reasoningEffort) &&
 			(!current.model || !native.model || same(current.model, native.model)) &&
 			![seen!.reasoningEffort, ...turns.map((turn) => turn.reasoningEffort)].includes(native.reasoningEffort);
+		if (picked && (modelChanged || effortChanged) && !historyReachesReport) {
+			// A Chat turn not loaded yet may explain the report: keep the pick, and read a few older pages to tell.
+			if (historyReadsRef.current.key !== settingsKey) historyReadsRef.current = { key: settingsKey, count: 0 };
+			if (history?.hasOlder && !history.recentPending && !history.loadingOlder && historyReadsRef.current.count < CLOUD_CHAT_READ_BACK_PAGES) {
+				historyReadsRef.current.count++;
+				loadOlder();
+			}
+			return;
+		}
+		const keepsSeenModel = !native.model && Boolean(seen?.model);
 		writeSeenNativeSettings(nativeKey, {
-			model: native.model || catalog.find((model) => model.default)?.id,
-			reasoningEffort: native.reasoningEffort,
-			sequence: native.sequenceAtFetch,
+			model: native.model || seen?.model || catalog.find((model) => model.default)?.id,
+			reasoningEffort: native.reasoningEffort || (keepsSeenModel ? seen?.reasoningEffort : undefined),
+			sequence: keepsSeenModel && !seen?.terminal ? seen?.sequence : native.sequenceAtFetch,
 		});
 		if (chosenSince || (!native.model && !native.reasoningEffort) || (picked && !modelChanged && !effortChanged)) return;
 		if (session.provider === "agy" && native.model && !cloudCatalogOffers(catalog, native.model)) return;
@@ -2787,7 +2805,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
-	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, modelsQuery.dataUpdatedAt, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -3452,6 +3470,7 @@ export function CloudSessionChatSurface({
 	const claudeOptions: ChatConfigOption[] = session.provider === "claude-code" && listedModels.length > 0 ? [
 		{ id: "model", name: "Model", category: "model", type: "select", currentValue: selectedModel?.id, choices: [
 			...(unavailablePick ? [{ value: unavailablePick, name: unavailablePick, unavailableReason: unavailablePickReason }] : []),
+			...(unnamedPick ? [{ value: unnamedPick, name: unnamedPick }] : []),
 			...listedModels.map((model) => ({ value: model.id, name: model.displayName, description: model.description })),
 		] },
 		...(selectedModel?.efforts?.length
@@ -3560,7 +3579,8 @@ export function CloudSessionChatSurface({
 			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
 		...(unavailablePick && !(catalogQuery.data?.unavailableModels ?? []).some((model) => model.id === unavailablePick)
 			? [{ id: unavailablePick, displayName: unavailablePick, default: false, unavailableReason: unavailablePickReason }] : []),
-	], [catalogQuery.data, listedModels, session.provider, unavailablePick, unavailablePickReason]);
+		...(unnamedPick ? [{ id: unnamedPick, displayName: unnamedPick, default: false }] : []),
+	], [catalogQuery.data, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
 	// With no list of the session's own yet, Claude's choices come from the device's
