@@ -2337,6 +2337,7 @@ func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID
 	return controller.InterruptTurn(ctx, turnID)
 }
 
+// InterruptTurnWithCleanup blocks agent switches until the stopped turn's subagent cleanup returns.
 func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.SessionID, turnID string, cleanup func() error) error {
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {

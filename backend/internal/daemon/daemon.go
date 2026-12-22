@@ -2241,7 +2241,7 @@ func (s sessionConversationService) Interrupt(ctx context.Context, id domain.Ses
 
 // InterruptTurn leaves the subagents alone when the turn had already ended: a newer turn may have started them.
 func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
-	err := s.Service.InterruptTurnWithCleanup(ctx, id, turnID, func() error {
+	err := s.InterruptTurnWithCleanup(ctx, id, turnID, func() error {
 		return s.withSubagents(ctx, id, nil)
 	})
 	if errors.Is(err, chatsvc.ErrTurnAlreadyStopped) {
