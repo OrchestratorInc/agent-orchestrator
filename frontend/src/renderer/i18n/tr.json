@@ -802,6 +802,7 @@
 	"browser.localhostOnThisComputer": "Bu bilgisayarda açıldı",
 	"browser.openCloudBrowser": "Cloud tarayıcısını aç",
 	"browser.cloudBrowserUnavailable": "Cloud tarayıcısı şu anda açılamıyor. Birazdan yeniden dene.",
+	"browser.cloudBrowserForbidden": "Bu oturumu yalnızca görüntüleyebilirsin, bu yüzden Cloud tarayıcısını açamazsın.",
 	"browser.onThisComputer": "Bu bilgisayarda · ajanın tarayıcısı değil",
 	"browser.inCloud": "Cloud tarayıcısı",
 	"browser.inCloudSignedIn_one": "Cloud tarayıcısı · {{count}} sitede oturum açık",

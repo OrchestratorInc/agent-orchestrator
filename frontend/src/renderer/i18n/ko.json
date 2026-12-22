@@ -874,6 +874,7 @@
 	"browser.localhostOnThisComputer": "이 컴퓨터에서 열림",
 	"browser.openCloudBrowser": "Cloud 브라우저 열기",
 	"browser.cloudBrowserUnavailable": "지금은 Cloud 브라우저를 열 수 없습니다. 잠시 후 다시 시도하세요.",
+	"browser.cloudBrowserForbidden": "이 세션은 보기만 할 수 있어 Cloud 브라우저를 열 수 없습니다.",
 	"browser.onThisComputer": "이 컴퓨터에서 실행 · 에이전트의 브라우저가 아님",
 	"browser.inCloud": "Cloud 브라우저",
 	"browser.inCloudSignedIn_one": "Cloud 브라우저 · 사이트 {{count}}곳에 로그인됨",

@@ -1733,6 +1733,30 @@ export function createBrowserViewHost(
     );
   };
 
+  // Rejects when the sandbox's browser did not start: its viewer then has no
+  // script, and a tab opened for it goes again.
+  const showAgentBrowser = async (session: BrowserSessionEntry, url: string): Promise<void> => {
+    const agentTabs = () => [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+    const existing = agentTabs().find((tab) => tab.tabId === session.activeTabId) ?? agentTabs()[0];
+    let shown = existing;
+    if (existing) {
+      const viewer = new URL(url);
+      if (existing.agentTab) viewer.searchParams.set("tab", existing.agentTab);
+      const load = existing.viewer !== undefined || !(await viewerRuns(existing));
+      if (session.tabs.get(existing.tabId) !== existing) return;
+      existing.viewer = undefined;
+      activateTab(session, existing.tabId);
+      if (load) await withBrowserOperation(session, () => navigateEntry(existing, viewer.href));
+    } else {
+      const opening = openAgentTab(session, url, "", true);
+      shown = agentTabs()[0];
+      await opening;
+    }
+    if (!shown || session.tabs.get(shown.tabId) !== shown || (await viewerRuns(shown))) return;
+    if (!existing) await closeAgentTab(session, shown.tabId, false);
+    throw browserError("NAVIGATION_FAILED", "The Cloud browser did not start");
+  };
+
   // The one way an agent tab closes, whoever closes it. agent-browser never
   // sees agent tabs (agentBrowserTargets), so this never goes through its
   // tab-select or tab-close. closePage: a tab closed here closes its page in
@@ -3642,6 +3666,7 @@ export function createBrowserViewHost(
     withBrowserOperation,
     devtoolsAction: personDevtoolsAction,
     openAgentTab,
+    showAgentBrowser,
     navigateEntry,
     openUserTab,
     setAnnotationMode,

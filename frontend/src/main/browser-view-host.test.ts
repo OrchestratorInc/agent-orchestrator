@@ -5817,6 +5817,24 @@ describe("agent browser runtime", () => {
 		// A viewer page whose script runs: a failed load leaves an error page without __rbHost.
 		const running = (contents: { executeJavaScript: ReturnType<typeof vi.fn> }) =>
 			contents.executeJavaScript.mockImplementation(async (script: string) => script.startsWith("typeof window.__rbHost") || undefined);
+		it("reports a sandbox browser that did not start, keeps no broken tab, and loads a dead viewer again when asked", async () => {
+			const { invoke, tabs, viewId, views } = await openAgent();
+			const show = () => invoke("browser:openTab", { viewId, url: viewer, show: true });
+			views[1].webContents.loadURL.mockClear();
+			await expect(show()).rejects.toThrow("did not start");
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(1);
+			views[1].webContents.loadURL.mockImplementationOnce(async () => void running(views[1].webContents));
+			await show();
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(2);
+			await show();
+			expect(views[1].webContents.loadURL).toHaveBeenCalledTimes(2);
+			expect(await tabs()).toMatchObject([{ id: "t1", active: false }, { id: "a1", active: true }]);
+
+			const fresh = setupTabHost();
+			const { viewId: freshId } = (await fresh.invoke("browser:ensure", "sess-1")) as { viewId: string };
+			await expect(fresh.invoke("browser:openTab", { viewId: freshId, url: viewer, show: true })).rejects.toThrow("did not start");
+			expect(((await fresh.invoke("browser:getTabs", freshId)) as { tabs: Tab[] }).tabs.map((tab) => tab.id)).toEqual(["t1"]);
+		});
 		// agent-browser knows only the targets AO lists, never agent tabs.
 		const nativeSeesOnlyListed = (runtime: import("./agent-browser-runtime").AgentBrowserRuntime) => {
 			const native = vi.mocked(runtime.runAction).getMockImplementation()!;

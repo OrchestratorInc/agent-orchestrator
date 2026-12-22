@@ -890,6 +890,7 @@
 	"browser.localhostOnThisComputer": "Ouvert sur cet ordinateur",
 	"browser.openCloudBrowser": "Ouvrir le navigateur Cloud",
 	"browser.cloudBrowserUnavailable": "Le navigateur Cloud ne peut pas s’ouvrir pour le moment. Réessayez dans un instant.",
+	"browser.cloudBrowserForbidden": "Vous pouvez seulement consulter cette session, donc pas ouvrir son navigateur Cloud.",
 	"browser.onThisComputer": "Sur cet ordinateur · pas le navigateur de l’agent",
 	"browser.inCloud": "Navigateur Cloud",
 	"browser.inCloudSignedIn_one": "Navigateur Cloud · connecté à {{count}} site",

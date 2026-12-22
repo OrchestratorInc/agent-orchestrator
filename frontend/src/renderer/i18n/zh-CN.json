@@ -874,6 +874,7 @@
 	"browser.localhostOnThisComputer": "已在这台电脑上打开",
 	"browser.openCloudBrowser": "打开 Cloud 浏览器",
 	"browser.cloudBrowserUnavailable": "现在无法打开 Cloud 浏览器。请稍后再试。",
+	"browser.cloudBrowserForbidden": "你只能查看此会话，因此无法打开它的 Cloud 浏览器。",
 	"browser.onThisComputer": "在这台电脑上 · 不是代理的浏览器",
 	"browser.inCloud": "Cloud 浏览器",
 	"browser.inCloudSignedIn_one": "Cloud 浏览器 · 已登录 {{count}} 个网站",

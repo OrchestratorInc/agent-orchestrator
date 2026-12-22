@@ -97,6 +97,8 @@ type UseBrowserViewOptions = {
 	previewRevision?: number;
 };
 
+export type CloudBrowserOpen = "opened" | "forbidden" | "unavailable";
+
 export type BrowserViewModel = {
 	viewId: string;
 	navState: BrowserNavState;
@@ -104,8 +106,8 @@ export type BrowserViewModel = {
 	navigate: (url: string) => Promise<void>;
 	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
 	navigateFromAddress?: (url: string) => Promise<void>;
-	/** A Cloud session's: shows its sandbox's browser, starting it if the agent has not. False when it cannot. */
-	openCloudBrowser?: () => Promise<boolean>;
+	/** A Cloud session's: shows its sandbox's browser, starting it if the agent has not. */
+	openCloudBrowser?: () => Promise<CloudBrowserOpen>;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -1480,28 +1482,20 @@ export function useBrowserView({
 
 	const cloudSessionRef = useRef(cloudSession);
 	cloudSessionRef.current = cloudSession;
-	const openCloudBrowser = useCallback(async () => {
+	const openCloudBrowser = useCallback(async (): Promise<CloudBrowserOpen> => {
 		const id = viewIdRef.current;
-		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return false;
-		const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
-		if (viewIdRef.current !== id) return true;
-		const agentTab = tabs?.find((tab) => tab.remote);
-		if (agentTab) {
-			await selectTab(agentTab.id);
-			return true;
-		}
-		const url = await aoBridge.cloudCp
-			.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
-			.catch(() => "");
-		if (viewIdRef.current !== id || !cloudSessionRef.current) return true;
-		if (!url) return false;
-		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true });
-		if (viewIdRef.current !== id) return true;
+		if (!hasNativeBrowser || !id || !cloudAgentBrowser) return "unavailable";
+		const { baseUrl, orgId, sessionId: cloudSessionId } = cloudAgentBrowser;
+		const url = await aoBridge.cloudCp.agentBrowserUrl(baseUrl, orgId, cloudSessionId, true).catch(() => "");
+		if (viewIdRef.current !== id || !cloudSessionRef.current) return "opened";
+		if (url === "forbidden") return "forbidden";
+		if (!url) return "unavailable";
+		const state = await window.ao!.browser.openTab({ viewId: id, url, show: true }).catch(() => null);
+		if (viewIdRef.current !== id) return "opened";
+		if (!state) return "unavailable";
 		setTabsState(state);
-		const opened = state.tabs.find((tab) => tab.remote);
-		if (opened && !opened.active) await selectTab(opened.id);
-		return true;
-	}, [cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, hasNativeBrowser, selectTab]);
+		return "opened";
+	}, [cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, hasNativeBrowser]);
 
 	// A preview never lands in an agent tab: it goes to the person's preview
 	// tab (one on its origin or another preview's), else to a new tab.

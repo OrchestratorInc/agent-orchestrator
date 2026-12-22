@@ -25,7 +25,7 @@ import { previewCertificate } from "./preview-certificate";
 // The agent browser can drive the person's logged-in pages: a socket or an
 // upload is taken only from the viewer's own origin.
 export type CloudAgentProxy = {
-	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet. */
+	/** The session's agent browser for its agent tab; "" when the sandbox has none. With startBrowser, also one the agent has not used yet, and "forbidden" when the person may only view the session. */
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
@@ -274,6 +274,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
 			} else {
 				notConnectedUntil.delete(sessionKey);
+			}
+			if (startBrowser === true && probe?.status === 403) {
+				await probe.body?.cancel().catch(() => undefined);
+				return "forbidden";
 			}
 			if (startBrowser === true && probe?.ok) await probe.body?.cancel().catch(() => undefined);
 			else if (!(await agentBrowserRunning(probe))) return "";

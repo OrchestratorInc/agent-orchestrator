@@ -782,10 +782,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (!openCloudBrowser) return;
 		const run = ++cloudBrowserRun.current;
 		setCloudBrowserPending(true);
-		const opened = await openCloudBrowser().catch(() => false);
+		const opened = await openCloudBrowser().catch(() => "unavailable" as const);
 		if (run !== cloudBrowserRun.current) return;
 		setCloudBrowserPending(false);
-		if (!opened) showGlobalToast(t("browser.cloudBrowserUnavailable"), undefined, { tone: "error", placement: "top-center" });
+		if (opened !== "opened") showGlobalToast(t(opened === "forbidden" ? "browser.cloudBrowserForbidden" : "browser.cloudBrowserUnavailable"), undefined, { tone: "error", placement: "top-center" });
 	}, [openCloudBrowser, showGlobalToast, t]);
 	const cloudBrowserButton = openCloudBrowser ? (
 		<BrowserControlTooltip label={t("browser.openCloudBrowser")}>
@@ -1860,7 +1860,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const unifiedBrowserToolbar = (
 		<div
-			className="browser-panel__unified-toolbar flex min-w-0 flex-1 items-center gap-1"
+			className="browser-panel__unified-toolbar @container/browser-toolbar flex min-w-0 flex-1 items-center gap-1"
 			data-testid="browser-toolbar"
 			onFocusCapture={() => {
 				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
@@ -2110,22 +2110,37 @@ function CloudSessionTabLocation({
 		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
 	});
 	if (!onAgentTab) {
-		return (
-			<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-location-label">
-				{t("browser.onThisComputer")}
-			</span>
-		);
+		return <BrowserLocationLabel icon={<Monitor aria-hidden="true" className="size-icon-sm shrink-0" />} label={t("browser.onThisComputer")} />;
 	}
 	const sites = signins.data?.saved ? signins.data.sites : 0;
 	return (
-		<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-testid="browser-location-label">
-			<span className="truncate">{sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}</span>
+		<span className="flex min-w-0 items-center gap-1.5">
+			<BrowserLocationLabel
+				icon={<Cloud aria-hidden="true" className="size-icon-sm shrink-0" />}
+				label={sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}
+			/>
 			{onSendSignins && signins.isSuccess ? (
-				<Button className="shrink-0" onClick={onSendSignins} type="button" variant="link">
+				<Button className="hidden shrink-0 @2xl/browser-toolbar:inline-flex" onClick={onSendSignins} type="button" variant="link">
 					{sites > 0 ? t("browser.signins.update") : t("browser.signins.menuSend")}
 				</Button>
 			) : null}
 		</span>
+	);
+}
+
+function BrowserLocationLabel({ icon, label }: { icon: ReactElement; label: string }) {
+	return (
+		<BrowserControlTooltip label={label}>
+			<span
+				aria-label={label}
+				className="flex min-w-0 items-center gap-1 px-1 text-caption text-muted-foreground"
+				data-testid="browser-location-label"
+				role="img"
+			>
+				{icon}
+				<span className="hidden truncate @2xl/browser-toolbar:inline">{label}</span>
+			</span>
+		</BrowserControlTooltip>
 	);
 }
 

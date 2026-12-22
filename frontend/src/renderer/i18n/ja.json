@@ -874,6 +874,7 @@
 	"browser.localhostOnThisComputer": "このコンピュータで開きました",
 	"browser.openCloudBrowser": "Cloud ブラウザを開く",
 	"browser.cloudBrowserUnavailable": "Cloud ブラウザを今は開けません。しばらくしてからもう一度お試しください。",
+	"browser.cloudBrowserForbidden": "このセッションは閲覧のみ可能なため、Cloud ブラウザを開けません。",
 	"browser.onThisComputer": "このコンピュータ上 · エージェントのブラウザではありません",
 	"browser.inCloud": "Cloud ブラウザ",
 	"browser.inCloudSignedIn_one": "Cloud ブラウザ · {{count}} 件のサイトにサインイン済み",

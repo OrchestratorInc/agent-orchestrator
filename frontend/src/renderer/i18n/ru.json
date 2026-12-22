@@ -865,6 +865,7 @@
 	"browser.localhostOnThisComputer": "Открыто на этом компьютере",
 	"browser.openCloudBrowser": "Открыть браузер Cloud",
 	"browser.cloudBrowserUnavailable": "Сейчас не удаётся открыть браузер Cloud. Повторите попытку чуть позже.",
+	"browser.cloudBrowserForbidden": "Вам доступен только просмотр этого сеанса, поэтому открыть его браузер Cloud нельзя.",
 	"browser.onThisComputer": "На этом компьютере · не браузер агента",
 	"browser.inCloud": "Браузер Cloud",
 	"browser.inCloudSignedIn_one": "Браузер Cloud · вход выполнен на {{count}} сайте",
