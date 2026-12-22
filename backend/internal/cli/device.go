@@ -26,6 +26,7 @@ type devicePlatformDTO struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	Phones    bool   `json:"phones,omitempty"`
+	CanCreate bool   `json:"canCreate,omitempty"`
 }
 
 type deviceSummaryDTO struct {
@@ -156,6 +157,11 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 				}
 				body["deviceId"] = deviceID
 			}
+			if own || model != "" {
+				if err := ctx.requireDeviceMaking(cmd.Context(), platform); err != nil {
+					return err
+				}
+			}
 			if own {
 				body["own"] = true
 			}
@@ -258,6 +264,30 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	closeCmd.Flags().BoolVar(&shutdown, "shutdown", false, "also power the simulator or emulator off")
 	cmd.AddCommand(closeCmd)
 	return cmd
+}
+
+// requireDeviceMaking refuses --own and --model on a daemon from before it could
+// make devices: that one ignores them and opens any free device. A platform
+// that does not run here is left for the daemon to explain.
+func (c *commandContext) requireDeviceMaking(ctx context.Context, platform string) error {
+	var status deviceStatusDTO
+	if err := c.getJSON(ctx, "devices", &status); err != nil {
+		return err
+	}
+	old := false
+	for _, p := range status.Platforms {
+		if platform != "" && p.Platform != platform {
+			continue
+		}
+		if p.CanCreate {
+			return nil
+		}
+		old = old || p.Available
+	}
+	if old {
+		return errors.New("the running Orchestrator cannot make devices for a session yet. Update Orchestrator, or open one without --own and --model")
+	}
+	return nil
 }
 
 // sessionDeviceCall posts to this session's device route with its capability.

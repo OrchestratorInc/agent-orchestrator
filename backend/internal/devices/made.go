@@ -123,7 +123,7 @@ func (s *Service) madeForLocked(id domain.SessionID, platform ports.DevicePlatfo
 	ok := false
 	for _, r := range s.made {
 		if r.Session != id || r.Platform != platform || (r.DeletedAt != nil) != deleted || skip[r.key()] ||
-			(model != "" && !strings.EqualFold(r.Model, model)) {
+			(model != "" && !strings.EqualFold(r.Model, model) && !strings.EqualFold(r.ModelID, model)) {
 			continue
 		}
 		if !ok || r.OpenedAt.After(found.OpenedAt) {

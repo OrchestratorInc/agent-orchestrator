@@ -311,6 +311,58 @@ func TestInspectRenamedIsNotOurs(t *testing.T) {
 	}
 }
 
+func TestInspectUnreadableNameIsError(t *testing.T) {
+	p := newMaker(t, avdTools(t))
+	made, err := p.MakeDevice(context.Background(), pixelSpec, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(avdHome(), made.ID+".avd", "config.ini")
+	writeTestFile(t, config, "hw.keyboard=yes\n")
+	if state, err := p.InspectMade(context.Background(), made); err == nil {
+		t.Fatalf("an emulator without a name passed for one nobody renamed: %+v", state)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.DeleteMade(context.Background(), made); err == nil {
+		t.Fatal("deleted an emulator whose settings cannot be read")
+	}
+}
+
+// avdmanager follows ANDROID_USER_HOME, which the emulator ignores: a device
+// made there would never start.
+func TestAVDsGoWhereTheEmulatorLooks(t *testing.T) {
+	box := &toolbox{answers: map[string]string{"env ANDROID_AVD_HOME=": "", "ps ": ""}}
+	p := newMaker(t, box)
+	home := os.Getenv("HOME")
+	t.Setenv("ANDROID_AVD_HOME", "")
+	t.Setenv("ANDROID_PREFS_ROOT", "")
+	t.Setenv("ANDROID_SDK_HOME", "")
+	t.Setenv("ANDROID_USER_HOME", filepath.Join(home, "elsewhere"))
+	want := filepath.Join(home, ".android", "avd")
+	box.onRun = func(line string) {
+		// avdmanager passes over a folder that is not there.
+		if _, err := os.Stat(want); err == nil && strings.Contains(line, "avdmanager create avd") {
+			writeTestFile(t, filepath.Join(want, "Pixel_9_s.avd", "config.ini"), "hw.ramSize=2G\n")
+		}
+	}
+	made, err := p.MakeDevice(context.Background(), pixelSpec, "s")
+	if err != nil {
+		t.Fatalf("%v, ran %v", err, box.ran)
+	}
+	if err := p.DeleteMade(context.Background(), made); err != nil {
+		t.Fatal(err)
+	}
+	if last := box.ran[len(box.ran)-1]; !strings.HasPrefix(last, "env ANDROID_AVD_HOME="+want+" ") || !strings.Contains(last, "delete avd") {
+		t.Fatalf("ran %q", last)
+	}
+	t.Setenv("ANDROID_PREFS_ROOT", filepath.Join(home, "prefs"))
+	if got := avdHome(); got != filepath.Join(home, "prefs", ".android", "avd") {
+		t.Fatalf("avdHome() = %s", got)
+	}
+}
+
 func TestInspectLastUsedIsTheLaterOfStartAndStop(t *testing.T) {
 	p := newMaker(t, &toolbox{answers: map[string]string{"xcrun simctl list devices -j": simList(t, madeSim.Name, "Shutdown", "2026-12-19T12:49:35Z")}})
 	plist := filepath.Join(p.DeviceStorageDir(ports.DevicePlatformIOS), testUDID, "device.plist")

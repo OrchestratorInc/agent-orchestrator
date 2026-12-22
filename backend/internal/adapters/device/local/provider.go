@@ -370,6 +370,10 @@ func (p *Provider) startHub(ctx context.Context, nodePath, entry string) (*hubPr
 	if sdk := androidSDK(); sdk != "" {
 		cmd.Env = append(cmd.Env, "ANDROID_HOME="+sdk, "ANDROID_SDK_ROOT="+sdk)
 	}
+	// So its avdmanager lists the AVDs the emulator can start (see avdmanager).
+	if home := avdHome(); home != "" && os.Getenv("ANDROID_USER_HOME") != "" {
+		cmd.Env = append(cmd.Env, "ANDROID_AVD_HOME="+home)
+	}
 	announced := newPortWatcher()
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(logFile, announced), logFile
 	if err := cmd.Start(); err != nil {
@@ -1057,10 +1061,16 @@ func avdVersion(name string) string {
 	return ""
 }
 
-// avdHome is the folder that holds the AVDs; empty when it cannot be told.
+// avdHome is the folder the emulator reads AVDs from; empty when it cannot be
+// told.
 func avdHome() string {
 	if home := os.Getenv("ANDROID_AVD_HOME"); home != "" {
 		return home
+	}
+	for _, name := range []string{"ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME"} {
+		if root := os.Getenv(name); root != "" {
+			return filepath.Join(root, ".android", "avd")
+		}
 	}
 	user, err := os.UserHomeDir()
 	if err != nil {

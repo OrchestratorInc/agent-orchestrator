@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -40,8 +41,9 @@ func (m *makerProvider) ResolveModel(_ context.Context, platform ports.DevicePla
 	m.mk.Lock()
 	defer m.mk.Unlock()
 	for _, known := range m.models[platform] {
-		if model == "" || strings.EqualFold(known, model) {
-			return ports.DeviceSpec{Platform: platform, Model: known, Version: "1"}, nil
+		id := strings.ToLower(strings.ReplaceAll(known, " ", "_"))
+		if model == "" || strings.EqualFold(known, model) || id == model {
+			return ports.DeviceSpec{Platform: platform, Model: known, ModelID: id, Version: "1"}, nil
 		}
 	}
 	if len(m.models[platform]) == 0 {
@@ -55,7 +57,7 @@ func (m *makerProvider) DeviceStorageDir(ports.DevicePlatform) string { return m
 func (m *makerProvider) MakeDevice(_ context.Context, spec ports.DeviceSpec, owner string) (ports.MadeDevice, error) {
 	m.mk.Lock()
 	defer m.mk.Unlock()
-	made := ports.MadeDevice{Platform: spec.Platform, ID: fmt.Sprintf("made-%d", len(m.made)+1), Name: spec.Model + " (" + owner + ")", Model: spec.Model}
+	made := ports.MadeDevice{Platform: spec.Platform, ID: fmt.Sprintf("made-%d", len(m.made)+1), Name: spec.Model + " (" + owner + ")", Model: spec.Model, ModelID: spec.ModelID}
 	m.made = append(m.made, made)
 	listed := ports.DeviceInfo{ID: made.ID, Name: made.Name, Platform: made.Platform, Version: "1"}
 	if made.Platform == ports.DevicePlatformAndroid {
@@ -244,6 +246,15 @@ func TestOpenOwnTwiceIsOneDevice(t *testing.T) {
 	}
 }
 
+func TestModelByItsIDReopensTheDevice(t *testing.T) {
+	lab := newMadeLab(t)
+	req := OpenRequest{Platform: ports.DevicePlatformAndroid, Model: "pixel_9"}
+	first := lab.open("s1", req)
+	if again := lab.open("s1", req); again.Device.ID != first.Device.ID || lab.p.madeCount() != 1 {
+		t.Fatalf("got %s then %s, made %d", first.Device.ID, again.Device.ID, lab.p.madeCount())
+	}
+}
+
 func TestModelNamesItsPlatform(t *testing.T) {
 	lab := newMadeLab(t, simulator("A"))
 	lab.open("s1", OpenRequest{})
@@ -403,6 +414,9 @@ func TestUnreadableDiskDoesNotBlock(t *testing.T) {
 }
 
 func TestDiskSpaceReadsTheNearestFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("disk space is not read on Windows")
+	}
 	free, total, err := diskSpace(filepath.Join(t.TempDir(), "not", "there", "yet"))
 	if err != nil || total <= 0 || free <= 0 || free > total {
 		t.Fatalf("free %d of %d, %v", free, total, err)
