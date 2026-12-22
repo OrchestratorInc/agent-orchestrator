@@ -3088,6 +3088,11 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 		--edge-fade-end var(--duration-normal) var(--ease-out);
 }
 
+/* The end fade flips on each streamed line; easing it repaints the mask every frame and delays typing. */
+:where(.chat-scroll-viewport).edge-fade {
+	transition: --edge-fade-start var(--duration-normal) var(--ease-out);
+}
+
 .edge-fade:is([data-fade-start], [data-fade-end]) {
 	mask-image: linear-gradient(
 		var(--edge-fade-direction),
