@@ -30,9 +30,6 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
-	// KindBot is a bot's long-lived home session. It is separate from
-	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
-	KindBot SessionKind = "bot"
 	// KindSubagent is a helper another session started. It is a chat, is left
 	// out of session lists, and ends with its parent.
 	KindSubagent SessionKind = "subagent"
@@ -106,15 +103,18 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
-// RequestedOutputOnboarding marks the standalone chat a new user starts by
-// typing in the desktop's first-run chat. Its deliverable is an answer about
-// Orchestrator and, at most, a first project: the worker prompt is replaced by
-// the onboarding guide (session_manager/onboarding_prompt.go).
-const RequestedOutputOnboarding RequestedOutput = "onboarding"
+// RequestedOutputLegacyOnboarding is stored on sessions from the removed
+// first-run onboarding chat. Read-only: Valid rejects it for new spawns.
+const RequestedOutputLegacyOnboarding RequestedOutput = "onboarding"
+
+// RequestedOutputRoutine marks a worker the daemon starts for an orchestrator
+// routine. It is hidden from the user, reports to the orchestrator, and is
+// removed after its result is delivered. Only the daemon sets it.
+const RequestedOutputRoutine RequestedOutput = "routine"
 
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
+	return k == "" || k == RequestedOutputArtifact
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
@@ -140,6 +140,12 @@ const (
 
 // MaxArtifactRegistrationPaths bounds how many paths one ao artifact add sends.
 const MaxArtifactRegistrationPaths = 100
+
+// ArtifactTotals counts the files in a session's artifact directory.
+type ArtifactTotals struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
 
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
@@ -184,9 +190,12 @@ type FileIdentity struct {
 
 // SessionArtifactRegistration is a validated deliverable and the file observed
 // at its path, so registration can recognize a rename before the first scan.
+// Bundle is whether the path was a bundle directory, for telemetry; it is not
+// stored.
 type SessionArtifactRegistration struct {
-	Path string
-	File FileIdentity
+	Path   string
+	File   FileIdentity
+	Bundle bool
 }
 
 // SameFile reports whether f and other name the same file, and both are
@@ -361,6 +370,8 @@ type SessionMetadata struct {
 	LatestUserPromptAt time.Time `json:"-"`
 	// LatestInteractionAt records deliberate direction independently of human authorship.
 	LatestInteractionAt time.Time `json:"-"`
+	// EngagedAt is when the session was last restored, or last took a person's steer, queued message, answer, or side-chat question.
+	EngagedAt time.Time `json:"-"`
 	// LatestAssistantUpdate is the latest user-facing assistant update observed
 	// before any internal agent-switch coordination turn.
 	LatestAssistantUpdate   string    `json:"latestAssistantUpdate,omitempty"`
@@ -463,16 +474,13 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
-	// BotID is set on every session a bot starts, including its home session.
-	// Bot sessions have no project.
-	BotID BotID `json:"botId,omitempty"`
-	// BotRepoID is which of the bot's repos the session works in. Empty for
-	// the home session, a scratch session, or after the repo was removed.
-	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
-	OwnerID         string    `json:"-"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
+	// schedule. Orchestrator V2 saves its reports without delivering them.
+	StartedByUser bool   `json:"-"`
+	OwnerID       string `json:"-"`
+	OwnerName     string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
@@ -692,8 +700,8 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		// Orchestrators and bot home sessions stay awake: workers report to them.
-		s.Kind != KindOrchestrator && s.Kind != KindBot &&
+		// Orchestrators stay awake: workers report to them.
+		s.Kind != KindOrchestrator &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&

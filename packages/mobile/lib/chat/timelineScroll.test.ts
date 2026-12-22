@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
+import { atTail, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, personSettles, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -111,6 +111,21 @@ describe("beforeOlderRowsMounted", () => {
 
 	it("passes every event while no page has landed", () => {
 		expect(beforeOlderRowsMounted(undefined, { height: 12_566, offset: 600 }, viewport, 1_040)).toBe(false);
+	});
+});
+
+describe("personSettles", () => {
+	it("settles the person's drag as it lets go, and the momentum after it", () => {
+		expect(personSettles(true, true, undefined)).toBe(true);
+		expect(personSettles(true, false, { offset: 3120, atEnd: false })).toBe(true);
+	});
+	// iOS reported the jump's first step as the fling ending and stopped it a screen short.
+	it("leaves a scroll that ends after the jump took the fling to the jump", () => {
+		expect(personSettles(true, false, undefined)).toBe(false);
+	});
+	it("never settles the list's own scrolls", () => {
+		expect(personSettles(false, false, undefined)).toBe(false);
+		expect(personSettles(false, false, { offset: 3120, atEnd: false })).toBe(false);
 	});
 });
 

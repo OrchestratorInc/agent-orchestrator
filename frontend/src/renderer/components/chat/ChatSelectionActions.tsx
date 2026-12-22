@@ -13,7 +13,7 @@ import {
 	selectionToolbarClass,
 } from "../../lib/selection-toolbar";
 import { cn } from "../../lib/utils";
-import { Check, MessageSquare, MessageSquarePlus, Trash2, WandSparkles } from "@/components/app-icons";
+import { CornerDownLeft, CornerDownRight, MessageSquare, Trash2, WandSparkles } from "@/components/app-icons";
 import { CommentMarkersContext, commentDraftForSelection } from "./AsideMarker";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
@@ -245,31 +245,32 @@ export function ChatSelectionActions({
 	const addLabel = editing ? t("chat.annotation.save") : t("sideChat.addToChat");
 	// Nothing to offer: no comments here, and no agent this person can prompt.
 	if (!commentDraft && !canAskAgent) return null;
+	const commentButton = (
+		<Button
+			type="button"
+			variant="quiet"
+			size="sm"
+			className="shrink-0"
+			disabled={pending}
+			data-selection-comment=""
+			onClick={() => startComment()}
+		>
+			<MessageSquare aria-hidden="true" className="size-icon-sm" />
+			{t("comment.action")}
+		</Button>
+	);
 	return (
 		<TooltipProvider>
 			<div
 				ref={buttonRef}
 				data-chat-selection-actions=""
-				className={cn(selectionToolbarClass, "absolute max-w-[calc(100%-1rem)] items-end gap-1 rounded-xl p-1", agentBox ? "w-80" : "w-auto", !position?.visible && "invisible")}
+				className={cn(selectionToolbarClass, "absolute max-w-[calc(100%-1rem)]", agentBox ? "w-130 flex-col flex-nowrap gap-3 rounded-(--radius-overlay) p-3" : "w-auto items-end gap-1 rounded-xl p-1", !position?.visible && "invisible")}
 				style={{ left: position?.left ?? 0, top: position?.top ?? 0 }}
 				onMouseDown={(event) => {
 					if (event.target !== textareaRef.current) event.preventDefault();
 				}}
 			>
-				{commentDraft ? (
-					<Button
-						type="button"
-						variant="quiet"
-						size="sm"
-						className="shrink-0 self-center"
-						disabled={pending}
-						data-selection-comment=""
-						onClick={() => startComment()}
-					>
-						<MessageSquare aria-hidden="true" className="size-icon-sm" />
-						{t("comment.action")}
-					</Button>
-				) : null}
+				{commentDraft && !agentBox ? commentButton : null}
 				{choosing && canAskAgent ? (
 					<Button
 						type="button"
@@ -285,86 +286,94 @@ export function ChatSelectionActions({
 					</Button>
 				) : null}
 				{!agentBox ? null : <>
-				<textarea
-					ref={textareaRef}
-					rows={1}
-					value={comment}
-					maxLength={ANNOTATION_COMMENT_MAX_LENGTH}
-					disabled={pending}
-					aria-label={commentDraft ? t("comment.askAgentLabel") : t("chat.annotation.commentLabel")}
-					placeholder={commentDraft ? t("comment.askAgentPlaceholder") : t("chat.annotation.commentPlaceholder")}
-					className="board-scrollbar max-h-32 min-h-7 min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-2 py-1 font-sans text-control leading-5 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
-					onFocus={() => setPinned(true)}
-					onChange={(event) => setComment(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key === "Escape") {
-							event.preventDefault();
-							event.stopPropagation();
-							onInvalid();
-						} else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-							event.preventDefault();
-							void activate(false);
-						}
-					}}
-				/>
-				{onSide || checkingSide ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-xs"
-								aria-label={t("sideChat.addToSideChat")}
-								disabled={pending || checkingSide}
-								onClick={() => void activate(true)}
-							>
-								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
-					</Tooltip>
-				) : null}
-				{onRemove ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								type="button"
-								variant="destructive-ghost"
-								size="icon-xs"
-								aria-label={t("chat.annotation.remove")}
-								disabled={pending}
-								onClick={() => void run(onRemove, true)}
-							>
-								<Trash2 aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
-					</Tooltip>
-				) : null}
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							type="button"
-							variant="primary"
-							size="icon-xs"
-							shape="pill"
-							aria-label={addLabel}
+					<blockquote className="line-clamp-3 border-l-2 border-border-strong pl-2.5 text-xs leading-5 break-words text-muted-foreground">{selection.excerpt.text}</blockquote>
+					<div className="flex items-end gap-2">
+						<textarea
+							ref={textareaRef}
+							rows={1}
+							value={comment}
+							maxLength={ANNOTATION_COMMENT_MAX_LENGTH}
 							disabled={pending}
-							onClick={() => void activate(false)}
-						>
-							<Check aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>
-							{addLabel}
-							{addKeys ? <span className="sr-only">{` (${shortcutKeysDescription(addKeys)})`}</span> : null}
-						</TooltipContent>
-				</Tooltip>
+							aria-label={commentDraft ? t("comment.askAgentLabel") : t("chat.annotation.commentLabel")}
+							placeholder={commentDraft ? t("comment.askAgentPlaceholder") : t("chat.annotation.commentPlaceholder")}
+							className="board-scrollbar max-h-32 min-h-7 min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-2 py-1 font-sans text-control leading-5 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
+							onFocus={() => setPinned(true)}
+							onChange={(event) => setComment(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") {
+									event.preventDefault();
+									event.stopPropagation();
+									onInvalid();
+								} else if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+									event.preventDefault();
+									void activate(false);
+								}
+							}}
+						/>
+						{commentDraft ? commentButton : null}
+						{onSide || checkingSide ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="quiet"
+										size="icon-xs"
+										className="shrink-0"
+										aria-label={t("sideChat.addToSideChat")}
+										disabled={pending || checkingSide}
+										onClick={() => void activate(true)}
+									>
+										<CornerDownRight aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
+							</Tooltip>
+						) : null}
+						{onRemove ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="destructive-ghost"
+										size="icon-xs"
+										className="shrink-0"
+										aria-label={t("chat.annotation.remove")}
+										disabled={pending}
+										onClick={() => void run(onRemove, true)}
+									>
+										<Trash2 aria-hidden="true" className="size-icon-sm" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
+							</Tooltip>
+						) : null}
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="primary"
+									size="sm"
+									className="shrink-0"
+									aria-label={addLabel}
+									disabled={pending}
+									onClick={() => void activate(false)}
+								>
+									{addLabel}
+									{editing ? null : <CornerDownLeft aria-hidden="true" className="size-icon-sm" />}
+								</Button>
+							</TooltipTrigger>
+							{addKeys ? (
+								<TooltipContent side="top" shortcut="add-selection-to-chat">
+									<span className="sr-only">{shortcutKeysDescription(addKeys)}</span>
+								</TooltipContent>
+							) : null}
+						</Tooltip>
+					</div>
 				</>}
 				{error ? (
 					<span
 						role="alert"
-						className="basis-full px-2 pb-1 text-xs text-destructive break-words"
+						className="px-2 text-xs text-destructive break-words"
 					>
 						{translateDraft(error)}
 					</span>

@@ -23,12 +23,22 @@ listed as one artifact.
 
 ## What belongs in the artifact directory
 
-- A finished deliverable the user asked for or will open directly: a document,
-  page, dashboard, image, video, dataset, or export.
+- A durable file the human asked for or a finished output the human needs
+  to review to make a decision, such as a preview clip, demo or comparison page.
+  An orchestrator instruction counts as a user request only when it says the
+  human asked for that output.
 - Files a deliverable needs to work, such as images a page links to. Keep the
-  relative links between them intact.
+  relative links between them intact. Register and attach only the entry file
+  unless the user also asked for a supporting file as a separate deliverable.
 
-Everything else is working material and goes in the system temp directory unless
+For local and cloud HTML, embed small assets and use relative links for large
+media. Download saves only the selected file. For offline use, provide a
+self-contained file or a single archive with the page and its dependencies
+in the same relative layout.
+
+Only sessions with a registered deliverable may store an unregistered
+diagnostic needed for a [failure attachment](report.md).
+Other working material goes in the system temp directory unless
 the user asked for it: frames and partial renders, drafts, downloaded inputs,
 caches, build output, logs, and the scripts that generate the deliverable. Do not
 write deliverables into the git workspace, even temporarily or under `docs/` or
@@ -44,7 +54,7 @@ the directory, so a page's relative links to its images keep working, but they
 are not listed. A session that registers nothing lists the files at the root of
 its artifact directory instead.
 
-Register each deliverable once, when it first exists:
+Register each finished user-facing deliverable once.
 
 ```bash
 ao artifact add report.html
@@ -52,7 +62,7 @@ ao artifact add report.html
 
 - **Edits and overwrites** need no command. AO records new versions on its own.
 - **A renamed or moved file** stays registered and keeps its version history and share link. Rename it with `mv` in the artifact directory.
-- **A copied file** is a new file, so run `ao artifact add` on the copy if it is a deliverable.
+- **A copied file** is a new file. Link the worker's original deliverable instead of copying it to your artifact directory.
 - **Supporting files**, such as a page's images, stay unregistered.
 
 ## Iterating on a deliverable
@@ -70,15 +80,16 @@ even when it covers a new detail. Do not write a new file and register it.
 - A before/after the user asked to see but not keep goes in the chat thread
   (`ao render` or `html_render`). A terminal session has no thread, so it uses
   the one comparison page above.
-- Review visuals nobody asked to see go in the system temp directory, not in
-  the artifact directory.
+- Keep internal review visuals in the system temp directory.
 
 The command prints how many files stay unlisted and names the ones at the root
 of the directory. If one of those is a deliverable, register it too.
 
 ## Listing and downloading
 
-`ao artifact ls` prints a session's artifacts: path, kind, size and last change.
+`ao artifact ls` includes supporting files. To verify registration, run
+`ao artifact ls <session> --json` and check for `"registered": true` on the
+specific file in `artifacts`. A path alone does not establish registration.
 `ao artifact get` downloads one file by the path `ls` prints; a bundle directory
 such as `.app` cannot be downloaded. It saves the file under its own name in the
 current folder, and stops if a file with that name is already there. `-o FILE`
@@ -106,6 +117,11 @@ ao artifact share proof/index.html
   share it with people, from the Share menu in the desktop app. You never make a
   link public or share it with anyone. An HTML page goes with the images and
   other files it uses from its own folder; the command names any it left out.
+  Write each image's path in the markup, or as one whole string in a script
+  (`"icons/logo.png"`). A path a script builds from parts
+  (`` `icons/${name}` ``) goes only when the file names in the script complete
+  it. The command lists a path it could not complete as `script_path`: fix the
+  page and share it again.
 - Sharing the file again updates the same link while it is still private, so
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the

@@ -170,6 +170,8 @@ export function withFallbackPath(currentPath: string | undefined): string {
 	return result.join(":");
 }
 
+const APPIMAGE_RUNTIME_VARS = ["APPIMAGE", "APPDIR", "OWD", "ARGV0"] as const;
+
 function normalizeTerm(term: string | undefined): string {
 	const trimmed = term?.trim();
 	if (!trimmed || trimmed === "dumb") return "xterm-256color";
@@ -201,6 +203,7 @@ export function buildDaemonEnv(
 	if (shellEnv?.SHELL) merged.SHELL = shellEnv.SHELL;
 	else if (configured && (!processShell || processShell === "/bin/sh")) merged.SHELL = configured;
 	merged.TERM = normalizeTerm(merged.TERM);
+	for (const key of APPIMAGE_RUNTIME_VARS) delete merged[key];
 	return { ...merged, ...overrides };
 }
 

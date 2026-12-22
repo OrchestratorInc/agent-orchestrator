@@ -42,7 +42,7 @@ func TestOrchestratorIDIsSetOnceAndNeverChanges(t *testing.T) {
 		t.Fatalf("second ensure = %q, %v; want %q", again, err, first)
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Objective: "Ship"}); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Objective: "Ship"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateProjectSettings(ctx, "web", "Renamed", domain.ProjectConfig{AgentRules: "be brief"}); err != nil {
@@ -79,19 +79,19 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 		bump bool
 	}{
 		{"name set", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"})
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
 			return err
 		}, true},
 		{"same name, new color and set-up", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true})
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true}, nil)
 			return err
 		}, false},
 		{"objective", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"})
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
 			return err
 		}, true},
 		{"rename", func() error {
-			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"})
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"}, nil)
 			return err
 		}, true},
 		{"repo added", func() error {
@@ -183,7 +183,7 @@ func TestConfigSavesKeepFieldsThisVersionDoesNotKnow(t *testing.T) {
 		}
 	}
 
-	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Objective: "Ship"}); err != nil {
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Objective: "Ship"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	keepsUnknown("an identity edit")
@@ -213,7 +213,7 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 			}
 			writes := map[string]func() error{
 				"identity edit": func() error {
-					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"})
+					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"}, nil)
 					return err
 				},
 				"V1 settings save": func() error {
@@ -239,5 +239,25 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReplaceProjectConfigAtRefusesAStaleRevision(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "web")
+	read, _, _ := s.GetProject(ctx, "web")
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", read.ConfigRevision, domain.ProjectConfig{Paused: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", read.ConfigRevision, domain.ProjectConfig{AgentRules: "stale"}); !errors.Is(err, domain.ErrProjectConfigChanged) {
+		t.Fatalf("write at a stale revision = %v, want ErrProjectConfigChanged", err)
+	}
+	fresh, _, _ := s.GetProject(ctx, "web")
+	if !fresh.Config.Paused || fresh.Config.AgentRules != "" || fresh.ConfigRevision == read.ConfigRevision {
+		t.Fatalf("after the refused write: %+v (revision %s)", fresh.Config, fresh.ConfigRevision)
+	}
+	if _, err := s.ReplaceProjectConfigAt(ctx, "web", fresh.ConfigRevision, domain.ProjectConfig{Paused: true, AgentRules: "fresh"}); err != nil {
+		t.Fatalf("write at the current revision: %v", err)
 	}
 }

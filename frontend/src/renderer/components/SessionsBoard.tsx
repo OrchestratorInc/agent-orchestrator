@@ -22,7 +22,6 @@ import {
 	workerSessions,
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
-import { withoutBotSessions } from "../lib/bots";
 import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
@@ -114,7 +113,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		providerStartsInPlace(projectSandboxProvider(cloudProject.config, offering));
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
@@ -209,7 +208,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const [shareOpen, setShareOpen] = useState(false);
 	const shareTargetWorkspace = shareTarget ? workspaces.find((candidate) => candidate.id === shareTarget.workspaceId) : undefined;
 	const boardSessions = activeSessions.map((session) =>
-		session.status === "no_signal" || session.displayStatus === "No signal"
+		(!session.cloud && (session.status === "no_signal" || session.displayStatus === "No signal")) ||
+		(!session.kanbanColumn && session.status === "no_signal")
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);

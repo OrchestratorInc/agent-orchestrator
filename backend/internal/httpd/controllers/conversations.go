@@ -143,6 +143,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", c.sideSettings)
 	r.Get("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.getSideDraft)
 	r.Put("/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", c.putSideDraft)
+	r.Put("/sessions/{sessionId}/conversation/composer-draft", c.putComposerDraft)
 	r.Post("/side-chats/launch/claim", c.claimSideLaunch)
 	r.Get("/side-chats/launch/state", c.exportSideLaunch)
 	r.Post("/side-chats/launch/state", c.recoverSideLaunch)
@@ -184,6 +185,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
 	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
+	r.Post("/sessions/{sessionId}/conversation/fresh-session", c.freshSession)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
@@ -1003,12 +1005,13 @@ func configOptionsPayload(options []ports.ChatConfigOption) ConversationConfigOp
 		}
 		for _, choice := range option.Choices {
 			item.Choices = append(item.Choices, ConversationConfigChoiceResponse{
-				PermissionMode: choice.PermissionMode,
-				Value:          choice.Value,
-				Name:           choice.Name,
-				Description:    choice.Description,
-				Group:          choice.Group,
-				GroupName:      choice.GroupName,
+				PermissionMode:    choice.PermissionMode,
+				Value:             choice.Value,
+				Name:              choice.Name,
+				Description:       choice.Description,
+				Group:             choice.Group,
+				GroupName:         choice.GroupName,
+				UnavailableReason: choice.UnavailableReason,
 			})
 		}
 		out.Options = append(out.Options, item)
@@ -1465,6 +1468,8 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
 			"SESSION_NOT_FOUND", "session not found", nil)
@@ -1634,6 +1639,21 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROVIDER_REFUSED", err.Error(), nil)
 
+	case errors.Is(err, ports.ErrChatReplyUndelivered):
+		// The answer was committed locally; only its delivery to the agent's
+		// process failed, so a retry is not possible. Do not claim it was saved:
+		// the row may already have been failed by a stopped-controller cleanup.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNDELIVERED",
+			"the agent's process did not receive the answer", nil)
+
+	case errors.Is(err, ports.ErrChatReplyUnconfirmed):
+		// The caller stopped waiting before the write outcome was known; the
+		// answer may still arrive, so say only that delivery is unconfirmed.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REPLY_UNCONFIRMED",
+			"the answer was submitted, but its delivery could not be confirmed", nil)
+
 	case errors.Is(err, ports.ErrChatRequestNotPending):
 		// Two clients can watch the same approval, so arriving second is ordinary.
 		// The card is stale; the client should refresh rather than retry.
@@ -1651,6 +1671,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatPermissionModeUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_PERMISSION_MODE_UNSUPPORTED", err.Error(), nil)
+
+	case errors.Is(err, ports.ErrChatRuntimeSettingUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_RUNTIME_SETTING_UNSUPPORTED", err.Error(), nil)
 
 	case errors.Is(err, ports.ErrChatConfigOptionInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
@@ -1683,9 +1707,15 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
+		message := "the stored provider conversation could not be resumed"
+		if errors.Is(err, ports.ErrAgentAuthRequired) {
+			message = "the agent is not signed in, so the stored provider conversation could not be resumed"
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
+
+	case errors.Is(err, ports.ErrAgentAuthRequired):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_RESUME_FAILED",
-			"the stored provider conversation could not be resumed", nil)
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
 
 	default:
 		if fallbackCode != "" {
@@ -1781,6 +1811,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
+			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
 		})
 	}
 
@@ -2079,6 +2110,7 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 			Status:        server.Status,
 			Error:         server.Error,
 			FailureReason: server.FailureReason,
+			Origin:        server.Origin,
 		})
 	}
 	return out

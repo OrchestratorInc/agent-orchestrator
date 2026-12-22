@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -37,6 +38,8 @@ type fakeStore struct {
 	signatureWrites   int
 	chatSpawnErr      error
 	chatSpawnCalls    []domain.ConversationBranch
+	replies           []time.Time
+	replyCtxErrs      []error
 }
 
 func newFakeStore() *fakeStore {
@@ -48,6 +51,23 @@ func newFakeStore() *fakeStore {
 		comments:   map[string][]domain.PullRequestComment{},
 		prPolicies: map[string]bool{},
 		signatures: map[string]string{},
+	}
+}
+
+func (f *fakeStore) RecordSessionReply(ctx context.Context, _ domain.SessionID, at time.Time) error {
+	f.replies = append(f.replies, at)
+	f.replyCtxErrs = append(f.replyCtxErrs, ctx.Err())
+	return nil
+}
+
+func TestReplyWriteOutlivesACanceledRequest(t *testing.T) {
+	st := newFakeStore()
+	m := &Manager{store: st}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.recordReply(ctx, "s-1", time.Now())
+	if len(st.replyCtxErrs) != 1 || st.replyCtxErrs[0] != nil {
+		t.Fatalf("reply write saw ctx errors %v, want it to run uncanceled", st.replyCtxErrs)
 	}
 }
 
@@ -267,14 +287,27 @@ func (f *fakeStore) UpdatePRLastNudgeSignature(_ context.Context, prURL, payload
 }
 
 type fakeMessenger struct {
+	mu   sync.Mutex
 	msgs []string
 	ids  []domain.SessionID
 	err  error
 }
 
+// sent is msgs, read under the lock a delayed flush writes it with.
+func (f *fakeMessenger) sent() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.msgs)
+}
+
 type fakeCompletionTerminator struct {
 	calls int
 	err   error
+	holds bool
+}
+
+func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	return f.holds
 }
 
 func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
@@ -299,6 +332,8 @@ func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 func (*telemetrySink) Close(context.Context) error { return nil }
 
 func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -2539,8 +2574,8 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 5 {
-		t.Fatalf("want 5 per-comment nudges, got %d:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 5 {
+		t.Fatalf("want 5 comments in one paste, got %d sends:\n%s", len(msg.msgs), all)
 	}
 }
 
@@ -2637,8 +2672,8 @@ func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testi
 		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 			t.Fatal(err)
 		}
-		if len(msg.msgs) != 2 {
-			t.Fatalf("messages = %d (%v), want comment and review nudges", len(msg.msgs), msg.msgs)
+		if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+			t.Fatalf("messages = %d (%v), want the comment and the review in one paste", len(msg.msgs), msg.msgs)
 		}
 	})
 
@@ -2711,22 +2746,23 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	// Both actionable items fire — neither is suppressed by the other — in queue
-	// order (CI first, then review).
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges, got %d: %v", len(msg.msgs), msg.msgs)
+	// Both actionable items fire, neither suppressed by the other, in one
+	// paste in queue order (CI first, then review).
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	// Re-observing the identical state re-nudges nothing: per-item dedup is intact.
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-observation should not re-nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -2754,14 +2790,15 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	}
 	// CI and review still fired despite the merge-conflict lookup failing; the
 	// merge-conflict nudge itself is skipped this cycle.
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges sent, got %d: %v", len(msg.msgs), msg.msgs)
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review sent in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	for _, sent := range msg.msgs {
 		if strings.Contains(sent, "merge conflicts") {
@@ -2775,11 +2812,11 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 {
+	if len(msg.msgs) != 2 {
 		t.Fatalf("want merge-conflict nudge on recovery with CI/review deduped, got %d: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[2], "merge conflicts") {
-		t.Fatalf("third nudge should be the merge-conflict nudge, got %q", msg.msgs[2])
+	if !strings.Contains(msg.msgs[1], "merge conflicts") {
+		t.Fatalf("second send should be the merge-conflict nudge alone, got %q", msg.msgs[1])
 	}
 }
 
@@ -2867,20 +2904,298 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
 	// The time ends the first line, where older chat clients do not look; the
 	// comment heading keeps the shape they parse.
-	if first := strings.SplitN(msg.msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
+	if first := strings.SplitN(msgs[0], "\n", 2)[0]; !strings.HasSuffix(first, " Newest comment posted at 2026-11-16T02:24:42Z.") {
 		t.Fatalf("comment nudge first line missing UTC posted time: %q", first)
 	}
-	if !strings.Contains(msg.msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
-		t.Fatalf("comment heading changed shape:\n%s", msg.msgs[0])
+	if !strings.Contains(msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
+		t.Fatalf("comment heading changed shape:\n%s", msgs[0])
 	}
-	if first := strings.SplitN(msg.msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
+	if first := strings.SplitN(msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
 		t.Fatalf("review nudge first line missing submitted time: %q", first)
 	}
+}
+
+type discussionStore struct {
+	*fakeStore
+	details    map[string]domain.PullRequestDetails
+	detailsErr error
+	onDetails  func()
+	runs       []domain.ReviewRun
+}
+
+func (s *discussionStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
+	if s.onDetails != nil {
+		s.onDetails()
+	}
+	if s.detailsErr != nil {
+		return domain.PullRequestDetails{}, false, s.detailsErr
+	}
+	d, ok := s.details[prURL]
+	return d, ok, nil
+}
+
+func (s *discussionStore) ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error) {
+	return s.runs, nil
+}
+
+// Comment-only reviews and conversation comments reach the worker like
+// changes-requested reviews do, except a bot's, the worker's own (posted as
+// the PR author), AO's reviewer's, and anything from before the session.
+func TestPRObservation_DiscussionFeedback(t *testing.T) {
+	started := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	after, before := started.Add(time.Hour), started.Add(-time.Hour)
+	setup := func(autoInject bool) (*Manager, *discussionStore, *fakeMessenger) {
+		st := &discussionStore{fakeStore: newFakeStore(), details: map[string]domain.PullRequestDetails{}}
+		msg := &fakeMessenger{}
+		rec := working("mer-1")
+		rec.CreatedAt, rec.AutoInjectReview = started, autoInject
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Author: "owner"}}
+		st.reviews["pr1"] = []domain.PullRequestReview{
+			{ID: "r1", Author: "owner", State: domain.ReviewNone, Body: "blocker: the cache races", URL: "https://github.com/o/r/pull/1#pullrequestreview-11", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r2", Author: "alice", State: domain.ReviewNone, Body: "  ", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r3", Author: "copilot[bot]", State: domain.ReviewNone, Body: "Reviewed 3 files", IsBot: true, SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r4", Author: "owner", State: domain.ReviewNone, Body: "AO review findings", URL: "https://github.com/o/r/pull/1#pullrequestreview-44", SubmittedAt: after, AutoInjectReview: autoInject},
+			{ID: "r5", Author: "alice", State: domain.ReviewNone, Body: "old note", SubmittedAt: before, AutoInjectReview: autoInject},
+		}
+		st.runs = []domain.ReviewRun{{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "44"}}
+		st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+			{ID: "c1", Author: "bob", Body: "please also handle nil", URL: "https://github.com/o/r/pull/1#issuecomment-1", CreatedAt: after},
+			{ID: "c2", Author: "ci-bot[bot]", IsBot: true, Body: "coverage 80%", CreatedAt: after},
+			{ID: "c3", Author: "Owner", Body: "Fixed in abc123", CreatedAt: after},
+			{ID: "c4", Author: "bob", Body: "before the session", CreatedAt: before},
+		}}
+		m := New(st, msg)
+		// AO first looks at the PR's discussion as the session starts.
+		m.clock = func() time.Time { return started }
+		return m, st, msg
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewNone}
+	// A terminal session gets its due items joined in one paste; count items.
+	sent := func(f *fakeMessenger) []string { return feedbackItems(f.msgs) }
+
+	m, st, msg := setup(true)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("want the owner's comment-only review and bob's comment, got %d:\n%s", len(sent(msg)), strings.Join(sent(msg), "\n---\n"))
+	}
+	for i, want := range []string{"A review comment from @owner is on your PR.", "A comment from @bob is on your PR."} {
+		if !strings.HasPrefix(sent(msg)[i], want) || !strings.Contains(sent(msg)[i], "otherwise reply on the PR. Do not push only to acknowledge it.") {
+			t.Fatalf("message %d = %q, want prefix %q and the reply instruction", i, sent(msg)[i], want)
+		}
+	}
+	if !strings.Contains(sent(msg)[1], "https://github.com/o/r/pull/1#issuecomment-1") {
+		t.Fatalf("comment message lacks its URL:\n%s", sent(msg)[1])
+	}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("an unchanged comment was sent again: %d messages", len(sent(msg)))
+	}
+	st.details["pr1"].Conversation[0].Body = "please also handle nil and empty"
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 || !strings.Contains(sent(msg)[2], "nil and empty") {
+		t.Fatalf("an edited comment was not sent once more: %v", sent(msg))
+	}
+	// Two revisions of a comment are sent; later edits (a reporter's sticky
+	// comment rewritten after each push, say) are not.
+	st.details["pr1"].Conversation[0].Body = "rev 3"
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 {
+		t.Fatalf("a third revision was sent: %v", sent(msg))
+	}
+
+	// A body that is only a command or a mention is for a tool, not the agent.
+	d := st.details["pr1"]
+	d.Conversation = append(d.Conversation,
+		domain.PullRequestConversationComment{ID: "c7", Author: "carol", Body: "@coderabbitai review", CreatedAt: after},
+		domain.PullRequestConversationComment{ID: "c8", Author: "carol", Body: "/retest", CreatedAt: after})
+	st.details["pr1"] = d
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 3 {
+		t.Fatalf("a command-only comment was sent: %v", sent(msg))
+	}
+
+	// After an upgrade AO first looks at the discussion now: what was already
+	// there is history, and only what comes after it is sent.
+	m, st, msg = setup(true)
+	m.clock = func() time.Time { return after.Add(time.Hour) }
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("feedback from before AO's first look was sent: %v", sent(msg))
+	}
+	st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+		{ID: "c9", Author: "bob", Body: "one more thing", CreatedAt: after.Add(2 * time.Hour)},
+	}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(msg); len(got) != 1 || !strings.Contains(got[0], "one more thing") {
+		t.Fatalf("a comment after AO's first look was not sent: %v", got)
+	}
+
+	// A review AO's reviewer posted carries its marker before the pass records
+	// its id; a person's review on the same PR is not held back by the pass.
+	// An unmarked review from the PR author, whose account the reviewer posts
+	// with, waits for the pass and is reported held meanwhile.
+	m, st, msg = setup(true)
+	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	st.reviews["pr1"] = append(st.reviews["pr1"],
+		domain.PullRequestReview{ID: "r6", Author: "owner", State: domain.ReviewNone,
+			Body: "findings\n\n" + domain.ReviewRunMarker("run-9"), SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r7", Author: "owner", State: domain.ReviewNone,
+			Body: "unmarked findings", SubmittedAt: after, AutoInjectReview: true},
+		domain.PullRequestReview{ID: "r8", Author: "alice", State: domain.ReviewNone,
+			Body: "please rename it", SubmittedAt: after, AutoInjectReview: true})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 || !strings.HasPrefix(sent(msg)[0], "A review comment from @alice") || strings.Contains(strings.Join(sent(msg), ""), "findings") {
+		t.Fatalf("want alice's review and bob's comment during a pass, not the author's: %v", sent(msg))
+	}
+	if !m.HasHeldFeedback("pr1") {
+		t.Fatal("the author's review held for the pass was not reported held")
+	}
+	// The pass records r7 as its review. The review sweep re-runs the held PR
+	// from stored state, with no new observation: the author's own review goes
+	// out and AO's does not.
+	st.runs[len(st.runs)-1] = domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunCompleted, GithubReviewID: "r7"}
+	m.SweepReviewDoneNotices(ctx)
+	if len(sent(msg)) != 3 || !strings.HasPrefix(sent(msg)[2], "A review comment from @owner") || strings.Contains(sent(msg)[2], "findings") {
+		t.Fatalf("after the pass want only the owner's review added: %v", sent(msg))
+	}
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("feedback still held after the pass recorded its review")
+	}
+
+	// A session that exits while a review is held drops the hold, so nothing
+	// keeps re-running its PR.
+	m, st, _ = setup(true)
+	st.runs = append(st.runs, domain.ReviewRun{PRURL: "pr1", Status: domain.ReviewRunRunning})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if !m.HasHeldFeedback("pr1") {
+		t.Fatal("the owner's review during a pass was not held")
+	}
+	exited := st.sessions["mer-1"]
+	exited.Activity.State = domain.ActivityExited
+	st.sessions["mer-1"] = exited
+	m.SweepReviewDoneNotices(ctx)
+	if m.HasHeldFeedback("pr1") {
+		t.Fatal("an exited session's PR is still held")
+	}
+
+	// A session waiting on input gets nothing; its queued feedback goes once
+	// it can take it.
+	m, st, msg = setup(true)
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("needs-input run sent %v, want nothing", sent(msg))
+	}
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("resumed run sent %v, want both", sent(msg))
+	}
+
+	// A send the guard suppresses, because the session started waiting on input
+	// after this run read it, goes on a later run.
+	m, st, msg = setup(true)
+	st.onDetails = func() {
+		r := st.sessions["mer-1"]
+		r.Activity.State = domain.ActivityWaitingInput
+		st.sessions["mer-1"] = r
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("suppressed run sent %v, want nothing", sent(msg))
+	}
+	st.onDetails = nil
+	rec = st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 2 {
+		t.Fatalf("retry sent %v, want both", sent(msg))
+	}
+
+	// On a claimed PR the agent posts as the viewer, not the PR author: the
+	// viewer's own comment is skipped and the author's comment is feedback.
+	m, st, msg = setup(true)
+	st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+		{ID: "c5", Author: "me", Body: "Fixed in abc123", CreatedAt: after},
+		{ID: "c6", Author: "owner", Body: "please keep the old flag", CreatedAt: after},
+	}}
+	if err := m.applyPRObservation(ctx, "mer-1", o, &ports.SCMObservation{Viewer: "Me"}); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(sent(msg), "\n---\n")
+	if strings.Contains(got, "Fixed in abc123") || !strings.Contains(got, "please keep the old flag") {
+		t.Fatalf("want the author's comment and not the viewer's own, got:\n%s", got)
+	}
+
+	// A failed conversation read still sends the rest and reports the error.
+	m, st, msg = setup(true)
+	st.detailsErr = errors.New("details unavailable")
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil || !strings.Contains(err.Error(), "details unavailable") {
+		t.Fatalf("err = %v, want the deferred details error", err)
+	}
+	if len(sent(msg)) != 1 || !strings.HasPrefix(sent(msg)[0], "A review comment from @owner") {
+		t.Fatalf("a failed details read held back the review: %v", sent(msg))
+	}
+
+	m, _, msg = setup(false)
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent(msg)) != 0 {
+		t.Fatalf("automatic review feedback is off, got %v", sent(msg))
+	}
+}
+
+// feedbackItems splits terminal pastes back into their feedback items.
+func feedbackItems(msgs []string) []string {
+	var out []string
+	for _, m := range msgs {
+		header, rest, ok := strings.Cut(m, "\n\n")
+		if !ok || !strings.Contains(header, " updates on ") {
+			out = append(out, m)
+			continue
+		}
+		out = append(out, strings.Split(rest, "\n\n---\n\n")...)
+	}
+	return out
 }
 
 func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
@@ -2892,14 +3207,15 @@ func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	msgs := batchItems(msg.msgs)
+	if len(msgs) != 2 {
 		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
 	}
-	if strings.Contains(msg.msgs[0], "posted at") {
-		t.Fatalf("comment nudge invented a posted time:\n%s", msg.msgs[0])
+	if strings.Contains(msgs[0], "posted at") {
+		t.Fatalf("comment nudge invented a posted time:\n%s", msgs[0])
 	}
-	if strings.Contains(msg.msgs[1], "Submitted at") {
-		t.Fatalf("review nudge invented a submitted time:\n%s", msg.msgs[1])
+	if strings.Contains(msgs[1], "Submitted at") {
+		t.Fatalf("review nudge invented a submitted time:\n%s", msgs[1])
 	}
 }
 
@@ -3162,15 +3478,15 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want a CI and a merge-conflict nudge, got %d: %v", len(msg.msgs), msg.msgs)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+		t.Fatalf("want a CI and a merge-conflict nudge in one paste, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 
 	o.Mergeability = domain.MergeMergeable
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-arming the conflict must not replay the unchanged CI nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -3780,27 +4096,22 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	}
 }
 
-func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
+func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
 
+	mergedAt := time.Now().Add(-time.Hour)
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
 	rec.IsTerminated = true
 	rec.TerminateOnPRMerge = true
+	rec.Metadata.EngagedAt = mergedAt.Add(time.Minute)
 	st.sessions["mer-1"] = rec
-	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
 
-	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2"}); err != nil {
+	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{RuntimeLaunchID: "launch-2", EngagedAt: rec.Metadata.EngagedAt}); err != nil {
 		t.Fatal(err)
-	}
-	restored := st.sessions["mer-1"]
-	if restored.IsTerminated {
-		t.Fatal("restored session must be live")
-	}
-	if restored.TerminateOnPRMerge {
-		t.Fatal("restoring a session whose PRs are already merged must disarm auto-archive")
 	}
 	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "launch-2"}); err != nil {
 		t.Fatal(err)
@@ -3813,7 +4124,107 @@ func TestMarkSpawned_RestoringMergedSessionDisarmsAutoArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if terminator.calls != 0 {
-		t.Fatalf("terminator calls after unarchive = %d, want 0", terminator.calls)
+		t.Fatalf("terminator calls after restore = %d, want 0", terminator.calls)
+	}
+
+	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "dropped", Closed: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "dropped", Closed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls after another PR closed unmerged = %d, want 0", terminator.calls)
+	}
+
+	st.prs["mer-1"] = append(st.prs["mer-1"], domain.PullRequest{URL: "pr2", Merged: true, StateChangedAt: mergedAt.Add(2 * time.Minute)})
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls after the second PR merged = %d, want 1", terminator.calls)
+	}
+}
+
+func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
+	mergedAt := time.Now().Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		use   func(*domain.SessionRecord)
+		holds bool
+	}{
+		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
+		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
+		"waiting for an answer": {use: func(r *domain.SessionRecord) {
+			r.Activity.State, r.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointPrompt
+		}},
+		"blocked":            {use: func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityBlocked }},
+		"work still running": {use: func(*domain.SessionRecord) {}, holds: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{holds: tc.holds}
+			m.SetCompletionTerminator(terminator)
+			rec := exited("mer-1")
+			rec.Kind = domain.KindWorker
+			rec.TerminateOnPRMerge = true
+			rec.Activity.State = domain.ActivityIdle
+			rec.Metadata.LatestUserPromptAt = mergedAt.Add(-time.Minute)
+			unused := rec
+			unused.Activity.State, unused.Metadata.ConversationCheckpointState = domain.ActivityWaitingInput, domain.ConversationCheckpointComplete
+			tc.use(&rec)
+			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
+
+			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+				t.Fatal(err)
+			}
+			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] {
+				t.Fatalf("kills = %d, admitted = %v; want the session left open", terminator.calls, m.teardownAdmitted["mer-1"])
+			}
+
+			st.sessions["mer-1"], terminator.holds = unused, false
+			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{unused})
+			if terminator.calls != 1 {
+				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
+			}
+		})
+	}
+}
+
+func TestArchiveMergedWorkers_ArchivesASessionAbandonedAfterItsMerge(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		mode     domain.SessionMode
+		harness  domain.AgentHarness
+		metadata domain.SessionMetadata
+		want     int
+	}{
+		"last message over 7 days ago":    {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{}, 1},
+		"orchestrator message 6 days ago": {domain.SessionModeChat, domain.HarnessClaudeCode, domain.SessionMetadata{LatestInteractionAt: now.Add(-6 * day)}, 0},
+		"terminal relaunched, no new prompt": {domain.SessionModeTUI, domain.HarnessClaudeCode,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 1},
+		"terminal last messaged by the orchestrator": {domain.SessionModeTUI, domain.HarnessCodex,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointCoordination}, 1},
+		"terminal agent that never reports prompts": {domain.SessionModeTUI, domain.HarnessAgy,
+			domain.SessionMetadata{ConversationCheckpointState: domain.ConversationCheckpointEmpty}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{}
+			m.SetCompletionTerminator(terminator)
+			WithPromptReporting(activitydispatch.ReportsPrompts)(m)
+			rec := exited("mer-1")
+			rec.Kind, rec.Mode, rec.Harness, rec.Metadata = domain.KindWorker, tc.mode, tc.harness, tc.metadata
+			rec.TerminateOnPRMerge = true
+			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+			rec.Metadata.LatestUserPromptAt = now.Add(-7*day - time.Minute)
+			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: now.Add(-30 * day)}}
+
+			m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
+			if terminator.calls != tc.want {
+				t.Fatalf("kills = %d, want %d", terminator.calls, tc.want)
+			}
+		})
 	}
 }
 
@@ -3884,8 +4295,8 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	admitted, retry := m.admitDeferredMergeTeardown(ctx, "mer-1")
-	if admitted || retry || m.teardownAdmitted["mer-1"] {
+	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1")
+	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
 }
@@ -3895,6 +4306,10 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 type admissionRecordingTerminator struct {
 	m        *Manager
 	admitted []bool
+}
+
+func (*admissionRecordingTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	return false
 }
 
 func (a *admissionRecordingTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
@@ -3940,11 +4355,7 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
-	reads := 0
-	m.SetArchiveOnMergeEnabled(func(context.Context) bool {
-		reads++
-		return reads == 1
-	})
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return !m.teardownAdmitted["mer-1"] })
 
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
@@ -3953,8 +4364,8 @@ func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
 	m.ArchiveMergedWorkers(ctx, []domain.SessionRecord{rec})
-	if terminator.calls != 1 || reads != 1 {
-		t.Fatalf("terminator calls = %d, setting reads = %d; want 1 and 1 (read once, at admission)", terminator.calls, reads)
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls = %d, want 1 once admitted", terminator.calls)
 	}
 }
 
@@ -4537,8 +4948,8 @@ func TestActivity_WaitingInputToBlockedDoesNotResolve(t *testing.T) {
 	}
 }
 
-// Terminating a paused session also clears its ping: nobody is waiting on the
-// user any more.
+// Terminating a paused session also clears its ping and its replies: nobody is
+// waiting on the user, or to read the session, any more.
 func TestMarkTerminated_ResolvesNeedsInputNotification(t *testing.T) {
 	st := newFakeStore()
 	sink := &fakeNotificationSink{}
@@ -4552,7 +4963,8 @@ func TestMarkTerminated_ResolvesNeedsInputNotification(t *testing.T) {
 	if err := m.MarkTerminated(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.resolutions) != 1 || sink.resolutions[0].Type != domain.NotificationNeedsInput {
+	if len(sink.resolutions) != 2 || sink.resolutions[0].Type != domain.NotificationNeedsInput ||
+		sink.resolutions[1].Type != domain.NotificationTurnFinished || sink.resolutions[1].SessionID != "mer-1" {
 		t.Fatalf("resolutions = %+v", sink.resolutions)
 	}
 }
@@ -5883,8 +6295,8 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != len(comments) {
+		t.Fatalf("first poll sent %d pastes, want every comment (%d) in one", len(msg.msgs), len(comments))
 	}
 	for _, c := range comments {
 		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {
@@ -6047,5 +6459,80 @@ func TestActivity_LatePromptStillAcceptsItsDelivery(t *testing.T) {
 	}
 	if !slices.Contains(semantic.accepted, "session-send:review-notice") {
 		t.Fatalf("accepted deliveries = %q, want the late prompt's", semantic.accepted)
+	}
+}
+
+func TestReplyRecordedOnTurnEnd(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		state domain.ActivityState
+	}{
+		{"stop", domain.ActivityIdle},
+		{"chat.turn.completed", domain.ActivityIdle},
+		{"chat.turn.failed", domain.ActivityIdle},
+		{"permission-request", domain.ActivityWaitingInput},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			at := time.Now().Add(time.Second).UTC()
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(st.replies) != 1 || !st.replies[0].Equal(at) {
+				t.Fatalf("replies = %v, want one at %v", st.replies, at)
+			}
+		})
+	}
+}
+
+func TestReplyNotRecordedForNonTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		from  domain.ActivityState
+		event string
+		state domain.ActivityState
+	}{
+		{"idle repeat", domain.ActivityIdle, "session-start", domain.ActivityIdle},
+		{"agent exited", domain.ActivityActive, "process-exit", domain.ActivityExited},
+		{"interrupted", domain.ActivityActive, "chat.interrupt.reconciled", domain.ActivityIdle},
+		{"chat turn interrupted", domain.ActivityActive, "chat.turn.interrupted", domain.ActivityIdle},
+		{"terminal interrupt", domain.ActivityActive, "interrupt", domain.ActivityIdle},
+		{"provider settled", domain.ActivityActive, "chat.provider.idle", domain.ActivityIdle},
+		{"turn started", domain.ActivityIdle, "user-prompt-submit", domain.ActivityActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			rec := working("mer-1")
+			rec.Activity.State = tc.from
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+				Valid: true, State: tc.state, Event: tc.event, LaunchID: "launch-1", Timestamp: time.Now().Add(time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if st.sessions[rec.ID].Activity.State != tc.state {
+				t.Fatalf("signal not applied: state %s", st.sessions[rec.ID].Activity.State)
+			}
+			if len(st.replies) != 0 {
+				t.Fatalf("replies = %v, want none", st.replies)
+			}
+		})
+	}
+}
+
+// A cut comment body says so, pointing the agent at the link.
+func TestConversationCommentMessageNotesATruncatedBody(t *testing.T) {
+	msg := formatConversationCommentMessage(domain.PullRequestConversationComment{Author: "bob", Body: "start", BodyTruncated: true, URL: "https://x/1"})
+	if !strings.Contains(msg, "start\n(truncated, see the link)") {
+		t.Fatalf("message lacks the truncation note:\n%s", msg)
+	}
+	if strings.Contains(formatConversationCommentMessage(domain.PullRequestConversationComment{Author: "bob", Body: "whole"}), "truncated") {
+		t.Fatal("a whole body was marked truncated")
 	}
 }

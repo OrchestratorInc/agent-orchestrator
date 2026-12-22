@@ -307,6 +307,11 @@ describe("jump to latest", () => {
 		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
+	// iOS reports each instant step of the jump as momentum ending.
+	it("lets the jump take the list from a fling still under way", () => {
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("if (!personSettles(dragging.current, released, releasedAt.current)) {\n\t\t\tdragging.current = false;");
+	});
 	it("follows again only once the person comes to rest right at the end", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
 	});
@@ -354,7 +359,7 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
 	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
 	// while it follows; every follow JS would make asks it to, so a resume within
@@ -411,7 +416,8 @@ describe("elicitation boolean input", () => {
 	// everywhere else in the flow.
 	it("hosts the universal native switch", () => {
 		expect(source).toContain("<ElicitationInputField key={name}");
-		expect(fieldSource).toContain('import { Host, Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { InlineHost } from "../native-host";');
 		for (const file of [source, fieldSource]) expect(file).not.toMatch(/import \{[^}]*\bSwitch\b[^}]*\} from "react-native"/);
 	});
 });
@@ -479,7 +485,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", "label=\"Progress\""]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");
@@ -492,7 +498,7 @@ describe("card shape", () => {
 	// r8 with 1px, r12 with a hairline and r16 had grown up side by side.
 	it("gives every card one radius and one edge width", () => {
 		expect(styles).toContain('const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;');
-		for (const name of ["systemSignal", "runDetail", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
+		for (const name of ["systemSignal", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
 		expect(styles).not.toMatch(/borderRadius: \d/);
 		// The origin message's 2pt bar is a quote mark, not an edge.
 		expect(styles).not.toMatch(/[bB]order(?!LeftWidth: 2)\w*Width: \d/);
@@ -504,7 +510,10 @@ describe("timeline rows", () => {
 	const styles = source.slice(source.indexOf("const makeStyles"));
 
 	it("are touch targets that press the platform's way", () => {
-		for (const row of ["activityRow", "runSummary", "subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		for (const row of ["subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		// Steps and runs draw at the desktop's compact height and press through the rest of a full target.
+		for (const row of ["activityRow", "runSummary", "liveRow"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{ minHeight: STEP_ROW_HEIGHT,`));
+		expect(source.match(/hitSlop=\{STEP_ROW_SLOP\}/g)?.length).toBeGreaterThanOrEqual(7);
 		expect(source.match(/usePressFeedback\("row"\)/g)?.length).toBeGreaterThanOrEqual(10);
 		expect(source).not.toContain("press.opacity");
 		expect(styles).toMatch(/\n\t+statusRow: \{ minHeight: touchTarget,/);
@@ -553,8 +562,18 @@ describe("state in words", () => {
 	it("names a failed command or tool call instead of only turning it red", () => {
 		const command = source.slice(source.indexOf("function GenericActivityRow"), source.indexOf("function TerminalInput"));
 		const tool = source.slice(source.indexOf("function McpToolRow"), source.indexOf("function JsonPayload"));
-		expect(command).toContain('{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}');
-		expect(tool).toContain('{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}');
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(command).toContain("<StepState activity={activity} failed={failed} />");
+		expect(tool).toContain("<StepState activity={activity} failed={failed} />");
+		expect(state).toContain('outcome.tone === "exit" ? styles.stepExit : outcome.tone === "failed" ? styles.runFailed : styles.activityStopped');
+	});
+
+	it("shows an edit's line counts beside how it ended, not instead of it", () => {
+		const edit = source.slice(source.indexOf("function FileChangeActivity"), source.indexOf("function FileChangeRow"));
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(edit).toContain("<StepState activity={activity} failed={failed} />");
+		expect(edit).toContain("{files.length > 0 && !stepInProgress(activity) ? <DiffStat");
+		expect(state).not.toContain("DiffStat");
 	});
 
 	it("heads the empty conversation", () => {

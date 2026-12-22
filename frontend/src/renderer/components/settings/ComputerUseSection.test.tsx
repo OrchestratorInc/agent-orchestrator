@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -12,6 +13,11 @@ const bridgeMocks = vi.hoisted(() => ({
 	getAppPrivacy: vi.fn(),
 	requestAppPrivacy: vi.fn(),
 }));
+const remotesMocks = vi.hoisted(() => ({
+	list: vi.fn(async () => []),
+	setLend: vi.fn(),
+	onLendChanged: vi.fn<(_listener: () => void) => () => void>(() => () => undefined),
+}));
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: apiMocks.get, POST: apiMocks.post },
@@ -22,7 +28,7 @@ vi.mock("../../lib/api-client", () => ({
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: bridgeMocks,
-		remotes: { list: async () => [], setLend: vi.fn(), onLendChanged: () => () => undefined },
+		remotes: remotesMocks,
 		cloudLend: { status: async () => ({ screen: false, signedIn: true, state: "off" }), setScreen: vi.fn(), onChanged: () => () => undefined },
 	},
 }));
@@ -34,6 +40,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateComputerUse: () => ({ update: settingsMocks.update, saving: false, error: settingsMocks.error }),
 }));
 
+import { computerUseRunsElsewhereQueryKey, useComputerUseRunsElsewhere } from "../../hooks/useComputerUseRunsElsewhere";
 import { ComputerUseSection } from "./ComputerUseSection";
 
 type Status = Record<string, unknown>;
@@ -81,6 +88,9 @@ beforeEach(() => {
 	bridgeMocks.closePrivacyGuide.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.getAppPrivacy.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.requestAppPrivacy.mockReset().mockResolvedValue(undefined);
+	remotesMocks.list.mockReset().mockResolvedValue([]);
+	remotesMocks.setLend.mockReset();
+	remotesMocks.onLendChanged.mockReset().mockImplementation(() => () => undefined);
 	delete document.documentElement.dataset.aoPlatform;
 });
 
@@ -497,9 +507,238 @@ describe("ComputerUseSection", () => {
 describe("Other computers", () => {
 	it("says where computer use runs, read only, with no picker", async () => {
 		daemon({ status: () => ({ ...installed, runsOn: "MacBook Pro" }) });
-		renderSection();
+		const { client } = renderSection();
 		expect(await screen.findByText("Computer use runs on MacBook Pro. Change it on MacBook Pro.")).toBeInTheDocument();
 		expect(screen.queryByRole("combobox", { name: "Run computer use on" })).toBeNull();
 		expect(screen.queryByText("Run computer use on")).toBeNull();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("MacBook Pro");
+	});
+
+	it("refreshes useComputerUseRunsElsewhere immediately on onLendChanged using summary status", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		daemon({ status: () => ({ ...notInstalled, runsOn }) });
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => [useComputerUseRunsElsewhere(true), useComputerUseRunsElsewhere(true)] as const, { wrapper });
+
+		await waitFor(() => expect(apiMocks.get).toHaveBeenCalledWith("/api/v1/computer-use/status", { params: { query: { summary: true } } }));
+		expect(result.current).toEqual([false, false]);
+		expect(listeners.size).toBe(1);
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(result.current).toEqual([true, true]));
+	});
+
+	it("does not revert an intervening onLendChanged summary refresh when a slow full status resolves", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		let fullCalls = 0;
+		let resolveFirstFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		let resolveSecondFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) return { data: { ...notInstalled, runsOn }, error: undefined };
+				fullCalls += 1;
+				if (fullCalls === 1) return await new Promise((resolve) => { resolveFirstFull = resolve; });
+				if (fullCalls === 2) return await new Promise((resolve) => { resolveSecondFull = resolve; });
+				return { data: { ...installed, runsOn }, error: undefined };
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ComputerUseSection />
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+
+		await waitFor(() => {
+			expect(resolveFirstFull).toBeDefined();
+			expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("false");
+		});
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+
+		act(() => {
+			resolveFirstFull?.({ data: { ...installed, runsOn: undefined }, error: undefined });
+		});
+		expect(await screen.findByText("Installed")).toBeInTheDocument();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+		expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true");
+
+		await waitFor(() => expect(resolveSecondFull).toBeDefined());
+		act(() => {
+			resolveSecondFull?.({ data: { ...installed, runsOn: "Studio Mac" }, error: undefined });
+		});
+		expect(await screen.findByText("Computer use runs on Studio Mac. Change it on Studio Mac.")).toBeInTheDocument();
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+	});
+
+	it("syncs runsOn from setStatus when fresh and does not revert an intervening onLendChanged refresh", async () => {
+		daemon({ status: () => ({ ...installed, daemon: "stopped" }) });
+		apiMocks.post.mockResolvedValue({ data: { ...installed, runsOn: "Mac Mini" }, error: undefined });
+		const first = renderSection();
+		await userEvent.click(await screen.findByRole("button", { name: "Start" }));
+		await waitFor(() => expect(first.client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac Mini"));
+		first.unmount();
+
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined;
+		let fullCalls = 0;
+		let resolveRefreshFull: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) return { data: { ...notInstalled, runsOn }, error: undefined };
+				fullCalls += 1;
+				if (fullCalls === 1) return { data: { ...installed, daemon: "stopped", runsOn }, error: undefined };
+				return await new Promise((resolve) => { resolveRefreshFull = resolve; });
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+		let resolveStart: ((value: { data: Status; error: undefined }) => void) | undefined;
+		apiMocks.post.mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ComputerUseSection />
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+
+		const startButton = await screen.findByRole("button", { name: "Start" });
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("false"));
+		await userEvent.click(startButton);
+		await waitFor(() => expect(resolveStart).toBeDefined());
+
+		runsOn = "Studio Mac";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+
+		act(() => {
+			resolveStart?.({ data: { ...installed, runsOn: undefined }, error: undefined });
+		});
+		await waitFor(() => expect(screen.queryByText("Background service")).not.toBeInTheDocument());
+		expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Studio Mac");
+		expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true");
+
+		act(() => {
+			resolveRefreshFull?.({ data: { ...installed, runsOn: "Studio Mac" }, error: undefined });
+		});
+		expect(await screen.findByText("Computer use runs on Studio Mac. Change it on Studio Mac.")).toBeInTheDocument();
+	});
+
+	it("invalidates cached full status when lending changes while Settings is closed without fetching until reopened", async () => {
+		const listeners = new Set<() => void>();
+		remotesMocks.onLendChanged.mockImplementation((listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		});
+		let runsOn: string | undefined = "Mac A";
+		let fullCalls = 0;
+		let summaryCalls = 0;
+		apiMocks.get.mockImplementation(async (path: string, options?: { params?: { query?: { summary?: boolean } } }) => {
+			if (path === "/api/v1/computer-use/status") {
+				if (options?.params?.query?.summary) {
+					summaryCalls += 1;
+					return { data: { ...notInstalled, runsOn }, error: undefined };
+				}
+				fullCalls += 1;
+				return { data: { ...installed, runsOn }, error: undefined };
+			}
+			if (path === "/api/v1/system/install/{target}") return { data: { target: "cua-driver", status: "idle" }, error: undefined };
+			if (path === "/api/v1/computer-use/remote") return { data: { devices: [], activity: [] }, error: undefined };
+			return { data: undefined, error: { message: `unexpected ${path}` } };
+		});
+
+		function RunsElsewhereProbe() {
+			const elsewhere = useComputerUseRunsElsewhere(true);
+			return <span data-testid="runs-elsewhere">{String(elsewhere)}</span>;
+		}
+
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
+		const view = render(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+				<ComputerUseSection />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByText("Computer use runs on Mac A. Change it on Mac A.")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("runs-elsewhere")).toHaveTextContent("true"));
+		expect(fullCalls).toBe(1);
+		const summaryCallsAfterMount = summaryCalls;
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText("Computer use runs on Mac A. Change it on Mac A.")).toBeNull();
+
+		runsOn = "Mac B";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		await waitFor(() => expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac B"));
+		expect(summaryCalls).toBe(summaryCallsAfterMount + 1);
+		expect(fullCalls).toBe(1);
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<RunsElsewhereProbe />
+				<ComputerUseSection />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText("Computer use runs on Mac B. Change it on Mac B.")).toBeInTheDocument();
+		expect(fullCalls).toBe(2);
+
+		runsOn = "Mac C";
+		act(() => {
+			for (const listener of listeners) listener();
+		});
+		expect(await screen.findByText("Computer use runs on Mac C. Change it on Mac C.")).toBeInTheDocument();
+		await waitFor(() => expect(client.getQueryData<Status>(computerUseRunsElsewhereQueryKey)?.runsOn).toBe("Mac C"));
+		expect(fullCalls).toBe(3);
+		expect(summaryCalls).toBe(summaryCallsAfterMount + 2);
 	});
 });

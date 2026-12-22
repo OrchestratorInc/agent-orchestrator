@@ -1,5 +1,5 @@
 import { Check, FolderOpen, Search } from "@/components/app-icons";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -22,6 +22,7 @@ import {
 	repositoryOwner,
 } from "../../lib/cloud-folder-upload";
 import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
+import { suffixedName } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
@@ -60,28 +61,31 @@ export function cloudRepoAccount(urls: readonly string[]): string | undefined {
 	return undefined;
 }
 
+const MAX_GITHUB_REPOSITORY_NAME_LENGTH = 100;
+
 type FolderStep =
 	| { kind: "checking"; path: string }
 	| { kind: "notGranted"; path: string; fullName: string; info: LocalFolderInfo }
-	| { kind: "review"; path: string; info: LocalFolderInfo; name: string; owner: string }
+	/** `created`: already uploaded as this repository, and only adding it is left. */
+	| { kind: "review"; path: string; info: LocalFolderInfo; name: string; owner: string; created?: string }
 	| { kind: "uploading"; path: string };
 
 /**
  * The cloud repo sources for one bot: the granted repositories, the GitHub
- * connection, and adding a folder from this computer. `onRepo` takes each
- * repository a folder becomes (its URL); `element` is the folder's card
- * (asking for access, or reviewing an upload) while one is on its way;
+ * connection, and adding folders from this computer. `onRepos` takes the
+ * repositories they become (their URLs); `element` is the card of a folder
+ * that needs one (asking for access, or reviewing an upload), one at a time;
  * `asking` says that card is open.
  * `progress` names a folder being looked at or uploaded; with `progressInRow`
  * the caller draws it (on the folder's own row) and `element` leaves it out.
  */
-export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, progressInRow = false }: {
+export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, progressInRow = false }: {
 	cloudOrgId?: string;
 	enabled: boolean;
 	progressInRow?: boolean;
 	/** The bot's repos (and ones picked but not saved), by URL. */
 	existing: readonly string[];
-	onRepo: (url: string) => Promise<unknown> | unknown;
+	onRepos: (urls: string[]) => Promise<unknown> | unknown;
 }) {
 	const { t } = useTranslation();
 	const { client } = useCloudCp(enabled);
@@ -93,52 +97,94 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const [error, setError] = useState<{ message: string; detail?: string }>();
 	const [installationNeeded, setInstallationNeeded] = useState(false);
 	const [connectedHere, setConnectedHere] = useState(false);
-
-	const finish = async (url: string) => {
-		await onRepo(url);
-		setStep(undefined);
+	const [authorizeStarted, setAuthorizeStarted] = useState(false);
+	const connectGitHub = (fromAuthorizeCard = false) => {
+		// While one runs, connect does nothing: that attempt stays whose it was.
+		if (!github.busy) setAuthorizeStarted(fromAuthorizeCard);
+		return github.connect();
 	};
 
-	const resolve = async (path: string, info?: LocalFolderInfo) => {
-		setError(undefined);
-		setStep({ kind: "checking", path });
-		const described = info ?? (await describeLocalFolder(path));
-		const repos = github.repositories.data ?? [];
-		const existingRepo = grantedRepositoryForRemote(described.remote, repos);
-		if (existingRepo) {
-			await finish(canonicalGitHubUrl(existingRepo.fullName));
-			return;
-		}
-		const fullName = gitHubFullNameFromRemote(described.remote);
-		if (fullName) {
-			// On GitHub, but the app can't see it: ask before uploading a copy.
-			setStep({ kind: "notGranted", path, fullName, info: described });
-			return;
-		}
-		setStep(reviewStep(path, described));
+	// Picked folders that still need a card, after the one shown.
+	const waiting = useRef<{ path: string; info: LocalFolderInfo }[]>([]);
+	// What went wrong with folders picked together: which can't be uploaded, and why. Kept apart from the open card's own error.
+	const [refused, setRefused] = useState<string[]>([]);
+	// The names given to repositories made here, so a second folder with the same name suggests another one.
+	const createdNames = useRef(new Set<string>());
+	const latestExisting = useRef(existing);
+	latestExisting.current = existing;
+
+	const cardFor = ({ path, info }: { path: string; info: LocalFolderInfo }): FolderStep => {
+		const fullName = gitHubFullNameFromRemote(info.remote);
+		// On GitHub, but the app can't see it: ask before uploading a copy.
+		return fullName ? { kind: "notGranted", path, fullName, info } : reviewStep(path, info);
+	};
+
+	/** Leaves the open card for the next waiting folder's. */
+	const showNext = () => {
+		const next = waiting.current.shift();
+		setInstallationNeeded(false);
+		setStep(next ? cardFor(next) : undefined);
+	};
+
+	/** Adds the repositories, with those of waiting folders the app can see by now, then shows the next folder that needs a card. */
+	const finish = async (urls: string[], repos: readonly CloudCpGitHubAppRepository[]) => {
+		const joining = [...urls];
+		const stillWaiting = waiting.current.filter(({ info }) => {
+			const seen = grantedRepositoryForRemote(info.remote, [...repos]);
+			if (seen) joining.push(canonicalGitHubUrl(seen.fullName));
+			return !seen;
+		});
+		const fresh = joining.filter((url, index) =>
+			!latestExisting.current.some((other) => sameRepository(other, url)) && joining.findIndex((other) => sameRepository(other, url)) === index);
+		if (fresh.length) await onRepos(fresh);
+		waiting.current = stillWaiting;
+		showNext();
+	};
+
+	const freeRepositoryName = (path: string) => {
+		const name = gitHubRepositoryNameFromFolder(folderLabel(path));
+		let free = name;
+		for (let n = 2; createdNames.current.has(free.toLowerCase()); n += 1) free = suffixedName(name, n, MAX_GITHUB_REPOSITORY_NAME_LENGTH);
+		return free;
 	};
 
 	const reviewStep = (path: string, info: LocalFolderInfo): FolderStep => ({
 		kind: "review",
 		path,
 		info,
-		name: gitHubRepositoryNameFromFolder(folderLabel(path)),
+		name: freeRepositoryName(path),
 		owner: account ?? (accounts.length === 1 ? accounts[0] : ""),
 	});
 
 	const openFolder = async () => {
-		const path = await aoBridge.app.chooseDirectory({ title: t("projectBots.cloudRepos.chooseFolder") });
-		if (!path) return;
+		const paths = [...new Set(await aoBridge.app.chooseDirectories(t("projectBots.cloudRepos.chooseFolder")))];
+		if (!paths.length) return;
 		setConnectedHere(false);
+		setError(undefined);
+		setRefused([]);
+		waiting.current = [];
+		const repos = github.repositories.data ?? [];
+		const failed: string[] = [];
 		try {
-			await resolve(path);
+			for (const path of paths) {
+				setStep({ kind: "checking", path });
+				const info = await describeLocalFolder(path);
+				// A folder picked alone says this on its review card.
+				if (paths.length > 1 && info.refusal && !gitHubFullNameFromRemote(info.remote)) {
+					const { message } = folderPushErrorText(t, info.refusal, path);
+					failed.push(message.includes(folderLabel(path)) ? message : `${folderLabel(path)}: ${message}`);
+				} else waiting.current.push({ path, info });
+			}
+			setRefused(failed);
+			await finish([], repos);
 		} catch (err) {
-			setStep(undefined);
-			setError({ message: apiErrorMessage(err, t("bots.repos.addFailed")) });
+			setRefused([...failed, apiErrorMessage(err, t("bots.repos.addFailed"))]);
+			waiting.current = waiting.current.filter(({ info }) => !grantedRepositoryForRemote(info.remote, repos));
+			showNext();
 		}
 	};
 
-	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string) => {
+	const upload = async (path: string, info: LocalFolderInfo, name: string, owner: string, uploaded?: string) => {
 		setError(undefined);
 		setInstallationNeeded(false);
 		setConnectedHere(false);
@@ -148,15 +194,20 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 			return;
 		}
 		setStep({ kind: "uploading", path });
+		let url = uploaded;
 		try {
-			const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
-			await pushFolderToCreatedRepository(path, created);
+			if (!url) {
+				const created = await createFolderRepository(client, cloudOrgId, { name: name.trim(), ...(owner ? { owner } : {}) });
+				await pushFolderToCreatedRepository(path, created);
+				url = createdRepositoryUrl(created);
+			}
 			// The new repository joins the granted ones before it is picked, so it is listed by its full name and can be saved.
-			await github.repositories.refetch();
-			await finish(createdRepositoryUrl(created));
+			const repos = (await github.repositories.refetch())?.data ?? github.repositories.data ?? [];
+			createdNames.current.add(name.trim().toLowerCase());
+			await finish([url], repos);
 		} catch (err) {
 			// Back on the review with the name and owner as they were typed, to fix and try again.
-			setStep({ kind: "review", path, info, name, owner });
+			setStep({ kind: "review", path, info, name, owner, created: url });
 			setInstallationNeeded(err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible"));
 			setError(err instanceof FolderPushError ? folderPushErrorText(t, err, path) : { message: apiErrorMessage(err, t("bots.repos.addFailed")) });
 		}
@@ -164,12 +215,19 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 
 	const giveAccess = async (path: string, info: LocalFolderInfo) => {
 		setError(undefined);
-		await github.connect();
+		await connectGitHub();
 		// Back from GitHub: the folder joins as its repository once the app sees it.
 		const repos = (await github.repositories.refetch()).data ?? [];
 		const now = grantedRepositoryForRemote(info.remote, repos);
-		if (now) await finish(canonicalGitHubUrl(now.fullName));
-		else await resolve(path, info);
+		if (!now) {
+			setStep(cardFor({ path, info }));
+			return;
+		}
+		try {
+			await finish([canonicalGitHubUrl(now.fullName)], repos);
+		} catch (err) {
+			setError({ message: apiErrorMessage(err, t("bots.repos.addFailed")) });
+		}
 	};
 
 	const progress = step?.kind === "checking" || step?.kind === "uploading"
@@ -194,8 +252,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				{/* The two ways to add this folder share the row. Upload a copy opens the review, whose Back leaves the card. */}
 				<div className="mt-1 flex items-center gap-2 border-t border-border px-0.5 pt-2">
 					{/* What a copy is shows on hover; the review card it opens is where the copy is decided. */}
-					<Button size="sm" variant="secondary" className="min-w-0 flex-1" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
-					<Button size="sm" variant="primary" className="min-w-0 flex-1" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
+					<Button type="button" size="sm" variant="secondary" className="min-w-0 flex-1" title={t("projectBots.cloudRepos.uploadCopyHint", { repository: step.fullName })} onClick={() => setStep(reviewStep(step.path, step.info))}>{t("projectBots.cloudRepos.uploadCopy")}</Button>
+					<Button type="button" size="sm" variant="primary" className="min-w-0 flex-1" disabled={github.busy} onClick={() => void giveAccess(step.path, step.info)}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccess")}
 					</Button>
@@ -204,6 +262,8 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		);
 	} else if (step?.kind === "review") {
 		const ownerChoices = account ? [account] : accounts;
+		// The first repo to join settles the account, which a card opened before it could not know.
+		const owner = step.owner || (ownerChoices.length === 1 ? ownerChoices[0]! : "");
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
 		element = (
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">
@@ -220,7 +280,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 				<div className="grid grid-cols-2 items-end gap-2 px-1">
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.owner")}
-						<Select value={step.owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2}>
+						<Select value={owner} onValueChange={(owner) => setStep({ ...step, owner })} disabled={ownerChoices.length < 2 || Boolean(step.created)}>
 							<SelectTrigger aria-label={t("bots.repoSetup.owner")}><SelectValue placeholder={t("bots.repoSetup.ownerPlaceholder")} /></SelectTrigger>
 							<SelectContent>
 								{ownerChoices.map((owner) => <SelectItem key={owner} value={owner}>{owner}</SelectItem>)}
@@ -229,34 +289,34 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 					</label>
 					<label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
 						{t("bots.repoSetup.name")}
-						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} />
+						<Input value={step.name} onChange={(event) => setStep({ ...step, name: event.target.value })} aria-invalid={nameInvalid} disabled={Boolean(step.created)} />
 					</label>
 				</div>
 				{/* A failed upload says why under the fields it asks to change. */}
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
 				{error && installationNeeded ? (
 					<CloudGitHubConnectCard
-						connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
+						connection={{ ...github, connect: () => { setConnectedHere(true); return connectGitHub(); } }}
 						disabled={false}
 					/>
 				) : null}
-				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} /> : null}
+				{connectedHere || github.busy ? <CloudGitHubConnectionStatus connection={github} cardShown={Boolean(error && installationNeeded)} /> : null}
 				<div className="mt-1 flex items-center gap-1.5 border-t border-border px-0.5 pt-2">
-					<Button
+					<Button type="button"
 						size="sm"
 						variant="secondary"
 						onClick={() => {
 							if (github.busy) github.cancelConnect();
 							setConnectedHere(false);
 							setError(undefined);
-							setStep(undefined);
+							showNext();
 						}}
 					>
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button size="sm" variant="primary" disabled={nameInvalid || !step.owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, step.owner)}>
-						{t("projectBots.cloudRepos.createAndUpload")}
+					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, owner, step.created)}>
+						{step.created ? t("createProject.retry") : t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>
 			</div>
@@ -264,21 +324,46 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	}
 	// The review card shows its own error, under its fields.
 	const errorElement = error && step?.kind !== "review" ? (
-		<p role="alert" className="text-sm text-error" title={error.detail}>{error.message}</p>
+		<p role="alert" className="whitespace-pre-line text-sm text-error" title={error.detail}>{error.message}</p>
+	) : null;
+	const refusedElement = refused.length ? <p role="alert" className="whitespace-pre-line text-sm text-error">{refused.join("\n")}</p> : null;
+
+	// A connection whose GitHub authorization ended lists none of its repositories, while the organization still
+	// counts as connected and another account's repositories may still be listed: say so, with the way back.
+	// The sync after GitHub's approval can still fail once the flag has cleared, so an attempt started here keeps its status.
+	const authorization = github.authorizationRequired || (authorizeStarted && (github.busy || github.error)) ? (
+		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
+			{github.authorizationRequired ? (
+				<div className="flex items-center gap-3 px-3 py-1">
+					<p className="min-w-0 flex-1 text-xs text-muted-foreground">
+						{github.busy ? t("createProject.githubAuthorizeInBrowser") : t("createProject.authorizeGitHubHint", { accounts: github.authorizationAccounts })}
+					</p>
+					<Button type="button" variant="secondary" size="sm" disabled={github.busy} onClick={() => void connectGitHub(true)}>
+						<GitHubIcon className="size-icon-sm" />
+						{github.busy ? t("createProject.githubWaiting") : t("createProject.authorizeGitHub")}
+					</Button>
+				</div>
+			) : null}
+			<CloudGitHubConnectionStatus connection={github} cardShown={github.authorizationRequired} />
+		</div>
 	) : null;
 
 	return {
 		granted,
 		account,
+		/** Asks to authorize GitHub again, while a connected account's authorization has ended. */
+		authorization,
+		/** No connected account works: `authorization` stands in for picking repositories until one does. */
+		needsAuthorization: github.authorizationRequired && github.activeInstallations.every((installation) => installation.userAuthorizationRequired === true),
 		connected: github.appConnected,
 		connecting: github.busy,
-		connect: () => void github.connect(),
+		connect: () => void connectGitHub(),
 		openFolder: () => void openFolder(),
 		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
 		progress,
 		/** A folder's card is open (asking for access, or reviewing an upload): it stands in for the repos question. */
 		asking: step?.kind === "review" || step?.kind === "notGranted",
-		element: element || errorElement ? <div className="flex flex-col gap-2">{element}{errorElement}</div> : null,
+		element: element || errorElement || refusedElement ? <div className="flex flex-col gap-2">{element}{errorElement}{refusedElement}</div> : null,
 	};
 }
 
@@ -287,12 +372,15 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
  * has one, only that account's can join (every repo of an orchestrator comes
  * through one GitHub App installation).
  */
-export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, onAdd, onGiveAccess }: {
+export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, authorization, needsAuthorization, onAdd, onGiveAccess }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	granted: readonly CloudRepoChoice[];
 	existing: readonly string[];
 	account?: string;
+	authorization?: ReactNode;
+	/** Shows only `authorization`, with nothing to pick, until a connected account works. */
+	needsAuthorization?: boolean;
 	onAdd: (urls: string[]) => Promise<unknown>;
 	onGiveAccess: () => void;
 }) {
@@ -332,6 +420,8 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 					<DialogTitle>{t("projectBots.cloudRepos.pickTitle")}</DialogTitle>
 					<DialogDescription>{t("projectBots.cloudRepos.pickHint")}</DialogDescription>
 				</DialogHeader>
+				{authorization}
+				{needsAuthorization ? null : <>
 				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-icon-sm -translate-y-1/2 text-muted-foreground" />
 					<Input className="pl-8" value={query} placeholder={t("projectBots.cloudRepos.search")} aria-label={t("projectBots.cloudRepos.search")} onChange={(event) => setQuery(event.target.value)} />
@@ -365,17 +455,18 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 						);
 					})}
 				</div>
-				{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
+				{error ? <p role="alert" className="whitespace-pre-line text-sm text-error">{error}</p> : null}
 				<DialogFooter className="flex-row items-center justify-center">
-					<Button variant="secondary" size="sm" onClick={onGiveAccess}>
+					<Button type="button" variant="secondary" size="sm" onClick={onGiveAccess}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccessMore")}
 					</Button>
-					<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
+					<Button type="button" variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
 						<Check aria-hidden="true" />
 						{t("projectBots.cloudRepos.add")}
 					</Button>
 				</DialogFooter>
+				</>}
 			</DialogContent>
 		</Dialog>
 	);
@@ -383,8 +474,8 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 
 /**
  * The cloud "+ Repo" for an orchestrator that exists (panel and composer
- * tray): From GitHub opens the picker; Open a local folder resolves the
- * folder. Each repo saves to the bot at once. `menu(trigger)` is the menu on
+ * tray): Add repositories opens the picker; Add a local folder resolves the
+ * folders. Each repo saves to the bot at once. `menu(trigger)` is the menu on
  * the caller's trigger; `element` is a folder's card, for the caller to place.
  */
 export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disabled }: {
@@ -396,12 +487,15 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 }): { menu: (trigger: ReactNode) => ReactNode; element: ReactNode } {
 	const { t } = useTranslation();
 	const existing = bot.repos.map((repo) => repo.path);
+	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
+	const latest = useRef(existing);
+	latest.current = existing;
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const sources = useCloudRepoSources({
 		cloudOrgId,
 		enabled,
 		existing,
-		onRepo: (url) => saveRepos([...existing, url]),
+		onRepos: (urls) => saveRepos([...latest.current, ...urls]),
 	});
 	const menu = (trigger: ReactNode) => (
 		<>
@@ -412,7 +506,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				<DropdownMenuContent align="start">
 					<DropdownMenuItem onSelect={() => setPickerOpen(true)}>
 						<GitHubIcon className="size-icon-sm" />
-						{t("projectBots.cloudRepos.fromGitHub")}
+						{sources.needsAuthorization ? t("createProject.authorizeGitHub") : t("projectBots.cloudRepos.addRepositories")}
 					</DropdownMenuItem>
 					<DropdownMenuItem onSelect={sources.openFolder}>
 						<FolderOpen aria-hidden="true" />
@@ -426,6 +520,8 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				granted={sources.granted}
 				existing={existing}
 				account={sources.account}
+				authorization={sources.authorization}
+				needsAuthorization={sources.needsAuthorization}
 				onAdd={(urls) => saveRepos([...existing, ...urls])}
 				onGiveAccess={sources.connect}
 			/>

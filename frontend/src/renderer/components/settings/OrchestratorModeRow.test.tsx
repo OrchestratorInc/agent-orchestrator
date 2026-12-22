@@ -3,15 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { state, leave } = vi.hoisted(() => ({
-	state: { mode: "v1", save: vi.fn(), update: vi.fn() },
+	state: { mode: "v1", save: vi.fn(), switchMine: vi.fn() },
 	leave: vi.fn(),
 }));
 
 vi.mock("../../hooks/useOrchestratorMode", () => ({
 	useOrchestratorModeSupported: () => true,
 	useOrchestratorMode: () => state.mode,
-	useUpdateOrchestratorMode: () => ({ update: state.update, save: state.save, saving: false, error: undefined }),
+	useUpdateOrchestratorMode: () => ({ save: state.save, saving: false, error: undefined }),
 }));
+vi.mock("../../hooks/useCloudOrchestratorMode", () => ({ useSwitchMyCloudProjects: () => state.switchMine }));
 vi.mock("../projectbots/ProjectBotsSidebar", () => ({ useLeaveSettingsForOrchestrator: () => leave }));
 
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
@@ -24,8 +25,12 @@ describe("OrchestratorModeRow", () => {
 		render(<OrchestratorModeRow />);
 		await userEvent.click(screen.getByRole("switch", { name: "Orchestrator V2" }));
 		expect(state.save).toHaveBeenCalledWith("v2");
+		// Shared Cloud projects wait for the answer: flipping the switch alone moves nobody.
+		expect(state.switchMine).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Got it" }));
 		expect(leave).toHaveBeenCalledTimes(1);
+		// The person's own Cloud projects follow, once this app's mode is saved.
+		expect(state.switchMine).toHaveBeenCalledWith("v2");
 	});
 
 	it("stays in Settings when V2 did not save", async () => {
@@ -45,12 +50,14 @@ describe("OrchestratorModeRow", () => {
 		await userEvent.click(toggle);
 		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
 		// Saving V1 before V2 lands would let V2 win.
-		expect(state.update).not.toHaveBeenCalled();
+		expect(state.save).not.toHaveBeenCalledWith("v1");
 		settle(true);
-		await waitFor(() => expect(state.update).toHaveBeenCalledWith("v1"));
+		await waitFor(() => expect(state.save).toHaveBeenCalledWith("v1"));
 		expect(leave).not.toHaveBeenCalled();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		await waitFor(() => expect(toggle).toHaveFocus());
+		// The person's Cloud projects, which everyone in them sees, never moved.
+		expect(state.switchMine).not.toHaveBeenCalled();
 	});
 
 	it("Not now saves nothing when V2 did not save", async () => {
@@ -59,7 +66,7 @@ describe("OrchestratorModeRow", () => {
 		await userEvent.click(screen.getByRole("switch", { name: "Orchestrator V2" }));
 		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
 		await act(async () => {});
-		expect(state.update).not.toHaveBeenCalled();
+		expect(state.save).not.toHaveBeenCalledWith("v1");
 	});
 
 	it("Escape only closes the intro: V2 stays on and Settings stays open", async () => {
@@ -69,8 +76,10 @@ describe("OrchestratorModeRow", () => {
 		await userEvent.click(toggle);
 		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(state.update).not.toHaveBeenCalled();
+		expect(state.save).not.toHaveBeenCalledWith("v1");
 		expect(leave).not.toHaveBeenCalled();
 		await waitFor(() => expect(toggle).toHaveFocus());
+		// Closing keeps V2, so their Cloud projects follow.
+		await waitFor(() => expect(state.switchMine).toHaveBeenCalledWith("v2"));
 	});
 });

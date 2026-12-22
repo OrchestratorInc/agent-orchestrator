@@ -195,6 +195,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if err := git.CheckTransfer(ctx, workspaceInfo(rec)); err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
+	renames, err := m.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: repository renames: %w", id, err)
+	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionTransfer{}, ErrTransferAgentBusy
 	}
@@ -217,7 +221,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
-	if _, err := m.exitAgent(ctx, id, stopTurn); err != nil && !errors.Is(err, ErrAgentExited) {
+	if _, err := m.exitAgent(ctx, id, stopTurn, true); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
 	}
 
@@ -274,10 +278,12 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if rec.Kind == domain.KindOrchestrator {
 		branch = ""
 	}
+	repoKey := domain.TransferRepoKey(project.RepoOriginURL)
 	t := domain.SessionTransfer{
 		TransferID:      transferID,
 		Source:          domain.SessionTransferSource{SessionID: id},
-		RepoKey:         domain.TransferRepoKey(project.RepoOriginURL),
+		RepoKey:         repoKey,
+		CurrentRepoKey:  domain.CurrentRepoKey(repoKey, renames),
 		Branch:          branch,
 		HeadSHA:         head,
 		PreservedRef:    remoteRef,
@@ -485,10 +491,11 @@ func removeMovedConversation(dir string) error {
 }
 
 type receiveReceipt struct {
-	Prompt    string
-	SessionID domain.SessionID
-	Resumed   bool
-	Completed map[string]string
+	Prompt     string
+	ChatPrompt string `json:",omitempty"`
+	SessionID  domain.SessionID
+	Resumed    bool
+	Completed  map[string]string
 }
 
 // ReceiveEffect records a warning or success so a retry skips completed work.
@@ -526,7 +533,10 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 		if resumed && rec.Harness == domain.HarnessClaudeCode && (receipt.Prompt == "" || !m.confirmClaudeResume(ctx, rec, receipt.Prompt)) {
 			return false, nil, ErrTransferUnconfirmed
 		}
-		receipt = receiveReceipt{SessionID: rec.ID, Resumed: resumed, Completed: make(map[string]string)}
+		receipt.SessionID, receipt.Resumed, receipt.Prompt = rec.ID, resumed, ""
+		if !resumed {
+			receipt.ChatPrompt = ""
+		}
 		if err := writeFileAtomic(path, receipt); err != nil {
 			return false, nil, err
 		}
@@ -555,6 +565,19 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 		}
 		if warning != "" {
 			warnings = append(warnings, warning)
+		}
+	}
+	if receipt.ChatPrompt != "" {
+		if err := m.SendWithClientMessageID(ctx, rec.ID, receipt.ChatPrompt, "transfer:"+t.TransferID); err != nil {
+			if ctx.Err() != nil {
+				return false, nil, ctx.Err()
+			}
+			warnings = append(warnings, fmt.Sprintf("Could not deliver the move note: %v", err))
+		} else {
+			receipt.ChatPrompt = ""
+			if err := writeFileAtomic(path, receipt); err != nil {
+				return false, nil, err
+			}
 		}
 	}
 	return receipt.Resumed, warnings, nil
@@ -818,7 +841,9 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
 		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
 	}
-	if key := domain.TransferRepoKey(project.RepoOriginURL); key == "" || key != t.RepoKey {
+	renames, _ := m.store.ListRepositoryRenames(ctx)
+	key := domain.TransferRepoKey(project.RepoOriginURL)
+	if !domain.RepoKeysMatch([]string{key, domain.CurrentRepoKey(key, renames)}, []string{t.RepoKey, t.CurrentRepoKey, domain.CurrentRepoKey(t.RepoKey, renames)}) {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {
@@ -877,7 +902,13 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return domain.SessionRecord{}, err
 		}
-		if err := writeFileAtomic(path, receiveReceipt{Prompt: prompt}); err != nil {
+		receipt := receiveReceipt{Prompt: prompt}
+		if t.Native != nil && t.Harness == domain.HarnessCodex && t.Mode == domain.SessionModeChat {
+			// A launch prompt becomes a checkpoint before Codex can include it in Chat history.
+			receipt = receiveReceipt{ChatPrompt: prompt}
+			prompt = ""
+		}
+		if err := writeFileAtomic(path, receipt); err != nil {
 			return domain.SessionRecord{}, err
 		}
 	}

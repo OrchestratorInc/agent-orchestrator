@@ -183,6 +183,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -338,6 +344,7 @@ export type ConversationSnapshot = {
 };
 
 export type ChatModel = {
+	unavailableReason?: string;
 	id: string;
 	displayName: string;
 	description?: string;

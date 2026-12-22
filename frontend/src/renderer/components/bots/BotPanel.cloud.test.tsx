@@ -16,7 +16,7 @@ vi.mock("./BotRepoAdder", () => ({ BotRepoAdder: () => null, useBotRepoAdd: () =
 vi.mock("./CloudRepoSources", () => ({ CloudRepoAddRow: () => <p>add row</p> }));
 
 import { TooltipProvider } from "../ui/tooltip";
-import { BotReposSection } from "./BotPanel";
+import { BotPanel, BotReposSection } from "./BotPanel";
 
 const bot = {
 	id: "b1",
@@ -43,5 +43,15 @@ describe("a cloud orchestrator's repos in the panel", () => {
 		render(<TooltipProvider><BotReposSection bot={bot} /></TooltipProvider>);
 		await userEvent.click(screen.getByRole("button", { name: /api/ }));
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't remove api."));
+	});
+});
+
+describe("someone else's orchestrator in the panel", () => {
+	it("shows its name and look with nothing to change", () => {
+		ops.current = { readOnly: true, repoKind: "github", cloudOrgId: "org-1", saveRepos, savingRepos: false, updating: false, sessions: { data: [], isLoading: false, failed: false } };
+		render(<TooltipProvider><BotPanel bot={bot} /></TooltipProvider>);
+		expect(screen.getByRole("textbox")).toBeDisabled();
+		for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
+		expect(screen.queryByText("add row")).not.toBeInTheDocument();
 	});
 });

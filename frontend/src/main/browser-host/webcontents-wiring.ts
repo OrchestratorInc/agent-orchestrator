@@ -1,4 +1,5 @@
 import type { WebContents } from "electron";
+import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -83,12 +84,16 @@ export function assertPanelPainted(session: BrowserSessionEntry): void {
 // agent-browser owns the debugger attachment, so a tab it has not attached
 // yet is left alone.
 export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
+  if (entry.focusEmulation) return;
   const debug = entry.view.webContents.debugger;
   if (!debug?.isAttached()) return;
+  // Agent actions are queued, but detach or release can happen mid-command.
+  const attempt = Symbol();
+  entry.focusEmulation = attempt;
   try {
     await debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    entry.focusEmulated = true;
   } catch {
+    if (entry.focusEmulation === attempt) entry.focusEmulation = undefined;
     // The page still works without it; only focus-sensitive sites differ.
   }
 }
@@ -99,6 +104,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  openSessionLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -123,6 +129,10 @@ export function hardenWebContents(
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
+      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
+        openSessionLink(url);
+        return;
+      }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;
@@ -250,6 +260,9 @@ export function wireAutomationEvents(
   contents: BrowserWebContents,
   entry: BrowserEntry,
 ): void {
+  contents.debugger?.on("detach", () => {
+    entry.focusEmulation = undefined;
+  });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
       entry,

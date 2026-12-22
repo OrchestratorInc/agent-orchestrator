@@ -159,6 +159,17 @@ func TestBuildSuffixSchemeAcceptsHashedRegistryRelease(t *testing.T) {
 	}
 }
 
+func TestInstalledVersionTextSelectsGrokChannelRelease(t *testing.T) {
+	for output, want := range map[string]string{
+		"grok 2.0.21 (87734434fd21, public 1.0.112) [unified]\n": "2.0.21",
+		"grok 1.0.116 (d45bc0d81417)\n":                          "1.0.116",
+	} {
+		if got, ok := versionSemver.find(installedVersionText(TargetGrok, "/missing/grok", output)); !ok || got.display != want {
+			t.Fatalf("%q version = %+v, %v; want %s", output, got, ok, want)
+		}
+	}
+}
+
 func TestInstalledVersionTextSelectsHermesRelease(t *testing.T) {
 	banner := "Hermes Agent v0.21.6 (2026.9.24) · upstream d87e7536\nInstall directory: /x\nPython: 3.14.8\nOpenAI SDK: 2.24.0\n"
 	if got, ok := versionSemver.find(installedVersionText(TargetHermes, "/missing/hermes", banner)); !ok || got.display != "0.21.6" {

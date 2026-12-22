@@ -40,6 +40,10 @@ export const MOBILE_EVENTS = {
 
 	// A push notification opened the app. The retention signal.
 	notificationOpened: "mobile.app.notification_opened",
+	// The app's own ask before the OS prompt was answered: `allow` spends the
+	// OS prompt, `granted` is what the person chose there. `from` is where it
+	// was asked: the onboarding screen or the alert after the first task.
+	pushPromptAnswered: "mobile.app.push_prompt_answered",
 
 	// A core action was taken (spawn, merge, kill, ...). Drives "most-used
 	// feature". Screen-view tracking was dropped by product decision: feature
@@ -128,10 +132,15 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 	},
 	[MOBILE_EVENTS.onboardingStarted]: {},
 	[MOBILE_EVENTS.onboardingCompleted]: {},
+	[MOBILE_EVENTS.pushPromptAnswered]: {
+		choice: { oneOf: ["allow", "not_now"] },
+		granted: { flag: true },
+		from: { oneOf: ["onboarding", "first_task"] },
+	},
 	[MOBILE_EVENTS.notificationOpened]: {
 		// notificationView maps a push to a small set of destinations; `cloud` is
 		// an Orchestrator Cloud notification, opened on its Cloud page.
-		target: { oneOf: ["session", "review", "prs", "preview", "cloud"] },
+		target: { oneOf: ["session", "review", "prs", "cloud"] },
 		cold_start: { flag: true },
 		// Join ao.notifications.sent (channel mobile_push) on the hashed ID.
 		type: { oneOf: NOTIFICATION_TYPES },

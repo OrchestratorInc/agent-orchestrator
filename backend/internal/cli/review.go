@@ -125,6 +125,7 @@ type reviewSubmitOptions struct {
 	runID    string
 	verdict  string
 	body     string
+	bodyJSON string
 	reviewID string
 	reviews  string
 }
@@ -223,14 +224,41 @@ func newReviewPostGitHubCommand(ctx *commandContext) *cobra.Command {
 					return fmt.Errorf("check review run before posting: %w", err)
 				}
 			}
+			review, err := markReviewBody(fields, request.RunID)
+			if err != nil {
+				return fmt.Errorf("read GitHub review: %w", err)
+			}
 			post := aoprocess.CommandContext(cmd.Context(), "gh", "api", "--method", "POST", request.Endpoint, "--input", "-", "--jq", ".id")
-			post.Stdin = bytes.NewReader(request.Review)
+			post.Stdin = bytes.NewReader(review)
 			post.Stdout, post.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 			return post.Run()
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", "Worker session ID for the review run")
 	return cmd
+}
+
+// markReviewBody appends AO's reviewer marker to the review body, so the
+// worker's feedback relay can tell this review from a person's.
+func markReviewBody(fields map[string]json.RawMessage, runID string) ([]byte, error) {
+	var body string
+	if raw, ok := fields["body"]; ok {
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, err
+		}
+	}
+	if !domain.HasReviewRunMarker(body) {
+		if body != "" {
+			body += "\n\n"
+		}
+		body += domain.ReviewRunMarker(runID)
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	fields["body"] = encoded
+	return json.Marshal(fields)
 }
 
 // checkReviewPostRun rejects work left in a persistent reviewer's chat after
@@ -312,6 +340,7 @@ func newReviewSubmitCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.runID, "run", "", "Review run id (required)")
 	cmd.Flags().StringVar(&opts.verdict, "verdict", "", "Review verdict: approved or changes_requested (required)")
 	cmd.Flags().StringVar(&opts.body, "body", "", "Review body: a path to a Markdown file, or - to read from stdin (so nothing is written into the worktree)")
+	cmd.Flags().StringVar(&opts.bodyJSON, "body-json", "", "Review body as one JSON string (a path, or - to read from stdin), so a shell-restricted reviewer can escape any character")
 	cmd.Flags().StringVar(&opts.reviewID, "review-id", "", "Id of the GitHub PR review just posted (the .id from the gh api POST that created the review)")
 	cmd.Flags().StringVar(&opts.reviews, "reviews", "", "JSON review results array or object: a path, or - to read from stdin")
 	return markJSON(cmd)
@@ -336,8 +365,12 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 	if verdict == "" {
 		return usageError{errors.New("usage: --verdict is required (approved or changes_requested)")}
 	}
+	bodyPath, bodyJSONPath := strings.TrimSpace(opts.body), strings.TrimSpace(opts.bodyJSON)
+	if bodyPath != "" && bodyJSONPath != "" {
+		return usageError{errors.New("usage: use either --body or --body-json, not both")}
+	}
 	var body string
-	if path := strings.TrimSpace(opts.body); path != "" {
+	if path := bodyPath + bodyJSONPath; path != "" {
 		var raw []byte
 		var err error
 		if path == "-" {
@@ -351,6 +384,20 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 			return usageError{fmt.Errorf("read review body: %w", err)}
 		}
 		body = string(raw)
+		// A JSON string lets a reviewer whose shell rejects characters such as
+		// $ or | spell them as \u escapes inside a single-quoted printf.
+		if bodyJSONPath != "" {
+			// Unmarshal leaves a string unchanged for a bare null, so decode
+			// through a pointer to tell null apart from the string "null".
+			var decoded *string
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				return usageError{fmt.Errorf("read review body: --body-json expects one JSON string: %w", err)}
+			}
+			if decoded == nil {
+				return usageError{errors.New("read review body: --body-json expects one JSON string, got null")}
+			}
+			body = *decoded
+		}
 	}
 	reviewID := strings.TrimSpace(opts.reviewID)
 	path := "sessions/" + url.PathEscape(session) + "/reviews/submit"
@@ -368,8 +415,8 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 }
 
 func (c *commandContext) submitReviewBatch(cmd *cobra.Command, session string, opts reviewSubmitOptions) error {
-	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.reviewID) != "" {
-		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, or --review-id")}
+	if strings.TrimSpace(opts.runID) != "" || strings.TrimSpace(opts.verdict) != "" || strings.TrimSpace(opts.body) != "" || strings.TrimSpace(opts.bodyJSON) != "" || strings.TrimSpace(opts.reviewID) != "" {
+		return usageError{errors.New("usage: --reviews cannot be combined with --run, --verdict, --body, --body-json, or --review-id")}
 	}
 	reviews, err := readReviewItems(cmd, strings.TrimSpace(opts.reviews))
 	if err != nil {

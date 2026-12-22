@@ -13,6 +13,7 @@ import type {
   UpdateComputeConnectionInput,
   ChatMessageInput,
   ChatApprovalDecisionInput,
+  ChatInputResolveInput,
   ChatModelsResponse,
   CreateWorkerChildInput,
   CreateGitHubProjectInput,
@@ -23,7 +24,11 @@ import type {
   EnsureChatOrchestratorInput,
   EnsureChatOrchestratorResult,
   ProjectRepositoryChange,
+  ProjectRepositoryEntry,
   ProjectRepositoryList,
+  RepositoryRequest,
+  OrchestratorMode,
+  ProjectRoutineList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
@@ -267,6 +272,24 @@ export class CloudClient {
     });
   }
 
+  /** Switches the project's orchestrator between V1 and V2, for everyone in it. */
+  setOrchestratorMode(orgId: string, projectId: string, mode: OrchestratorMode, options: RequestOptions = {}): Promise<{ project: Project }> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/orchestrator-mode`), {
+      method: "PATCH", body: { mode }, signal: options.signal,
+    });
+  }
+
+  /** What the project's orchestrator does on a schedule. */
+  listProjectRoutines(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines`), options);
+  }
+
+  pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options: RequestOptions = {}): Promise<ProjectRoutineList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
+      method: "POST", body: { paused }, signal: options.signal,
+    });
+  }
+
   listProjectRepositories(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectRepositoryList> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos`), options);
   }
@@ -280,6 +303,38 @@ export class CloudClient {
   removeProjectRepository(orgId: string, projectId: string, name: string, options: RequestOptions = {}): Promise<ProjectRepositoryChange> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`), {
       method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** The project's repository requests (sessions asking for a repository outside the project), pending first. */
+  listProjectRepositoryRequests(
+    orgId: string,
+    projectId: string,
+    options: RequestOptions & { status?: "all" | "pending"; sessionId?: string } = {},
+  ): Promise<{ repositoryRequests: RepositoryRequest[] }> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/repository-requests`), {
+        status: options.status,
+        sessionId: options.sessionId,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  /** Adds the requested repository to the project, and to the session that asked while it runs. */
+  approveRepositoryRequest(
+    orgId: string,
+    requestId: string,
+    options: RequestOptions = {},
+  ): Promise<{ repositoryRequest: RepositoryRequest; project: Project; repositories: ProjectRepositoryEntry[] }> {
+    return this.request(this.orgPath(orgId, `/repository-requests/${encodeURIComponent(requestId)}/approve`), {
+      method: "POST", signal: options.signal,
+    });
+  }
+
+  declineRepositoryRequest(orgId: string, requestId: string, options: RequestOptions = {}): Promise<{ repositoryRequest: RepositoryRequest }> {
+    return this.request(this.orgPath(orgId, `/repository-requests/${encodeURIComponent(requestId)}/decline`), {
+      method: "POST", signal: options.signal,
     });
   }
 
@@ -1076,6 +1131,22 @@ export class CloudClient {
     );
   }
 
+  resolveChatInput(
+    orgId: string,
+    sessionId: string,
+    requestId: string,
+    answer: ChatInputResolveInput,
+    options: RequestOptions = {},
+  ): Promise<WorkerOKResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/inputs/${encodeURIComponent(requestId)}/resolve`,
+      ),
+      { method: "POST", body: answer, signal: options.signal },
+    );
+  }
+
   replayEvents(
     orgId: string,
     sessionId: string,
@@ -1172,26 +1243,27 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     kind: TerminalKind = "workspace",
-    options: RequestOptions = {},
+    options: RequestOptions & { terminalId?: string } = {},
   ): Promise<TerminalTicket> {
     return this.request(
       this.orgPath(
         orgId,
         `/sessions/${encodeURIComponent(sessionId)}/terminal-ticket`,
       ),
-      { method: "POST", body: { kind }, signal: options.signal },
+      { method: "POST", body: { kind, terminalId: options.terminalId }, signal: options.signal },
     );
   }
 
   terminalUrl(
     ticket: string,
-    options: { after?: number; kind?: TerminalKind } = {},
+    options: { after?: number; kind?: TerminalKind; terminalId?: string } = {},
   ): string {
     const url = new URL(`${this.baseUrl}/api/cloud/v1/terminal`);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     url.searchParams.set("after", String(options.after ?? 0));
     url.searchParams.set("kind", options.kind ?? "workspace");
+    if (options.terminalId) url.searchParams.set("terminalId", options.terminalId);
     return url.toString();
   }
 

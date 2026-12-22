@@ -5,12 +5,6 @@ import { Keyboard, TextInput } from "react-native";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste, keyboard, effortState } = vi.hoisted(() => ({ effortState: { toggled: 0 }, keyboard: { dismiss: (() => {}) as () => void, isVisible: () => true, listeners: new Map<string, Set<() => void>>(), addListener(event: string, handler: () => void) { const set = keyboard.listeners.get(event) ?? new Set(); keyboard.listeners.set(event, set); set.add(handler); return { remove: () => set.delete(handler) }; } }, paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
-const pickerFlag = vi.hoisted(() => ({ on: false, listeners: new Set<() => void>(), set(on: boolean) { this.on = on; this.listeners.forEach((listener) => listener()); } }));
-vi.mock("../experiments/store", async () => {
-	const React = await import("react");
-	const subscribe = (listener: () => void) => { pickerFlag.listeners.add(listener); return () => { pickerFlag.listeners.delete(listener); }; };
-	return { useExperiment: (id: string) => React.useSyncExternalStore(subscribe, () => id === "model-picker" && pickerFlag.on) };
-});
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
@@ -89,7 +83,7 @@ const props = (extra: Record<string, unknown> = {}) => ({
 } as unknown as ComponentProps<typeof ChatComposer>);
 
 let renderer: ReactTestRenderer;
-afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); focus.on = true; pickerFlag.on = false; });
+afterEach(() => { if (renderer) act(() => renderer.unmount()); vi.clearAllMocks(); keyboard.listeners.clear(); focus.on = true; });
 
 const chip = () => renderer.root.find((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Pull request ") && typeof n.props.onPress === "function");
 const picker = () => renderer.root.findAll((n) => (n.type as unknown) === "PullRequestPickerOverlay");
@@ -164,7 +158,7 @@ it("a page pushed over the chat closes its pickers, so its first Back is not tak
 	await act(async () => renderer.update(<ChatComposer {...p} />));
 	expect(control().permissions.slider.isOpen()).toBe(false);
 	focus.on = true;
-	await act(async () => pickerFlag.set(true));
+	await act(async () => renderer.update(<ChatComposer {...p} />));
 	const wheel = () => renderer.root.find((n) => (n.type as unknown) === "ModelWheelHost").props.slider;
 	act(() => wheel().setOpen(true));
 	focus.on = false;

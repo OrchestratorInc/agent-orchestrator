@@ -40,6 +40,7 @@ export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
 export type BrowserNavState = {
   viewId: string;
+  instanceId?: number;
   url: string;
   title: string;
   canGoBack: boolean;
@@ -105,6 +106,7 @@ export type BrowserAgentActivityState = {
   action: string;
   phase?: "started" | "finished";
   commandId?: string;
+  reveal?: boolean;
 };
 
 export type BrowserRuntimeState = {
@@ -197,21 +199,6 @@ export type BrowserShortcutAction =
   | "reload"
   | "back"
   | "forward";
-
-
-export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
-
-// Input actions the approval binding (tab, document, element) is checked for.
-// type is bound because a typed line break presses Enter in the field.
-// drag is bound to its drop target, which decides what the drag does.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
-
-export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
-
-// The optional element crop in an approval prompt never holds up a command.
-export const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
-
-/** The daemon's record of what the user approved, if this action was gated. */
 
 export type BrowserWebContents = Pick<
   WebContents,
@@ -373,6 +360,7 @@ export type BrowserViewHostOptions = {
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
+  openSessionLink?: (url: string) => void;
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -486,8 +474,8 @@ export type BrowserEntry = {
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
-  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
-  focusEmulated?: boolean;
+  // Current debugger attachment's focus enable, pending or acknowledged.
+  focusEmulation?: symbol;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -566,6 +554,7 @@ export type BrowserEntry = {
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  instanceId: number;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
@@ -593,6 +582,8 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  agentNavigatingCommands: number;
+  agentPreserveShellFocus?: boolean;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;
@@ -602,6 +593,7 @@ export type BrowserSessionEntry = {
   // may still open and close tabs; profileSwitching refuses only new work.
   profileReplacing: boolean;
   profileSwitchTargetId: BrowserProfileId | null;
+  pendingAgentTabDetach?: boolean;
   // The tab agent commands act on, apart from the tab the person has in front
   // (activeTabId): selecting or opening a tab in the panel never moves it.
   // Bound to the tab in front by the agent's first command; only the agent's
@@ -609,14 +601,15 @@ export type BrowserSessionEntry = {
   // A tab ID left here after its tab closed (IDs are never reused) makes the
   // agent's next command fall back to the tab in front and say so.
   agentTargetTabId?: string;
-  // Set while the agent's own `tab new` runs: the tab it creates opens behind
-  // the person's tab and becomes the agent's.
-  agentOpeningTab?: boolean;
+  // Set while the agent's own `tab new` runs: `"background"` opens behind the
+  // person's tab (default), `"show"` brings the new tab to the panel's front.
+  agentOpeningTab?: "background" | "show";
   // The agent's tab closed and its commands fell back to the tab in front:
   // the next result that carries a `target` reports `retargeted: true`, once.
   // `tabs` (no target) leaves it pending.
   agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
+  nativeFrameScoped?: boolean;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed
   // (closePage) stays closed for as long as reports still list it.
