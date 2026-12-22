@@ -9893,9 +9893,13 @@ paths:
       operationId: setRemoteHostCloudSessions
       tags: [Remote Hosts]
       description: |
-        Turns on or off whether the account's own Cloud sessions may start
-        work on this machine with `ao spawn --host`. Off until turned on. Only
-        the account that lists the machine changes it; service keys cannot.
+        Sets what the account's own Cloud sessions may do on this machine
+        (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+        them start sessions that the machine keeps in a sandbox. `full` lets
+        them start normal sessions, with no sandbox. Send exactly one of
+        `level` and the older `on`, where true means `start` and false means
+        `off`. Only the account that lists the machine changes it; service
+        keys cannot.
       requestBody:
         required: true
         content:
@@ -9903,10 +9907,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: ["on"]
               properties:
+                level:
+                  $ref: "#/components/schemas/RemoteHostCloudAccess"
                 "on":
                   type: boolean
+                  description: The older switch; send `level` instead.
       responses:
         "204":
           description: Saved.
@@ -9915,6 +9921,9 @@ paths:
         "404":
           description: "`not_found`: the account does not list this machine."
           $ref: "#/components/responses/Error"
+        "422":
+          description: "`validation_error`: the body has neither or both of `level` and `on`, or an unknown level."
+          $ref: "#/components/responses/ValidationError"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
@@ -10630,7 +10639,16 @@ components:
           format: date-time
         cloudSessions:
           type: boolean
-          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
+          description: Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present.
+        cloudAccess:
+          $ref: "#/components/schemas/RemoteHostCloudAccess"
+    RemoteHostCloudAccess:
+      type: string
+      enum: ["off", start, full]
+      description: >-
+        What the account's own Cloud sessions may do on a machine
+        (`ao spawn --host`): `off` nothing, `start` start sessions that the
+        machine keeps in a sandbox, `full` start normal sessions.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -16053,7 +16071,8 @@ components:
             project for this project's repository. Refused with 403
             HOST_REFUSED, naming the rule, unless the session was started by
             its creator (not by an automation, a bot or a service key) in a
-            project shared with no one else, the machine's cloudSessions is on,
+            project shared with no one else, the machine's cloudAccess is `start`
+            or `full`,
             every service key that has messaged the session can itself start
             sessions on the machine, and the machine has exactly one project
             for the repository; 503

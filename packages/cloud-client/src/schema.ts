@@ -5055,9 +5055,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Turns on or off whether the account's own Cloud sessions may start
-         *     work on this machine with `ao spawn --host`. Off until turned on. Only
-         *     the account that lists the machine changes it; service keys cannot.
+        /** @description Sets what the account's own Cloud sessions may do on this machine
+         *     (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+         *     them start sessions that the machine keeps in a sandbox. `full` lets
+         *     them start normal sessions, with no sandbox. Send exactly one of
+         *     `level` and the older `on`, where true means `start` and false means
+         *     `off`. Only the account that lists the machine changes it; service
+         *     keys cannot.
          *      */
         put: operations["setRemoteHostCloudSessions"];
         post?: never;
@@ -5242,9 +5246,15 @@ export interface components {
             token: string;
             /** Format: date-time */
             updatedAt: string;
-            /** @description Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false. */
+            /** @description Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present. */
             cloudSessions?: boolean;
+            cloudAccess?: components["schemas"]["RemoteHostCloudAccess"];
         };
+        /**
+         * @description What the account's own Cloud sessions may do on a machine (`ao spawn --host`): `off` nothing, `start` start sessions that the machine keeps in a sandbox, `full` start normal sessions.
+         * @enum {string}
+         */
+        RemoteHostCloudAccess: "off" | "start" | "full";
         RemoteHostList: {
             hosts: components["schemas"]["RemoteHost"][];
             /** @description Whether this deployment gives machines fixed addresses; absent means false. Only then may a registration omit `url`. */
@@ -7778,7 +7788,7 @@ export interface components {
             deniedCommands?: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
-            /** @description Starts the worker on one of the session creator's linked machines instead, by id or name (`ao spawn --host`), in that machine's project for this project's repository. Refused with 403 HOST_REFUSED, naming the rule, unless the session was started by its creator (not by an automation, a bot or a service key) in a project shared with no one else, the machine's cloudSessions is on, every service key that has messaged the session can itself start sessions on the machine, and the machine has exactly one project for the repository; 503 HOST_OFFLINE when the machine is offline. The created session is the machine's: it carries id, displayName, status, kind, harness, projectId and branch. */
+            /** @description Starts the worker on one of the session creator's linked machines instead, by id or name (`ao spawn --host`), in that machine's project for this project's repository. Refused with 403 HOST_REFUSED, naming the rule, unless the session was started by its creator (not by an automation, a bot or a service key) in a project shared with no one else, the machine's cloudAccess is `start` or `full`, every service key that has messaged the session can itself start sessions on the machine, and the machine has exactly one project for the repository; 503 HOST_OFFLINE when the machine is offline. The created session is the machine's: it carries id, displayName, status, kind, harness, projectId and branch. */
             host?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
@@ -20821,7 +20831,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    on: boolean;
+                    level?: components["schemas"]["RemoteHostCloudAccess"];
+                    /** @description The older switch; send `level` instead. */
+                    on?: boolean;
                 };
             };
         };
@@ -20836,6 +20848,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `not_found`: the account does not list this machine. */
             404: components["responses"]["Error"];
+            /** @description `validation_error`: the body has neither or both of `level` and `on`, or an unknown level. */
+            422: components["responses"]["ValidationError"];
             default: components["responses"]["Error"];
         };
     };
