@@ -864,6 +864,15 @@ func TestMoveRefusesADiskWithoutRoom(t *testing.T) {
 	if st.sessions["mer-2"].MoveStarted != "" {
 		t.Fatal("a refused move was recorded")
 	}
+	project := st.projects["mer"]
+	project.Config.DefaultBranch = "feat/move"
+	st.projects["mer"] = project
+	var branch *apierr.Error
+	if _, err := svc.PreviewMove(context.Background(), "mer-2"); !errors.As(err, &branch) || branch.Code != "MOVE_DEFAULT_BRANCH" {
+		t.Fatalf("err = %v, want the branch named before asking for space no move could use", err)
+	}
+	project.Config.DefaultBranch = ""
+	st.projects["mer"] = project
 
 	free = 100 << 20
 	if _, err := svc.PreviewMove(context.Background(), "mer-2"); err != nil {
