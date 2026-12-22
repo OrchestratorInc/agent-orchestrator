@@ -222,6 +222,25 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 		}
 	})
 
+	t.Run("a dry run answers permission only", func(t *testing.T) {
+		f, _, daemon := setup(t)
+		path, err := cliLoginPath()
+		if err == nil {
+			err = os.Remove(path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runShare(t, "session", "delete", "w1", "-y", "--delete-artifacts", "--dry-run", "--json")
+		var dry dryRunResult
+		if !errors.As(err, &dry) || !dry.allowed || !strings.Contains(out, `"allowed": true`) {
+			t.Fatalf("signed out: out = %s, err = %v; want the permission verdict", out, err)
+		}
+		if deleted(daemon) || len(f.find(http.MethodDelete, sharesPath+"s-page")) != 0 {
+			t.Fatal("a dry run changed something")
+		}
+	})
+
 	t.Run("with an agent token", func(t *testing.T) {
 		_, cloud, daemon := setup(t)
 		t.Setenv(agentTokenEnv, access.TokenPrefix+"ff")

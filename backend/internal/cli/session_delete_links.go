@@ -105,9 +105,6 @@ func (c *commandContext) recordedLinks(ctx context.Context, session string) ([]l
 	if cloudStatus(err) == http.StatusNotFound {
 		records, err = c.shareRecords(ctx, scope)
 	}
-	if refusedByGrant(err) && c.dryRun {
-		return nil, nil
-	}
 	if errors.Is(err, errDaemonUnavailable) || refusedByGrant(err) {
 		return nil, err
 	}

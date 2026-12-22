@@ -1075,7 +1075,7 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		}
 	}
 	var links []linkToClose
-	closesLinks := opts.deleteArtifacts && !c.onCloud()
+	closesLinks := opts.deleteArtifacts && !c.onCloud() && !c.dryRun
 	if closesLinks {
 		var err error
 		if links, err = c.linksToClose(ctx, id); err != nil {
