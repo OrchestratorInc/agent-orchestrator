@@ -266,11 +266,11 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];
-		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		let { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
 		for (const repo of attached) {
 			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
 			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
-			await client.removeProjectRepository(cloudOrgId, projectId, repo.name);
+			({ repositories: attached } = await client.removeProjectRepository(cloudOrgId, projectId, repo.name));
 			addedRepositories.current.delete(mine);
 		}
 		const missing: { url: string; id: string }[] = [];

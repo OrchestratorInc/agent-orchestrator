@@ -109,6 +109,7 @@ it("takes out only the Cloud repositories an earlier try added", async () => {
 	cloud.client.addProjectRepository.mockImplementation(async () => void attached.push(repository("1", "web")));
 	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
 	await expect(result.current("nova", true, ["https://github.com/acme/web", "https://github.com/acme/gone"])).rejects.toThrow("acme/gone");
+	cloud.client.removeProjectRepository.mockResolvedValue({ repositories: [repository("9", "docs")] });
 	await result.current("nova", true, []);
 	expect(cloud.client.removeProjectRepository.mock.calls).toEqual([["org-1", "nova", "web"]]);
 });
@@ -124,6 +125,25 @@ it("adds a new Cloud orchestrator's main repository first, then the rest side by
 	pending.get("a")!();
 	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["a", "b", "c"]));
 	pending.get("b")!();
+	pending.get("c")!();
+	await added;
+});
+
+it("adds one at a time again once a retry removes the Cloud orchestrator's only repository", async () => {
+	cloud.grants = ["a", "b", "c"].map((name) => ({ htmlUrl: `https://github.com/acme/${name}`, githubRepositoryId: name }));
+	const url = (name: string) => `https://github.com/acme/${name}`;
+	cloud.client.listProjectRepositories.mockResolvedValueOnce({ repositories: [] });
+	cloud.client.addProjectRepository.mockReset().mockResolvedValue({});
+	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
+	await result.current("nova", true, [url("a")]);
+	cloud.client.listProjectRepositories.mockResolvedValue({ repositories: [{ githubRepositoryId: "a", name: "a", url: url("a") }] });
+	cloud.client.removeProjectRepository.mockReset().mockResolvedValue({ repositories: [] });
+	const pending = new Map<string, () => void>();
+	cloud.client.addProjectRepository.mockImplementation((_org: string, _project: string, id: string) => new Promise<void>((resolve) => pending.set(id, resolve)));
+	const added = result.current("nova", true, [url("b"), url("c")]);
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b"]));
+	pending.get("b")!();
+	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b", "c"]));
 	pending.get("c")!();
 	await added;
 });
