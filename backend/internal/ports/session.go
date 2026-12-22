@@ -139,6 +139,10 @@ type SpawnConfig struct {
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// Walled runs the session inside the sandbox in its own worktree.
+	Walled bool
+	// CloudOrigin is the Cloud session that asked for this one.
+	CloudOrigin *domain.CloudOrigin
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
