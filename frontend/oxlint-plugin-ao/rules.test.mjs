@@ -130,9 +130,9 @@ describe("ao/no-undeclared-package", () => {
 	});
 	it("accepts a listed package and the package itself, and its types only for a type-only import", () => {
 		const manifest = { name: "@ao/app", dependencies: { react: "1" }, devDependencies: { "@types/hast": "1", "@types/scope__name": "1" } };
-		const missing = (typeOnly) => ["react", "hast", "@scope/name", "@ao/app", "mdast"].filter((name) => !declares(manifest, name, typeOnly));
-		expect(missing(true)).toEqual(["mdast"]);
-		expect(missing(false)).toEqual(["hast", "@scope/name", "mdast"]);
+		const missing = (typeOnly) => ["react", "hast", "@scope/name", "@ao/app", "mdast", "constructor"].filter((name) => !declares(manifest, name, typeOnly));
+		expect(missing(true)).toEqual(["mdast", "constructor"]);
+		expect(missing(false)).toEqual(["hast", "@scope/name", "mdast", "constructor"]);
 	});
 });
 

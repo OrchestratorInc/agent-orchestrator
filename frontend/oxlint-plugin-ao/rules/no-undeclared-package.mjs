@@ -11,7 +11,7 @@ export function packageOf(source) {
 /** Whether `manifest` is the package or lists it. Its `@types` package is enough only for a type-only import. */
 export function declares(manifest, name, typeOnly = false) {
 	const types = `@types/${name.replace(/^@/, "").replace("/", "__")}`;
-	return name === manifest.name || [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies].some((listed) => listed && (name in listed || (typeOnly && types in listed)));
+	return name === manifest.name || [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies, manifest.optionalDependencies].some((listed) => listed && (Object.hasOwn(listed, name) || (typeOnly && Object.hasOwn(listed, types))));
 }
 
 /** `import { type T }` does not count: with verbatimModuleSyntax the import itself stays in the output. */
