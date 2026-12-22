@@ -1181,17 +1181,41 @@ func (c *Coordinator) sessionArtifactDir(session domain.SessionRecord) string {
 	return c.artifactDir(session.ID)
 }
 
-// RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported.
+// RenderByWorker lists the batch's reports grouped by worker, in the order each worker first reported. Reports of
+// tasks the user started themselves come last, under their own lead, as in Render.
 func (b PreparedBatch) RenderByWorker() string {
+	var own, users []domain.ReportRecord
+	for _, report := range coalesceReports(b.Reports) {
+		if report.FilterReason == domain.ReportReasonUserStarted {
+			users = append(users, report)
+		} else {
+			own = append(own, report)
+		}
+	}
+	var out strings.Builder
+	b.renderByWorker(&out, own)
+	if len(users) > 0 {
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		out.WriteString(userStartedLead + "\n\n")
+		b.renderByWorker(&out, users)
+	}
+	if b.UndeliveredReports > 0 {
+		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
+	}
+	return out.String()
+}
+
+func (b PreparedBatch) renderByWorker(out *strings.Builder, reports []domain.ReportRecord) {
 	var order []domain.SessionID
 	byWorker := map[domain.SessionID][]domain.ReportRecord{}
-	for _, report := range coalesceReports(b.Reports) {
+	for _, report := range reports {
 		if _, seen := byWorker[report.SessionID]; !seen {
 			order = append(order, report.SessionID)
 		}
 		byWorker[report.SessionID] = append(byWorker[report.SessionID], report)
 	}
-	var out strings.Builder
 	for i, worker := range order {
 		if i > 0 {
 			out.WriteString("\n\n")
@@ -1203,32 +1227,28 @@ func (b PreparedBatch) RenderByWorker() string {
 			if state == "" {
 				state = "information"
 			}
-			fmt.Fprintf(&out, "\n- [%s]", state)
+			fmt.Fprintf(out, "\n- [%s]", state)
 			if report.RepeatCount > 1 {
-				fmt.Fprintf(&out, " (repeated %d times)", report.RepeatCount)
+				fmt.Fprintf(out, " (repeated %d times)", report.RepeatCount)
 			}
 			if text := cmp.Or(report.Note, report.Message); text != "" {
 				out.WriteString(" " + strings.ReplaceAll(text, "\n", "\n  "))
 			}
 			for _, output := range report.Outputs {
-				fmt.Fprintf(&out, "\n  %s: %s", output.Kind, output.Reference)
+				fmt.Fprintf(out, "\n  %s: %s", output.Kind, output.Reference)
 			}
 			if report.RoutineResult != "" {
 				out.WriteString("\n  " + routineResultLead + "\n" + report.RoutineResult)
 			}
 			for _, f := range b.FollowUps[report.ID] {
 				if f.Conditional() {
-					fmt.Fprintf(&out, "\n  You asked to be woken when: %s", f.Instruction)
+					fmt.Fprintf(out, "\n  You asked to be woken when: %s", f.Instruction)
 				} else {
-					fmt.Fprintf(&out, "\n  Your follow-up for this: %s", f.Instruction)
+					fmt.Fprintf(out, "\n  Your follow-up for this: %s", f.Instruction)
 				}
 			}
 		}
 	}
-	if b.UndeliveredReports > 0 {
-		fmt.Fprintf(&out, "\n\nNote: %d report(s) could not be delivered.", b.UndeliveredReports)
-	}
-	return out.String()
 }
 
 func reportDisplayNameOrID(r domain.ReportRecord) string {
