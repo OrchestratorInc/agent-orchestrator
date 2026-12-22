@@ -48,14 +48,14 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 	for (const item of snapshot.items) {
 		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
 	}
-	const hidden = new Set<ConversationItem>();
+	const shownInWakes = new Map<string, ConversationItem>();
 	for (const [turnId, items] of wakes) {
-		const shown = new Set(shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns));
-		for (const item of items) if (!shown.has(item)) hidden.add(item);
+		for (const item of shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns)) shownInWakes.set(item.id, item);
 	}
 	const messages: PreviewableMessage[] = [];
-	for (const item of snapshot.items) {
-		if (hidden.has(item)) continue;
+	for (const recorded of snapshot.items) {
+		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
+		if (!item) continue;
 		if (item.kind === "message") messages.push(item);
 		else if (isOrchestratorMessage(item) && item.detail?.orchestratorMessage) {
 			messages.push({ role: "assistant", origin: "provider", text: orchestratorMessageText(item.detail.orchestratorMessage), createdAt: item.createdAt, sequence: item.sequence });
