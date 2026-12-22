@@ -59,6 +59,7 @@ describe("previewLine", () => {
 		expect(previewLine("See [the worker](ao://sessions/app/app-3) at https://www.example.com/a/b?c=1.")).toBe("See the worker at example.com.");
 		expect(previewLine("Two things need you:\n\n- **Merge** `v2.1`\n- Later")).toBe("Two things need you: Merge v2.1");
 		expect(previewLine("---\n\n## Weekly\nmore")).toBe("Weekly");
+		expect(previewLine("| Branch | Status |\n|---|---|\n| `main` | Ready |")).toBe("Branch · Status");
 		expect(previewLine("Set snake_case_name to 2 * 3 * 4")).toBe("Set snake_case_name to 2 * 3 * 4");
 	});
 });

@@ -51,12 +51,18 @@ function plainLine(line: string): string {
 		.trim();
 }
 
+/** A table's row as its cells, for a reply that opens with one. */
+function tableRowText(line: string): string {
+	const row = /^\s*\|(.+)\|\s*$/.exec(line);
+	return row ? row[1].split("|").map((cell) => cell.trim()).filter(Boolean).join(" · ") : line;
+}
+
 /**
  * A message's preview, as the desktop's: the first sentence of what its chat
  * shows, in plain words. A lead-in ending in ":" runs on into what follows it.
  */
 export function previewLine(text: string): string {
-	const lines = text.replace(DIGEST_MARKER, "").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
+	const lines = text.replace(DIGEST_MARKER, "").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(tableRowText).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
 	const start = lines[0] ?? "";
 	const said = start.endsWith(":") && lines[1] ? `${start} ${lines[1]}` : start;
 	const end = SENTENCE_END.exec(said);
