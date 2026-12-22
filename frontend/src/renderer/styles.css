@@ -5019,6 +5019,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& blockquote,
 	& del,
 	& li::marker,
+	& [data-pr-chip] > .text-muted-foreground,
 	& .bg-chat-file > code {
 		color: inherit;
 	}
@@ -5026,6 +5027,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
+	}
+
+	& .group:hover > .bg-chat-file,
+	& a:is([data-pr-chip], [data-message-token]):hover {
+		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 }
 
