@@ -221,6 +221,11 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
 		expect(screen.getByRole("button", { name: "Orchestrator model" })).toHaveTextContent("Sonnet 5.6");
 		expect(mocks.patch).not.toHaveBeenCalled();
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "High" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
+		expect(JSON.stringify(mocks.patch.mock.calls.at(-1))).toContain('"effort":"high"');
 	});
 
 	it("says a saved model the account's own Cloud list lacks won't run", async () => {

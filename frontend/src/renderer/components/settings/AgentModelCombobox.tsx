@@ -668,7 +668,7 @@ export function AgentModelCombobox({
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
-						keepDefaultPick={preserveDefaultSelection}
+						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"
