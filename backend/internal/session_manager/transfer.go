@@ -634,8 +634,10 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 			if err := m.runPreRemove(rec, ws.Path); err != nil {
 				return err
 			}
+			// The untimed hook may outlast the caller's deadline. Removal gets a
+			// fresh budget that shutdown still stops; the marker then survives.
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), transferCleanupBudget)
+			ctx, cancel = context.WithTimeout(m.backgroundContext, transferCleanupBudget)
 			defer cancel()
 		}
 		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
