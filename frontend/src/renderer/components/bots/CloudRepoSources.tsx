@@ -94,6 +94,10 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const [installationNeeded, setInstallationNeeded] = useState(false);
 	const [connectedHere, setConnectedHere] = useState(false);
 	const [authorizeStarted, setAuthorizeStarted] = useState(false);
+	const connectGitHub = (fromAuthorizeCard = false) => {
+		setAuthorizeStarted(fromAuthorizeCard);
+		return github.connect();
+	};
 
 	// Picked folders that still need a card, after the one shown.
 	const waiting = useRef<{ path: string; info: LocalFolderInfo }[]>([]);
@@ -202,7 +206,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 
 	const giveAccess = async (path: string, info: LocalFolderInfo) => {
 		setError(undefined);
-		await github.connect();
+		await connectGitHub();
 		// Back from GitHub: the folder joins as its repository once the app sees it.
 		const repos = (await github.repositories.refetch()).data ?? [];
 		const now = grantedRepositoryForRemote(info.remote, repos);
@@ -283,7 +287,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
 				{error && installationNeeded ? (
 					<CloudGitHubConnectCard
-						connection={{ ...github, connect: () => { setConnectedHere(true); return github.connect(); } }}
+						connection={{ ...github, connect: () => { setConnectedHere(true); return connectGitHub(); } }}
 						disabled={false}
 					/>
 				) : null}
@@ -322,7 +326,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
 			{github.authorizationRequired ? (
 				<CloudGitHubConnectCard
-					connection={{ ...github, connect: () => { setAuthorizeStarted(true); return github.connect(); } }}
+					connection={{ ...github, connect: () => connectGitHub(true) }}
 					disabled={false}
 				/>
 			) : null}
@@ -337,7 +341,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		authorization,
 		connected: github.appConnected,
 		connecting: github.busy,
-		connect: () => void github.connect(),
+		connect: () => void connectGitHub(),
 		openFolder: () => void openFolder(),
 		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
 		progress,
