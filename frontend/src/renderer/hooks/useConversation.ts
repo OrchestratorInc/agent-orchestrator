@@ -4197,6 +4197,8 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		turns: (wire.turns ?? []).map((turn) => ({
 			id: turn.id,
 			state: turn.state as TurnState,
+			switchTo: turn.switchTo,
+			resetContext: turn.resetContext,
 			providerTurnId: turn.providerTurnId,
 			retryOfTurnId: turn.retryOfTurnId,
 			// A message released from a held queue by a provider switch sorts after its "Switched" row.

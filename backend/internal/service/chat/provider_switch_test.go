@@ -1665,10 +1665,17 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	driver.mu.Lock()
 	claude := driver.fresh
 	driver.mu.Unlock()
-	if err := h.svc.InterruptTurn(ctx, testSession, running.ID); err != nil {
+	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+		awaitControllerReady(t, h)
+		if got := claude.sentTexts(); len(got) != 0 {
+			t.Fatalf("Claude received %q during the previous turn's cleanup", got)
+		}
+		return nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
 	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(claude.sentTexts()) > 0 })
 	if stopped, err := h.st.TurnByID(ctx, queued.ID); err != nil || stopped.State != domain.TurnStateInterrupted {
 		t.Fatalf("original agent's queued turn = %v, err %v, want interrupted", stopped.State, err)

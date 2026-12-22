@@ -2825,7 +2825,6 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch bool, limit int, checkEndpointRefresh bool) error {
 	c.mu.Lock()
 	stop := c.queueStop
-	c.queueStop = queueStop{}
 	busy := c.pendingTurnID != ""
 	handoff := c.handoff
 	c.queuedSwitchAsked = false
@@ -2841,6 +2840,11 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			c.log.Error("failed to cancel queued turns", "session", c.sessionID, "error", err)
 			return err
 		}
+		c.mu.Lock()
+		if c.queueStop == stop {
+			c.queueStop = queueStop{}
+		}
+		c.mu.Unlock()
 		allowDispatch = true
 	}
 	if handoff != controllerHandoffNone && handoff != controllerHandoffInterfaceDrain {
@@ -3694,7 +3698,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 	}
 	c.mu.Lock()
 	turn := c.pendingTurnID
-	if expectedTurnID != "" && target.State == domain.TurnStateQueued && target.ProviderTurnID != turn {
+	if expectedTurnID != "" && target.State == domain.TurnStateQueued && (turn == "" || target.ProviderTurnID != turn) {
 		// A message still waiting in the queue is not the turn in flight. Stopping
 		// it must not interrupt the running turn or cancel the rest of the queue;
 		// the queued message has its own cancel.

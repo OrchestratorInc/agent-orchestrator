@@ -2337,6 +2337,18 @@ func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID
 	return controller.InterruptTurn(ctx, turnID)
 }
 
+func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.SessionID, turnID string, cleanup func() error) error {
+	unlock, err := s.lockProviderSwitch(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.InterruptTurn(ctx, id, turnID); err != nil {
+		return err
+	}
+	return cleanup()
+}
+
 // InterruptForOwner cancels the in-flight turn for an owner-specific controller.
 func (s *Service) InterruptForOwner(ctx context.Context, owner domain.ConversationOwner) error {
 	controller, err := s.ControllerForOwner(owner)
