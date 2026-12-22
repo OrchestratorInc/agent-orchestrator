@@ -3521,7 +3521,7 @@ export function CloudSessionChatSurface({
 			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
 		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
 	);
-	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready) && !readOnly, toSnapshot);
+	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready), readOnly, toSnapshot);
 	useCloudSubagentStarts(session, snapshot.items);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.

@@ -57,6 +57,7 @@ export function useCloudSubagents(
 	client: CloudSubagentClient,
 	session: WorkspaceSession,
 	enabled: boolean,
+	viewOnly: boolean,
 	toSnapshot: (session: WorkspaceSession, events: CloudCpClientEvent[]) => ConversationSnapshot,
 ): SubagentSource {
 	return useMemo((): SubagentSource => {
@@ -69,6 +70,7 @@ export function useCloudSubagents(
 		}).data;
 		const eventsKey = (id: string | undefined) => [...listKey(orgId, session.id), "events", id];
 		return {
+			viewOnly,
 			useSessions: (parentId) => {
 				const subagents = useList(Boolean(parentId));
 				return useMemo(() => {
@@ -138,5 +140,5 @@ export function useCloudSubagents(
 				};
 			},
 		};
-	}, [client, enabled, session, toSnapshot]);
+	}, [client, enabled, session, toSnapshot, viewOnly]);
 }

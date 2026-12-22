@@ -362,7 +362,7 @@ describe("SubagentPanel", () => {
 				detail: { action: "session.spawned", subagent: true, targetSessionId: target, displayName: name, harness: "codex" } },
 		});
 
-		function cloudPanel(list: ReturnType<typeof events>) {
+		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false) {
 			const client = {
 				listSubagents: vi.fn(async () => ({ subagents: [kid, nested] })),
 				listSideChatEvents: vi.fn(async (_org: string, _session: string, id: string, query?: { after?: number }) => {
@@ -376,7 +376,7 @@ describe("SubagentPanel", () => {
 			};
 			const [ref] = unloadedSubagents([], new Map(), new Map([["kid", cloudSubagentSession(kid)]]));
 			function Panel() {
-				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, toSnapshot);
+				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, viewOnly, toSnapshot);
 				return (
 					<SubagentSourceContext.Provider value={source}>
 						<SubagentPanel subagents={[ref]} sessions={source.useSessions("root")} openId="kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
@@ -427,6 +427,13 @@ describe("SubagentPanel", () => {
 			]));
 			await user.click(await screen.findByRole("button", { name: /^Allow/ }));
 			await waitFor(() => expect(client.decideSideChatApproval).toHaveBeenCalledWith("org", "root", "kid", "a1", "yes"));
+		});
+
+		it("shows a viewer the conversation without a way to write to it", async () => {
+			cloudPanel(events([["user_message", { text: "Audit the checkout", fromAgent: true }], ["turn_started", { attempt: 1 }]]), true);
+			expect(await screen.findByTestId("subagent-prompt")).toHaveTextContent("Audit the checkout");
+			expect(screen.getByText("You can view this session but not write to the agent")).toBeInTheDocument();
+			expect(screen.queryByTestId("subagent-composer")).toBeNull();
 		});
 
 		it("reads what the control plane says of a subagent as local reads its session", () => {
