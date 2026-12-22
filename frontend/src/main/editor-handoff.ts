@@ -50,6 +50,7 @@ type EditorCandidate = {
 const PROGRAM_FILES = "%ProgramFiles%";
 const PROGRAM_FILES_X86 = "%ProgramFiles(x86)%";
 const LOCAL_APPDATA_PROGRAMS = "%LOCALAPPDATA%\\Programs";
+const TARGET_SCAN_MAX_AGE_MS = 60_000;
 
 const EDITOR_CANDIDATES: EditorCandidate[] = [
 	{ id: "cursor", name: "Cursor", commands: ["cursor"], fileArgs: ["--new-window"], macApps: ["Cursor"], winInstallDirs: [[LOCAL_APPDATA_PROGRAMS, "Cursor", "resources", "app", "bin"], [PROGRAM_FILES, "Cursor", "bin"]] },
@@ -497,6 +498,12 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		const terminal = resolveTerminal(deps, isExecutable);
 		return [...(terminal ? [terminal] : []), ...resolveInstalledTerminals(deps, isExecutable, isDirectory, macApps)];
 	};
+	const scanTargets = () => ({
+		editors: resolveEditors(),
+		terminals: resolveTerminals(),
+		scannedAt: performance.now(),
+	});
+	let listedTargets: ReturnType<typeof scanTargets> | undefined;
 
 	const openTarget = async (target: OpenTarget, resolved: ResolvedCommand | undefined, directory: string, revealPath?: string) => {
 		try {
@@ -588,8 +595,13 @@ export function createEditorHandoff(deps: EditorHandoffDeps): EditorHandoff {
 		},
 		async getState(sessionId, options) {
 			if (options?.refreshTerminals === true) await refreshTerminals();
-			const editors = resolveEditors();
-			const terminals = resolveTerminals();
+			// On Windows, repeated PATH and install-folder scans can block the
+			// main thread. Cache the target list and check each workspace separately.
+			if (!listedTargets || deps.platform !== "win32" || options?.refreshTerminals === true ||
+				performance.now() - listedTargets.scannedAt >= TARGET_SCAN_MAX_AGE_MS) {
+				listedTargets = scanTargets();
+			}
+			const { editors, terminals } = listedTargets;
 			// Linux's generic launcher may be the same binary (or an alternatives
 			// symlink) as a named terminal. Show it only as a fallback in the menu;
 			// the generic target remains available to existing shortcut/artifact callers.

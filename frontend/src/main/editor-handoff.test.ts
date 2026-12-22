@@ -782,17 +782,45 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		expect(state.targets.some(({ id }) => id === "vscode")).toBe(true);
 	});
 
-	it("re-resolves editors installed after handoff creation instead of freezing at startup", async () => {
+	it("shares the installed target scan across sessions and checks each workspace", async () => {
+		const isExecutable = vi.fn((candidatePath: string) => candidatePath === cursorBin);
+		const resolveWorkspace = vi.fn()
+			.mockResolvedValueOnce("C:\\worktrees\\ao-1")
+			.mockRejectedValueOnce(new Error("Workspace is missing"));
+		const handoff = createEditorHandoff(winDeps({ isExecutable, resolveWorkspace }));
+		const first = await handoff.getState("ao-1");
+		const probes = isExecutable.mock.calls.length;
+		expect(probes).toBeGreaterThan(0);
+		const second = await handoff.getState("ao-2");
+		expect(isExecutable).toHaveBeenCalledTimes(probes);
+		expect(first.workspaceAvailable).toBe(true);
+		expect(second).toMatchObject({ targets: first.targets, workspaceAvailable: false });
+		expect(resolveWorkspace.mock.calls).toEqual([["ao-1"], ["ao-2"]]);
+	});
+
+	it("scans again when the menu opens or the target list expires", async () => {
+		const clock = vi.spyOn(performance, "now").mockReturnValue(0);
 		const installed = new Set<string>();
 		const input = winDeps({
 			isExecutable: (candidatePath) => installed.has(candidatePath),
 			isDirectory: () => false,
 		});
-		const handoff = createEditorHandoff(input);
-		expect((await handoff.getState("ao-1")).targets.some(({ id }) => id === "cursor")).toBe(false);
-
-		installed.add(cursorBin);
-		expect((await handoff.getState("ao-1")).targets.some(({ id }) => id === "cursor")).toBe(true);
+		try {
+			const handoff = createEditorHandoff(input);
+			const showsCursor = ({ targets }: Awaited<ReturnType<typeof handoff.getState>>) =>
+				targets.some(({ id }) => id === "cursor");
+			expect(showsCursor(await handoff.getState("ao-1"))).toBe(false);
+			installed.add(cursorBin);
+			expect(showsCursor(await handoff.getState("ao-1"))).toBe(false);
+			expect(showsCursor(await handoff.getState("ao-1", { refreshTerminals: true }))).toBe(true);
+			installed.delete(cursorBin);
+			expect(showsCursor(await handoff.getState("ao-1"))).toBe(true);
+			await expect(handoff.open({ sessionId: "ao-1", targetId: "cursor" })).rejects.toThrow("not installed");
+			clock.mockReturnValue(60_000);
+			expect(showsCursor(await handoff.getState("ao-2"))).toBe(false);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 });
 
