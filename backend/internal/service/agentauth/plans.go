@@ -393,6 +393,8 @@ func logoutCommand(agentID string) []string {
 		return []string{"mcode", "logout"}
 	case "open-interpreter":
 		return []string{"interpreter", "logout"}
+	case "openhands":
+		return []string{"openhands", "logout"}
 	default:
 		return nil
 	}
