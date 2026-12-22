@@ -1,9 +1,9 @@
-import { type CSSProperties, type DragEvent, type ReactNode, useEffect } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
-import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
+import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -22,6 +22,7 @@ export type BotChatReaderProps = {
 	hostId?: string;
 	/** The bot's home session: the conversation every style reads. */
 	home: WorkspaceSession;
+	assistantMessageTimes?: readonly number[];
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
@@ -43,16 +44,12 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
 	const { baseUrl: hostBase } = useHostConnection(hostId);
-	const markRead = useSessionReadStore((state) => state.markRead);
-	useEffect(() => {
-		const updated = Date.parse(home.updatedAt);
-		if (Number.isFinite(updated)) markRead(sessionReadKey(home), updated);
-	}, [home, markRead]);
+	useMarkBotChatRead(home, assistantMessageTimes);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
