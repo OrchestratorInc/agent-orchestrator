@@ -5299,6 +5299,47 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	}
 }
 
+type lateCompletionConversation struct {
+	*fakeConversation
+	interruptErr error
+}
+
+func (c *lateCompletionConversation) Interrupt(context.Context, string) error { return c.interruptErr }
+
+func TestChatHandoffInterruptAbortSendsTheNextMessageWhenTheTurnEnds(t *testing.T) {
+	for name, interruptErr := range map[string]error{
+		"interrupt accepted":                  nil,
+		"interrupt sent, then switch aborted": context.Canceled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &lateCompletionConversation{newFakeConversation(), interruptErr}
+			h := newHarnessWithConversation(t, provider)
+			ctx := context.Background()
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "run the dev server"}); err != nil {
+				t.Fatalf("send running turn: %v", err)
+			}
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+			})
+			if err := h.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt); !errors.Is(err, interruptErr) {
+				t.Fatalf("prepare handoff = %v, want %v", err, interruptErr)
+			}
+			h.svc.AbortChatHandoff(testSession)
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "carry on in chat"}); err != nil {
+				t.Fatalf("send after the cancelled switch: %v", err)
+			}
+			provider.emit(ports.ChatEvent{
+				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+				TurnState: domain.TurnStateInterrupted,
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["carry on in chat"] == domain.TurnStateRunning && len(provider.sentTexts()) == 2
+			})
+		})
+	}
+}
+
 type completionOnInterruptConversation struct{ *fakeConversation }
 
 func (c *completionOnInterruptConversation) Interrupt(_ context.Context, turn string) error {

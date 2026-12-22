@@ -82,6 +82,7 @@ import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { ComposerBrowserControl } from "./chat/ComposerBrowserControl";
+import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
@@ -177,7 +178,8 @@ import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-l
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
-import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
+import { takeCloudPaneSplit } from "../lib/cloud-pane";
+import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
@@ -339,6 +341,8 @@ function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | u
  */
 function SessionInspectorRailHost({
 	uiSessionId,
+	deferMount = false,
+	hasDockedPanels = false,
 	children,
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
@@ -348,6 +352,8 @@ function SessionInspectorRailHost({
 	stopTerminalLiveResize,
 }: {
 	uiSessionId: string;
+	deferMount?: boolean;
+	hasDockedPanels?: boolean;
 	children: ReactNode;
 	onPanelVisibleChange: (visible: boolean) => void;
 	onRestoreSessionLayout: () => void;
@@ -363,6 +369,39 @@ function SessionInspectorRailHost({
 	// the same commit instead of triggering a second render inside useEffect.
 	if (isOpen && settledClosed) setSettledClosed(false);
 	const panelVisible = isOpen || !settledClosed;
+	const [deferredReadyKey, setDeferredReadyKey] = useState<string | null>(null);
+	const [wasClosedKey, setWasClosedKey] = useState<string | null>(() => (isOpen ? null : uiSessionId));
+	if (!isOpen && wasClosedKey !== uiSessionId) {
+		setWasClosedKey(uiSessionId);
+	}
+	if (
+		deferredReadyKey !== uiSessionId &&
+		(hasDockedPanels || !deferMount || (isOpen && wasClosedKey === uiSessionId))
+	) {
+		setDeferredReadyKey(uiSessionId);
+	}
+	const deferredReady = deferredReadyKey === uiSessionId;
+	const shouldMountChildren = hasDockedPanels || !deferMount || deferredReady;
+	useEffect(() => {
+		if (shouldMountChildren) return;
+		let cancelled = false;
+		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+		const frameId = window.requestAnimationFrame(() => {
+			if (cancelled) return;
+			if (panelVisible) {
+				setDeferredReadyKey(uiSessionId);
+				return;
+			}
+			timeoutId = setTimeout(() => {
+				if (!cancelled) setDeferredReadyKey(uiSessionId);
+			}, 0);
+		});
+		return () => {
+			cancelled = true;
+			window.cancelAnimationFrame(frameId);
+			if (timeoutId !== undefined) clearTimeout(timeoutId);
+		};
+	}, [panelVisible, shouldMountChildren, uiSessionId]);
 	const motionReadyRef = useRef<string | null>(null);
 	const handleCloseAnimationComplete = useCallback(() => {
 		setSettledClosed(true);
@@ -401,7 +440,9 @@ function SessionInspectorRailHost({
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
 		>
-			<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
+			{shouldMountChildren ? (
+				<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
+			) : null}
 		</SessionInspectorRail>
 	);
 }
@@ -2234,7 +2275,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// ⌘D's action, set further down; tab menus reuse it.
 	// An agent's `ao pane split terminal` uses it too, with its own anchor.
-	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string) => string | undefined>(() => undefined);
+	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string, paneRequestId?: string) => string | undefined>(() => undefined);
 	// Tab menus split their tab beside the one on screen, as dropping it on
 	// that pane's edge does; the tab on screen splits off a new terminal, as
 	// ⌘D does. Only while split panes are on.
@@ -2573,10 +2614,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 
 	// ⌘D opens a new terminal to the right of the focused pane and ⌘⇧D one
 	// below it, splitting the tab on screen if it is not split yet.
-	splitNewTerminalRef.current = (side, anchorKey) => {
+	splitNewTerminalRef.current = (side, anchorKey, paneRequestId) => {
 		if (!session || isOrchestrator || !splitPanes) return undefined;
 		const anchor = anchorKey ?? (splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
-		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud });
+		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud, paneRequestId });
 		if (!shell) return undefined;
 		const key = shell.handleId;
 		updateGroups((current) => splitBeside(current, anchor, key, side));
@@ -2592,6 +2633,36 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	};
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
+
+	const cloudSplitEnabled = Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId);
+	const cloudSplitVisible = mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
+	const cloudSplitTarget = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		cloudSplitTarget.current = cloudSplitEnabled && cloudSplitVisible ? uiSessionId : null;
+		return () => { cloudSplitTarget.current = null; };
+	}, [cloudSplitEnabled, cloudSplitVisible, uiSessionId]);
+
+	useCloudSessionEventListener({
+		baseUrl: cloudCpBaseUrl,
+		orgId: session?.cloud?.orgId,
+		sessionId,
+		enabled: cloudSplitEnabled,
+		onEvent: (event) => {
+			const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
+			if (!split) return;
+			void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then(async (claimed) => {
+				if (!claimed) return;
+				let opened = false;
+				try {
+					if (document.hidden || cloudSplitTarget.current !== uiSessionId) return;
+					if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
+					opened = Boolean(splitNewTerminalRef.current(split.side, undefined, split.requestId));
+				} finally {
+					await aoBridge.cloud.finishPaneSplit(sessionId, split.requestId, opened);
+				}
+			}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
+		},
+	});
 
 	// Agents split this session's panes with `ao pane` (where split panes are
 	// on, local sessions only). While this view is on screen the relay hands it their
@@ -4224,6 +4295,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				{hasInspector ? (
 					<SessionInspectorRailHost
 						uiSessionId={uiSessionId}
+						deferMount={Boolean(session && (session.provisionState === "provisioning" || openingStartFor(queryClient, session.id, hostId)))}
+						hasDockedPanels={prTabs.open.some((url) => Boolean(panelTabView(url)))}
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={
