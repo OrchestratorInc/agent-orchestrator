@@ -170,7 +170,7 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\nWhat you write after your last command reaches the user in your chat. Lead with what is ready or what you need, with a link, then add what they should know before acting on it, such as a reviewer's comment or a risk. Leave routine detail behind the link. If work is stuck until they answer, ask with your ask-the-user question tool (for example AskUserQuestion), which notifies them. End with any other question in plain text; it only shows in the chat. Start it with " + DigestMarker + " to put it in their digest instead, or end with no text if nothing here needs them.")
+	b.WriteString("\n\nWhat you write after your last command reaches the user in your chat. Lead with what is ready or what you need, with a link, then add what they should know before acting on it, such as a reviewer's comment or a risk. Leave routine detail behind the link. If work is stuck until they answer, ask with your ask-the-user question tool (for example AskUserQuestion), which notifies them. End with any other question in plain text; it only shows in the chat. Start it with " + DigestMarker + " to put it in their digest instead. If nothing here needs them, reply with only " + DigestMarker + ": they never see it.")
 	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
