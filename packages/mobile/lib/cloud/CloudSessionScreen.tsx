@@ -13,6 +13,7 @@ import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
+import { useCardGlide } from "../chat/cardGlide";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
@@ -246,7 +247,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
-	const cardMoving = useSharedValue(false);
+	const cardGlide = useCardGlide();
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
@@ -1048,7 +1049,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
-								cardMoving={cardMoving}
+								cardGlide={cardGlide}
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
@@ -1130,7 +1131,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					openDeficit={composerDeficit}
 					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
-					cardMoving={cardMoving}
+					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
 					starting={agentOnItsWay}

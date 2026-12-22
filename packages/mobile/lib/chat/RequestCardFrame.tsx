@@ -10,6 +10,7 @@ import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, space, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
+import type { CardGlide } from "./cardGlide";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { COMPOSER_RADIUS } from "./composerStyles";
 import { fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -26,7 +27,7 @@ const RIM = composerGlassSupported ? 0 : rowDividerWidth;
  * that answers it. The row at the foot never moves. The content is as tall as
  * the page it shows, up to the card's cap, and scrolls past that.
  */
-export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, forward = true, growth, moving, error, footer, children }: {
+export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, forward = true, growth, glide, error, footer, children }: {
 	/** Names the request while a long question scrolls away from the header. */
 	eyebrow: string;
 	title: string;
@@ -36,8 +37,8 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	forward?: boolean;
 	/** How far the card has grown past its shortest page so far, for the conversation above it. */
 	growth?: SharedValue<number>;
-	/** True while the height glides, until the last frame of it has landed. */
-	moving?: SharedValue<boolean>;
+	/** The height as drawn; moving until the last frame of a glide has landed. */
+	glide?: CardGlide;
 	error?: string;
 	footer?: ReactNode;
 	children?: ReactNode;
@@ -80,20 +81,21 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 			height.value = target;
 			return;
 		}
-		if (moving) moving.value = true;
+		if (glide) glide.moving.value = true;
 		height.value = withSteadyTiming(target, { duration: PAGE_SLIDE_MS, easing: Easing.out(Easing.cubic) });
-		const landed = setTimeout(() => { if (moving) moving.value = false; }, PAGE_SLIDE_MS + LANDING_MS);
+		const landed = setTimeout(() => { if (glide) glide.moving.value = false; }, PAGE_SLIDE_MS + LANDING_MS);
 		return () => {
 			clearTimeout(landed);
-			if (moving) moving.value = false;
+			if (glide) glide.moving.value = false;
 		};
-	}, [height, keyboardHeight, moving, page, reduceMotion, target]);
+	}, [glide, height, keyboardHeight, page, reduceMotion, target]);
 	const viewport = useAnimatedStyle(() => (height.value < 0 ? {} : { height: height.value }));
 	useAnimatedReaction(() => height.value, (next, previous) => {
 		if (next < 0 || next === previous) return;
 		if (baseHeight.value < 0 || next < baseHeight.value) baseHeight.value = next;
 		if (growth) growth.value = next - baseHeight.value;
-	}, [growth]);
+		if (glide) glide.height.value = next;
+	}, [glide, growth]);
 	useEffect(() => () => { if (growth) growth.value = 0; }, [growth]);
 
 	const scroll = useRef<ScrollViewInstance>(null);

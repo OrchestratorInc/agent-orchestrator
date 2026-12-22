@@ -86,6 +86,7 @@ import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fie
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
+import type { CardGlide } from "./cardGlide";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** The jump back to the newest message fades in and out rather than popping. */
@@ -236,7 +237,7 @@ function Timeline({
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
-	cardMoving,
+	cardGlide,
 	composerDeficit,
 	jumpHidden,
 	sendAnchor,
@@ -309,8 +310,8 @@ function Timeline({
 	 * `extraContentPadding`), so its start can still be scrolled to.
 	 */
 	composerGrowth?: SharedValue<number>;
-	/** While a request card in the composer's place changes height. */
-	cardMoving?: SharedValue<boolean>;
+	/** The request card in the composer's place, while it changes height. */
+	cardGlide?: CardGlide;
 	/**
 	 * How much shorter the composer is drawn than `bottomInset` allows for
 	 * (the pill closed, without its controls row). The jump to the newest
@@ -406,13 +407,13 @@ function Timeline({
 			keyboardLiftBehavior="always"
 			offset={keyboardOffset}
 			extraContentPadding={composerGrowth}
-			freeze={cardMoving}
+			freeze={cardGlide?.moving}
 			onContentInsetChange={(insets) => {
 				scrollInset.current = insets.bottom;
 				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
 			}}
 		/>
-	), [cardMoving, composerGrowth, followRef, keyboardOffset]);
+	), [cardGlide, composerGrowth, followRef, keyboardOffset]);
 	// On Android the conversation is held to the composer through the keyboard's
 	// stretch behind the navigation bar, where the composer has already come to
 	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
@@ -425,7 +426,8 @@ function Timeline({
 	// scroll, not on the straight line, so it is not held either.
 	const fillsList = useSharedValue(false);
 	const scrollRange = useSharedValue(0);
-	useCardFollow(glide, scrollRange, composerGrowth, keyboardOffset === undefined ? undefined : cardMoving);
+	const restingTop = Platform.OS === "ios" ? -underHeader : 0;
+	useCardFollow(glide, { top: restingTop, range: scrollRange, growth: composerGrowth, card: keyboardOffset === undefined ? undefined : cardGlide });
 	const growthLift = useAnimatedStyle(() => {
 		const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;
 		let hold = 0;
@@ -1176,7 +1178,7 @@ function Timeline({
 						</View> : null}
 						{/* Floating above whatever sits over the list's end, so it never moves
 						    the composer or the conversation; it fades rather than pops. */}
-						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}
+						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} rise={keyboardOffset === undefined ? undefined : composerGrowth} onPress={jumpToLatest} /> : null}
 						{renderScrollComponent ? <Animated.View pointerEvents="none" style={[glideStyles.commit, glide.commitStyle]} /> : null}
 					</Animated.View>
 				</LiveRepliesContext.Provider>
@@ -1336,9 +1338,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
  * shadow and icon layer faded apart from it: an empty box lingered over the
  * conversation as it scrolled to the end.
  */
-function JumpOverlay({ hidden, bottom, drop, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; onPress(): void }) {
+function JumpOverlay({ hidden, bottom, drop, rise, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; rise?: SharedValue<number>; onPress(): void }) {
 	const composerOpen = useFlagValue(hidden);
-	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0)) }), [bottom, drop]);
+	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0) + (rise ? rise.value : 0)) }), [bottom, drop, rise]);
 	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
 		<JumpToLatest onPress={onPress} />
 	</Animated.View>;

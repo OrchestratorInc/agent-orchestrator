@@ -233,7 +233,13 @@ it("opens a link before accepting it, and accepts nothing when it cannot open", 
 	openURL.mockRejectedValueOnce(new Error("no browser"));
 	await act(async () => byLabel("Open link").props.onPress());
 	expect(props.onResolveInput).not.toHaveBeenCalled();
-	await act(async () => byLabel("Open link").props.onPress());
+	let opened = () => {};
+	openURL.mockImplementationOnce(() => new Promise<void>((resolve) => { opened = resolve; }));
+	act(() => byLabel("Open link").props.onPress());
+	expect(byLabel("Open link").props.disabled).toBe(true);
+	expect(byLabel("Decline").props.disabled).toBe(true);
+	expect(props.onResolveInput).not.toHaveBeenCalled();
+	await act(async () => opened());
 	expect(openURL).toHaveBeenLastCalledWith("https://example.com/");
 	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept");
 });

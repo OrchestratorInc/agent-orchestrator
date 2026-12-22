@@ -14,6 +14,7 @@ import { withAlpha } from "../../../shared/theme/color";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import type { CardGlide } from "./cardGlide";
 import { composerGlassSupported } from "./composer-glass";
 import { COMPOSER_DISC, stopDiscFill } from "./composerStyles";
 import { ElicitationInputField } from "./ElicitationInputField";
@@ -30,8 +31,7 @@ const ANDROID = Platform.OS === "android";
 type RequestCardProps = {
 	model: RequestDockModel;
 	growth?: SharedValue<number>;
-	/** True while the card changes height over several frames. */
-	moving?: SharedValue<boolean>;
+	glide?: CardGlide;
 	onDecide(requestId: string, decisionId: string): Promise<void>;
 	onResolveInput(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): Promise<void>;
 	onShow(sequence: number): void;
@@ -77,7 +77,7 @@ function useAnswer(modelBusy: boolean) {
 	return { busy: modelBusy || sending !== undefined, sending, error, setError, run, refuse };
 }
 
-function QuestionRequest({ model, growth, moving, onResolveInput, onDismiss }: RequestCardProps) {
+function QuestionRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const iconFeedback = usePressFeedback("icon");
@@ -222,7 +222,7 @@ function QuestionRequest({ model, growth, moving, onResolveInput, onDismiss }: R
 					page={page}
 					forward={forward}
 					growth={growth}
-					moving={moving}
+					glide={glide}
 					error={error}
 					footer={footer}
 				>
@@ -248,7 +248,7 @@ function QuestionRequest({ model, growth, moving, onResolveInput, onDismiss }: R
 	);
 }
 
-function ApprovalRequest({ model, growth, moving, onDecide, onDismiss }: RequestCardProps) {
+function ApprovalRequest({ model, growth, glide, onDecide, onDismiss }: RequestCardProps) {
 	const styles = useThemedStyles(makeStyles);
 	const { busy, sending, error, run } = useAnswer(model.busy);
 	const { rows, deny, allow } = approvalLayout(model.pages[0].options);
@@ -267,7 +267,7 @@ function ApprovalRequest({ model, growth, moving, onDecide, onDismiss }: Request
 			title={model.pages[0].question}
 			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
-			moving={moving}
+			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons}>
 				{rows.map((option) => button(option))}
@@ -286,22 +286,21 @@ function ApprovalRequest({ model, growth, moving, onDecide, onDismiss }: Request
 	);
 }
 
-function LinkRequest({ model, growth, moving, onResolveInput, onDismiss }: RequestCardProps) {
+function LinkRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
 	const styles = useThemedStyles(makeStyles);
-	const { busy, sending, error, run, refuse } = useAnswer(model.busy);
+	const { busy, sending, error, run } = useAnswer(model.busy);
 	const url = model.url ?? "";
-	const open = () => {
-		void Linking.openURL(url)
-			.then(() => run("accept", onResolveInput(model.requestId ?? "", "accept")))
-			.catch(() => refuse("This link could not be opened on this device."));
-	};
+	const open = () => run("accept", Linking.openURL(url).then(
+		() => onResolveInput(model.requestId ?? "", "accept"),
+		() => { throw new Error("This link could not be opened on this device."); },
+	));
 	return (
 		<RequestCardFrame
 			eyebrow={model.title}
 			title={model.pages[0].question}
 			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
-			moving={moving}
+			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons}>
 				<View style={styles.pair}>
@@ -315,7 +314,7 @@ function LinkRequest({ model, growth, moving, onResolveInput, onDismiss }: Reque
 	);
 }
 
-function FormRequest({ model, growth, moving, onResolveInput, onDismiss }: RequestCardProps) {
+function FormRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
 	const styles = useThemedStyles(makeStyles);
 	const fields = model.fields ?? [];
 	const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map(({ name, property }) => [name, initialInputValue(property)])));
@@ -334,7 +333,7 @@ function FormRequest({ model, growth, moving, onResolveInput, onDismiss }: Reque
 				<CloseButton onPress={onDismiss} />
 			</View>}
 			growth={growth}
-			moving={moving}
+			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons}>
 				<CardButton label="Send" primary disabled={busy} sending={sending === "accept"} onPress={send} />
@@ -357,7 +356,7 @@ function FormRequest({ model, growth, moving, onResolveInput, onDismiss }: Reque
 	);
 }
 
-function DeferredRequest({ model, growth, moving, onShow, onDismiss }: RequestCardProps) {
+function DeferredRequest({ model, growth, glide, onShow, onDismiss }: RequestCardProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
@@ -367,7 +366,7 @@ function DeferredRequest({ model, growth, moving, onShow, onDismiss }: RequestCa
 			title={model.pages[0].question || model.title}
 			trailing={<CloseButton onPress={onDismiss} />}
 			growth={growth}
-			moving={moving}
+			glide={glide}
 			footer={<Pressable
 				accessibilityRole="button"
 				accessibilityLabel="Open the full request"
