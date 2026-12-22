@@ -297,12 +297,13 @@ function* startTags(html: string): Generator<StartTag> {
 		open.lastIndex = tag.end;
 		// A self-closed `<style/>` or `<title/>` is an empty one in an SVG.
 		if (RAW_TEXT_TAG.test(tag.name) && (tag.name === "script" || html[tag.end - 2] !== "/")) {
-			const close = new RegExp(`</${tag.name}(?=[\\s/>])[^>]*>`, "gi");
+			const close = new RegExp(`</${tag.name}(?=[\\s/>])`, "gi");
 			close.lastIndex = tag.end;
 			const closing = close.exec(html);
-			if (!closing) return;
+			const closingEnd = closing ? html.indexOf(">", close.lastIndex) : -1;
+			if (!closing || closingEnd < 0) return;
 			tag.textEnd = closing.index;
-			tag.elementEnd = open.lastIndex = close.lastIndex;
+			tag.elementEnd = open.lastIndex = closingEnd + 1;
 		}
 		yield tag;
 	}

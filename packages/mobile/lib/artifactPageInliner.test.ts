@@ -187,6 +187,13 @@ describe("inlineArtifactPage", () => {
 			expect((await inlineArtifactPage(html, "index.html", loader({}))).html).toBe(html);
 			expect(performance.now() - started).toBeLessThan(3000);
 		});
+
+		it.each(["script", "style", "textarea", "title"])("stays linear on closing %s tags that never end", async (tag) => {
+			const html = `<${tag}>${`</${tag} `.repeat(32_000)}`;
+			const started = performance.now();
+			expect((await inlineArtifactPage(html, "index.html", loader({}))).html).toBe(html);
+			expect(performance.now() - started).toBeLessThan(1000);
+		});
 	});
 
 	it("lets the viewer's page take in a page of screenshots and a video, which the old limits cut", () => {
