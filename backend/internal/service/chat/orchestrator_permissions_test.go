@@ -607,3 +607,92 @@ func TestV2OrchestratorSubagentsRunInTheModeV2Replaced(t *testing.T) {
 		})
 	}
 }
+
+// askFirstClaude reports mode "default", as Claude does under NoFileEdits.
+type askFirstClaude struct{ *claudeDefaultsConversation }
+
+func (c *askFirstClaude) withMode(options []ports.ChatConfigOption, err error) ([]ports.ChatConfigOption, error) {
+	return append(options, ports.ChatConfigOption{
+		ID: "mode", Category: "mode", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "default"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "auto"}, {Value: "bypassPermissions"}, {Value: "plan"}},
+	}), err
+}
+
+func (c *askFirstClaude) ListConfigOptions(ctx context.Context) ([]ports.ChatConfigOption, error) {
+	return c.withMode(c.claudeDefaultsConversation.ListConfigOptions(ctx))
+}
+
+func (c *askFirstClaude) SetConfigOption(ctx context.Context, id string, v ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	return c.withMode(c.claudeDefaultsConversation.SetConfigOption(ctx, id, v))
+}
+
+func TestTriageV2OrchestratorKeepsBypassOnConfigChange(t *testing.T) {
+	for _, tc := range []struct {
+		kind      domain.SessionKind
+		id, value string
+		wantErr   error
+		want      domain.PermissionMode
+		replaced  string
+	}{
+		{kind: domain.KindOrchestrator, id: "effort", value: "high", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "model", value: "opus-4.7", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "plan", want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindOrchestrator, id: "mode", value: "default", wantErr: chatsvc.ErrOrchestratorPermissionsFixed, want: domain.PermissionModeBypassPermissions, replaced: "auto"},
+		{kind: domain.KindWorker, id: "effort", value: "high", want: domain.PermissionModeDefault},
+	} {
+		t.Run(string(tc.kind)+"/"+tc.id+"="+tc.value, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: tc.kind, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv := &askFirstClaude{&claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "default"}}
+			conv.providerConversationID = "claude-thread"
+			caps := maps.Clone(orchestratorPermissionCaps)
+			caps[ports.ChatCapabilityApprovals] = true
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+				Drivers:                      fakeRegistry{driver: fakeDriver{conv: conv, caps: caps}},
+				Log:                          slog.New(slog.DiscardHandler),
+				NewID:                        uuid.NewString,
+				OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return true, nil },
+			})
+			t.Cleanup(func() { _ = svc.Stop(context.Background(), created.ID) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Kind: tc.kind, Harness: domain.HarnessClaudeCode,
+				WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.SetConfigOption(ctx, created.ID, tc.id, ports.ChatConfigOptionValue{Select: tc.value}); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("SetConfigOption err = %v, want %v", err, tc.wantErr)
+			}
+			after, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Settings.ApprovalMode != tc.want {
+				t.Errorf("approval mode = %q after %s=%s, want %q", after.Settings.ApprovalMode, tc.id, tc.value, tc.want)
+			}
+			replaced := ""
+			if after.ReplacedApprovalMode != nil {
+				replaced = string(*after.ReplacedApprovalMode)
+			}
+			if replaced != tc.replaced {
+				t.Errorf("replaced approval mode = %q after %s=%s, want %q", replaced, tc.id, tc.value, tc.replaced)
+			}
+			controller, err := svc.Controller(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := controller.Settings().ApprovalMode; got != tc.want {
+				t.Errorf("live approval mode = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

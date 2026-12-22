@@ -3436,6 +3436,15 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	previous := controller.Settings()
+	approvalFixed, err := s.sessionPermissionsFixed(ctx, controller)
+	if err != nil {
+		return nil, err
+	}
+	if approvalFixed && configID == "mode" {
+		if err := refuseApprovalChange(ctx, configurer, record.Harness, value.Select, previous.ApprovalMode); err != nil {
+			return nil, err
+		}
+	}
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
 	if aoAutoApprove {
@@ -3452,13 +3461,13 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	options = permissionConfigOptions(record.Harness, options)
-	settings, _ := settingsFromConfigOptions(record.Harness, previous, options)
-	if configID == "mode" {
+	settings, _ := settingsFromConfigOptions(record.Harness, previous, options, approvalFixed)
+	if configID == "mode" && !approvalFixed {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
 		}
 	}
-	if aoAutoApprove && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
+	if aoAutoApprove && !approvalFixed && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
 		settings.ApprovalMode = domain.PermissionModeAuto
 	}
 	if record.Harness == domain.HarnessClaudeCode {
@@ -3553,16 +3562,43 @@ func explicitModeApproval(options []ports.ChatConfigOption, selected string) (do
 	return "", false
 }
 
+// refuseApprovalChange rejects a mode pick that would move a fixed approval mode.
+func refuseApprovalChange(
+	ctx context.Context,
+	configurer ports.ChatConfigOptionController,
+	harness domain.AgentHarness,
+	selected string,
+	current domain.PermissionMode,
+) error {
+	options, err := configurer.ListConfigOptions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, option := range permissionConfigOptions(harness, options) {
+		if option.ID != "mode" {
+			continue
+		}
+		for _, choice := range option.Choices {
+			if choice.Value == selected && choice.PermissionMode != "" && choice.PermissionMode != current {
+				return ErrOrchestratorPermissionsFixed
+			}
+		}
+	}
+	return nil
+}
+
+// A fixed approval mode is never taken from the agent's report.
 func settingsFromConfigOptions(
 	harness domain.AgentHarness,
 	settings domain.ConversationSettings,
 	options []ports.ChatConfigOption,
+	approvalFixed bool,
 ) (domain.ConversationSettings, bool) {
 	next := settings
 	hasEffort := false
 	for _, option := range options {
 		for _, choice := range option.Choices {
-			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
+			if !approvalFixed && choice.Value == option.Current.Select && choice.PermissionMode != "" {
 				// agy acp runs AO's auto and bypass tiers in accept-edits, and until
 				// the next turn applies one it still reports the mode before it, so a
 				// passive echo must not downgrade them. An explicit mode selection is
