@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
+import type { CloudCpSeatAssignment, CloudCpSeatSummary } from "../../lib/cloud-cp/types";
 import { CloudCpError, type CloudCpShareCandidate, type CloudCpShareEntry, type CloudCpTeam, type CloudCpTeamDetail, type CloudCpTeamImpact, type CloudCpTeamMember } from "../../lib/cloud-cp";
 import { useUiStore } from "../../stores/ui-store";
 import { lostText, TeamsSection } from "./TeamsSection";
@@ -18,7 +19,7 @@ function gate(): Gate {
 
 const mocks = vi.hoisted(() => ({
 	ready: true,
-	org: { id: "org-north", name: "Northwind" } as { id: string; name: string } | undefined,
+	org: { id: "org-north", name: "Northwind" } as { id: string; name: string; role?: string } | undefined,
 	orgError: undefined as unknown,
 	orgRefetch: vi.fn(),
 	teams: [] as CloudCpTeam[],
@@ -30,6 +31,9 @@ const mocks = vi.hoisted(() => ({
 	calls: [] as Array<[string, ...unknown[]]>,
 	gates: {} as Record<string, Array<{ promise: Promise<void> }>>,
 	fail: {} as Record<string, Error | undefined>,
+	seatFeature: false,
+	seats: { enabled: true, unitAmount: 1000, currency: "usd", interval: "month", purchased: 1, assigned: 1, canBuy: true } as CloudCpSeatSummary,
+	seatItems: [] as CloudCpSeatAssignment[],
 }));
 
 async function step(name: string, ...args: unknown[]) {
@@ -126,6 +130,15 @@ vi.mock("../../hooks/useCloudCp", () => ({
 				return { entries: [made] };
 			},
 			listShareCandidates: async () => ({ candidates: mocks.candidates }),
+			me: async () => ({
+				user: { id: "me" },
+				organizations: [{ id: "org-north", role: "owner", offering: { providers: ["freestyle"], billingMode: "self_serve", features: mocks.seatFeature ? ["seats"] : [] } }],
+			}),
+			listBillingSeats: async () => ({ seats: mocks.seats, items: mocks.seatItems }),
+			assignBillingSeat: async (...args: unknown[]) => {
+				await step("assignBillingSeat", ...args);
+				return { seat: { id: "seat-new", userId: "u-ben", status: "active", redundant: false, createdAt: "2026-12-01T00:00:00Z" } };
+			},
 		},
 	}),
 }));
@@ -163,6 +176,8 @@ describe("TeamsSection", () => {
 		mocks.myTeams = [];
 		mocks.teamsError = undefined;
 		mocks.candidates = [];
+		mocks.seatFeature = false;
+		mocks.seatItems = [];
 		mocks.impact = { people: 0, sessions: 0, projects: 0, keeps: [] };
 		useUiStore.setState({ globalToasts: [] });
 		mocks.details = {
@@ -392,6 +407,24 @@ describe("TeamsSection", () => {
 		await waitFor(() => expect(field.textContent).not.toContain("lee@acme.co"));
 		expect(field.textContent).toContain("kim@acme.co");
 		expect(await screen.findByText("People · 5")).toBeInTheDocument();
+	});
+
+	it("asks, with the seat's price, before a member menu buys a seat, and buys only once confirmed", async () => {
+		mocks.seatFeature = true;
+		mocks.org = { id: "org-north", name: "Northwind", role: "owner" };
+		mocks.teams = [team("t-platform", "Platform")];
+		mocks.details["t-platform"]!.members[1] = person("m-ben", "Ben Ortiz", "Ben@Acme.co", { userId: "u-ben" });
+		renderSection();
+		await userEvent.click(await screen.findByText("Platform"));
+		expect(await screen.findByText("Ben@Acme.co · No seat")).toBeInTheDocument();
+		await userEvent.click(await screen.findByRole("button", { name: "Actions for Ben Ortiz" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Give a seat" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("Buy a seat for Ben Ortiz?")).toBeInTheDocument();
+		expect(within(dialog).getByText(/One more is \$10 a month, charged to your card now/)).toBeInTheDocument();
+		expect(mocks.calls.some((call) => call[0] === "assignBillingSeat")).toBe(false);
+		await userEvent.click(within(dialog).getByRole("button", { name: "Buy seat" }));
+		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "assignBillingSeat")).toEqual(["assignBillingSeat", "org-north", { userId: "u-ben", confirmPurchase: true }]));
 	});
 
 	it("says what removing someone takes away and what they keep", async () => {
