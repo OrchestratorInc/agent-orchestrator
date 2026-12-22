@@ -37,6 +37,7 @@ import {
 	useState,
 	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
+	type ReactElement,
 	type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -60,7 +61,7 @@ import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-high
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
-import { ChatEntrance, isChatQuiet } from "./chat-entrance";
+import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
@@ -132,10 +133,74 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
  */
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
+const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
-const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
+
+export const SETTLED_MARKDOWN_CACHE_MAX_CHARS = 500_000;
+const SETTLED_MARKDOWN_CACHE_MAX_ENTRIES = 2_000;
+
+interface SettledMarkdownCacheEntry {
+	element: ReactElement;
+	chars: number;
+}
+
+class SettledMarkdownCache {
+	private readonly entries = new Map<string, SettledMarkdownCacheEntry>();
+	private totalChars = 0;
+	private parseCount = 0;
+
+	constructor(
+		private readonly maxChars = SETTLED_MARKDOWN_CACHE_MAX_CHARS,
+		private readonly maxEntries = SETTLED_MARKDOWN_CACHE_MAX_ENTRIES,
+	) {}
+
+	getOrRender(key: string, chars: number, render: () => ReactElement): ReactElement {
+		const cached = this.entries.get(key);
+		if (cached !== undefined) {
+			this.entries.delete(key);
+			this.entries.set(key, cached);
+			return cached.element;
+		}
+		this.parseCount += 1;
+		const element = render();
+		const cost = Math.max(1, chars);
+		if (cost > this.maxChars) return element;
+		while (
+			this.entries.size > 0 &&
+			(this.totalChars + cost > this.maxChars || this.entries.size >= this.maxEntries)
+		) {
+			const oldest = this.entries.entries().next().value;
+			if (!oldest) break;
+			this.entries.delete(oldest[0]);
+			this.totalChars -= oldest[1].chars;
+		}
+		this.entries.set(key, { element, chars: cost });
+		this.totalChars += cost;
+		return element;
+	}
+
+	clear(): void {
+		this.entries.clear();
+		this.totalChars = 0;
+		this.parseCount = 0;
+	}
+
+	stats(): { entries: number; chars: number; parses: number } {
+		return { entries: this.entries.size, chars: this.totalChars, parses: this.parseCount };
+	}
+}
+
+const settledMarkdownCache = new SettledMarkdownCache();
+
+export function resetSettledMarkdownCacheForTests(): void {
+	settledMarkdownCache.clear();
+}
+
+export function getSettledMarkdownCacheStatsForTests(): { entries: number; chars: number; parses: number } {
+	return settledMarkdownCache.stats();
+}
 
 const InsideMarkdownLink = createContext(false);
 /** Inside a file chip, code takes the chip's surface and colour, not its own. */
@@ -352,14 +417,33 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	sourceOffset?: number;
 }) {
 	const renderMath = useUiStore((state) => state.renderMath);
-	const plugins = useMemo(() => {
-		const base = renderMath ? MATH_PLUGINS : PLUGINS;
-		return remarkPlugins ? [...base, ...remarkPlugins] : base;
-	}, [renderMath, remarkPlugins]);
-	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: sourceOffset }]],
-		[rehypePlugins, sourceOffset],
-	);
+	const hasCustomPlugins = Boolean(remarkPlugins?.length || rehypePlugins?.length);
+	const settledElement = useMemo(() => {
+		if (streaming) return null;
+		if (hasCustomPlugins) {
+			const baseRemark = renderMath ? MATH_PLUGINS : PLUGINS;
+			const mergedRemark = remarkPlugins?.length ? [...baseRemark, ...remarkPlugins] : baseRemark;
+			const mergedRehype: NonNullable<Options["rehypePlugins"]> = [
+				...(rehypePlugins ?? []),
+				[rehypeExcerptSource, { offset: sourceOffset }],
+			];
+			return (
+				<Markdown remarkPlugins={mergedRemark} rehypePlugins={mergedRehype} components={COMPONENTS} urlTransform={chatUrlTransform}>
+					{text}
+				</Markdown>
+			);
+		}
+		const key = `c:${renderMath ? 1 : 0}:${sourceOffset}:${text}`;
+		return settledMarkdownCache.getOrRender(key, text.length, () =>
+			Markdown({
+				remarkPlugins: renderMath ? MATH_PLUGINS : PLUGINS,
+				rehypePlugins: sourceOffset === 0 ? DEFAULT_EXCERPT_REHYPE_PLUGINS : [[rehypeExcerptSource, { offset: sourceOffset }]],
+				components: COMPONENTS,
+				urlTransform: chatUrlTransform,
+				children: text,
+			}),
+		);
+	}, [hasCustomPlugins, rehypePlugins, remarkPlugins, renderMath, sourceOffset, streaming, text]);
 
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
@@ -373,13 +457,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					className,
 				)}
 			>
-				{streaming ? (
-					<StreamingMarkdown text={text} math={renderMath} />
-				) : (
-					<Markdown remarkPlugins={plugins} rehypePlugins={settledPlugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
-						{text}
-					</Markdown>
-				)}
+				{streaming ? <StreamingMarkdown text={text} math={renderMath} /> : settledElement}
 			</div>
 			</LinkPreviews.Provider>
 			</InertImages.Provider>
@@ -496,13 +574,16 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
 	"use no memo";
 	const gate = useContext(ChatEntrance);
-	const [mounted, setMounted] = useState(false);
-	useEffect(() => {
-		setMounted(true);
-		return () => setMounted(false);
-	}, []);
 	const quiet = isChatQuiet(gate);
-	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
+	const [mounted, setMounted] = useState(quiet);
+	useEffect(() => {
+		if (mounted) return;
+		setMounted(true);
+	}, [mounted]);
+	const needsKatex =
+		((text.includes("```") || text.includes("~~~")) && MATH_FENCE.test(text)) ||
+		(math && (text.includes("$") || text.includes("\\(") || text.includes("\\[")));
+	const katex = useKatex(needsKatex);
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
 		const typeset = new Map<string, string>();
@@ -546,7 +627,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && !isComposerActivelyTyping() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}
@@ -1322,12 +1403,22 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 	/** Renders each run of plain text, for inline images and chips; keep it stable. */
 	renderText?: (text: string) => ReactNode;
 }) {
+	const element = useMemo(
+		() =>
+			settledMarkdownCache.getOrRender(`u:${text}`, text.length, () =>
+				Markdown({
+					remarkPlugins: USER_PLUGINS,
+					components: USER_COMPONENTS,
+					urlTransform: chatUrlTransform,
+					children: text,
+				}),
+			),
+		[text],
+	);
 	return (
 		<UserTextRenderer.Provider value={renderText}>
 			<UserMessageChips.Provider value>
-				<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
-					{text}
-				</Markdown>
+				{element}
 			</UserMessageChips.Provider>
 		</UserTextRenderer.Provider>
 	);

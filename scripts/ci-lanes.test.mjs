@@ -21,6 +21,8 @@ test('docs reference sources trigger validation and main deploy', () => {
   const patterns = [...deploy.matchAll(/^      - "([^"]+)"$/gm)].map(match => match[1]);
   for (const path of [
     'backend/cmd/docsref/main.go',
+    'backend/internal/cli/task.go',
+    'backend/internal/skillassets/using-ao/SKILL.md',
     'backend/internal/adapters/agent/registry/registry.go',
     'backend/internal/adapters/agent/codewhale/codewhale.go',
     'backend/internal/adapters/chatdriver/registry/registry.go',
@@ -86,6 +88,7 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.deepEqual(pickLanes(pr(['go.work'])).lanes, ['go']);
   assert.deepEqual(pickLanes(pr(['.github/scripts/go-test-parallel.sh'])).lanes, ['go', 'config']);
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
+  assert.ok(pickLanes(pr(['frontend/src/renderer/components/projectbots/orchestrator-objectives.ts'])).lanes.includes('go'));
 });
 
 test('a Grok Bot change runs this check: every published skill matches its manifest hash, or no installed bot can update', () => {

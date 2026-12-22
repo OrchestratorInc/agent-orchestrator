@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { BubbleReplies, HideSubagentLaunches } from "./ChatTimelineItems";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -491,6 +492,30 @@ describe("ChatWorkspace subagents", () => {
 		// Escape in the chat itself still stops the turn.
 		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Escape" });
 		expect(onInterrupt).toHaveBeenCalledOnce();
+		tabBody.remove();
+	});
+
+	it.each(["running", "completed"] as const)("keeps an orchestrator's %s subagents out of its bubbles chat and in the Subagents panel", (state) => {
+		const tabBody = document.createElement("div");
+		document.body.append(tabBody);
+		const onAvailableChange = vi.fn();
+		const chat = (hidden: boolean) => (
+			<BubbleReplies.Provider value>
+				<HideSubagentLaunches.Provider value={hidden}>
+					<ChatWorkspace snapshot={snapshot(state)} subagentPanel={{ container: tabBody, reveal: vi.fn(), onAvailableChange }} />
+				</HideSubagentLaunches.Provider>
+			</BubbleReplies.Provider>
+		);
+		const { container, unmount } = render(chat(false));
+		expect(within(container).getByText(/I started 2 subagents/)).toBeInTheDocument();
+		unmount();
+
+		const hidden = render(chat(true));
+		expect(within(hidden.container).queryByText(/I started/)).not.toBeInTheDocument();
+		expect(within(hidden.container).queryByText(/Audit: info pages/)).not.toBeInTheDocument();
+		expect(within(hidden.container).getByText("Launching two read-only agents.")).toBeInTheDocument();
+		expect(within(tabBody).getByText(/Audit: info pages/)).toBeInTheDocument();
+		expect(onAvailableChange).toHaveBeenLastCalledWith(true);
 		tabBody.remove();
 	});
 

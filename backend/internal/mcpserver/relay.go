@@ -105,7 +105,7 @@ func run(ctx context.Context, in io.Reader, out io.Writer, version string) error
 		return Relay(ctx, in, out, target, authorization)
 	}
 	daemon := NewDaemonClient()
-	s := newServer(daemon, version)
+	s := newServer(daemon, SessionConfigFromEnv(), version)
 	var reports sync.WaitGroup
 	s.toolCalled = func(name string, failed bool) { reports.Go(func() { reportToolCall(daemon, name, failed) }) }
 	defer reports.Wait()

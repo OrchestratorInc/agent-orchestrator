@@ -59,6 +59,8 @@ const RENAME_COMMAND = /\bao'?\s+session\s+rename\s+\S+\s+(["'])(.+?)\1/;
 const STATES: Record<string, { label: string; attention?: boolean }> = {
 	needs_input: { label: "needs you", attention: true },
 	stuck: { label: "stuck", attention: true },
+	// Orchestrator V2's question or wall, which needs_input was before it.
+	blocked: { label: "blocked", attention: true },
 	done: { label: "done" },
 	waiting: { label: "waiting" },
 	silent: { label: "stopped without reporting" },
@@ -996,7 +998,7 @@ export function SpawnedAgents({ spawns }: { spawns: readonly SpawnedWorker[] }) 
  */
 export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker[] }) {
 	return (
-		<div className="flex min-w-0 flex-1 flex-col items-start gap-1" data-testid="spawned-agents">
+		<div className="flex min-w-0 flex-1 flex-col items-start gap-0.5" data-testid="spawned-agents">
 			{spawns.map((spawn) => <SpawnedAgentCard key={spawn.sessionId} spawn={spawn} />)}
 		</div>
 	);
