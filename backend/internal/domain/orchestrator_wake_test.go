@@ -29,6 +29,27 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 	}
 }
 
+func TestSplitTellNeverCutsALink(t *testing.T) {
+	artifact := "[before and after](ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png)"
+	pr := "[#12322](https://github.com/OrchestratorInc/agent-orchestrator/pull/12322)"
+	// Longer than a tell as written, shorter as shown: the links stay in it.
+	short := "The repo picker changes are ready on " + pr + ", with checks passing and nothing merged: " + artifact + "."
+	if tell, rest := SplitTell(short + "\n\nThe V2 pickers changed."); tell != short || rest != "The V2 pickers changed." {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+	// Too long even as shown: the cut falls before the link, not inside it.
+	long := strings.Repeat("word ", 46) + "see the " + artifact + " for it."
+	tell, rest := SplitTell(long)
+	if !strings.HasSuffix(tell, "…") || strings.Contains(tell, "[") || !strings.HasPrefix(rest, artifact) {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+	// A line break or a sentence end inside a link's text does not end the tell.
+	wrapped := "Done: [before and\nafter v1. final](ao://sessions/p/s/artifacts/a.png) is up."
+	if tell, rest := SplitTell(wrapped); tell != wrapped || rest != "" {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+}
+
 func TestWakeOutcomeConfigDefaultsAndLimits(t *testing.T) {
 	var c ProjectConfig
 	if c.Digest.Enabled || c.Retention.ReportsDaysOrDefault() != 60 {

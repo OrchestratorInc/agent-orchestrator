@@ -17,6 +17,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
+import { orchestratorTellText } from "./ChatTimelineItems";
 import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
@@ -2868,6 +2869,16 @@ describe("CloudSessionChatSurface", () => {
 		const items = toSnapshot(session, [told(1, { kind: "tell", text: "Preview is ready.", detail: "More.", wakeKey: "w" }), told(2, { kind: "tell" })]).items;
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
+	});
+
+	it("gives the chat both halves of a tell that was cut inside a link, to put back together", () => {
+		const cut = { kind: "tell", text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png)." };
+		const [item] = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "11111111-1111-4111-8111-111111111111", attempt: 1, activity: { id: "orchestrator-message:1", kind: "system", status: "completed", summary: "x", detail: { event: "orchestrator_message", orchestratorMessage: cut } } },
+		}]).items;
+		const told = (item as { detail: { orchestratorMessage: { text: string; detail?: string } } }).detail.orchestratorMessage;
+		expect(orchestratorTellText(told.text, told.detail)).toBe("Nothing merged: [before and after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).");
 	});
 
 	it("shows a V2 orchestrator's summary, which belongs to no turn", () => {

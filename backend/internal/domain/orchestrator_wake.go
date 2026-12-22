@@ -144,13 +144,27 @@ func splitLead(message string) (lead, body string) {
 }
 
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
-// Headings and list items the message opens with go to the detail.
+// Headings and list items the message opens with go to the detail. A Markdown link counts as its text and is
+// never cut, so it still draws as a link.
 func SplitTell(message string) (string, string) {
 	lead, message := splitLead(strings.TrimSpace(message))
 	message = strings.TrimSpace(message)
+	links := markdownLink.FindAllStringSubmatchIndex(message, -1)
+	// linkOver is the link that byte at is inside, or that starts there.
+	linkOver := func(at int) []int {
+		for _, link := range links {
+			if link[0] <= at && at < link[1] {
+				return link
+			}
+		}
+		return nil
+	}
 	cut := len(message)
 	sentences := 0
 	for i, r := range message {
+		if linkOver(i) != nil {
+			continue
+		}
 		if r == '\n' && i > 0 {
 			cut = i
 			break
@@ -166,14 +180,28 @@ func SplitTell(message string) (string, string) {
 			}
 		}
 	}
-	truncated := utf8.RuneCountInString(message[:cut]) > MaxTellCharacters
-	if truncated {
-		runes := []rune(message[:cut])
-		head := string(runes[:MaxTellCharacters])
-		if i := strings.LastIndex(head, " "); i > MaxTellCharacters/2 {
-			head = head[:i]
+	truncated := false
+	for at, shown := 0, 0; at < cut; {
+		size, width := 0, 1
+		if link := linkOver(at); link != nil {
+			size, width = link[1]-at, utf8.RuneCountInString(message[link[2]:link[3]])
+		} else {
+			_, size = utf8.DecodeRuneInString(message[at:])
 		}
-		cut = len(head)
+		// A link too long to fit that opens the message is kept whole.
+		if shown+width > MaxTellCharacters && at > 0 {
+			cut, truncated = at, true
+			break
+		}
+		at, shown = at+size, shown+width
+	}
+	if truncated {
+		if i := strings.LastIndex(message[:cut], " "); i > MaxTellCharacters/2 {
+			if link := linkOver(i); link != nil {
+				i = link[0]
+			}
+			cut = i
+		}
 	}
 	tell := strings.TrimSpace(message[:cut])
 	rest := strings.TrimSpace(lead + "\n\n" + strings.TrimSpace(message[cut:]))
