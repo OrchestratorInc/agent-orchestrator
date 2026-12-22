@@ -76,18 +76,12 @@ export type InlinedPage = {
 	skipped: string[];
 };
 
-const STYLESHEET = /<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>/gi;
-const SCRIPT = /<script\b([^>]*?)\bsrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script\s*>/gi;
-const IMAGE_ATTRIBUTE = /(<(?:img|source|input|video)\b[^>]*?\b(?:src|poster)\s*=\s*)(["'])(.*?)\2/gi;
-const SRCSET = /\s\bsrcset\s*=\s*(["'])[^"']*\1/gi;
 const CSS_URL = /url\(\s*(["']?)([^"')]+?)\1\s*\)/gi;
-const HREF = /\bhref\s*=\s*(["'])(.*?)\1/i;
-const STYLE_BLOCK = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi;
-const STYLE_ATTRIBUTE = /(\sstyle\s*=\s*)(["'])(.*?)\2/gi;
-// Every script element, inline or linked, set aside while the markup passes run.
-const SCRIPT_ELEMENT = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi;
-const SCRIPT_MARK = "\u0000ao-script\u0000";
-const SCRIPT_MARKER = /\u0000ao-script\u0000(\d+)\u0000ao-script\u0000/g;
+const IMAGE_TAG = /^(?:img|source|input|video)$/;
+// `data-src` too: a page's own script may load the image from it.
+const IMAGE_ATTRIBUTE = /\b(?:src|poster)$/;
+const REMOTE = /^(?:https?:|data:|\/\/)/i;
+const RAW_TEXT_TAG = /^(?:script|style|textarea|title)$/;
 const MAX_PARALLEL_LOADS = 4;
 
 /**
@@ -167,33 +161,177 @@ export async function inlineArtifactPage(html: string, pagePath: string, load: A
 		return { path, body };
 	});
 
-	// Scripts are set aside while the markup passes run, so code that mentions
-	// `src=` or `srcset` (a template string, a variable) is never rewritten.
-	const scripts: string[] = [];
-	let page = html.replace(SCRIPT_ELEMENT, (element) => `${SCRIPT_MARK}${scripts.push(element) - 1}${SCRIPT_MARK}`);
-	// The page's own CSS, against the page's folder.
-	page = await replaceAsync(page, STYLE_BLOCK, async (_match, open: string, css: string, close: string) => `${open}${await inlineCssUrls(css, pagePath)}${close}`);
-	page = await replaceAsync(page, STYLE_ATTRIBUTE, async (_match, prefix: string, quote: string, css: string) => `${prefix}${quote}${await inlineCssUrls(css, pagePath)}${quote}`);
-	page = await replaceAsync(page, IMAGE_ATTRIBUTE, async (match, prefix: string, quote: string, ref: string) => {
-		const uri = await image(pagePath, ref);
-		return uri ? `${prefix}${quote}${uri}${quote}` : match;
-	});
-	// A srcset beside an inlined src would still name files the page cannot load.
-	page = page.replace(SRCSET, "");
-	// Linked stylesheets, whose url(...) resolve against their own file.
-	page = await replaceAsync(page, STYLESHEET, async (tag) => {
-		const ref = HREF.exec(tag)?.[2];
-		const sheet = ref ? await text(ref) : undefined;
-		if (!sheet) return tag;
-		return `<style>${escapeClosingTag(await inlineCssUrls(sheet.body, sheet.path), "style")}</style>`;
-	});
-	page = page.replace(SCRIPT_MARKER, (_marker, index: string) => scripts[Number(index)] ?? "");
-	page = await replaceAsync(page, SCRIPT, async (tag, before: string, _quote: string, ref: string, after: string) => {
-		const script = await text(ref);
-		if (!script) return tag;
-		return `<script${before}${after}>${escapeClosingTag(script.body, "script")}</script>`;
-	});
-	return { html: page, skipped };
+	const styleBlocks: Rewrite[] = [];
+	const styleAttributes: Rewrite[] = [];
+	const images: Rewrite[] = [];
+	const stylesheets: Rewrite[] = [];
+	const scripts: Rewrite[] = [];
+	for (const tag of startTags(html)) {
+		const { name, attributes } = tag;
+		const valueOf = (attribute: string) => {
+			const found = attributes.find((each) => each.name === attribute);
+			return found && html.slice(found.valueStart, found.valueEnd);
+		};
+		if (name === "script") {
+			const src = attributes.find((each) => each.name === "src");
+			if (!src || tag.elementEnd === undefined || html.slice(tag.end, tag.textEnd).trim()) continue;
+			scripts.push(async () => {
+				const script = await text(html.slice(src.valueStart, src.valueEnd));
+				if (!script) return undefined;
+				const open = html.slice(tag.start, src.start) + html.slice(src.end, tag.end);
+				return { start: tag.start, end: tag.elementEnd!, text: `${open}${escapeClosingTag(script.body, "script")}</script>` };
+			});
+			continue;
+		}
+		if (name === "link") {
+			const ref = /^stylesheet/i.test(valueOf("rel") ?? "") && valueOf("href");
+			if (!ref) continue;
+			stylesheets.push(async () => {
+				const sheet = await text(ref);
+				if (!sheet) return undefined;
+				return { start: tag.start, end: tag.end, text: `<style>${escapeClosingTag(await inlineCssUrls(sheet.body, sheet.path), "style")}</style>` };
+			});
+			continue;
+		}
+		if (name === "style" && tag.textEnd !== undefined) {
+			const end = tag.textEnd;
+			styleBlocks.push(async () => ({ start: tag.end, end, text: await inlineCssUrls(html.slice(tag.end, end), pagePath) }));
+		}
+		for (const attribute of attributes) {
+			const { start, end, valueStart, valueEnd, quoted } = attribute;
+			// An unquoted value is written back in quotes, which its new text may need.
+			const write = (value: string): Edit => ({ start: valueStart, end: valueEnd, text: quoted ? value : `"${value.replace(/"/g, "&quot;")}"` });
+			if (attribute.name === "style") {
+				styleAttributes.push(async () => {
+					const css = html.slice(valueStart, valueEnd);
+					const inlined = await inlineCssUrls(css, pagePath);
+					return inlined === css ? undefined : write(inlined);
+				});
+			} else if (attribute.name === "srcset") {
+				if (srcsetIsRemote(html.slice(valueStart, valueEnd))) continue;
+				// A srcset beside an inlined src would still name files the page cannot load.
+				images.push(async () => ({ start: /\s/.test(html[start - 1] ?? "") ? start - 1 : start, end, text: "" }));
+			} else if (IMAGE_TAG.test(name) && IMAGE_ATTRIBUTE.test(attribute.name)) {
+				images.push(async () => {
+					const uri = await image(pagePath, html.slice(valueStart, valueEnd));
+					return uri ? write(uri) : undefined;
+				});
+			}
+		}
+	}
+	// In turn, as each takes what it needs from the page's budget.
+	const edits: Edit[] = [];
+	for (const rewrites of [styleBlocks, styleAttributes, images, stylesheets, scripts]) {
+		for (const edit of await Promise.all(rewrites.map((rewrite) => rewrite()))) if (edit) edits.push(edit);
+	}
+	return { html: applyEdits(html, edits), skipped };
+}
+
+/** Whether every file a srcset lists is remote. A comma inside an address, as in a `data:` URI, is part of it. */
+function srcsetIsRemote(srcset: string): boolean {
+	const address = /[\s,]*([^\s,]\S*)/y;
+	let found: RegExpExecArray | null;
+	while ((found = address.exec(srcset))) {
+		if (!REMOTE.test(found[1]!)) return false;
+		if (found[1]!.endsWith(",")) continue;
+		const comma = srcset.indexOf(",", address.lastIndex);
+		if (comma < 0) return true;
+		address.lastIndex = comma;
+	}
+	return true;
+}
+
+/** Text to put in place of the page's own between two offsets. */
+type Edit = { start: number; end: number; text: string };
+type Rewrite = () => Promise<Edit | undefined>;
+
+/** An attribute with a value, by its offsets in the page. The value's leave out its quotes. */
+type Attribute = { name: string; start: number; end: number; valueStart: number; valueEnd: number; quoted: boolean };
+
+type StartTag = {
+	name: string;
+	start: number;
+	end: number;
+	attributes: Attribute[];
+	/** For an element that holds text rather than markup: where its text and its closing tag end. */
+	textEnd?: number;
+	elementEnd?: number;
+};
+
+/**
+ * The page's start tags, read as a browser reads them, so `src=` in a comment,
+ * a script or another attribute's value is not taken for a reference. Each
+ * character is read once: a page can be megabytes of text.
+ */
+function* startTags(html: string): Generator<StartTag> {
+	const open = /<(?:(!--)|([a-z][^\s/>]*))/gi;
+	const part = /[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)/y;
+	const unquoted = /[^\s>]*/y;
+	const commentEnd = /--!?>/g;
+	let match: RegExpExecArray | null;
+	while ((match = open.exec(html))) {
+		if (match[1]) {
+			commentEnd.lastIndex = match.index + 2;
+			if (!commentEnd.exec(html)) return;
+			open.lastIndex = commentEnd.lastIndex;
+			continue;
+		}
+		const tag: StartTag = { name: match[2]!.toLowerCase(), start: match.index, end: -1, attributes: [] };
+		const names = new Set<string>();
+		part.lastIndex = open.lastIndex;
+		while (tag.end < 0) {
+			const found = part.exec(html);
+			if (!found) return;
+			if (found[1]) {
+				tag.end = part.lastIndex;
+				break;
+			}
+			const name = found[2]!.toLowerCase();
+			// A browser keeps the first of a repeated attribute.
+			const repeated = names.has(name);
+			names.add(name);
+			if (!found[3]) continue;
+			const equalsEnd = part.lastIndex;
+			const quote = html[equalsEnd];
+			const quoted = quote === '"' || quote === "'";
+			const valueStart = quoted ? equalsEnd + 1 : equalsEnd;
+			let valueEnd: number;
+			if (quoted) {
+				valueEnd = html.indexOf(quote, valueStart);
+				if (valueEnd < 0) return;
+			} else {
+				unquoted.lastIndex = valueStart;
+				unquoted.exec(html);
+				valueEnd = unquoted.lastIndex;
+			}
+			const end = quoted ? valueEnd + 1 : valueEnd;
+			part.lastIndex = end;
+			if (repeated) continue;
+			tag.attributes.push({ name, start: equalsEnd - found[3].length - found[2]!.length, end, valueStart, valueEnd, quoted });
+		}
+		open.lastIndex = tag.end;
+		// A self-closed `<style/>` or `<title/>` is an empty one in an SVG.
+		if (RAW_TEXT_TAG.test(tag.name) && (tag.name === "script" || html[tag.end - 2] !== "/")) {
+			const close = new RegExp(`</${tag.name}(?=[\\s/>])`, "gi");
+			close.lastIndex = tag.end;
+			const closing = close.exec(html);
+			const closingEnd = closing ? html.indexOf(">", close.lastIndex) : -1;
+			if (!closing || closingEnd < 0) return;
+			tag.textEnd = closing.index;
+			tag.elementEnd = open.lastIndex = closingEnd + 1;
+		}
+		yield tag;
+	}
+}
+
+function applyEdits(html: string, edits: Edit[]): string {
+	let out = "";
+	let last = 0;
+	for (const edit of edits.sort((a, b) => a.start - b.start)) {
+		out += html.slice(last, edit.start) + edit.text;
+		last = edit.end;
+	}
+	return out + html.slice(last);
 }
 
 /** Keeps inlined text from closing the element it now sits in. */

@@ -4,6 +4,8 @@ import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
@@ -1746,17 +1748,18 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		if (event.type === "chat.activity") {
-			// What a V2 orchestrator told the user, and where the chat changed between V1 and V2: neither needs a turn.
-			const value = (eventPayload(event).activity ?? {}) as { id?: unknown; kind?: unknown; detail?: { event?: unknown; orchestratorMessage?: unknown } };
+			// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+			const value = (eventPayload(event).activity ?? {}) as { id?: unknown; kind?: unknown; summary?: unknown; detail?: { event?: unknown; orchestratorMessage?: unknown; action?: unknown; subagent?: unknown } };
+			const started = value.kind === "ao_action" && value.detail?.action === "session.spawned" && value.detail.subagent === true;
 			const told = value.kind === "system" && value.detail?.event === "orchestrator_message" ? cloudOrchestratorMessage(value.detail.orchestratorMessage) : undefined;
 			const switched = value.kind === "system" && (value.detail?.event === "orchestrator.v1" || value.detail?.event === "orchestrator.v2") ? value.detail.event : undefined;
-			if ((told || switched) && typeof value.id === "string") {
+			if ((told || switched || started) && typeof value.id === "string") {
 				const key = `${turnID ?? "session"}:${value.id}`;
 				if (activities.has(key)) continue;
 				const activity: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, ...(turnID ? { turnId: turnID } : {}), sequence: event.sequence, revision: 1,
-					activityKind: "system", status: "completed", summary: told?.text ?? "",
-					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : { event: switched }, createdAt: event.createdAt,
+					activityKind: started ? "ao_action" : "system", status: "completed", summary: told?.text ?? (typeof value.summary === "string" ? value.summary : ""),
+					detail: told ? { event: "orchestrator_message", orchestratorMessage: told } : started ? value.detail as ConversationActivity["detail"] : { event: switched }, createdAt: event.createdAt,
 				};
 				activities.set(key, activity);
 				items.push(activity);
@@ -3605,6 +3608,8 @@ export function CloudSessionChatSurface({
 			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: onSubagentsAvailableChange, models },
 		[models, onRevealSubagents, onSubagentsAvailableChange, subagentContainer],
 	);
+	const subagentSource = useCloudSubagents(client, session, Boolean(cloud && ready), readOnly, toSnapshot);
+	useCloudSubagentStarts(session, snapshot.items);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
 	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
@@ -3919,6 +3924,7 @@ export function CloudSessionChatSurface({
 		{accountSwitch.dialog}
 		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : null}
 		<ForkSessionContext.Provider value={session}>
+		<SubagentSourceContext.Provider value={subagentSource}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
 			onAddToSideChat={sideEnabled && sideBackend ? attachToSide : undefined}
@@ -4290,6 +4296,7 @@ export function CloudSessionChatSurface({
 			workspaceTabs={workspaceTabs}
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
+		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
 		</AdaptiveStreamPacingContext.Provider>
 		</CloudAttachmentSourceProvider>
