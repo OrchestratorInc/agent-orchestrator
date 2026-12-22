@@ -392,7 +392,12 @@ func (s *Service) tell(ctx context.Context, m domain.BotMention, status domain.B
 	if running {
 		origin = current.ID
 	}
-	key := strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID), string(status)}, ":")
+	// One key for every final outcome, so a retry after a failed settle replaces its notice.
+	outcome := "final"
+	if status == domain.BotReplyNeedsInput {
+		outcome = string(status)
+	}
+	key := strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID), outcome}, ":")
 	return s.chat.RecordBotReply(ctx, origin, key, domain.BotReply{
 		Name: m.TargetName, ProjectID: m.TargetProjectID, SessionID: m.TargetSessionID, Status: status, Text: text,
 	})

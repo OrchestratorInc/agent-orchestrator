@@ -26,6 +26,8 @@ type fakeChat struct {
 	silent    bool
 	locked    chan struct{}
 	relayIDs  []string
+	replyKeys []string
+	unconfirm error
 }
 
 func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
@@ -50,10 +52,11 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 	_, err = c.store.AppendUserMessage(ctx, conversation.ID, id, "gen", domain.ConversationMessage{
 		ID: uuid.NewString(), Text: text, Origin: domain.MessageOriginAutomation, ClientMessageID: clientMessageID,
 	}, turn, c.now)
-	return err
+	return errors.Join(err, c.unconfirm)
 }
 
-func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, _ string, reply domain.BotReply) error {
+func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, key string, reply domain.BotReply) error {
+	c.replyKeys = append(c.replyKeys, key)
 	c.replies = append(c.replies, reply)
 	return nil
 }
@@ -329,5 +332,33 @@ func TestUnrecordedMentionIsStillReported(t *testing.T) {
 	}
 	if len(f.chat.delivered) != 0 {
 		t.Fatalf("delivered %v", f.chat.delivered)
+	}
+}
+
+type failingSettle struct {
+	*sqlitestore.Store
+	failed bool
+}
+
+func (s *failingSettle) SettleBotMention(ctx context.Context, m domain.BotMention, state domain.BotMentionState, reply string) error {
+	if !s.failed {
+		s.failed = true
+		return errors.New("disk full")
+	}
+	return s.Store.SettleBotMention(ctx, m, state, reply)
+}
+
+func TestLaterOutcomeAfterAFailedSettleReplacesTheNotice(t *testing.T) {
+	f := newFixture(t)
+	f.service = botmention.New(botmention.Deps{
+		Store: &failingSettle{Store: f.store}, Chat: f.chat, Now: func() time.Time { return f.now },
+		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+	})
+	f.chat.unconfirm = errors.New("connection lost")
+	f.share(t, "m1")
+	f.chat.finish(f.target, domain.TurnStateCompleted, "The migration.")
+	f.service.RunPending(context.Background())
+	if len(f.chat.replyKeys) != 2 || f.chat.replyKeys[0] != f.chat.replyKeys[1] {
+		t.Fatalf("keys = %q", f.chat.replyKeys)
 	}
 }
