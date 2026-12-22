@@ -338,6 +338,8 @@ func TestMCPBrowserRunPreservesPartialOutputAndImagesOnScriptError(t *testing.T)
 		t.Fatalf("partial image = %+v", got.Content[1])
 	}
 	if got.Content[2].Type != "text" ||
+		!strings.HasPrefix(got.Content[2].Text, browserUntrustedBegin) ||
+		!strings.HasSuffix(got.Content[2].Text, browserUntrustedEnd) ||
 		!strings.Contains(got.Content[2].Text, "LocatorError: No element matched") ||
 		!strings.Contains(got.Content[2].Text, "at <eval> (repl.js:3:7)") {
 		t.Fatalf("error block = %+v", got.Content[2])

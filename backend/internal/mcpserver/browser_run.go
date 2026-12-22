@@ -305,7 +305,7 @@ func formatBrowserRunMCPResult(result map[string]any, code string, requestedRese
 	}
 
 	if !ok {
-		content = append(content, mcpText(formatBrowserRunErrorText(result)))
+		content = append(content, mcpText(fenceBrowserUntrustedContent(formatBrowserRunErrorText(result))))
 		return &mcp.CallToolResult{Content: content, IsError: true}
 	}
 
