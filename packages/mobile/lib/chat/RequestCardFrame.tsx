@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent, type ScrollViewInstance, type ViewInstance } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { Easing, LayoutAnimationConfig, SlideInLeft, SlideInRight, SlideOutLeft, SlideOutRight, useAnimatedReaction, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { rowDividerWidth } from "../divider";
 import { PAGE_SLIDE_MS } from "../motion";
@@ -67,7 +68,7 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	const titleHeight = titleScrolls || !title ? 0 : titleHeights[bodyKey];
 	const bodyHeight = scrolls ? bodyHeights[bodyKey] : 0;
 	const natural = titleHeight === undefined || bodyHeight === undefined ? undefined : titleHeight + bodyHeight;
-	const target = natural === undefined ? undefined : Math.min(natural, room) + around;
+	const target = natural === undefined ? undefined : Math.min(natural + around, maxHeight);
 	const clipped = natural !== undefined && natural > room + 1;
 
 	const height = useSharedValue(-1);
@@ -88,10 +89,20 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 			glide.moving.value = true;
 			glide.restsAt.value = Date.now() + PAGE_SLIDE_MS + PADDING_MS;
 		}
-		height.value = withSteadyTiming(target, { duration: PAGE_SLIDE_MS, easing: Easing.out(Easing.cubic) });
-		const landed = setTimeout(() => { if (glide) glide.moving.value = false; }, PAGE_SLIDE_MS + LANDING_MS);
+		let current = true;
+		let landing: ReturnType<typeof setTimeout> | undefined;
+		const landed = () => {
+			if (!current || !glide) return;
+			glide.restsAt.value = Date.now() + PADDING_MS;
+			landing = setTimeout(() => { glide.moving.value = false; }, LANDING_MS);
+		};
+		height.value = withSteadyTiming(target, { duration: PAGE_SLIDE_MS, easing: Easing.out(Easing.cubic) }, (finished) => {
+			"worklet";
+			if (finished) scheduleOnRN(landed);
+		});
 		return () => {
-			clearTimeout(landed);
+			current = false;
+			clearTimeout(landing);
 			if (glide) glide.moving.value = false;
 		};
 	}, [glide, height, keyboardHeight, page, reduceMotion, target]);

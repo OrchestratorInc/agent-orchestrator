@@ -34,6 +34,7 @@ vi.mock("react-native-gesture-handler", () => {
 	const fling = () => ({ direction: () => fling(), onEnd: () => fling(), runOnJS: () => fling() });
 	return { Directions: { LEFT: 2, RIGHT: 1 }, Gesture: { Fling: fling, Race: () => ({}) }, GestureDetector: ({ children }: { children: unknown }) => children };
 });
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-reanimated", () => {
 	const slide = { duration: () => ({}) };
 	return {
