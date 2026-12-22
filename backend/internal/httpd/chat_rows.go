@@ -136,6 +136,8 @@ type chatRowsFrame struct {
 	// From is the floor: the frame speaks for every row above it. A row the
 	// client holds above it that is neither sent nor removed is unchanged.
 	From int64 `json:"from,omitempty"`
+	// Oldest is the oldest sequence on the page a sync was read from.
+	Oldest int64 `json:"oldest,omitempty"`
 	// Set holds the page fields that changed, as the page spells them; Unset the
 	// ones the page no longer carries.
 	Set        map[string]json.RawMessage `json:"set,omitempty"`
@@ -151,7 +153,7 @@ type chatRowsFrame struct {
 	RowsDigest string `json:"rowsDigest,omitempty"`
 	// Page is the whole live page for mode "page".
 	Page json.RawMessage `json:"page,omitempty"`
-	// Reason says why a page or an error was sent, for logs and tests.
+	// Reason says why a page or an error was sent. After plan or too_large the client keeps its older pages.
 	Reason string `json:"reason,omitempty"`
 	Code   string `json:"code,omitempty"`
 }
@@ -480,6 +482,7 @@ func (c *chatRowsChat) sync(ctx context.Context, reader chatPageReader, id domai
 		return json.Marshal(frame)
 	}
 	frame.Set = read.envelope
+	frame.Oldest = page.OldestSequence
 	frame.RowsDigest = c.rowsDigest()
 	// A client that already holds these rows says so; it gets the page fields
 	// and turns only.
