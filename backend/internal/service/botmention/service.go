@@ -204,7 +204,7 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		if err == nil {
 			relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
 			err = s.chat.RelaySharedChatTurn(relay, mention.TargetSessionID, sharedText(mention, plan.mentions, text),
-				deliveryIDPrefix+mention.ClientMessageID, mention.OriginName)
+				deliveryID(mention), mention.OriginName)
 			if errors.Is(relay.Err(), context.DeadlineExceeded) {
 				failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
 			}
@@ -221,6 +221,11 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// deliveryID includes the origin, since two chats may send with the same client message id.
+func deliveryID(m domain.BotMention) string {
+	return deliveryIDPrefix + string(m.OriginSessionID) + ":" + m.ClientMessageID
 }
 
 func sharedText(mention domain.BotMention, all []domain.BotMention, text string) string {
@@ -295,7 +300,7 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 	if !running {
 		session.ID = m.TargetSessionID
 	}
-	turnID, found, err := s.store.BotMentionTurn(ctx, session.ID, deliveryIDPrefix+m.ClientMessageID)
+	turnID, found, err := s.store.BotMentionTurn(ctx, session.ID, deliveryID(m))
 	if err != nil {
 		return err
 	}

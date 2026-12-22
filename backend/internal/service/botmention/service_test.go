@@ -24,6 +24,7 @@ type fakeChat struct {
 	replies   []domain.BotReply
 	refuse    error
 	silent    bool
+	relayIDs  []string
 }
 
 func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
@@ -40,6 +41,7 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 	}
 	turn := uuid.NewString()
 	c.delivered[id], c.turns[id] = text, turn
+	c.relayIDs = append(c.relayIDs, clientMessageID)
 	_, err = c.store.AppendUserMessage(ctx, conversation.ID, id, "gen", domain.ConversationMessage{
 		ID: uuid.NewString(), Text: text, Origin: domain.MessageOriginAutomation, ClientMessageID: clientMessageID,
 	}, turn, c.now)
@@ -191,6 +193,23 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 			t.Fatalf("replies = %+v", f.chat.replies)
 		}
 	})
+}
+
+func TestTwoChatsReusingAMessageIDDeliverSeparately(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	must(t, f.store.UpsertProject(ctx, domain.ProjectRecord{ID: "docs", Path: "/repo/docs", RegisteredAt: f.now}))
+	other, err := f.store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "docs", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: f.now}, CreatedAt: f.now, UpdatedAt: f.now,
+	})
+	must(t, err)
+	f.share(t, "m1")
+	f.origin = other.ID
+	f.share(t, "m1")
+	if len(f.chat.relayIDs) != 2 || f.chat.relayIDs[0] == f.chat.relayIDs[1] {
+		t.Fatalf("relay ids = %v, want two different", f.chat.relayIDs)
+	}
 }
 
 func TestMentionUsesTheNameTheUserSees(t *testing.T) {
