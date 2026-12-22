@@ -464,8 +464,8 @@ type Workspace interface {
 
 // WorkspaceTransfer moves a session's git state between machines in a git bundle.
 type WorkspaceTransfer interface {
-	// CheckTransfer refuses a worktree whose work BundleTransfer cannot carry.
-	CheckTransfer(ctx context.Context, info WorkspaceInfo) error
+	// CheckTransfer refuses a worktree BundleTransfer cannot carry and names its checked-out branch.
+	CheckTransfer(ctx context.Context, info WorkspaceInfo) (string, error)
 	// BundleTransfer writes to bundlePath what origin may not have of the
 	// worktree's work: unpushed commits and, at remotePreservedRef, the
 	// uncommitted work with what is staged beside it. It returns the branch
@@ -585,6 +585,10 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
+	// ErrWalledHarness refuses a walled session for an agent other than Claude.
+	ErrWalledHarness = errors.New("walled sessions run only Claude")
+	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
+	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.
@@ -655,8 +659,8 @@ var (
 	ErrTransferLFS = errors.New("workspace: Git LFS files are not pushed")
 	// ErrTransferFetch is returned when the moved work cannot be read from origin.
 	ErrTransferFetch = errors.New("workspace: could not bring in the moved work")
-	// ErrDetachedHead is returned when a moved session's worktree is not on its branch.
-	ErrDetachedHead = errors.New("workspace: worktree is not on its branch")
+	// ErrDetachedHead is returned when a moved session's worktree has no branch checked out.
+	ErrDetachedHead = errors.New("workspace: worktree has no branch checked out")
 	// ErrRuntimePrerequisite reports a missing host prerequisite for the selected
 	// runtime before a session can be created.
 	ErrRuntimePrerequisite = errors.New("runtime: prerequisite missing")
@@ -743,6 +747,8 @@ type WorkspaceConfig struct {
 	// StartPoint creates a fresh branch at this commit instead of the base
 	// branch. Session forks use it to start at the source's HEAD.
 	StartPoint string
+	// Walled places the worktree in the sandbox's folder.
+	Walled bool
 }
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.

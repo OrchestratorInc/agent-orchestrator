@@ -875,6 +875,15 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			plan = s.validateNPMUpdateTarget(ctx, plan, plannedPrefix)
 		}
 	}
+	if target == TargetGrok && baseline != nil {
+		installed, ok := baseline.scheme.parse(baseline.version)
+		if latest, valid := baseline.scheme.parse(baseline.latest); !ok || !valid || latest.core[0] != installed.core[0] {
+			baseline.latest = ""
+		}
+		if approved, valid := baseline.scheme.parse(expected); expected != "" && (!ok || !valid || approved.core[0] != installed.core[0]) {
+			return Job{}, ErrUpdateVersion
+		}
+	}
 	if operation == AgentOperationUpdate && expected != "" {
 		if baseline == nil {
 			baseline = &installedBaseline{target: target, scheme: versionSchemeFor(target)}
@@ -1425,13 +1434,42 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		return
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
+	defer cancel()
+	out := &capturedOutput{max: maxOutputBytes}
+	interrupted := func() bool {
+		if ctx.Err() == context.DeadlineExceeded {
+			s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
+			return true
+		}
+		if ctx.Err() == context.Canceled {
+			s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+			return true
+		}
+		return false
+	}
+	var grokEnv []string
+	if operation == AgentOperationUpdate && plan.Target == TargetGrok && plan.Method == "official-installer" && baseline != nil && baseline.path != "" {
+		current, err := s.verifier.Verify(ctx, TargetGrok)
+		if interrupted() {
+			return
+		}
+		version, ok := baseline.scheme.find(installedVersionText(TargetGrok, current.ResolvedPath, current.Output))
+		legacyRepair := plan.Script != nil && strings.HasPrefix(baseline.version, "1.") && (err != nil || !ok) && (!ok || version.core[0] == 1)
+		if current.ResolvedPath != baseline.path || !legacyRepair && (err != nil || !ok || version.display != baseline.version) {
+			s.finishAgentJob(job, StatusFailed, "", "Could not confirm the same Grok installation. Refresh and retry the update.", "")
+			return
+		}
+		if s.goos == "windows" && version.core[0] == 2 && plan.Script != nil {
+			grokEnv = plan.Script.Env
+			plan.Script = nil
+			plan.Command = []string{baseline.path, "update"}
+		}
+	}
 	plan = plan.withLinkedOpenCodeV1()
 	s.mu.Lock()
 	job.Command = displayCommand(plan)
 	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
-	defer cancel()
-	out := &capturedOutput{max: maxOutputBytes}
 	outputWriter := io.Writer(out)
 	var devinOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
@@ -1472,6 +1510,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	} else {
 		if plan.Method == "official-installer" {
 			env = append(env, vendorUpdateEnv[plan.Target]...)
+			env = append(env, grokEnv...)
 		}
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
@@ -1504,12 +1543,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	stopProgress()
-	if ctx.Err() == context.DeadlineExceeded {
-		s.finishAgentJob(job, StatusFailed, out.String(), fmt.Sprintf("%s timed out after %s", operation, s.installTimeout), "")
-		return
-	}
-	if ctx.Err() == context.Canceled {
-		s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
+	if interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()

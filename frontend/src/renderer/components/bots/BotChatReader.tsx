@@ -7,7 +7,7 @@ import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
 import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -27,6 +27,8 @@ export type BotChatReaderProps = {
 	timelineStart?: ReactNode;
 	setupActive: boolean;
 	hideStartup: boolean;
+	/** Called once the chat has something to read, while a loader covers it. */
+	onSetUp?: () => void;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
 	connectorsContainer?: HTMLDivElement | null;
 	subagentContainer?: HTMLDivElement | null;
@@ -36,6 +38,8 @@ export type BotChatReaderProps = {
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
+	/** Opens a web link in the rail's Browser tab. */
+	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 };
 
 /**
@@ -44,7 +48,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
@@ -75,13 +79,14 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 				<BubbleReplies.Provider value={style === "bubbles"}>
 				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
+					<ReportChatSetUp.Provider value={onSetUp}>
 					{/* Every message goes straight to the bot: none waits in a queue. */}
 					<SendsDirectly.Provider value>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
 						<div className="contents" data-testid="bot-chat-no-drag" data-bot-bubbles={style === "bubbles" && botBubbleColorVar(bot.color) ? "" : undefined} style={{ "--bot-bubble": botBubbleColorVar(bot.color) } as CSSProperties} onDragStart={keepInPlace}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
-							<CloudSessionChatSurface key={home.id} session={home} {...chat} />
+							<CloudSessionChatSurface key={home.id} session={home} {...chat} onOpenLinkInBrowser={onOpenLinkInBrowser} />
 						) : (
 							<SessionChatSurface
 								key={home.id}
@@ -90,6 +95,7 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 								assetBaseUrl={hostBase}
 								daemonReady={hostId ? Boolean(hostBase) : undefined}
 								{...chat}
+								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
 								subagentContainer={subagentContainer}
 								onRevealSubagents={onRevealSubagents}
@@ -99,6 +105,7 @@ export function BotChatReader({ style, bot, hostId, home, assistantMessageTimes,
 						)}
 						</div>
 					</SendsDirectly.Provider>
+					</ReportChatSetUp.Provider>
 					</HideLiveStartup.Provider>
 				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>

@@ -4,7 +4,6 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -100,6 +99,7 @@ import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } fr
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
@@ -190,6 +190,7 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -976,9 +977,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const orchestratorOrder = useSidebarViewStore((state) => state.orchestratorOrder);
 	const orchestratorActivityAt = useSidebarViewStore((state) => state.orchestratorActivityAt);
 	const orchestratorSort = useSidebarViewStore((state) => state.orchestratorSort);
+	const pinnedOrchestratorIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
 	const listedBots = useMemo(
-		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }),
-		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt],
+		() => sidebarOrchestrators(projectWorkspaces, remoteWorkspaces, { orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }),
+		[projectWorkspaces, remoteWorkspaces, orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds],
 	);
 	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
@@ -1437,7 +1439,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							orchestrators={!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
 								activeSessionId={selection.activeSessionId}
-								avatars={projectAvatars}
 								onOpenSettings={(projectId, cloudOrgId, hostId) =>
 									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
 								listed={listedBots}
@@ -2650,7 +2651,6 @@ function OrchestratorsSection({
 	listed,
 	remoteProjects,
 	selection,
-	avatars,
 	activeSessionId,
 	onOpenSettings,
 }: {
@@ -2658,7 +2658,6 @@ function OrchestratorsSection({
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
-	avatars: ReadonlyMap<string, string>;
 	activeSessionId?: string;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
@@ -2670,6 +2669,8 @@ function OrchestratorsSection({
 	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
 	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
 	const setOrchestratorOrder = useSidebarViewStore((state) => state.setOrchestratorOrder);
+	const pinnedIds = useSidebarViewStore((state) => state.pinnedOrchestratorIds);
+	const setOrchestratorPinned = useSidebarViewStore((state) => state.setOrchestratorPinned);
 	const listedIds = useMemo(() => listed.map((project) => sessionUiKey(project.id, project.hostId)), [listed]);
 	const sensors = useReorderSensors();
 	const dragClickGuard = usePostDragClickGuard();
@@ -2704,7 +2705,8 @@ function OrchestratorsSection({
 		const activeId = String(active.id);
 		dragClickGuard.markDragEnded(activeId);
 		clearDropTransitionFrame();
-		if (!over) {
+		// Pins keep their pin order, so a drop on or among them glides home.
+		if (!over || pinnedIds.includes(activeId) || pinnedIds.includes(String(over.id))) {
 			setListDragging(false);
 			setDropTransitionDisabledId(null);
 			return;
@@ -2719,7 +2721,7 @@ function OrchestratorsSection({
 			dropTransitionFrameRef.current = null;
 			setDropTransitionDisabledId(null);
 		});
-	}, [clearDropTransitionFrame, dragClickGuard, listedIds, setOrchestratorOrder]);
+	}, [clearDropTransitionFrame, dragClickGuard, listedIds, pinnedIds, setOrchestratorOrder]);
 
 	const onDragCancel = useCallback(() => {
 		clearDropTransitionFrame();
@@ -2785,7 +2787,6 @@ function OrchestratorsSection({
 								return (
 									<SortableOrchestratorListRow
 										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
-										avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
 										consumeDragClick={dragClickGuard.consumeClick}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
@@ -2793,8 +2794,10 @@ function OrchestratorsSection({
 										listIsDragging={listDragging}
 										onActivity={touchOrchestrator}
 										onOpenSettings={onOpenSettings}
+										onPinnedChange={setOrchestratorPinned}
 										onRemove={handleRowRemove}
 										optimisticActivityAt={orchestratorActivityAt[key]}
+										pinned={pinnedIds.includes(key)}
 										project={project}
 									/>
 								);
@@ -2969,12 +2972,13 @@ function SessionsSectionHeader({
 
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project,
-	avatarUrl,
 	activeSessionId,
 	optimisticActivityAt,
 	onActivity,
 	onOpenSettings,
 	onRemove,
+	pinned,
+	onPinnedChange,
 	consumeDragClick,
 	listIsDragging,
 	dropTransitionDisabled,
@@ -2982,12 +2986,13 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 }: {
 	project: BotWorkspace;
 	hostLabel?: string;
-	avatarUrl?: string;
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
+	pinned: boolean;
+	onPinnedChange: (projectKey: string, pinned: boolean) => void;
 	consumeDragClick: (id: string) => boolean;
 	listIsDragging: boolean;
 	dropTransitionDisabled: boolean;
@@ -3002,14 +3007,15 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	return (
 		<OrchestratorListRow
 			activeSessionId={activeSessionId}
-			avatarUrl={avatarUrl}
 			consumeDragClick={consumeDragClick}
 			hostLabel={hostLabel}
 			listIsDragging={listIsDragging}
 			onActivity={onActivity}
 			onOpenSettings={onOpenSettings}
+			onPinnedChange={onPinnedChange}
 			onRemove={onRemove}
 			optimisticActivityAt={optimisticActivityAt}
+			pinned={pinned}
 			project={project}
 			reorder={reorder}
 		/>
@@ -3019,12 +3025,13 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 /** One Orchestrators row: the project's icon and name, opening its orchestrator. */
 const OrchestratorListRow = memo(function OrchestratorListRow({
 	project,
-	avatarUrl,
 	activeSessionId,
 	optimisticActivityAt,
 	onActivity,
 	onOpenSettings,
 	onRemove,
+	pinned,
+	onPinnedChange,
 	consumeDragClick,
 	listIsDragging = false,
 	reorder,
@@ -3033,13 +3040,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	project: BotWorkspace;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
-	avatarUrl?: string;
 	/** Two lines: latest message preview under the orchestrator's name. */
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 	onRemove: (projectId: string) => void;
+	pinned: boolean;
+	onPinnedChange: (projectKey: string, pinned: boolean) => void;
 	consumeDragClick?: (id: string) => boolean;
 	listIsDragging?: boolean;
 	reorder?: SessionReorder;
@@ -3057,6 +3065,19 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const bot = project.identity;
 	const botViewActive = useProjectBotViewActive(project, true);
 	const openBotView = useOpenProjectBotView(project);
+	const queryClient = useQueryClient();
+	const chatReadTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(chatReadTimerRef.current), []);
+	const readChat = () => {
+		clearTimeout(chatReadTimerRef.current);
+		if (!orchestrator || project.hostId || botViewActive) return;
+		if (queryClient.getQueryState(conversationQueryKey(orchestrator.id))?.isInvalidated) refreshLocalConversationOnce(queryClient, orchestrator.id);
+		else void readChatAhead(queryClient, orchestrator.id, orchestrator);
+	};
+	const readChatWhenResting = () => {
+		clearTimeout(chatReadTimerRef.current);
+		chatReadTimerRef.current = setTimeout(readChat, CHAT_PREFETCH_REST_MS);
+	};
 	const sessionOpen = Boolean(orchestrator && orchestrator.id === activeSessionId);
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
@@ -3112,6 +3133,12 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 		},
 		[setPreviewRow, setSortableNode],
 	);
+	const pinLabel = pinned ? t("shell.unpinProject") : t("shell.pinProject");
+	const togglePinned = () => onPinnedChange(rowKey, !pinned);
+	const restingMarkClass = cn(
+		showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
+		menuOpen && "invisible",
+	);
 
 	return (
 		<ContextMenu
@@ -3154,6 +3181,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								data-orchestrator-open=""
 								data-telemetry-id="sidebar.orchestrator_row"
 								{...(reorder?.listeners ?? {})}
+								onPointerDown={(event) => {
+									reorder?.listeners?.onPointerDown?.(event);
+									readChat();
+								}}
+								onMouseEnter={readChatWhenResting}
+								onMouseMove={readChatWhenResting}
+								onMouseLeave={() => clearTimeout(chatReadTimerRef.current)}
+								onFocus={readChat}
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;
 									preview.hide();
@@ -3179,12 +3214,13 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								className="pointer-events-none absolute inset-y-1.5 right-2 z-[1] flex flex-col items-end justify-center gap-0.5"
 								data-orchestrator-meta=""
 							>
-								{displayTimeIso ? (
+								{pinned ? (
+									<Pin aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", restingMarkClass)} data-orchestrator-pin-mark="" />
+								) : displayTimeIso ? (
 									<time
 										className={cn(
 											"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-muted-foreground",
-											showRowActions && "group-hover/orch-row:invisible [[data-orchestrator-row]:has(>[data-orchestrator-menu]:focus-visible)>[data-orchestrator-meta]>&]:invisible",
-											menuOpen && "invisible",
+											restingMarkClass,
 										)}
 										data-session-message-age=""
 										dateTime={displayTimeIso}
@@ -3230,6 +3266,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									</Button>
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end" className="min-w-40">
+									<DropdownMenuItem onSelect={togglePinned}>{pinLabel}</DropdownMenuItem>
 									{!project.standaloneAgent ? (
 										<DropdownMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 											{t("shell.orchestratorSettings")}
@@ -3251,12 +3288,20 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						sideOffset={12}
 						{...preview.contentProps}
 					>
-						<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} hostLabel={hostLabel} orchestrator={orchestrator} project={project} />
+						<OrchestratorPreviewCard
+							activity={activity}
+							bot={bot}
+							hostLabel={hostLabel}
+							orchestrator={orchestrator}
+							project={project}
+							working={busy || isSessionRowWorkingIndicator(indicator)}
+						/>
 					</HoverCardContent>
 				) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
 				<ContextMenuContent className="min-w-40">
+					<ContextMenuItem onSelect={togglePinned}>{pinLabel}</ContextMenuItem>
 					{!project.standaloneAgent ? (
 						<ContextMenuItem onSelect={() => onOpenSettings(project.id, project.cloudOrgId, project.hostId)}>
 							{t("shell.orchestratorSettings")}
@@ -3273,20 +3318,22 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 const ORCHESTRATOR_PREVIEW_WORKERS = 3;
 
 /**
- * An orchestrator row's hover card: the project, the orchestrator's title,
- * what it is doing, where it runs and which agent runs it, then the project's
- * running workers, newest first. Read from the sidebar's own workspace data,
- * so it opens on its final contents.
+ * An orchestrator row's hover card: the bot's face and name, what it is doing,
+ * where it runs and which agent runs it, then the project's running workers,
+ * newest first. Read from the sidebar's own workspace data, so it opens on its
+ * final contents.
  */
 function OrchestratorPreviewCard({
 	project,
-	avatarUrl,
+	bot,
+	working,
 	orchestrator,
 	activity,
 	hostLabel,
 }: {
 	project: WorkspaceSummary;
-	avatarUrl?: string;
+	bot: { name: string; color: string };
+	working: boolean;
 	orchestrator?: WorkspaceSession;
 	activity: string;
 	/** The connected machine it runs on, when not this computer. */
@@ -3298,25 +3345,24 @@ function OrchestratorPreviewCard({
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	return (
 		<div className="flex flex-col gap-3 p-3" data-orchestrator-preview="">
-			<div className="flex min-w-0 flex-col gap-1">
-				<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-					<ProjectIcon avatarUrl={avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.path || project.id} />
-					<span className="truncate">{project.name}</span>
-				</span>
-				<span className="truncate text-sm text-foreground">{orchestrator?.title || t("shell.orchestrator")}</span>
-				<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
-					<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
-					<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
-						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
-						{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
-					</span>
-					{orchestrator ? (
-						<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
-							<AgentAvatar className="size-icon-xs! shrink-0" decorative provider={orchestrator.provider} />
-							<span className="truncate">{agentLabel(orchestrator.provider)}</span>
+			<div className="flex min-w-0 items-center gap-2.5">
+				<BotMascot color={bot.color} size="md" working={working} />
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<span className="truncate text-sm text-foreground" data-orchestrator-preview-name="">{bot.name}</span>
+					<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
+						<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+						<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
+							{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
+							{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
 						</span>
-					) : null}
-				</span>
+						{orchestrator ? (
+							<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
+								<AgentAvatar className="size-icon-xs! shrink-0" decorative provider={orchestrator.provider} />
+								<span className="truncate">{agentLabel(orchestrator.provider)}</span>
+							</span>
+						) : null}
+					</span>
+				</div>
 			</div>
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
@@ -4338,6 +4384,7 @@ const SessionRow = memo(function SessionRow({
 				{shimmer ? <span aria-hidden="true" className={cn("sidebar-working-shimmer", indicator === "fixing_ci" && "sidebar-working-shimmer--validating")}><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+			{session.cloudOrigin ? <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-caption">{t("session.cloudOrigin.badge")}</Badge> : null}
 			{cloud && !detailed ? <CloudMark /> : null}
 			</>
 	);
@@ -4451,7 +4498,7 @@ const SessionRow = memo(function SessionRow({
 							aria-keyshortcuts="F2"
 							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
-							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+							aria-label={t("shell.openSession", { title: [session.title, hostLabel, session.cloudOrigin ? t("session.cloudOrigin.badge") : undefined, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
 								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// Detailed rows stack the title over a second line, centred: the
@@ -4823,6 +4870,7 @@ function FooterAppMenu({
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	const signedIn = configured && status === "authenticated";
 	const canSignIn = configured && status === "unauthenticated";
 	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : canSignIn ? t("shell.signIn") : t("shell.settings");
@@ -4844,14 +4892,14 @@ function FooterAppMenu({
 						>
 							{signedIn ? (
 								<>
-									<AccountAvatar size="sm" user={session?.user} />
-									<span className="truncate">{accountName(session?.user)}</span>
+									<AccountAvatar size="sm" user={user} />
+									<span className="truncate">{accountName(user)}</span>
 								</>
 							) : canSignIn ? t("shell.signIn") : <User aria-hidden="true" />}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side="top">{signedIn ? accountName(session?.user) : label}</TooltipContent>
+				<TooltipContent side="top">{signedIn ? accountName(user) : label}</TooltipContent>
 			</Tooltip>
 			<DropdownMenuContent side="top" align="end" sideOffset={8} collisionPadding={8} className="w-56" data-footer-app-menu="">
 				{signedIn ? (
@@ -4890,34 +4938,6 @@ function FooterAppMenu({
 			{signOutDialog}
 		</DropdownMenu>
 		</span>
-	);
-}
-
-/** The account menu's header: avatar, name, plan and email. */
-function CloudAccountMenuHeader() {
-	const { session } = useCloudSession();
-	// The plan badge is self-serve billing only; a contract org has no plan to show.
-	const billing = useCloudBilling();
-	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
-	const name = accountName(session?.user);
-	const email = session?.user.email;
-	return (
-		<div className="flex items-center gap-2.5 px-2 py-1.5">
-			<AccountAvatar size="lg" user={session?.user} />
-			<div className="flex min-w-0 flex-1 flex-col leading-tight">
-				<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-					<span className="break-words">{name}</span>
-					{plan ? (
-						<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
-							{plan}
-						</span>
-					) : null}
-				</span>
-				{email && email !== name ? (
-					<span className="break-all text-caption text-muted-foreground">{email}</span>
-				) : null}
-			</div>
-		</div>
 	);
 }
 
@@ -4976,101 +4996,12 @@ function useConfirmedCloudSignOut() {
 	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
-/** The signed-in person's name, falling back to their email. */
-function accountName(user: { displayName?: string; email?: string } | undefined): string {
-	const display = user?.displayName?.trim();
-	if (display && display !== user?.email) return display;
-	return user?.email ?? "Orchestrator Cloud";
-}
-
-// Every account avatar shows the same picture, so one that loads tells the
-// others to retry a load that failed: the footer's avatar lives as long as the
-// window, and opening the account menu draws the picture again.
-const accountAvatarLoads = new EventTarget();
-
-/**
- * The profile picture from the sign-in provider, over the person's initials,
- * which stay while the picture loads and when it cannot. A failed load is
- * retried when the network comes back or another copy of the picture loads.
- */
-function AccountAvatar({
-	size = "md",
-	user,
-}: {
-	size?: "md" | "sm" | "lg";
-	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
-}) {
-	const url = user?.avatarUrl;
-	const [loadedUrl, setLoadedUrl] = useState<string>();
-	const [failedUrl, setFailedUrl] = useState<string>();
-	useEffect(() => {
-		if (!failedUrl) return;
-		const retry = () => setFailedUrl(undefined);
-		window.addEventListener("online", retry);
-		accountAvatarLoads.addEventListener(failedUrl, retry);
-		return () => {
-			window.removeEventListener("online", retry);
-			accountAvatarLoads.removeEventListener(failedUrl, retry);
-		};
-	}, [failedUrl]);
-	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
-	const showImage = Boolean(url) && failedUrl !== url;
-	const loaded = showImage && loadedUrl === url;
-	const markLoaded = (loadedSrc: string) => {
-		setLoadedUrl(loadedSrc);
-		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
-	};
-	const image = showImage && url ? (
-		<img
-			key={url}
-			src={url}
-			alt=""
-			aria-hidden="true"
-			referrerPolicy="no-referrer"
-			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
-			onLoad={() => markLoaded(url)}
-			onError={() => {
-				setLoadedUrl(undefined);
-				setFailedUrl(url);
-			}}
-			// A cached picture can finish before React attaches onLoad.
-			ref={(node) => {
-				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
-			}}
-		/>
-	) : null;
-	return (
-		<span className="relative inline-grid shrink-0 place-items-center">
-			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
-			{image}
-		</span>
-	);
-}
-
-function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
-	const source = accountName(user);
-	const initials = source.includes("@")
-		? source.charAt(0).toUpperCase()
-		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
-	if (!initials) {
-		return size === "lg" ? (
-			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-sm">
-				<User />
-			</span>
-		) : <User aria-hidden="true" />;
-	}
-	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
-			{initials}
-		</span>
-	);
-}
-
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -5089,7 +5020,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={session?.user} />
+								<AccountAvatar user={user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>
