@@ -1827,6 +1827,29 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText(/The seconds fix is ready for review/)).not.toBeInTheDocument();
 	});
 
+	it("draws the link of a tell that an older daemon cut inside it", () => {
+		const turn = "t8";
+		const orchestratorMessage = { kind: "tell" as const, text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png).\n\nThe V2 pickers changed." };
+		const all: ConversationItem[] = [
+			...items,
+			automation(turn, 8, "Why you woke: Green preview finished. Your watch was waiting for this.\nWake key: wk_8"),
+			{ kind: "activity", id: "t8-told", turnId: turn, sequence: 82, revision: 0, activityKind: "system", status: "completed", summary: orchestratorMessage.text, detail: { event: "orchestrator_message", orchestratorMessage }, createdAt: at(8) },
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const told = container.querySelector("[data-orchestrator-message]")!;
+		expect(told.textContent).toContain("before and after");
+		expect(told.textContent).not.toMatch(/\]\(|ao:\/\/|…/);
+		expect(screen.getByText("The V2 pickers changed.")).toBeInTheDocument();
+	});
+
 	it("hides a wake's reply in the orchestrator page's chat, which drops AO's prompts before grouping", () => {
 		const turn = "t8";
 		const all: ConversationItem[] = [
