@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items } from "./orchestratorChat";
+import { isBareOrchestratorTurn, isDaemonLead, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 let sequence = 0;
@@ -123,5 +123,43 @@ describe("isBareOrchestratorTurn", () => {
 		expect(isBareOrchestratorTurn([tell("t", "x")])).toBe(true);
 		expect(isBareOrchestratorTurn([tell("t", "x"), message("user", "human", "y", "t")])).toBe(false);
 		expect(isBareOrchestratorTurn([])).toBe(false);
+	});
+});
+
+describe("saidInOrchestratorChat", () => {
+	it("keeps what is said and what waits on the user, and drops the steps of the work", () => {
+		const reply = message("assistant", "provider", "On it.", "t");
+		const steer = activity("system", { event: "steer", text: "also CI" }, "t");
+		const spawned = activity("ao_action", { action: "session.spawned" }, "t");
+		const error = activity("error", {}, "t", "boom");
+		const waiting = { ...activity("approval", {}, "t"), status: "pending" as const };
+		const question = activity("user_input", {}, "t");
+		const compacted = activity("system", { event: "compaction" }, "t");
+		const items: ConversationItem[] = [
+			message("user", "human", "Ship it", "t"), message("assistant", "provider", "  ", "t"), reply,
+			activity("command", { command: "npm test" }, "t"), activity("mcp_tool", {}, "t"), activity("file_change", {}, "t"), activity("reasoning", {}, "t"), activity("plan", { event: "plan" }, "t"),
+			steer, spawned, activity("ao_action", { action: "session.spawned", routine: true }, "t"), error, waiting, activity("approval", {}, "t"), question,
+			compacted, { ...compacted, id: "running", status: "running" },
+		];
+		expect(ids(items.filter(saidInOrchestratorChat))).toEqual(ids([items[0]!, reply, steer, spawned, error, waiting, question, compacted]));
+	});
+});
+
+describe("orchestratorWorkingWords", () => {
+	const words = (step?: ConversationActivity, state = {}) => orchestratorWorkingWords([], { step, blocked: false, writing: false, ...state });
+	it("names the kind of work, never the command or the file", () => {
+		expect(words()).toEqual({ text: "Thinking", resting: false });
+		expect(words(undefined, { writing: true }).text).toBe("Working on it");
+		expect(words({ ...activity("command", { command: "npm test" }), status: "running" }).text).toBe("Checking that it works");
+		expect(words({ ...activity("command", { command: "./deploy --secret=x" }), status: "running" }).text).toBe("Working on it");
+		expect(words({ ...activity("file_change", { files: [] }), status: "running" }).text).toBe("Making the change");
+	});
+	it("rests its face while it only waits", () => {
+		expect(words(undefined, { blocked: true })).toEqual({ text: "Waiting on you", resting: true });
+		expect(words({ ...activity("command", { command: "sleep 30" }), status: "running" })).toEqual({ text: "Waiting for the session", resting: true });
+	});
+	it("says it is compacting while it is", () => {
+		const compacting = { ...activity("system", { event: "compaction" }), status: "running" as const };
+		expect(orchestratorWorkingWords([compacting], { blocked: false, writing: false }).text).toBe("Compacting conversation");
 	});
 });

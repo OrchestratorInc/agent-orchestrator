@@ -1,10 +1,17 @@
 import { createContext, useContext } from "react";
+import type { BotCharacter } from "../../../shared/orchestrator/bot-look";
 
 export type OrchestratorChat = {
 	/** The chat is a V2 orchestrator's: wake turns are hidden and its messages draw as replies. */
 	v2: boolean;
 	/** The person's bubble colour in its chat (the orchestrator's, darkened for white text), when it has one. */
 	tint?: string;
+	/**
+	 * Its name and face, when the app shows it as an orchestrator. The chat then
+	 * reads as the desktop's: replies in bubbles, its face in place of the live
+	 * steps, and every message going straight in.
+	 */
+	face?: { name: string; look: string; character: BotCharacter };
 };
 
 export const OrchestratorChatContext = createContext<OrchestratorChat>({ v2: false });
@@ -12,3 +19,6 @@ export const OrchestratorChatContext = createContext<OrchestratorChat>({ v2: fal
 export function useOrchestratorChat(): OrchestratorChat {
 	return useContext(OrchestratorChatContext);
 }
+
+/** Whether the turn being drawn is one of an orchestrator's, in bubbles; its chat from before it became one is not. */
+export const OrchestratorTurnContext = createContext(false);

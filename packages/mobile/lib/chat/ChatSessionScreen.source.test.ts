@@ -28,7 +28,7 @@ describe("active turn controls", () => {
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
 		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
-		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments:");
 		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});

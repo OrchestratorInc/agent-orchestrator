@@ -41,8 +41,10 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { OrchestratorEraMarker, OrchestratorMessageRow } from "./OrchestratorMessage";
-import { useOrchestratorChat } from "./orchestratorChatContext";
-import { isBareOrchestratorTurn, orchestratorEraMarker, orchestratorMessageOf, orchestratorV2Items } from "./orchestratorChat";
+import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChatContext";
+import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
+import { isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat } from "./orchestratorChat";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
 import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
@@ -595,6 +597,12 @@ function Timeline({
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
 	}, [anchor, orchestrator.v2, sentTurnId, snapshot]);
+	// What its chat held before it became an orchestrator keeps the look it had.
+	const beforeOrchestrator = useMemo(() => {
+		if (!orchestrator.face) return undefined;
+		const eras = orchestratorEras(items, true);
+		return new Set(items.filter((_, index) => !eras[index]).map((item) => item.id));
+	}, [items, orchestrator.face]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -984,7 +992,7 @@ function Timeline({
 		return (
 			<View style={styles.timelineWrap}>
 				<View style={[styles.list, styles.content, { paddingTop: space.md + underHeader + topInset }]}>
-					<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
+					<StartupStatus startup={startup} />
 				</View>
 			</View>
 		);
@@ -1038,7 +1046,7 @@ function Timeline({
 	const placement = startupPlacement(groups, openingTurnId, Boolean(startup?.visible));
 	// A checklist no loaded turn can host sits at the live edge instead.
 	const standaloneStartup = placement === "standalone" && startup ? (
-		<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
+		<StartupStatus startup={startup} />
 	) : null;
 	const olderControl = snapshot.hasMoreBefore ? (
 		<Pressable
@@ -1178,6 +1186,7 @@ function Timeline({
 								answeredBelow={answeredBelow}
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
+								bubbles={Boolean(beforeOrchestrator && !beforeOrchestrator.has(group.items[0]?.id ?? ""))}
 								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
 								roomItem={group.key === roomKey ? roomItem : undefined}
@@ -1209,7 +1218,7 @@ function Timeline({
  * useStableGroups) and its handlers stable, so a streamed word re-renders the
  * turn it lands in and leaves every other turn on screen alone.
  */
-const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, startup, room, roomItem, roomSend, onRoomPlaced }: {
+const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, startup, room, roomItem, roomSend, onRoomPlaced }: {
 	group: ConversationGroup;
 	sessionId: string;
 	conversationId: string;
@@ -1230,6 +1239,8 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	answeredBelow?: number;
 	workedOpen: boolean;
 	onToggleWorked(key: string): void;
+	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
+	bubbles: boolean;
 	startup?: TimelineStartup;
 	/** The room a just-sent message's turn holds open below it (see `sentTurnRoom`). */
 	room?: number;
@@ -1244,6 +1255,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	/** Told once the room below `roomItem` is laid out, so the list can move to it. */
 	onRoomPlaced?(): void;
 }) {
+	const styles = useThemedStyles(makeStyles);
 	// Where the sent message sits in the turn, measured, so the room starts at it.
 	const [placed, setPlaced] = useState<{ send: number; y: number } | undefined>(undefined);
 	// Laid out with the turn, so what fills it in moves nothing below or above.
@@ -1296,7 +1308,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 			: measured && row.items[0].id === roomItem
 				? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
 				: renderItem(row.items[0], row.key));
-	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
+	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={!bubbles && item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
 	if (startup) {
 		// The checklist sits exactly where the Working row will, under the brief,
 		// so the handoff moves nothing.
@@ -1307,13 +1319,29 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>
 			{renderRows(brief)}
-			<SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />
+			<StartupStatus startup={startup} />
 			{renderRows(items.slice(leading))}
 		</View>;
 	}
 	// An orchestrator's wake shows only what it told the user: no status row, no actions.
 	if (isBareOrchestratorTurn(items)) return <View style={roomStyleFor(true)}>{renderRows(items)}</View>;
 	const partition = partitionTurnItems(items, group.turn);
+	if (bubbles) {
+		const said = items.filter(saidInOrchestratorChat);
+		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
+		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
+		const tail = items[items.length - 1];
+		const working = liveTurn ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
+		return <OrchestratorTurnContext.Provider value>
+			<View style={roomStyleFor(drawsRoomItem([said]))}>
+				{renderRows(said)}
+				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
+				{working ? <OrchestratorWorkingRow {...working} /> : null}
+				{ended && group.turn && reply ? <TurnActions turn={group.turn} reply={reply} /> : null}
+				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+			</View>
+		</OrchestratorTurnContext.Provider>;
+	}
 	// A stretch a later steer cut off is not where the turn ends: its actions,
 	// diff and plan draw once, under the last stretch.
 	const endsTurn = group.endsTurn !== false;
@@ -1363,6 +1391,13 @@ function JumpOverlay({ hidden, bottom, drop, rise, onPress }: { hidden?: Flag; b
 	</Animated.View>;
 }
 
+/** A session being set up: its checklist, or an orchestrator's face saying so. */
+function StartupStatus({ startup }: { startup: TimelineStartup }) {
+	const { face } = useOrchestratorChat();
+	if (face && !startup.view.failed) return <OrchestratorWorkingRow text={`Setting up ${face.name}…`} />;
+	return <SessionStartupStatus startup={startup.view} onRetry={startup.onRetry} retrying={startup.retrying} />;
+}
+
 /**
  * An agent's reply. While it streams, its text is paced (usePacedReply), so
  * the bursts the phone reads arrive as a steady stream; it stays a streaming
@@ -1377,6 +1412,7 @@ function AssistantReply({ message, conversationId, completed }: { message: Conve
 	// Kept as one object while the reply holds still, so the selection handler
 	// built from it stays the same and the memoized text and code blocks hold.
 	const selectionSource = useMemo(() => quotable ? { conversationId, messageId: message.id, revision: message.revision } : undefined, [quotable, conversationId, message.id, message.revision]);
+	if (useContext(OrchestratorTurnContext)) return <ReplyBubbles text={text} streaming={message.streaming || revealing} selectionSource={selectionSource} />;
 	return <ChatMarkdown text={text} streaming={message.streaming || revealing} continuousSelection selectionSource={selectionSource} />;
 }
 
@@ -1421,6 +1457,7 @@ const TimelineItem = memo(function TimelineItem({
 	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	// In a V2 orchestrator's chat the person's bubbles take its colour, under white text.
 	const { tint } = useOrchestratorChat();
+	const inOrchestratorTurn = useContext(OrchestratorTurnContext);
 	const tintedBubble = tint ? { backgroundColor: tint } : undefined;
 	const tintedText = tint ? TINTED_TEXT : undefined;
 	if (item.kind === "message") {
@@ -1501,7 +1538,8 @@ const TimelineItem = memo(function TimelineItem({
 		// than a width inherited on mount, and follows the window when it turns.
 		return <View style={styles.userRow}>
 			<View style={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={[styles.userText, tintedText]}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
-			<SteerNote detail={detail} />
+			{/* Every message goes straight to an orchestrator, so "Steered" marks nothing there. */}
+			{inOrchestratorTurn ? null : <SteerNote detail={detail} />}
 		</View>;
 	}
 	// A page the agent published with html_render / ao render.
@@ -2671,6 +2709,7 @@ const makeStyles = (t: Theme) => {
 		originMoreText: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		steerRow: { paddingBottom: space.xs },
 		assistantRow: { paddingTop: space.sm, paddingBottom: space.xs },
+		bubbleText: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		sender: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.xxs },
 		// The glyph lines up with the reply's left edge, and the row ends at its
 		// foot. The target reaches into the row's bottom padding rather than up

@@ -8,7 +8,9 @@
 // (a short message, more under "Show more") or a digest (a few lines it held
 // back). The chat shows the user's own turns whole, and of each wake turn only
 // that message.
-import type { ConversationItem, ConversationTurn } from "./types";
+import { activityStepLabel } from "../../../shared/chat/activity-summary";
+import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
+import type { ConversationActivity, ConversationItem, ConversationTurn } from "./types";
 
 export const ORCHESTRATOR_MESSAGE_EVENT = "orchestrator_message";
 
@@ -143,4 +145,47 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 /** A turn that is only the orchestrator's message: drawn as that message, without the turn's status and actions. */
 export function isBareOrchestratorTurn(items: readonly ConversationItem[]): boolean {
 	return items.length > 0 && items.every(isOrchestratorMessage);
+}
+
+/**
+ * Whether an orchestrator's chat draws an item. Like the desktop's bubbles, it
+ * shows what is said (replies, steers, questions, errors and notices) and what
+ * waits on the user, never the steps of the work: its face says what it is
+ * doing instead. A compaction under way is said there too.
+ */
+export function saidInOrchestratorChat(item: ConversationItem): boolean {
+	if (item.kind === "message") return item.role === "user" || item.text.trim() !== "";
+	if (item.activityKind === "error" || item.activityKind === "user_input") return true;
+	if (item.activityKind === "approval") return item.status === "pending";
+	// The workers it started; one a routine runs in is hidden everywhere.
+	if (item.activityKind === "ao_action") return item.detail?.routine !== true;
+	if (item.activityKind === "plan") return false;
+	return item.detail?.event !== undefined && !compactionUnderWay(item);
+}
+
+function compactionUnderWay(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.detail?.event === "compaction" && item.status === "running";
+}
+
+const WORKING_WORDS: Record<WorkingPhrase, string> = {
+	thinking: "Thinking",
+	reading: "Reading the code",
+	searching: "Looking for it",
+	editing: "Making the change",
+	checking: "Checking that it works",
+	installing: "Setting things up",
+	saving: "Saving the work",
+	openingPr: "Opening a pull request",
+	web: "Looking it up online",
+	waiting: "Waiting for the session",
+	working: "Working on it",
+	you: "Waiting on you",
+};
+
+/** What an orchestrator says it is doing beside its face, and whether it only waits, so the face rests. */
+export function orchestratorWorkingWords(items: readonly ConversationItem[], { step, blocked, writing }: { step?: ConversationActivity; blocked: boolean; writing: boolean }): { text: string; resting: boolean } {
+	if (items.some(compactionUnderWay)) return { text: "Compacting conversation", resting: false };
+	const label = step ? activityStepLabel(step) : undefined;
+	const phrase = blocked ? "you" : workingPhrase(step ? { kind: step.activityKind, icon: label?.icon, verb: label?.verb } : undefined, writing ? undefined : "Thinking") ?? "working";
+	return { text: WORKING_WORDS[phrase], resting: phrase === "waiting" || phrase === "you" };
 }

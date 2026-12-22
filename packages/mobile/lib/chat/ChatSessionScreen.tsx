@@ -195,7 +195,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const orchestratorChat = useMemo(() => ({
 		v2: Boolean(orchestratorLink) && orchestratorMode === "v2",
 		tint: orchestratorFace ? botBubbleHex(orchestratorFace.look, scheme) : undefined,
-	}), [orchestratorLink, orchestratorMode, orchestratorFace?.look, scheme]);
+		face: orchestratorFace ? { name: orchestratorFace.name, look: orchestratorFace.look, character: orchestratorFace.character } : undefined,
+	}), [orchestratorLink, orchestratorMode, orchestratorFace?.name, orchestratorFace?.look, orchestratorFace?.character, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
