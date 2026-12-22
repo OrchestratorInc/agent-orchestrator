@@ -67,6 +67,8 @@ import { useForeground } from "../useForeground";
 import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
+import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
+import { onlyGreetingNote } from "./orchestratorChat";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
@@ -200,8 +202,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
+	const readRow = boardRow ?? orchestratorLink;
 	const conversation = useMobileConversation(config, machine, session.id, {
-		boardReplyAt: boardRow?.replyAt,
+		boardReplyAt: readRow?.replyAt,
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
 	});
@@ -224,7 +227,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const chatViewing = useChatViewLease(config, session.id, onViewing);
 	const markChatRead = useCallback((id: string, replyAt: string) => getAppState().setWorkerRead(id, true, replyAt), [getAppState]);
 	const conversationShown = Boolean(conversation.snapshot) && !conversation.unavailable;
-	useMarkChatRead(chatViewing && conversationShown, boardRow && { ...boardRow, replyAt: conversation.shownReplyAt }, markChatRead);
+	useMarkChatRead(chatViewing && conversationShown, readRow && { id: readRow.id, unread: readRow.unread, replyAt: conversation.shownReplyAt }, markChatRead);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
@@ -1220,6 +1223,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// end. One already in memory renders the page at once and its timeline a
 	// frame later (see useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
+	if (awaitingConversation && orchestratorFace && !startupView?.failed && (startupView || !orchestratorLink?.latestMessage)) {
+		return <View style={[styles.center, { paddingTop: headerOverlap }]}><SettingUpOrchestrator name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} /></View>;
+	}
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
 	}
@@ -1313,6 +1319,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				// The checklist reports setup, and a failed start with its Retry, in place.
 				startFailure={startupShown ? undefined : failedStart}
 				starting={startupShown}
+				quietStart={Boolean(orchestratorFace) && onlyGreetingNote(snapshot.items)}
 				resuming={resuming}
 				resumeError={resumeError}
 				terminated={terminated}
@@ -1546,7 +1553,7 @@ function StableChatComposer(props: ComponentProps<typeof ChatComposer>) {
 	return <MemoChatComposer {...useStableFunctionProps(props)} />;
 }
 
-function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+function ConversationBanners({ snapshot, startFailure, starting, quietStart, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; quietStart: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
 	// Nothing to restore and no worktree to open a shell in.
 	const recoverable = !terminated || restorable;
 	const thread = snapshot.threadState;
@@ -1555,7 +1562,7 @@ function ConversationBanners({ snapshot, startFailure, starting, resuming, resum
 		{reauthAt ? <DismissibleBanner copy={reauthBanner(reauthAt, signInCommand(snapshot.harness))} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "key", android: "key" }} action="Open shell" onPress={onOpenShell} /> : null}
 		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={!recoverable ? undefined : terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : null}
 		{/* Passing states clear themselves, so there is nothing to close. */}
-		{!startFailure && !starting && (snapshot.controller.state === "recovering" || snapshot.controller.state === "connecting") ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
+		{!startFailure && !starting && (snapshot.controller.state === "recovering" || (snapshot.controller.state === "connecting" && !quietStart)) ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
 		{threadBanner(thread?.status) ? <DismissibleBanner copy={threadBanner(thread?.status)!} dismissed={dismissed} onDismiss={onDismiss} tone={thread?.status === "system_error" ? "danger" : "warning"} icon="warning" /> : null}
 	</>;
 }

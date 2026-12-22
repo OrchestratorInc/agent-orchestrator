@@ -178,6 +178,7 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("../orchestrator/SettingUpOrchestrator", () => ({ SettingUpOrchestrator: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));

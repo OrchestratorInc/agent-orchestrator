@@ -10,7 +10,7 @@
 // that message.
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
-import type { ConversationActivity, ConversationItem, ConversationTurn } from "./types";
+import type { ControllerState, ConversationActivity, ConversationItem, ConversationTurn } from "./types";
 
 export const ORCHESTRATOR_MESSAGE_EVENT = "orchestrator_message";
 
@@ -59,6 +59,16 @@ export function isUserWritten(item: ConversationItem): boolean {
 /** The note that asks a new orchestrator to say hello. Its turn is the hello, which shows. */
 export function isGreetingNote(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && Boolean(item.clientMessageId?.startsWith("orchestrator-greeting:"));
+}
+
+/** Nothing has been said in the chat yet beyond the note that asks for its hello. */
+export function onlyGreetingNote(items: readonly ConversationItem[]): boolean {
+	return items.every((item) => item.kind !== "message" || isGreetingNote(item));
+}
+
+/** An empty chat whose orchestrator is still on its way: its agent is starting, or its hello is being written. */
+export function isSettingUp(controller: ControllerState, turns: readonly ConversationTurn[]): boolean {
+	return controller === "connecting" || turns.some((turn) => turn.state === "running" || turn.state === "queued");
 }
 
 /** AO Cloud sends pull request feedback as GitHub; it reads as it is. */

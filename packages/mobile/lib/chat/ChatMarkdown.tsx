@@ -80,10 +80,12 @@ export function ChatLinkProvider({ onLinkOpen, onAddToChat, sessionName, onSessi
  * readable text; the renderer never hides content because a provider used
  * syntax it does not know.
  */
-export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true }: {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true }: {
 	text: string;
 	streaming?: boolean;
 	continuousSelection?: boolean;
+	/** The box is as wide as its text. iOS's selectable text view cuts off new words when it widens, so it waits for the last one. */
+	fitsText?: boolean;
 	selectionSource?: Omit<ChatExcerpt, "text">;
 	/**
 	 * Offers the text-selection menu's "Add to chat" outside a conversation (an
@@ -128,12 +130,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		const images = imagesInPlace ? [] : blocks.filter((block): block is Extract<MarkdownBlock, { kind: "image" }> => block.kind === "image");
 		return <View style={styles.root}>
 			{splitRuns(blocks, imagesInPlace).map((run, index) => {
-				if (Array.isArray(run)) return <SelectableResponseText key={index} blocks={run} source={selectionSource} onSelect={onAddSelection} />;
+				if (Array.isArray(run)) return <SelectableResponseText key={index} blocks={run} growing={fitsText && streaming} source={selectionSource} onSelect={onAddSelection} />;
 				if (run.kind === "code") {
 					const codeBlock = <CodeBlock key={index} {...run} streaming={streaming} nestedScroll={nestedScroll} onAddSelection={selectCode} />;
 					return diagrams && !streaming && isMermaidFence(run.language) ? <DiagramFence key={index} code={run.text} codeBlock={codeBlock} /> : codeBlock;
 				}
-				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} source={selectionSource} onSelect={onAddSelection} /></View>;
+				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} growing={fitsText && streaming} source={selectionSource} onSelect={onAddSelection} /></View>;
 				if (run.kind === "rule") return <View key={index} style={styles.rule} />;
 				if (run.kind === "image") return <MarkdownImage key={index} alt={run.alt} url={run.url} selectionColor={selectionColor} resolve={resolveImage} />;
 				return <MarkdownTable key={index} headers={run.headers} align={run.align} rows={run.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />;
@@ -286,7 +288,7 @@ function useResponseSelection(source: Omit<ChatExcerpt, "text"> | undefined, onS
 }
 
 /** One native text surface for selecting across a run of response blocks. */
-export const SelectableResponseText = memo(function SelectableResponseText({ blocks, source, onSelect }: { blocks: TextRunBlock[]; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
+export const SelectableResponseText = memo(function SelectableResponseText({ blocks, source, onSelect, growing = false }: { blocks: TextRunBlock[]; growing?: boolean; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
 	const t = useTheme();
 	const select = useResponseSelection(source, onSelect);
 	const onLayout = useAndroidResponseSelection(select ?? null);
@@ -294,10 +296,10 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
 	const openFiles = Boolean(useFilesNavigation());
 	const selectionColor = textSelectionColors(t).selectionColor;
 	const quoted = blocks.length === 1 && blocks[0].kind === "quote";
-	return <Text selectable uiTextView selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
+	return <Text selectable uiTextView={!growing} selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
 		{blocks.map((block, index) => <ResponseTextBlock key={index} block={block} index={index} last={index === blocks.length - 1} styles={styles} openFiles={openFiles} />)}
 	</Text>;
-}, (before, after) => before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
+}, (before, after) => before.growing === after.growing && before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
 
 /**
  * One block of a response's text surface. Memoized on the block, which keeps its

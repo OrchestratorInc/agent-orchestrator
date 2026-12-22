@@ -28,7 +28,7 @@ export function ReplyBubbles({ text, streaming, selectionSource }: { text: strin
 	return (
 		<View style={styles.parts}>
 			{parts.map((part, index) => {
-				const markdown = <ChatMarkdown text={part.text} streaming={streaming && index === parts.length - 1} continuousSelection selectionSource={selectionSource} />;
+				const markdown = <ChatMarkdown text={part.text} streaming={streaming && index === parts.length - 1} continuousSelection fitsText selectionSource={selectionSource} />;
 				if (!inBubble(index)) return <View key={part.start} style={{ width }}>{markdown}</View>;
 				const fills = part.kind === "table" || HAS_IMAGE.test(part.text);
 				return (

@@ -22,7 +22,7 @@ import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { ORCHESTRATOR_OBJECTIVES, objectiveTooLong, repoCandidates, startingIdentity, type OrchestratorObjective } from "./objectives";
 import { OrchestratorFace } from "./OrchestratorFace";
-import { WorkingOrchestratorFace } from "./WorkingOrchestratorFace";
+import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 
 type Step = "objective" | "meet" | "repos" | "creating";
 
@@ -106,12 +106,7 @@ export function NewOrchestratorFlow({ config, machineName, projects, onCreated, 
 	};
 
 	if (step === "creating") {
-		return (
-			<View style={styles.center} accessibilityLiveRegion="polite">
-				<WorkingOrchestratorFace look={look} size={128} working />
-				<Text style={styles.heading}>{`Setting up ${trimmedName}…`}</Text>
-			</View>
-		);
+		return <SettingUpOrchestrator name={trimmedName} look={look} />;
 	}
 
 	if (step === "objective") {
@@ -228,7 +223,6 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		screen: { flex: 1 },
 		page: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: space.xxl, gap: space.md },
-		center: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.lg, padding: gutter },
 		heading: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600" },
 		machine: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		label: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
