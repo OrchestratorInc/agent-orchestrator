@@ -16,6 +16,7 @@ import { Route as ShellThreadsRouteImport } from './routes/_shell.threads'
 import { Route as ShellSettingsRouteImport } from './routes/_shell.settings'
 import { Route as ShellSessionsRouteImport } from './routes/_shell.sessions'
 import { Route as ShellNewRouteImport } from './routes/_shell.new'
+import { Route as ShellGoalsRouteImport } from './routes/_shell.goals'
 import { Route as ShellAutomationsRouteImport } from './routes/_shell.automations'
 import { Route as ShellArtifactsRouteImport } from './routes/_shell.artifacts'
 import { Route as ShellSessionsIndexRouteImport } from './routes/_shell.sessions.index'
@@ -60,6 +61,11 @@ const ShellSessionsRoute = ShellSessionsRouteImport.update({
 const ShellNewRoute = ShellNewRouteImport.update({
   id: '/new',
   path: '/new',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellGoalsRoute = ShellGoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellAutomationsRoute = ShellAutomationsRouteImport.update({
@@ -128,6 +134,7 @@ export interface FileRoutesByFullPath {
   '/': typeof ShellIndexRoute
   '/artifacts': typeof ShellArtifactsRoute
   '/automations': typeof ShellAutomationsRoute
+  '/goals': typeof ShellGoalsRoute
   '/new': typeof ShellNewRoute
   '/sessions': typeof ShellSessionsRouteWithChildren
   '/settings': typeof ShellSettingsRoute
@@ -146,6 +153,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/artifacts': typeof ShellArtifactsRoute
   '/automations': typeof ShellAutomationsRoute
+  '/goals': typeof ShellGoalsRoute
   '/new': typeof ShellNewRoute
   '/settings': typeof ShellSettingsRoute
   '/threads': typeof ShellThreadsRoute
@@ -166,6 +174,7 @@ export interface FileRoutesById {
   '/_shell': typeof ShellRouteWithChildren
   '/_shell/artifacts': typeof ShellArtifactsRoute
   '/_shell/automations': typeof ShellAutomationsRoute
+  '/_shell/goals': typeof ShellGoalsRoute
   '/_shell/new': typeof ShellNewRoute
   '/_shell/sessions': typeof ShellSessionsRouteWithChildren
   '/_shell/settings': typeof ShellSettingsRoute
@@ -188,6 +197,7 @@ export interface FileRouteTypes {
     | '/'
     | '/artifacts'
     | '/automations'
+    | '/goals'
     | '/new'
     | '/sessions'
     | '/settings'
@@ -206,6 +216,7 @@ export interface FileRouteTypes {
   to:
     | '/artifacts'
     | '/automations'
+    | '/goals'
     | '/new'
     | '/settings'
     | '/threads'
@@ -225,6 +236,7 @@ export interface FileRouteTypes {
     | '/_shell'
     | '/_shell/artifacts'
     | '/_shell/automations'
+    | '/_shell/goals'
     | '/_shell/new'
     | '/_shell/sessions'
     | '/_shell/settings'
@@ -295,6 +307,13 @@ declare module '@tanstack/react-router' {
       path: '/new'
       fullPath: '/new'
       preLoaderRoute: typeof ShellNewRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/goals': {
+      id: '/_shell/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof ShellGoalsRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/automations': {
@@ -394,6 +413,7 @@ const ShellSessionsRouteWithChildren = ShellSessionsRoute._addFileChildren(
 interface ShellRouteChildren {
   ShellArtifactsRoute: typeof ShellArtifactsRoute
   ShellAutomationsRoute: typeof ShellAutomationsRoute
+  ShellGoalsRoute: typeof ShellGoalsRoute
   ShellNewRoute: typeof ShellNewRoute
   ShellSessionsRoute: typeof ShellSessionsRouteWithChildren
   ShellSettingsRoute: typeof ShellSettingsRoute
@@ -412,6 +432,7 @@ interface ShellRouteChildren {
 const ShellRouteChildren: ShellRouteChildren = {
   ShellArtifactsRoute: ShellArtifactsRoute,
   ShellAutomationsRoute: ShellAutomationsRoute,
+  ShellGoalsRoute: ShellGoalsRoute,
   ShellNewRoute: ShellNewRoute,
   ShellSessionsRoute: ShellSessionsRouteWithChildren,
   ShellSettingsRoute: ShellSettingsRoute,

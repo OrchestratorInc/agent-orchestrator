@@ -81,6 +81,7 @@ type APIDeps struct {
 	AutoReview         controllers.AutoReviewInspector
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
+	Goals              controllers.GoalService
 	FollowUps          controllers.FollowUpService
 	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
@@ -235,6 +236,7 @@ type API struct {
 	reviews       *controllers.ReviewsController
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
+	goals         *controllers.GoalsController
 	followUps     *controllers.FollowUpsController
 	routines      *controllers.RoutinesController
 	push          *controllers.PushController
@@ -319,6 +321,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews, AutoReview: deps.AutoReview},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
+		goals:         &controllers.GoalsController{Svc: deps.Goals},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		routines:      &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
@@ -574,6 +577,7 @@ func (a *API) Register(root chi.Router) {
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.reports.Register(r)
+			a.goals.Register(r)
 			a.followUps.Register(r)
 			a.routines.Register(r)
 			a.push.Register(r)

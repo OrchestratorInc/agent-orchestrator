@@ -1537,6 +1537,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
+	goalSvc, goalDone := startGoals(ctx, store, sessionSvc, cdcPipe.Broadcaster, log)
+	lcStack.goalDone = goalDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
 	lcStack.reviewDoneDone = lcStack.LCM.StartReviewDoneSweepStaggered(ctx, 0, 19*time.Second)
@@ -1693,6 +1695,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		AutoReview:         autoReview,
 		Notifications:      notifier,
 		Reports:            reportSvc,
+		Goals:              goalSvc,
 		FollowUps:          followUpSvc,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
 		NotificationStream: notificationHub,

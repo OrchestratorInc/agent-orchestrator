@@ -237,7 +237,7 @@ const RING = 2 * Math.PI * 6;
  * The header's mark: a ring that fills as steps are done, so how far along the
  * plan is reads at a glance, and a filled tick once it is all done.
  */
-function PlanProgress({ done, total }: { done: number; total: number }) {
+export function PlanProgress({ done, total }: { done: number; total: number }) {
 	const allDone = total > 0 && done === total;
 	return (
 		<span aria-hidden="true" className="relative grid size-4 shrink-0 place-items-center">

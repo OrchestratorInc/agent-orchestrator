@@ -1059,7 +1059,8 @@ describe("Sessions view menu (group by, density)", () => {
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const buttons = within(toolbar).getAllByRole("button");
 		expect(buttons[0]).toHaveAccessibleName("Automations");
-		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(buttons[1]).toHaveAccessibleName("Goals");
+		expect(buttons[2]).toHaveAccessibleName("Artifacts");
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
 		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");

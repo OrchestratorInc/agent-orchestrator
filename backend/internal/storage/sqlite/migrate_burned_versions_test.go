@@ -341,6 +341,7 @@ var shippedMigrations = map[int64]string{
 	20261210221132980: "20261210221132980_session_subagents.sql",
 	20261213153049918: "20261213153049918_report_delivered_turn.sql",
 	20261213094616272: "20261213094616272_automation_owner.sql",
+	20261213125258309: "20261213125258309_goals.sql",
 	20261213124755171: "20261213124755171_conversation_settings_cdc.sql",
 	20261213211941578: "20261213211941578_pr_comment_location_cdc.sql",
 	20261213213340892: "20261213213340892_pr_check_url_cdc.sql",
@@ -413,6 +414,8 @@ func burnedVersion(v int64) bool {
 		// automation Run now column's numbers before main's 20261203143023430,
 		// 20261204164523378 and 20261205090000000 landed above them.
 		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860 ||
+		// Goals migration's number before main's 20261213094616272.
+		v == 20261211105630093 ||
 		// 20261203120000000 was the conversation turn-settings CDC migration's
 		// number before main's 20261203143023430 through 20261206130229175
 		// landed above it, and 20261212092157000 its number before main's

@@ -22,6 +22,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	CalendarClock,
+	ListChecks,
 	ChevronDown,
 	ChevronRight,
 	Copy,
@@ -598,6 +599,7 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goGoals = useCallback(() => void navigate({ to: "/goals" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -629,6 +631,7 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
+		isGoals: pathname === "/goals",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -639,6 +642,7 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
+		goGoals,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -648,7 +652,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [highlightedGroup, goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [highlightedGroup, goArtifacts, goAutomations, goThreads, goGoals, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1249,6 +1253,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
 									<CalendarClock aria-hidden="true" />
 								</SidebarStripButton>
+								<SidebarStripButton active={selection.isGoals} label={t("goals.title")} onClick={selection.goGoals}>
+									<ListChecks aria-hidden="true" />
+								</SidebarStripButton>
 								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
 									<Package aria-hidden="true" />
 								</SidebarStripButton>
@@ -1331,6 +1338,15 @@ export const SidebarV2 = memo(function SidebarV2({
 							label={t("automations.title")}
 							onClick={selection.goAutomations}
 							tooltip={isCollapsed ? t("automations.title") : undefined}
+						/>
+					</SidebarMenuItem>
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isGoals}
+							icon={<ListChecks aria-hidden="true" />}
+							label={t("goals.title")}
+							onClick={selection.goGoals}
+							tooltip={isCollapsed ? t("goals.title") : undefined}
 						/>
 					</SidebarMenuItem>
 					<SidebarMenuItem>
