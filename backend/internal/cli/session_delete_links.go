@@ -138,18 +138,28 @@ func linksRecordedHere() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
+func (c *commandContext) retryLink(ctx context.Context, do func() error) error {
+	err := do()
+	for attempt := 1; err != nil && ctx.Err() == nil && attempt < closeLinkAttempts; attempt++ {
+		c.deps.Sleep(time.Second)
+		err = do()
+	}
+	return err
+}
+
 func (c *commandContext) closeLinks(ctx context.Context, session string, links []linkToClose) (closed, live []linkToClose, err error) {
 	var commands strings.Builder
 	var lastErr error
 	for _, link := range links {
-		err := c.closeShare(ctx, link.record.ShareID)
-		for attempt := 1; err != nil && ctx.Err() == nil && attempt < closeLinkAttempts; attempt++ {
-			c.deps.Sleep(time.Second)
-			err = c.closeShare(ctx, link.record.ShareID)
-		}
+		err := c.retryLink(ctx, func() error { return c.closeShare(ctx, link.record.ShareID) })
 		if err == nil {
 			closed = append(closed, link)
-			_ = c.recordsJSON(ctx, link.scope, http.MethodDelete, "share-links/"+url.PathEscape(link.record.ShareID), nil, nil)
+			err = c.retryLink(ctx, func() error {
+				return c.recordsJSON(ctx, link.scope, http.MethodDelete, "share-links/"+url.PathEscape(link.record.ShareID), nil, nil)
+			})
+			if err != nil {
+				_, _ = fmt.Fprintf(c.deps.Err, "warning: %s no longer opens, but the record of its closed link could not be removed: %v\n", link.path, err)
+			}
 			continue
 		}
 		lastErr = err

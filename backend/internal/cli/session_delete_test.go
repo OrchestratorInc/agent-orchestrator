@@ -221,6 +221,21 @@ func TestSessionDelete_DeleteArtifactsClosesTheLinks(t *testing.T) {
 		}
 	})
 
+	for name, failures := range map[string]int{"record removed on a retry": 1, "record cannot be removed": 10} {
+		t.Run(name, func(t *testing.T) {
+			_, cloud, daemon := setup(t)
+			daemon.forgetFailures = failures
+			out, errOut, err := executeCLI(t, (&fakeClock{}).deps(), "session", "delete", "w1", "-y", "--delete-artifacts", "--json")
+			if err != nil || cloud.shares["s-page"]["revokedAt"] == nil || !strings.Contains(out, `"closedLinks"`) || strings.Contains(out, `"liveLinks"`) {
+				t.Fatalf("out = %s, err = %v; want the link reported closed", out, err)
+			}
+			stale := failures >= closeLinkAttempts
+			if strings.Contains(errOut, "record of its closed link") != stale || (len(daemon.records) == 2) != stale {
+				t.Fatalf("stderr = %q, records = %v", errOut, daemon.records)
+			}
+		})
+	}
+
 	t.Run("keeping the files keeps the links", func(t *testing.T) {
 		_, cloud, daemon := setup(t)
 		if _, err := runShare(t, "session", "delete", "w1", "-y"); err != nil {

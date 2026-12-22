@@ -282,7 +282,16 @@ func activeShare(list cloudShareList, id string) (cloudShareLink, bool) {
 
 func findShare(shares []sessionShare, file string) (sessionShare, bool) {
 	for _, share := range shares {
-		if share.path == file || share.record.ShareID == file {
+		if share.path == file {
+			return share, true
+		}
+	}
+	return sessionShare{}, false
+}
+
+func findShareByID(shares []sessionShare, id string) (sessionShare, bool) {
+	for _, share := range shares {
+		if share.record.ShareID == id {
 			return share, true
 		}
 	}
@@ -782,6 +791,9 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 		return err
 	}
 	share, ok := findShare(shares, file)
+	if !ok {
+		share, ok = findShareByID(shares, file)
+	}
 	if !ok {
 		return fmt.Errorf("%s has no share link; list them with `ao artifact shares`", file)
 	}

@@ -27,7 +27,8 @@ type shareDaemonFake struct {
 	requests []cloudFakeRequest
 	uploaded map[string]bool
 
-	sessionGone bool
+	sessionGone    bool
+	forgetFailures int
 }
 
 func newShareDaemon(t *testing.T) *shareDaemonFake {
@@ -78,6 +79,11 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 		d.records[req.body["key"].(string)] = record
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete && strings.HasPrefix(req.path, "share-links/"):
+		if d.forgetFailures > 0 {
+			d.forgetFailures--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		id := strings.TrimPrefix(req.path, "share-links/")
 		for key, raw := range d.records {
 			var record map[string]any
@@ -332,6 +338,20 @@ func TestArtifactShareStaysInItsOwnSession(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, (&fakeClock{}).deps(), "artifact", "unshare", "proof/index.html", "--dry-run"); !errors.As(err, &refused) {
 		t.Fatalf("a dry run allowed unsharing another account's link: %v", err)
+	}
+}
+
+func TestArtifactShareIgnoresALinkIDThatMatchesThePath(t *testing.T) {
+	f := newCloudFake(t)
+	cloud := serveShares(f)
+	daemon := newShareDaemon(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	const id = "proof/shot.png"
+	cloud.shares[id] = map[string]any{"id": id, "viewerUrl": "https://share.example/v/page", "access": "restricted"}
+	daemon.records[sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1")] = json.RawMessage(`{"shareId":"` + id + `"}`)
+	_, _ = runShare(t, "artifact", "share", "proof/shot.png")
+	if cloud.start == nil || cloud.start["shareId"] != nil {
+		t.Fatalf("upload = %v, want a new link, not the page's", cloud.start)
 	}
 }
 
