@@ -452,6 +452,44 @@ describe("a notification stream the control plane refuses", () => {
 		hook.unmount();
 	});
 
+	it("stops waiting and reading once the person signs out", async () => {
+		const listMyNotifications = vi.fn(async () => listPage(7));
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => noEvents);
+		const { at, impl } = refuseFirst(meCalls, refused(300_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications, listMyNotificationEvents });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		await advanceTo(at.refused + LATEST);
+		const eventReads = listMyNotificationEvents.mock.calls.length;
+		const inboxReads = listMyNotifications.mock.calls.length;
+		cloudCpMock.mockReturnValue({ client: { listMyNotifications, listMyNotificationEvents }, ready: false, baseUrl: "https://cloud.test", userId: "" });
+		hook.rerender();
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(listMyNotificationEvents).toHaveBeenCalledTimes(eventReads);
+		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledOnce();
+		hook.unmount();
+	});
+
+	it("opens the next person's stream at once, not after the wait the last person was given", async () => {
+		const reads = { "user-1": vi.fn(async (_after?: number) => noEvents), "user-2": vi.fn(async (_after?: number) => noEvents) };
+		const { at, impl } = refuseFirst(meCalls, refused(300_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications: vi.fn(async () => listPage(7)), listMyNotificationEvents: reads["user-1"] });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+		await advanceTo(at.refused + 10_000);
+		cloudCpMock.mockReturnValue({ client: { listMyNotifications: vi.fn(async () => listPage(3)), listMyNotificationEvents: reads["user-2"] }, ready: true, baseUrl: "https://cloud.test", userId: "user-2" });
+		hook.rerender();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 2);
+		// From the next person's own list, never the last person's sequence.
+		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 3 });
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(subscribeMyNotificationsMock).toHaveBeenCalledTimes(2);
+		expect(reads["user-1"]).not.toHaveBeenCalled();
+		expect(reads["user-2"]).not.toHaveBeenCalled();
+		hook.unmount();
+	});
+
 	it("keeps the usual backoff, and reads no events, for a failure that names no wait", async () => {
 		const listNotificationEvents = vi.fn(async () => noEvents);
 		const { at, impl } = refuseFirst(orgCalls, new CloudCpError("Unavailable.", { status: 503 }));
