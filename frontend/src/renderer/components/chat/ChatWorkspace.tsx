@@ -167,6 +167,8 @@ import {
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
+	ReportChatSetUp,
+	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
 	OrchestratorV2Marker,
@@ -2364,6 +2366,18 @@ function ChatWorkspaceContent({
 		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
 		[snapshot.items, turn, live],
 	);
+	const reportSetUp = useContext(ReportChatSetUp);
+	const chatAnswered = signInRequired || startupState === "failed" || hasPendingInteraction ||
+		snapshot.turns.some((entry) => entry.state !== "queued" && entry.state !== "running") ||
+		snapshot.items.some((item) => (item.kind === "message" && item.role === "assistant") || (item.kind === "activity" && item.activityKind === "error"));
+	// A chat that is up with nothing coming: waited out rather than covered for good.
+	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) &&
+		(controllerStopped || (snapshot.controller.state === "ready" && snapshot.turns.length === 0));
+	useEffect(() => {
+		if (!reportSetUp || (!chatAnswered && !chatStalled)) return;
+		const timer = window.setTimeout(reportSetUp, chatAnswered ? 0 : STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [reportSetUp, chatAnswered, chatStalled]);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
 	const compactsAt = snapshot.harness === "claude-code" ? snapshot.settings?.autoCompactWindow : undefined;

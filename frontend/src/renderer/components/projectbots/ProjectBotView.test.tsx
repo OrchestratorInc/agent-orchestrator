@@ -77,11 +77,11 @@ describe("ProjectBotView", () => {
 		expect(lookup()).toBe(false);
 	});
 
-	it("shows the bots' page, switching the orchestrator to Chat until it is ready", () => {
+	it("shows the bots' page, setting the orchestrator up until it is ready", () => {
 		state.ensure.data = { state: "switching" };
 		const { rerender } = show();
 		expect(screen.getByRole("heading", { name: "Ops" })).toBeInTheDocument();
-		expect(screen.getByRole("status")).toHaveTextContent("Switching the orchestrator to Chat");
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops…");
 
 		state.ensure.data = { state: "ready", session: { id: "ao-orchestrator-1" } };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
