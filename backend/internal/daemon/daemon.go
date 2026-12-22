@@ -1861,14 +1861,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		lan.SetDaemonPort(tcp.Port)
 	}
 	bs.LAN = lan
-	box.Use(box.Config{Launcher: claudeacp.SandboxLauncher, DenyPorts: func() []int {
-		denied := []int{}
-		if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
-			denied = append(denied, tcp.Port)
-		}
-		denied = append(denied, cmp.Or(lan.BoundPort(), mobilebridge.DefaultPort))
-		return denied
-	}})
+	box.Use(box.Config{Launcher: claudeacp.SandboxLauncher})
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left
 	// enabled, re-arm the listener on its last port with the same password

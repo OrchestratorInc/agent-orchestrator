@@ -1,5 +1,49 @@
+// @vitest-environment node
+import { execFile } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { allowsDownload, githubRepo } from "../acp-runtime/sandbox-policy.mjs";
+
+const source = fileURLToPath(new URL("../acp-runtime", import.meta.url));
+const modules = fileURLToPath(new URL("../resources/acp-runtime/node_modules", import.meta.url));
+
+// CI has no macOS lane for this file: run it on a Mac after `npm run build:acp-runtime`.
+it.skipIf(process.platform !== "darwin" || !existsSync(modules))("keeps localhost out of the wall", async () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "wall-")));
+	let reached = 0;
+	const server = createServer((socket) => {
+		reached++;
+		socket.destroy();
+	});
+	try {
+		const [state, worktree, runtime] = ["state", "worktree", "runtime"].map((name) => join(root, name));
+		mkdirSync(state);
+		mkdirSync(worktree);
+		cpSync(source, runtime, { recursive: true });
+		symlinkSync(modules, join(runtime, "node_modules"));
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address();
+		const box = { state, worktree, origin: "", git: { common: worktree, borrowed: worktree, write: [], deny: [] } };
+		const script = `
+			echo ok > inside && cat inside
+			(exec 3<>/dev/tcp/127.0.0.1/${port}) 2>/dev/null && echo "connected"
+			curl -s -m 5 --noproxy "" http://127.0.0.1:${port}/ >/dev/null
+			exit 0`;
+		const { stdout } = await promisify(execFile)(process.execPath, [join(runtime, "sandbox-launcher.mjs"), JSON.stringify(box), "/bin/bash", "-c", script], {
+			env: { ...process.env, GH_TOKEN: "unused", ANTHROPIC_BASE_URL: "" },
+		});
+		expect(stdout).toBe("ok\n");
+		expect(reached).toBe(0);
+	} finally {
+		server.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+}, 30_000);
 
 it.each([
 	["GET", "https://registry.npmjs.org/left-pad"],

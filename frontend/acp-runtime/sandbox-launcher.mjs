@@ -11,7 +11,7 @@ import { allowsDownload, DOWNLOAD_HOSTS, githubRepo } from "./sandbox-policy.mjs
 const run = promisify(execFile);
 const PLACEHOLDER = "added-outside-the-sandbox";
 const SMART_HTTP = /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(?:info\/refs|git-upload-pack|git-receive-pack)$/i;
-const LOCALHOST_RULE = '(allow network-outbound (remote ip "localhost:*"))';
+const PROCESS_RULE = "(allow process-info* (target same-sandbox))";
 const KEPT_ENV = /^(PATH|USER|LOGNAME|SHELL|LANG|LC_.*|TERM|TZ|COLORTERM|NVM_DIR|VOLTA_HOME|FNM_DIR|PYENV_ROOT|RBENV_ROOT|RUSTUP_HOME|JAVA_HOME|GOROOT|ANTHROPIC_(BASE_URL|MODEL|DEFAULT_.*|SMALL_FAST_MODEL)|CLAUDE_CODE_(EXECUTABLE|EFFORT_LEVEL|AUTO_COMPACT_WINDOW|MAX_.*))$/;
 
 const [boxJSON, command, ...args] = process.argv.slice(2);
@@ -116,7 +116,7 @@ await SandboxManager.initialize({
 	network: {
 		allowedDomains: [model, "github.com", ...DOWNLOAD_HOSTS],
 		deniedDomains: [],
-		allowLocalBinding: true,
+		allowLocalBinding: false,
 		allowMachLookup: ["com.apple.FSEvents"],
 		tlsTerminate: {},
 		filterRequest,
@@ -131,8 +131,8 @@ await SandboxManager.initialize({
 	},
 });
 let sandboxed = await SandboxManager.wrapWithSandbox('export TMPDIR="$HOME/tmp"; exec "$@"', "/bin/bash");
-if (!sandboxed.includes(LOCALHOST_RULE)) throw new Error("the sandbox profile has no localhost rule to tighten");
-sandboxed = sandboxed.replace(LOCALHOST_RULE, [LOCALHOST_RULE, "(deny process-info*)", "(allow process-info* (target same-sandbox))", ...box.denyPorts.map((port) => `(deny network-outbound (remote ip "localhost:${port}"))`)].join("\n"));
+if (!sandboxed.includes(PROCESS_RULE)) throw new Error("the sandbox profile has no process rule to tighten");
+sandboxed = sandboxed.replace(PROCESS_RULE, `(deny process-info*)\n${PROCESS_RULE}`);
 
 const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) => KEPT_ENV.test(name)));
 Object.assign(childEnv, {

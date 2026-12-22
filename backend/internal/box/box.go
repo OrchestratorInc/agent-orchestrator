@@ -28,8 +28,6 @@ const stateDir = Dir + "-state"
 type Config struct {
 	// Launcher returns the command that starts the sandbox launcher.
 	Launcher func(context.Context) ([]string, error)
-	// DenyPorts returns the daemon's own listeners, which trust local callers.
-	DenyPorts func() []int
 }
 
 var config atomic.Pointer[Config]
@@ -124,7 +122,7 @@ func Wrap(ctx context.Context, dir string, argv []string) ([]string, error) {
 		return nil, errors.Errorf("read sandbox origin: %w", err)
 	}
 	spec, err := json.Marshal(map[string]any{
-		"state": state, "worktree": git.worktree, "denyPorts": config.Load().DenyPorts(), "origin": strings.TrimSpace(string(origin)),
+		"state": state, "worktree": git.worktree, "origin": strings.TrimSpace(string(origin)),
 		"git": map[string]any{"common": git.common, "borrowed": git.borrowed, "write": git.write, "deny": git.deny},
 	})
 	if err != nil {
