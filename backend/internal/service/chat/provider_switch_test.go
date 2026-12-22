@@ -1668,6 +1668,9 @@ func TestInterruptReleasesQueuedAgentSwitch(t *testing.T) {
 	err = h.svc.InterruptTurnWithCleanup(ctx, testSession, running.ID, func() error {
 		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
 		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return h.ctrl.QueuedSwitchDeferred() })
+		if err := h.ctrl.BeginIdleProviderSwitchHandoff(ctx, ""); !errors.Is(err, chatsvc.ErrTurnRunning) {
+			t.Fatalf("direct switch during cleanup = %v, want ErrTurnRunning", err)
+		}
 		if got := claude.sentTexts(); len(got) != 0 {
 			t.Fatalf("Claude received %q during the previous turn's cleanup", got)
 		}
