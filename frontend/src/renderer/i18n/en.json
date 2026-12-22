@@ -915,6 +915,8 @@
 	"browser.forward": "Forward",
 	"browser.muteTab": "Mute tab",
 	"browser.unmuteTab": "Unmute tab",
+	"browser.loading": "Loading page…",
+	"browser.loadingUrl": "Loading {{target}}…",
 	"browser.newTab": "New tab",
 	"browser.onlyTab": "The only tab cannot be closed",
 	"browser.openDevTools": "Open DevTools",
