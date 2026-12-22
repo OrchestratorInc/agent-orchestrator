@@ -89,6 +89,13 @@ it("saves the folders that are ready beside the repos there now, and reports the
 	});
 	expect(save.mock.calls).toEqual([[["/srv/api", "/srv/web", "/srv/docs"]]]);
 	expect((failure as Error).message).toBe("/srv/nested: It holds other repos.");
+
+	// The only one left to save fails too: both lines still name their folder.
+	save.mockRejectedValue(new Error("Same origin as another repo."));
+	await act(async () => {
+		await result.current.addFolders(["/srv/web", "/srv/nested"]).catch((error: unknown) => { failure = error; });
+	});
+	expect((failure as Error).message).toBe("/srv/web: Same origin as another repo.\n/srv/nested: It holds other repos.");
 });
 
 describe("BotRepoSetupQueue", () => {

@@ -95,6 +95,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					app: {
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
+						chooseDirectories: async () => [],
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
@@ -1214,6 +1215,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					app: {
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
+						chooseDirectories: async () => [],
 						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,

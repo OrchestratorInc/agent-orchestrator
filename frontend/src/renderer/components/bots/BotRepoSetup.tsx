@@ -53,12 +53,14 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	const { t } = useTranslation();
 	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const [setUpError, setSetUpError] = useState<unknown>();
 	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
 	const repos = useRef(bot.repos);
 	repos.current = bot.repos;
 	const save = (paths: string[]) => saveRepos([...repos.current.map((repo) => repo.path), ...paths]);
 	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
+		setSetUpError(undefined);
 		const check = await checkBotRepo(path, hostId);
 		if (signal?.aborted) return;
 		if (check.ready) await save([path]);
@@ -66,16 +68,23 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	};
 	const addFolders = async (paths: string[]) => {
 		setToSetUp(undefined);
-		const fresh = [...new Set(paths)].filter((path) => !repos.current.some((repo) => repo.path === path));
+		setSetUpError(undefined);
+		const picked = [...new Set(paths)];
+		const fresh = picked.filter((path) => !repos.current.some((repo) => repo.path === path));
 		const { checks, failures } = await checkRepos(fresh, hostId);
 		const ready = checks.filter((item) => item.check.ready);
 		const pending = checks.filter((item) => !item.check.ready);
 		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
 		if (pending.length) setToSetUp(pending);
+		// The only folder saved comes back with a bare error: among several picked, it says which one.
+		if (saved && ready.length === 1) failures.unshift({ repo: ready[0]!.path, error: saved.error });
+		if (!saved || ready.length === 1) {
+			throwRepoFailures(failures, picked.length, t("bots.repos.addFailed"));
+			return;
+		}
 		const refused = failures.length ? repoFailuresText(failures, t("bots.repos.addFailed")) : "";
-		if (saved && refused) throw new AoError("PROJECT_REPOS_NOT_ADDED", `${apiErrorMessage(saved.error, t("bots.repos.addFailed"))}\n${refused}`);
-		if (saved) throw saved.error;
-		throwRepoFailures(failures, fresh.length, t("bots.repos.addFailed"));
+		if (refused) throw new AoError("PROJECT_REPOS_NOT_ADDED", `${apiErrorMessage(saved.error, t("bots.repos.addFailed"))}\n${refused}`);
+		throw saved.error;
 	};
 	const element = toSetUp ? (
 		<BotRepoSetupQueue
@@ -83,15 +92,17 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			items={toSetUp}
 			onReady={() => {
 				setToSetUp(undefined);
-				void save(toSetUp.map((item) => item.path)).catch(() => undefined);
+				void save(toSetUp.map((item) => item.path)).catch(setSetUpError);
 			}}
 			onPickOther={(path, setUp) => {
 				const done = setUp.map((repo) => repo.path);
 				const rest = toSetUp.filter((item) => item.path !== path && !done.includes(item.path));
 				setToSetUp(rest.length ? rest : undefined);
-				if (done.length) void save(done).catch(() => undefined);
+				if (done.length) void save(done).catch(setSetUpError);
 			}}
 		/>
+	) : setUpError ? (
+		<p role="alert" className="whitespace-pre-line text-sm text-error">{apiErrorMessage(setUpError, t("bots.repos.addFailed"))}</p>
 	) : null;
 	return { add, addFolders, settingUp: Boolean(toSetUp), element };
 }
