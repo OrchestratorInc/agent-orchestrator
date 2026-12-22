@@ -264,8 +264,7 @@ export function AgentModelField({
 				value={model}
 				models={models}
 				emptyLabel={unsetLabel}
-				allowCustom={catalog?.allowCustom}
-				customModelEntry={customModelEntry}
+				customModelEntry={role === "default" && customModelEntry === "direct" ? "none" : customModelEntry}
 				agentLabel={agentId}
 				agentId={agentId}
 				onRefresh={refreshCatalog}
