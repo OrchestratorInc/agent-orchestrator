@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, SIDE_CLOSE_QUERY_TIMEOUT_MS, type SideCloseState } from "../../../shared/side-close";
 import { applyCloseSummary, beginClose, canMutateSide, closeStatus, emptyCloseProjection, selectedSideAfterUpdate, uncertainClose, unavailableCloseProjection, withWatchdog, type SideCloseProjection } from "./sideCloseProjection";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowUp, Loader2, MessageSquare, Pencil, Plus, Square, X } from "@/components/app-icons";
+import { ArrowUp, Loader2, MessageSquare, Mic, Pencil, Plus, Square, X } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
@@ -16,8 +16,11 @@ import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { attachmentURL } from "./messageAttachments";
-import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
+import { sideConversationActivity, sideConversationSnapshot, sideQueue, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
+import { useDictation } from "./useDictation";
+import { useDictationHold } from "./useDictationHold";
+import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
@@ -26,11 +29,12 @@ import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliver
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
 import { TabCloseButton, TerminalTabFrame, terminalTabRenameInputClassName } from "../TerminalTabFrame";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "../ui/context-menu";
 import { handleTabListKeyDown } from "../../lib/terminal-tabs";
-import { daemonSideChatBackend, type SideChatBackend } from "./sideChatBackend";
+import { daemonSideChatBackend, type SideChatBackend, type SideChatSnapshot } from "./sideChatBackend";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
@@ -43,7 +47,7 @@ import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } fr
 const sideChatRenameKey = (sessionId: string, sideId: string) => `side-chat:${sessionId}:${sideId}`;
 
 type Side = components["schemas"]["SideConversation"];
-type Snapshot = components["schemas"]["SideSnapshot"];
+type Snapshot = SideChatSnapshot;
 
 export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptReference): { draft: SideChatDraft; error?: string } {
 	const duplicate = draft.references.find(ref => ref.conversationId === excerpt.conversationId &&
@@ -123,6 +127,17 @@ export function SideComposer({
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
+	const dictationEnabled = useUiStore((state) => state.dictation);
+	const dictationUpgrade = useDictationUpgrade(side.id);
+	const dictation = useDictation({
+		// The composer is reused when the active side changes: end the run with its side.
+		ownerKey: side.id,
+		onText: (text) => editor.current?.dictate(text),
+		onEnd: (keep) => editor.current?.endDictation(keep),
+	});
+	const dictating = dictation.phase !== "idle";
+	const hold = useDictationHold(dictation);
+	const holdStartedHere = useRef(false);
 	const [concealExpired, setConcealExpired] = useState(false);
 	useEffect(() => {
 		if (!sending) {
@@ -167,11 +182,16 @@ export function SideComposer({
 		if (!liveMatch && !staleMatch) return;
 		editor.current?.insertToken(liveTrigger, value);
 	};
+	const typed = useRef<{ sideId: string; texts: string[] }>({ sideId: side.id, texts: [] });
 	useEffect(() => {
-		if (editor.current?.getSnapshot().text === draft.text) return;
+		// A render behind the typing brings back what the editor itself reported; writing it would move the caret.
+		const echoed = typed.current.sideId === side.id ? typed.current.texts.indexOf(draft.text) : -1;
+		typed.current = { sideId: side.id, texts: echoed < 0 ? [] : typed.current.texts.slice(echoed) };
+		if (echoed >= 0 || editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
 		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
-	}, [draft.text]);
+		// The composer is reused across sides: two equal drafts still need the destination's text.
+	}, [draft.text, side.id]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
@@ -179,6 +199,7 @@ export function SideComposer({
 		ready &&
 		!sending &&
 		!deliveryPending &&
+		!dictating &&
 		Boolean(draft.text.trim() || files.length || draft.attachments.length || draft.references.length);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
@@ -268,6 +289,9 @@ export function SideComposer({
 					<ComposerEditor
 						ref={editor}
 						enterSends={enterSends}
+						disabled={dictating}
+						dictating={dictating}
+						finishing={dictation.phase === "finishing"}
 						concealed={sending && !concealExpired}
 						label="Side chat question"
 						placeholder={
@@ -281,6 +305,7 @@ export function SideComposer({
 						menuId="side-chat-completions"
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
+							typed.current.texts.push(next.text);
 							onChange(next.text);
 							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
@@ -306,6 +331,8 @@ export function SideComposer({
 							return chosen?.value;
 						}}
 						onEnter={(next, event) => {
+							// The final wording is not in yet; the send waits for it.
+							if (dictating) return true;
 							if (event.shiftKey) return false;
 							if (compactHandled.current) {
 								compactHandled.current = false;
@@ -356,6 +383,11 @@ export function SideComposer({
 							onAttach(pasted);
 						}}
 					/>
+					{dictation.error ? (
+						<p role="status" className="px-1.5 text-xs leading-snug text-warning">
+							{dictation.error}
+						</p>
+					) : null}
 					<div className="flex h-7 items-center gap-1.5">
 						<div
 							role="group"
@@ -392,6 +424,55 @@ export function SideComposer({
 								disabled={!ready || sending}
 							/>
 						</div>
+						{dictationEnabled ? (
+							<Button
+								type="button"
+								variant={dictating ? "primary" : "quiet"}
+								size="icon-sm"
+								shape="pill"
+								disabled={!dictating && (!ready || sending)}
+								// Keep focus in the editor, where the words appear.
+								onMouseDown={(event) => event.preventDefault()}
+								onPointerDown={
+									hold.enabled && !dictating
+										? (event) => {
+												event.preventDefault();
+												event.currentTarget.setPointerCapture(event.pointerId);
+												holdStartedHere.current = hold.press();
+												if (!holdStartedHere.current) return;
+												editor.current?.focus();
+												void dictationUpgrade.requestStart(dictation.toggle);
+											}
+										: undefined
+								}
+								onPointerUp={hold.enabled ? () => hold.release() : undefined}
+								onPointerCancel={hold.enabled ? () => hold.release() : undefined}
+								onLostPointerCapture={hold.enabled ? () => hold.release() : undefined}
+								onClick={(event) => {
+									// Only a pointer press that started the run is handled above; a click that
+									// stops a keyboard-started recording still falls through.
+									if (hold.enabled && event.detail !== 0 && holdStartedHere.current) {
+										holdStartedHere.current = false;
+										return;
+									}
+									hold.reset();
+									editor.current?.focus();
+									if (dictating) dictation.toggle();
+									else void dictationUpgrade.requestStart(dictation.toggle);
+								}}
+								aria-label={dictating ? t("sideChat.stopDictation") : t("sideChat.dictate")}
+								aria-pressed={dictating}
+								className="shrink-0"
+							>
+								{dictating ? (
+									<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+										<span className="size-2 rounded-(--radius-swatch) bg-current" />
+									</span>
+								) : (
+									<Mic aria-hidden="true" className="size-icon-sm" />
+								)}
+							</Button>
+						) : null}
 						<Button
 							type={running && !canSend ? "button" : "submit"}
 							variant="primary"
@@ -411,6 +492,7 @@ export function SideComposer({
 					</div>
 				</form>
 			</div>
+			{dictationUpgrade.dialog}
 		</div>
 	);
 }
@@ -457,6 +539,8 @@ export function useIndependentSideChats(
 	updateAttachmentLeases?: (release: string[], renew?: string[]) => Promise<string[]>,
 	backend: SideChatBackend = daemonSideChatBackend,
 	composerOptions: SideComposerOptions = NO_COMPOSER_OPTIONS,
+	/** What the main chat runs on now, a pick no turn has used included: a new side chat starts on it. */
+	mainSettings?: { model?: string; reasoningEffort?: string },
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -480,7 +564,8 @@ export function useIndependentSideChats(
 	liveSnapshotRef.current = liveSnapshot;
 	const retainedSnapshots = useRef(new Map<string, { snapshot: Snapshot; olderPages: Snapshot[] }>());
 	const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
-	const [olderPages, setOlderPages] = useState<Snapshot[]>([]);
+	const [older, setOlder] = useState<{ sideId?: string; pages: Snapshot[] }>({ pages: [] });
+	const olderPages = useMemo(() => older.sideId === activeId ? older.pages : (activeId && retainedSnapshots.current.get(activeId)?.olderPages) || [], [older, activeId]);
 	const olderPagesRef = useRef(olderPages);
 	olderPagesRef.current = olderPages;
 	const [drafts, setDraftsState] = useState<Record<string, SideChatDraft>>({});
@@ -498,6 +583,11 @@ export function useIndependentSideChats(
 	const [localEchos, setLocalEchos] = useState<Record<string, ConversationLocalEcho[]>>({});
 	const localEchosRef = useRef(localEchos);
 	const settingsWrites = useRef(new Map<string, Promise<{ error?: unknown }>>());
+	const mainSettingsRef = useRef(mainSettings);
+	mainSettingsRef.current = mainSettings;
+	const [chosenSettings, setChosenSettings] = useState<Record<string, { model: string; effort: string }>>({});
+	const updateSettingsRef = useRef<(sideId: string, model: string, effort: string) => Promise<void> | undefined>(() => undefined);
+	const refreshSnapshotRef = useRef<(sideId: string) => Promise<void>>(async () => undefined);
 	localEchosRef.current = localEchos;
 	useEffect(() => {
 		if (!liveSnapshot?.turns?.length) return;
@@ -621,9 +711,11 @@ export function useIndependentSideChats(
 	const closingSidesRef = { current: { has: (id: string) => !canMutateSide(closeProjection.current, id) } };
 	const isClosing = (id: string) => closeInvocations.current.has(id) || closeStatus(closeProjection.current, id) === "closing";
 	const closing = Boolean(confirmClose && (closeInvocations.current.get(confirmClose.sideId) === confirmClose.requestId || (closeProjection.current.attempts[confirmClose.sideId]?.requestId === confirmClose.requestId && closeProjection.current.attempts[confirmClose.sideId]?.busy)));
-	const loadedSnapshot = liveSnapshot?.side.id === activeId ? liveSnapshot : activeId && closingSidesRef.current.has(activeId) ? retainedSnapshots.current.get(activeId)?.snapshot : undefined;
-	const draftSide = sides.find(side => side.id === activeId && side.state === "draft");
-	const snapshot = useMemo<Snapshot | undefined>(() => loadedSnapshot ?? (draftSide ? { side: draftSide, turns: [], messages: [], activities: [], hasMore: false } : undefined), [loadedSnapshot, draftSide]);
+	const loadedSnapshot = liveSnapshot?.side.id === activeId ? liveSnapshot : activeId ? retainedSnapshots.current.get(activeId)?.snapshot : undefined;
+	const listedSide = sides.find(side => side.id === activeId && canMutateSide(closeProjection.current, side.id));
+	const unreadable = Boolean(activeId && sideErrors[activeId]?.read);
+	const snapshot = useMemo<Snapshot | undefined>(() => loadedSnapshot ?? (listedSide && (listedSide.state === "draft" || !unreadable) ? { side: listedSide, turns: [], messages: [], activities: [], hasMore: false } : undefined), [loadedSnapshot, listedSide, unreadable]);
+	const transcriptLoading = !loadedSnapshot && snapshot !== undefined && snapshot.side.state !== "draft";
 	const lifecycleRevision = useRef(0);
 	const listRequests = useRef(0);
 	const appliedCloseStateRequest = useRef(0);
@@ -646,7 +738,6 @@ export function useIndependentSideChats(
 		loadingOlderRef.current = false;
 	}
 	useEffect(() => {
-		setOlderPages([]);
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
@@ -774,7 +865,7 @@ export function useIndependentSideChats(
 		setActiveId(undefined);
 		setVisible(false);
 		setSnapshot(undefined);
-		setOlderPages([]);
+		setOlder({ pages: [] });
 		setDrafts({});
 		draftLoads.current.clear();
 		editedDraftText.current.clear();
@@ -782,6 +873,7 @@ export function useIndependentSideChats(
 		setAttachments({});
 		setLocalEchos({});
 		settingsWrites.current.clear();
+		setChosenSettings({});
 		setRenameId(undefined);
 		setRenameText(undefined);
 		setConfirmClose(undefined);
@@ -814,6 +906,8 @@ export function useIndependentSideChats(
 		setDrafts(current => { const next = { ...current }; delete next[sideId]; return next; });
 		setAttachments(current => { const next = { ...current }; delete next[sideId]; return next; });
 		setLocalEchos(current => { const next = { ...current }; delete next[sideId]; return next; });
+		setChosenSettings(current => { const next = { ...current }; delete next[sideId]; return next; });
+		setError(undefined);
 		settingsWrites.current.delete(sideId);
 		draftLoads.current.delete(sideId);
 		editedDraftText.current.delete(sideId);
@@ -961,8 +1055,19 @@ export function useIndependentSideChats(
 			}
 			if (data?.snapshot) {
 				const next = data.snapshot;
-				setSnapshot((current) => {
-					if (!current || current.side.id !== next.side.id) return next;
+				const shown = liveSnapshotRef.current;
+				const held = shown?.side.id === next.side.id ? shown : retainedSnapshots.current.get(next.side.id)?.snapshot;
+				const continues = !next.hasMore || next.turns?.some((turn) => held?.turns?.some((known) => known.id === turn.id));
+				// More turns arrived than one page holds: keeping the earlier ones would hide the gap.
+				if (held && !continues) {
+					olderGeneration.current++;
+					loadingOlderRef.current = false;
+					setLoadingOlder(false);
+					setOlder({ sideId: next.side.id, pages: [] });
+				}
+				setSnapshot((live) => {
+					const current = !continues ? undefined : live?.side.id === next.side.id ? live : held;
+					if (!current) return next;
 					// The latest page moves forward as turns arrive. Retain its
 					// previously loaded tail so it cannot leave a gap above older pages.
 					return {
@@ -990,8 +1095,14 @@ export function useIndependentSideChats(
 			void refresh().catch((error) => {
 				if (alive && available()) setSideError({ id: activeId, message: String(error), kind: "read" });
 			});
+		let timer = 0;
+		const schedule = () => {
+			window.clearTimeout(timer);
+			timer = window.setTimeout(() => { pollSnapshot(); schedule(); }, backend.pollMs(stream?.live ?? Boolean(stream)));
+		};
 		refreshSafely();
-		const stream = backend.watch(sessionId, activeId, baseUrl, refreshSafely);
+		refreshSnapshotRef.current = async (sideId) => { if (sideId === activeId) await refresh(); };
+		const stream = backend.watch(sessionId, activeId, baseUrl, () => { refreshSafely(); if (alive) schedule(); });
 		const pollSnapshot = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			refreshSafely();
@@ -999,11 +1110,11 @@ export function useIndependentSideChats(
 		const onVisibilityChange = () => {
 			if (!document.hidden) refreshSafely();
 		};
-		const timer = window.setInterval(pollSnapshot, backend.pollMs(Boolean(stream)));
+		schedule();
 		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			alive = false;
-			window.clearInterval(timer);
+			window.clearTimeout(timer);
 			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 			stream?.close();
 		};
@@ -1036,7 +1147,7 @@ export function useIndependentSideChats(
 				setSideError({ id: activeId, message: apiErrorMessage(requestError) });
 				return;
 			}
-			if (data?.snapshot && current()) setOlderPages((pages) => [...pages, data.snapshot]);
+			if (data?.snapshot && current()) setOlder({ sideId: activeId, pages: [...olderPages, data.snapshot] });
 		} catch (cause) {
 			if (current()) setSideError({ id: activeId, message: apiErrorMessage(cause), kind: "draft" });
 		} finally {
@@ -1119,6 +1230,9 @@ export function useIndependentSideChats(
 					if (draftError) throw draftError;
 					if (!available()) throw new Error("Side chat is no longer active.");
 				}
+				const main = mainSettingsRef.current;
+				const inherits = main?.model && data.side.state === "draft" && !sidesRef.current.some(side => side.id === data.side.id)
+					&& (data.side.model !== main.model || (data.side.effort ?? "") !== (main.reasoningEffort ?? ""));
 				lifecycleRevision.current++;
 				localCreates.current.set(data.side.id, data.side);
 				closePlaceholders.current.delete(data.side.id);
@@ -1127,6 +1241,12 @@ export function useIndependentSideChats(
 						? current.map((side) => (side.id === data.side.id ? data.side : side))
 						: [...current, data.side],
 				);
+				if (inherits) {
+					void updateSettingsRef.current(data.side.id, main.model!, main.reasoningEffort ?? "");
+					const write = settingsWrites.current.get(data.side.id);
+					const forget = () => { if (settingsWrites.current.get(data.side.id) === write) settingsWrites.current.delete(data.side.id); };
+					void write?.then(result => { if (result.error) forget(); }, forget);
+				}
 				if (activationRevision.current.revision === activation && (options?.shouldActivate() ?? true)) {
 					setActiveId(data.side.id);
 					setVisible(true);
@@ -1501,15 +1621,16 @@ export function useIndependentSideChats(
 			let receipt = draftsRef.current[sideId]?.pendingDelivery ?? preparedReceipt;
 			let inheritedReceipt = Boolean(receipt);
 			const existingEchos = localEchosRef.current[sideId] ?? [];
-			const currentSnapshot = liveSnapshotRef.current?.side.id === sideId ? liveSnapshotRef.current : undefined;
-			const draftOpening = sidesRef.current.find(side => side.id === sideId)?.state === "draft" && !currentSnapshot?.turns?.length;
+			const currentSnapshot = liveSnapshotRef.current?.side.id === sideId ? liveSnapshotRef.current : retainedSnapshots.current.get(sideId)?.snapshot;
+			const listed = sidesRef.current.find(side => side.id === sideId);
+			const draftOpening = listed?.state === "draft" && !currentSnapshot?.turns?.length;
 			const previousOpening = draftOpening ? existingEchos.find(echo => echo.opening && !echo.turnId) : undefined;
 			let deliveryId = receipt?.clientMessageId ?? handoffClientMessageId ?? previousOpening?.clientMessageId ?? crypto.randomUUID();
 			const sentAt = receipt?.createdAt ?? previousOpening?.createdAt ?? new Date().toISOString();
 			const opening = draftOpening && (!existingEchos.length || Boolean(previousOpening));
 			const echo: ConversationLocalEcho = {
 				clientMessageId: deliveryId, text: receipt?.request.text || text, createdAt: sentAt, opening,
-				queued: !opening && Boolean(currentSnapshot?.turns?.some(turn => turn.state === "running" || turn.state === "queued") || existingEchos.some(entry => !currentSnapshot?.turns?.some(turn => turn.clientMessageId === entry.clientMessageId))),
+				queued: !opening && Boolean((currentSnapshot ? sideQueue(currentSnapshot, backend.supports.retry).busy : listed?.hasWork) || existingEchos.some(entry => !currentSnapshot?.turns?.some(turn => turn.clientMessageId === entry.clientMessageId))),
 				excerpts: overrideReferences ?? draftsRef.current[sideId]?.references,
 			};
 			const updateEcho = (update: Partial<ConversationLocalEcho>) => {
@@ -1617,7 +1738,7 @@ export function useIndependentSideChats(
 						const result = await backend.snapshot(sessionId, sideId);
 						if (!available()) return;
 						conflictConfirmed = Boolean(result.data?.snapshot?.turns?.some(turn => turn.clientMessageId === deliveryId));
-						if (conflictConfirmed) setSnapshotRefreshKey(key => key + 1);
+						if (conflictConfirmed) void refreshSnapshotRef.current(sideId).catch(() => undefined);
 					}
 					const rejected = conflictConfirmed || Boolean(response && response.status < 500 && response.status !== 408 && response.status !== 429 && code !== "CHAT_SIDE_IDEMPOTENCY_CONFLICT");
 					failureKind = rejected ? "rejected" : "unconfirmed";
@@ -1639,7 +1760,7 @@ export function useIndependentSideChats(
 					throw requestError;
 				}
 				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id });
-				setSnapshotRefreshKey(key => key + 1);
+				void refreshSnapshotRef.current(sideId).catch(() => undefined);
 				await backend.capture().catch(() => undefined);
 				if (!available()) return;
 				await acceptDelivery(sideId, frozen, opening);
@@ -1765,9 +1886,26 @@ export function useIndependentSideChats(
 			if (!available()) throw new Error("Side chat is no longer active.");
 			return backend.settings(sessionId, sideId, model, effort);
 		});
+		const chosen = { model, effort };
 		settingsWrites.current.set(sideId, request);
-		return runSideMutation(sideId, "settings", () => request);
+		setChosenSettings(current => ({ ...current, [sideId]: chosen }));
+		const settle = () => setChosenSettings(current => {
+			if (current[sideId] !== chosen) return current;
+			const next = { ...current };
+			delete next[sideId];
+			return next;
+		});
+		return runSideMutation(sideId, "settings", async () => {
+			try {
+				const result = await request;
+				if (!result.error) await refreshSnapshotRef.current(sideId).catch(() => undefined);
+				return result;
+			} finally {
+				settle();
+			}
+		});
 	}, [sessionId, runSideMutation, operationCurrent, backend]);
+	updateSettingsRef.current = updateSettings;
 	const retry = useCallback((sideId: string, turnId: string) => runSideMutation(sideId, "retry:" + turnId, () => backend.retry(sessionId, sideId, turnId)), [sessionId, runSideMutation, backend]);
 	const recover = useCallback((sideId: string) => runSideMutation(sideId, "recover", () => backend.recover(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const recreate = useCallback((sideId: string): Promise<void> => {
@@ -1842,17 +1980,21 @@ export function useIndependentSideChats(
 	const status = activeId ? closeStatus(closeProjection.current, activeId) : undefined;
 	const warning = activeId && status && !canMutateSide(closeProjection.current, activeId) && status !== "closing" ? (status === "cleanup_pending" ? "cleanup_pending" : "unconfirmed") : status === "rejected_open" ? "open" : undefined;
 	const activeError = error || listError || (activeId ? Object.values(sideErrors[activeId] ?? {}).at(-1) : undefined);
+	const { next: nextTurn, busy } = useMemo(() => snapshot ? sideQueue(snapshot, backend.supports.retry) : { next: undefined, busy: false }, [snapshot, backend]);
 	const activeEchos = useMemo(() => {
-		const entries = activeId ? localEchos[activeId] ?? [] : [];
+		const known = new Set(snapshot?.turns?.map(turn => turn.clientMessageId));
+		const sent = activeId ? localEchos[activeId] ?? [] : [];
+		const entries = busy || !sent.some(echo => echo.queued) ? sent
+			: sent.map(echo => echo.queued && !sent.some(other => other !== echo && !known.has(other.clientMessageId) && other.createdAt <= echo.createdAt) ? { ...echo, queued: false } : echo);
 		const receipt = activeId ? drafts[activeId]?.pendingDelivery : undefined;
 		if (!receipt || entries.some(echo => echo.clientMessageId === receipt.clientMessageId) || snapshot?.turns?.some(turn => turn.clientMessageId === receipt.clientMessageId)) return entries;
-		return [...entries, { clientMessageId: receipt.clientMessageId, text: receipt.request.text, createdAt: receipt.createdAt ?? snapshot?.side.openingStartedAt ?? snapshot?.side.createdAt ?? new Date().toISOString(), opening: snapshot?.side.state === "draft", queued: snapshot?.turns?.some(turn => turn.state === "running" || turn.state === "queued"), excerpts: receipt.submitted.references, delivery: receipt.failure ? receipt.failure.kind === "rejected" ? "failed" as const : "uncertain" as const : undefined }];
-	}, [activeId, localEchos, drafts, snapshot]);
+		return [...entries, { clientMessageId: receipt.clientMessageId, text: receipt.request.text, createdAt: receipt.createdAt ?? snapshot?.side.openingStartedAt ?? snapshot?.side.createdAt ?? new Date().toISOString(), opening: snapshot?.side.state === "draft", queued: busy, excerpts: receipt.submitted.references, delivery: receipt.failure ? receipt.failure.kind === "rejected" ? "failed" as const : "uncertain" as const : undefined }];
+	}, [activeId, localEchos, drafts, snapshot, busy]);
 	const queuedMessages = useMemo((): QueuedMessage[] => {
 		if (!snapshot) return [];
 		const known = new Set(snapshot.turns?.map(turn => turn.clientMessageId));
 		return [
-			...(snapshot.turns ?? []).filter(turn => turn.state === "queued" && turn.id !== snapshot.side.openingTurnId).map((turn, index): QueuedMessage => ({
+			...(snapshot.turns ?? []).filter(turn => turn.state === "queued" && turn !== nextTurn).map((turn, index): QueuedMessage => ({
 				turnId: turn.id,
 				message: { kind: "message", id: `queued-${turn.id}`, turnId: turn.id, clientMessageId: turn.clientMessageId, sequence: index + 1, revision: 1, role: "user", origin: "human", text: turn.text, content: sideTurnContent(turn), streaming: false, createdAt: turn.createdAt },
 			})),
@@ -1861,18 +2003,18 @@ export function useIndependentSideChats(
 				message: { kind: "message", id: `local:${echo.clientMessageId}`, turnId: echo.turnId ?? `local:${echo.clientMessageId}`, clientMessageId: echo.clientMessageId, sequence: (snapshot.turns?.length ?? 0) + 1, revision: 0, role: "user", origin: "human", text: echo.text, content: localEchoContent(echo), streaming: false, delivery: "queued", createdAt: echo.createdAt },
 			})),
 		];
-	}, [snapshot, activeEchos]);
+	}, [snapshot, activeEchos, nextTurn]);
 	const openingTurn = snapshot?.turns?.find(turn => turn.id === snapshot.side.openingTurnId);
 	const pendingDelivery = activeId ? drafts[activeId]?.pendingDelivery : undefined;
 	const pendingAccepted = Boolean(pendingDelivery && snapshot?.turns?.some(turn => turn.clientMessageId === pendingDelivery.clientMessageId));
 	const recreateOpening = Boolean(snapshot?.side.recreateRequired || !pendingAccepted && pendingDelivery?.recreateRequired);
 	const restoredOpening = Boolean(pendingDelivery && !pendingAccepted && !sending && (pendingDelivery.failure || pendingDelivery.recreateRequired || !activeId || !localEchos[activeId]?.some(echo => echo.clientMessageId === pendingDelivery.clientMessageId)));
-	const openingFailure = !readOnly && (snapshot?.side.state === "failed" && Boolean(snapshot.side.openingTurnId) && openingTurn?.state !== "completed" || activeEchos.some(echo => echo.opening) && Boolean(restoredOpening || activeId && sideErrors[activeId]?.delivery));
+	const openingFailure = !readOnly && !transcriptLoading && (snapshot?.side.state === "failed" && Boolean(snapshot.side.openingTurnId) && openingTurn?.state !== "completed" || activeEchos.some(echo => echo.opening) && Boolean(restoredOpening || activeId && sideErrors[activeId]?.delivery));
 	const openingError = snapshot?.side.errorMessage || (!pendingAccepted ? pendingDelivery?.failure?.message : undefined) || (activeId ? sideErrors[activeId]?.delivery : undefined) || (restoredOpening ? t("sideChat.deliveryIsUnconfirmedRetryTheOriginalQuestionBeforeSendingAnother") : undefined);
 	const openingInFlight = openingTurn ? ["queued", "running"].includes(openingTurn.state) : activeEchos.some(echo => echo.opening);
 	const conversation = useMemo(
-		() => (snapshot && snapshot.side.id === activeId ? sideConversationSnapshot(snapshot, readOnly ? retainedSnapshots.current.get(snapshot.side.id)?.olderPages ?? [] : olderPages) : undefined),
-		[snapshot, olderPages, activeId, readOnly],
+		() => (snapshot && snapshot.side.id === activeId ? sideConversationSnapshot(snapshot, readOnly ? retainedSnapshots.current.get(snapshot.side.id)?.olderPages ?? [] : olderPages, backend.supports.retry) : undefined),
+		[snapshot, olderPages, activeId, readOnly, backend],
 	);
 	const navigateAnnotation = useCallback(
 		(annotation: ChatAnnotationSummaryItem) => {
@@ -2168,6 +2310,18 @@ export function useIndependentSideChats(
 			</div>
 		);
 	};
+	const chosen = activeId ? chosenSettings[activeId] : undefined;
+	const shownSide = useMemo(() => snapshot && (chosen ? { ...snapshot.side, model: chosen.model || undefined, effort: chosen.effort || undefined } : snapshot.side), [snapshot, chosen]);
+	const waitingLabel = snapshot?.waitingTurnId ? t("sideChat.waitingForAnother") : undefined;
+	const transcriptSkeleton = (
+		<div role="status" className="mx-auto flex w-full max-w-3xl min-h-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-6">
+			<span className="sr-only">{t("sideChat.openingSideChat")}</span>
+			<Skeleton className="h-9 w-2/3 self-end motion-reduce:animate-none" />
+			<Skeleton className="h-3 w-full motion-reduce:animate-none" />
+			<Skeleton className="h-3 w-5/6 motion-reduce:animate-none" />
+			<Skeleton className="h-3 w-1/2 motion-reduce:animate-none" />
+		</div>
+	);
 	const panel =
 		enabled && currentActiveId && visible ? (
 			<aside
@@ -2181,7 +2335,7 @@ export function useIndependentSideChats(
 				{warning ? <div role="alert" className="shrink-0 border-b border-border bg-surface px-4 py-3 text-xs text-warning">{t(warning === "open" ? "sideChat.closeFailedOpen" : warning === "cleanup_pending" ? "sideChat.closeCleanupPending" : "sideChat.closeUnconfirmed")}</div> : null}
 				{snapshot && snapshot.side.id === activeId ? (
 					<>
-						{!readOnly && (snapshot.side.state === "recovering" && !openingInFlight || snapshot.side.state === "failed" && !openingFailure) ? (
+						{!readOnly && !transcriptLoading && (snapshot.side.state === "recovering" && !openingInFlight || snapshot.side.state === "failed" && !openingFailure) ? (
 							<p className="border-b border-border px-4 py-2 text-xs text-muted-foreground" role="status">
 								{snapshot.side.errorMessage ||
 									t("sideChat.reconnecting")}
@@ -2189,20 +2343,21 @@ export function useIndependentSideChats(
 						) : null}
 						{conversation ? (
 							<div className="relative flex min-h-0 flex-1 flex-col">
-								{!readOnly && conversation.items.length === 0 && !activeEchos.length ? (
+								{transcriptLoading && !activeEchos.length ? transcriptSkeleton : !readOnly && conversation.items.length === 0 && !activeEchos.length ? (
 									// The Timeline draws nothing for an empty transcript.
 									<div className="mx-auto flex max-w-sm flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm">
 										<h3 className="font-medium">{t("sideChat.askASideQuestion")}</h3>
 										<p className="text-xs leading-relaxed text-muted-foreground">{t("sideChat.emptyDescription")}</p>
 									</div>
 								) : null}
-								<Timeline
+								{transcriptLoading && !activeEchos.length ? null : <Timeline
 									sideChat
 									key={activeId}
 									snapshot={conversation}
 									localEchos={readOnly ? [] : activeEchos}
 									openingStartedAt={readOnly || openingFailure || !openingInFlight ? undefined : snapshot.side.openingStartedAt ?? activeEchos.find(echo => echo.opening)?.createdAt}
-									openingStartupLabel={["draft", "opening", "recovering"].includes(snapshot.side.state) ? t("sideChat.starting") : undefined}
+									pendingTurnLabel={waitingLabel}
+									openingStartupLabel={waitingLabel ?? (["draft", "opening", "recovering"].includes(snapshot.side.state) ? t("sideChat.starting") : undefined)}
 									startup={openingFailure ? {
 										failed: true, steps: [], agentName: "", label: t("sideChat.sideChatIsUnavailable"),
 										openingTurnId: snapshot.side.openingTurnId ?? (activeEchos.find(echo => echo.opening) ? `local:${activeEchos.find(echo => echo.opening)!.clientMessageId}` : undefined),
@@ -2232,7 +2387,7 @@ export function useIndependentSideChats(
 									onDecide={readOnly ? undefined : (requestId, decisionId) => void resolveApproval(activeId, requestId, decisionId)}
 									busy={!readOnly && conversation.controller.state === "busy"}
 									retryControl={readOnly || openingFailure || !backend.supports.retry ? undefined : { retry: (turnId) => retry(activeId, turnId) }}
-								/>
+								/>}
 							</div>
 						) : null}
 						{!readOnly && pendingInteractions.length ? (
@@ -2242,7 +2397,7 @@ export function useIndependentSideChats(
 								</div>
 							</div>
 						) : null}
-						{!readOnly && snapshot.side.state === "failed" && snapshot.side.recreateRequired ? (
+						{!readOnly && !transcriptLoading && snapshot.side.state === "failed" && snapshot.side.recreateRequired ? (
 							<Button
 								type="button"
 								variant="secondary"
@@ -2252,7 +2407,7 @@ export function useIndependentSideChats(
 							>
 								{t("sideChat.newSideChat")}
 							</Button>
-						) : !readOnly && snapshot.side.state === "failed" && !openingFailure && backend.supports.recover ? (
+						) : !readOnly && !transcriptLoading && snapshot.side.state === "failed" && !openingFailure && backend.supports.recover ? (
 							<Button
 								type="button"
 								variant="secondary"
@@ -2287,7 +2442,7 @@ export function useIndependentSideChats(
 							onChange={(text) => updateDraft(activeId, text)}
 							onSend={(text) => void send(activeId, text)}
 							onCompact={backend.supports.compact ? () => void compact(activeId) : undefined}
-							onInterrupt={() => void interrupt(activeId)}
+							onInterrupt={() => void (snapshot.waitingTurnId ? cancelQueuedTurn(activeId, snapshot.waitingTurnId) : interrupt(activeId))}
 							onAttach={(files) => void attachFiles(activeId, files)}
 							onRemoveFile={(index) => {
 								if (!operationCurrent(activeId)()) return;
@@ -2333,10 +2488,10 @@ export function useIndependentSideChats(
 									},
 								}))
 							}
-							running={(snapshot.turns ?? []).some((turn) => turn.state === "running")}
+							running={(snapshot.turns ?? []).some((turn) => turn.state === "running") || snapshot.waitingTurnId !== undefined}
 							sending={sending}
 							models={models}
-							side={snapshot.side}
+							side={shownSide!}
 							onSettings={(model, effort) => void updateSettings(activeId, model, effort)}
 							queuedDock={
 								queuedMessages.length ? (
@@ -2427,12 +2582,12 @@ export function useIndependentSideChats(
 			<div className="flex h-full min-h-0 flex-col bg-background">
 				{tabBar}
 				{closeDialog}
-				<div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-xs text-muted-foreground">
+				{pending ? transcriptSkeleton : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-xs text-muted-foreground">
 					<p>
 						{!enabled ? t("sideChat.sideChatsAreAvailableOnlyForLocalDesktopChatSessions") : inventoryKnown.current && closeProjection.current.hydrated && closeProjection.current.recovery === "ready" ? t("sideChat.noneOpen") : t("sideChat.sideChatIsUnavailable")}
 					</p>
 					{activeError ? <p role="alert">{translateDraft(activeError)}</p> : null}
-				</div>
+				</div>}
 			</div>
 		);
 

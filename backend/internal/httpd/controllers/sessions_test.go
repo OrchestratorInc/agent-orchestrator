@@ -78,6 +78,8 @@ type fakeSessionService struct {
 	sendErr                    error
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
+	taskAgentToken             string
+	taskAgentInput             *sessionsvc.DelegateTaskInput
 	cleanupProjects            []domain.ProjectID
 	cleanupResult              []domain.SessionID
 	cleanupSkipped             []sessionsvc.CleanupSkipped
@@ -526,12 +528,25 @@ func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.Deleg
 	if f.delegationErr != nil {
 		return sessionsvc.DelegateTaskOutcome{}, f.delegationErr
 	}
-	return sessionsvc.DelegateTaskOutcome{WorkerID: "ao-worker", OrchestratorID: "ao-orch"}, nil
+	return sessionsvc.DelegateTaskOutcome{
+		WorkerID:       "ao-worker",
+		OrchestratorID: "ao-orch",
+		Session: &domain.Session{
+			ID:        "ao-worker",
+			ProjectID: in.ProjectID,
+			Kind:      domain.KindWorker,
+			Mode:      domain.SessionModeChat,
+		},
+	}, nil
 }
 
 func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
 	f.preparedProject = projectID
 	return "prep-token", nil
+}
+
+func (f *fakeSessionService) SetTaskAgent(_ context.Context, token string, in *sessionsvc.DelegateTaskInput) {
+	f.taskAgentToken, f.taskAgentInput = token, in
 }
 
 func (f *fakeSessionService) CancelTaskPreparation(_ context.Context, token string) error {
@@ -2079,6 +2094,32 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "SESSION_MODE_INVALID")
 	if len(svc.sessions) != 1 {
 		t.Fatalf("invalid mode created a session: %#v", svc.sessions)
+	}
+}
+
+func TestSessionsAPI_CloudSpawn(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	post := func(kind, project string, walled bool) (string, int, string) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(`{"projectId":"ao","kind":%q,"clientRequestId":"r1","walled":%t,"origin":{"sessionId":"c1","name":"n","projectName":%q}}`, kind, walled, project))
+		return string(body), status, svc.lastSpawn.ClientRequestHash
+	}
+	_, status, walled := post("worker", "p", true)
+	if status != http.StatusCreated || !svc.lastSpawn.Walled {
+		t.Fatalf("walled start: status %d, spawn %+v", status, svc.lastSpawn)
+	}
+	if _, _, again := post("worker", "p", true); again != walled {
+		t.Fatal("an identical retry changed its request hash")
+	}
+	if _, _, full := post("worker", "p", false); full == walled {
+		t.Fatal("a walled and an unwalled start share a request hash")
+	}
+	if body, status, hash := post("orchestrator", "p", true); status != http.StatusUnprocessableEntity || hash != "" {
+		t.Fatalf("walled orchestrator: status %d %s", status, body)
+	}
+	if body, status, hash := post("worker", strings.Repeat("p", 201), true); status != http.StatusBadRequest || hash != "" {
+		t.Fatalf("long project name: status %d %s", status, body)
 	}
 }
 
@@ -5258,12 +5299,13 @@ func TestSessionsAPI_DelegateTask(t *testing.T) {
 		t.Fatalf("delegate = %d, want 202; body=%s", status, body)
 	}
 	var got struct {
-		OK             bool   `json:"ok"`
-		WorkerID       string `json:"workerId"`
-		OrchestratorID string `json:"orchestratorId"`
+		OK             bool                     `json:"ok"`
+		WorkerID       string                   `json:"workerId"`
+		OrchestratorID string                   `json:"orchestratorId"`
+		Session        *controllers.SessionView `json:"session"`
 	}
 	mustJSON(t, body, &got)
-	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" {
+	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" || got.Session == nil || got.Session.ID != "ao-worker" || got.Session.ProjectID != "ao" {
 		t.Fatalf("response = %#v", got)
 	}
 	if svc.delegationInput.ProjectID != "ao" || svc.delegationInput.Brief != "Fix it" || svc.delegationInput.Branch != "ao/new-task" || svc.delegationInput.RequestedAgent != domain.HarnessCursor || svc.delegationInput.Model != "sonnet-custom" || svc.delegationInput.Effort == nil || *svc.delegationInput.Effort != "high" || svc.delegationInput.RequestedMode != domain.SessionModeChat || svc.delegationInput.ApprovalMode != domain.PermissionModeBypassPermissions || svc.delegationInput.TaskPreparation != "prep-token" {
@@ -5309,6 +5351,15 @@ func TestSessionsAPI_PreparesAndCancelsTaskWorkspace(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/projects/ao/tasks/prepare", "")
 	if status != http.StatusAccepted || svc.preparedProject != "ao" || !strings.Contains(string(body), `"taskPreparation":"prep-token"`) {
 		t.Fatalf("prepare = %d %s, project %q", status, body, svc.preparedProject)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/task-preparations/prep-token/agent", `{"agent":"codex","model":"gpt-5","effort":"high","approvalMode":"auto"}`)
+	if in := svc.taskAgentInput; status != http.StatusNoContent || svc.taskAgentToken != "prep-token" || in == nil ||
+		in.RequestedAgent != domain.HarnessCodex || in.Model != "gpt-5" || in.Effort == nil || *in.Effort != "high" || in.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("set agent = %d, token %q, input %+v", status, svc.taskAgentToken, in)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token/agent", "")
+	if status != http.StatusNoContent || svc.taskAgentInput != nil {
+		t.Fatalf("stop agent = %d, input %+v", status, svc.taskAgentInput)
 	}
 	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token", "")
 	if status != http.StatusNoContent || svc.canceledPreparation != "prep-token" {

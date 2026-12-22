@@ -16,7 +16,7 @@ type SideReference = NonNullable<SideTurn["references"]>[number];
 /** The CP calls a Cloud side chat makes. */
 export type CloudSideChatClient = Pick<CloudCpClient,
 	"listSideChats" | "createSideChat" | "updateSideChat" | "closeSideChat" | "listSideChatEvents" |
-	"sendSideChatMessage" | "interruptSideChat" | "cancelSideChatTurn" | "decideSideChatApproval">;
+	"sendSideChatMessage" | "interruptSideChat" | "cancelSideChatTurn" | "decideSideChatApproval" | "subscribeSideChatEvents">;
 
 /** Whether this person may open side chats in a Cloud session, as its control plane says. */
 export function cloudSideChatsAvailable(session: { cloud?: { sideChats?: { available: boolean } } } | undefined): boolean {
@@ -70,6 +70,7 @@ export function foldSideChatEvents(base: SideChatSide, events: readonly CloudCpS
 	const messages = new Map<string, SideMessage>();
 	const activities = new Map<string, SideActivity>();
 	const approvals = new Map<string, SideActivity>();
+	const waiting = new Set<string>();
 	for (const event of events) {
 		const payload = event.payload ?? {};
 		const turnId = text(payload.sideTurnId);
@@ -89,14 +90,18 @@ export function foldSideChatEvents(base: SideChatSide, events: readonly CloudCpS
 					id: turnId, sideId: side.id, clientMessageId: text(payload.clientMessageId) ?? turnId,
 					text: shown, state: "queued", createdAt: event.createdAt, ...(references.length ? { references } : {}),
 				});
-				if (!side.openingTurnId) side.openingTurnId = turnId;
+				if (!side.openingTurnId) Object.assign(side, { openingTurnId: turnId, openingStartedAt: event.createdAt });
 				messages.set(`user:${turnId}`, {
 					id: `cloud-side-user-${turnId}`, sideId: side.id, turnId, role: "user", text: shown,
 					sequence: event.sequence, revision: 1, streaming: false, createdAt: event.createdAt, updatedAt: event.createdAt,
 				});
 				break;
 			}
+			case "side_chat.turn_waiting":
+				if (turnId) waiting.add(turnId);
+				break;
 			case "side_chat.turn_started":
+				if (side.state === "draft" || side.state === "opening") side.state = "ready";
 				if (turn) { turn.state = "running"; turn.startedAt = event.createdAt; }
 				break;
 			case "side_chat.turn_completed":
@@ -184,7 +189,8 @@ export function foldSideChatEvents(base: SideChatSide, events: readonly CloudCpS
 	}
 	const ordered = [...turns.values()];
 	side.hasWork = ordered.some((turn) => turn.state === "queued" || turn.state === "running");
-	return { side, turns: ordered, messages: [...messages.values()], activities: [...activities.values()], hasMore: false };
+	const waitingTurnId = ordered.find((turn) => turn.state === "queued" && waiting.has(turn.id))?.id;
+	return { side, turns: ordered, messages: [...messages.values()], activities: [...activities.values()], hasMore: false, ...(waitingTurnId ? { waitingTurnId } : {}) };
 }
 
 function failure(error: unknown): SideChatResult<never> {
@@ -201,6 +207,14 @@ async function attempt<T>(run: () => Promise<T>): Promise<SideChatResult<T>> {
 
 /** `SideChatMessageInput.attachmentIds` maxItems in the Cloud contract. */
 export const CLOUD_SIDE_CHAT_MAX_ATTACHMENTS = 10;
+
+const STREAM_RETRY_MIN_MS = 1_000;
+const STREAM_RETRY_MAX_MS = 60_000;
+/** A stream that stayed open this long, or sent an event, was healthy: it reconnects soon. */
+const STREAM_HEALTHY_MS = 15_000;
+const POLL_MS = 1_000;
+/** The live stream carries every change, so this only covers one it lost. */
+const LIVE_POLL_MS = 10_000;
 
 const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new AoError("CLOUD_SIDE_CHAT_UNSUPPORTED", "Cloud side chats do not offer this yet.") });
 
@@ -221,6 +235,7 @@ export interface CloudSideChatBackendOptions {
 export function cloudSideChatBackend({ client, orgId, toMessage, storage }: CloudSideChatBackendOptions): SideChatBackend {
 	const sides = new Map<string, SideChatSide>();
 	const events = new Map<string, { list: CloudCpSideChatEvent[]; after: number }>();
+	const pushed = new Set<string>();
 	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
 	const drafts = new Map<string, string>();
 	const epoch = crypto.randomUUID();
@@ -239,41 +254,105 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		for (const listener of listeners) listener(state);
 		return state;
 	};
+	const cacheOf = (sideId: string) => {
+		const cache = events.get(sideId) ?? { list: [], after: 0 };
+		events.set(sideId, cache);
+		return cache;
+	};
+	const keep = (side: SideChatSide) => {
+		const held = sides.get(side.id);
+		const newest = held && Date.parse(held.updatedAt) > Date.parse(side.updatedAt) ? held : side;
+		sides.set(side.id, newest);
+		return newest;
+	};
 	const readEvents = (sessionId: string, sideId: string) => {
+		const cache = cacheOf(sideId);
+		if (pushed.delete(sideId)) return Promise.resolve(cache.list);
 		const running = reads.get(sideId);
 		if (running) return running;
 		const read = (async () => {
-			const cache = events.get(sideId) ?? { list: [], after: 0 };
 			for (;;) {
 				const page = await client.listSideChatEvents(orgId, sessionId, sideId, { after: cache.after, limit: 500 });
 				cache.list.push(...page.events.filter((event) => event.sequence > cache.after));
 				cache.after = Math.max(cache.after, page.nextAfter, ...page.events.map((event) => event.sequence));
-				events.set(sideId, cache);
 				if (!page.hasMore || page.events.length === 0) return cache.list;
 			}
 		})().finally(() => reads.delete(sideId));
 		reads.set(sideId, read);
 		return read;
 	};
+	const watch: SideChatBackend["watch"] = (sessionId, sideId, _baseUrl, onChange) => {
+		const subscribe = client.subscribeSideChatEvents;
+		if (!subscribe) return undefined;
+		const controller = new AbortController();
+		let live = false;
+		let delay = STREAM_RETRY_MIN_MS;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let announced = false;
+		const announce = () => {
+			if (announced) return;
+			announced = true;
+			queueMicrotask(() => {
+				announced = false;
+				if (!controller.signal.aborted) onChange();
+			});
+		};
+		const connect = async () => {
+			await reads.get(sideId)?.catch(() => undefined);
+			if (controller.signal.aborted) return;
+			const cache = cacheOf(sideId);
+			let openedAt: number | undefined;
+			let received = false;
+			await subscribe(orgId, sessionId, sideId, {
+				after: cache.after,
+				signal: controller.signal,
+				onOpen: () => { openedAt = Date.now(); live = true; },
+				onEvent: (event) => {
+					received = true;
+					if (event.sequence <= cache.after) return;
+					cache.list.push(event);
+					cache.after = event.sequence;
+					pushed.add(sideId);
+					announce();
+				},
+			});
+			if (controller.signal.aborted) return;
+			live = false;
+			const healthy = received || (openedAt !== undefined && Date.now() - openedAt >= STREAM_HEALTHY_MS);
+			delay = healthy ? STREAM_RETRY_MIN_MS : Math.min(delay * 2, STREAM_RETRY_MAX_MS);
+			timer = setTimeout(() => void connect(), delay);
+			announce();
+		};
+		void connect();
+		return {
+			get live() { return live; },
+			close: () => {
+				controller.abort();
+				clearTimeout(timer);
+				pushed.delete(sideId);
+			},
+		};
+	};
 	return {
 		list: (sessionId) => attempt(async () => {
 			const { sideChats } = await client.listSideChats(orgId, sessionId);
-			const listed = sideChats.map(cloudSide);
-			for (const side of listed) sides.set(side.id, side);
-			return { sides: listed };
+			return { sides: sideChats.map((side) => keep(cloudSide(side))) };
 		}),
 		snapshot: (sessionId, sideId, page) => attempt(async () => {
 			const side = sides.get(sideId) ?? { id: sideId, sessionId, mainConversationId: sessionId, label: "", state: "ready", contextMode: "fresh", hasWork: false, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
 			if (page) return { snapshot: { side, turns: [], messages: [], activities: [], hasMore: false } };
 			return { snapshot: foldSideChatEvents(side, await readEvents(sessionId, sideId)) };
 		}),
-		watch: () => undefined,
-		pollMs: () => 1000,
+		watch,
+		pollMs: (live) => live ? LIVE_POLL_MS : POLL_MS,
 		create: (sessionId, body) => attempt(async () => {
-			const { sideChat } = await client.createSideChat(orgId, sessionId, {}, { idempotencyKey: body.idempotencyKey });
-			const side = cloudSide(sideChat);
-			sides.set(side.id, side);
-			return { side };
+			try {
+				const { sideChat } = await client.createSideChat(orgId, sessionId, {}, { idempotencyKey: body.idempotencyKey });
+				return { side: keep(cloudSide(sideChat)) };
+			} catch (cause) {
+				if (cause instanceof CloudCpError && cause.code === "SIDE_CHAT_LIMIT") throw new CloudCpError(appI18n.t("sideChat.openLimit"), { status: cause.status, code: cause.code, cause });
+				throw cause;
+			}
 		}),
 		send: (sessionId, sideId, body) => attempt(async () => {
 			const message = toMessage(body);
@@ -286,7 +365,10 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		compact: unsupported,
 		resolveApproval: (sessionId, sideId, requestId, decisionId) => attempt(() => client.decideSideChatApproval(orgId, sessionId, sideId, requestId, decisionId)),
 		resolveInput: unsupported,
-		settings: (sessionId, sideId, model, effort) => attempt(() => client.updateSideChat(orgId, sessionId, sideId, { model, ...(effort ? { reasoningEffort: effort } : {}) })),
+		settings: (sessionId, sideId, model, effort) => attempt(async () => {
+			const { sideChat } = await client.updateSideChat(orgId, sessionId, sideId, { model, ...(effort ? { reasoningEffort: effort } : {}) });
+			keep(cloudSide(sideChat));
+		}),
 		retry: unsupported,
 		recover: unsupported,
 		cancelTurn: (sessionId, sideId, turnId) => attempt(() => client.cancelSideChatTurn(orgId, sessionId, sideId, turnId)),

@@ -192,9 +192,6 @@ const (
 	CLIConfigEnv = cliConfigEnv
 )
 
-// AgentLabel is how the TUI footer names the agent called name.
-func AgentLabel(name string) string { return agentLabel(name) }
-
 // SessionAgentLabel is the displayed name of the configured session agent.
 func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }
 
