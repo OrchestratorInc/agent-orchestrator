@@ -88,6 +88,13 @@ describe("ProjectBotView", () => {
 		expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
 	});
 
+	it("opens the chat orchestrator the project lists while ensure-chat answers", () => {
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false }], identity: bot };
+		show();
+		expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
 	it("shows why the switch failed with a retry, never a terminal", async () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();
