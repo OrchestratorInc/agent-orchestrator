@@ -63,6 +63,7 @@ func (w *Workspace) discard(path string) (string, bool) {
 			return "", false
 		}
 		if err := os.Rename(path, candidate); err != nil {
+			removeWalledTrash(candidate)
 			return "", false
 		}
 		return candidate, true
@@ -79,6 +80,15 @@ func (w *Workspace) undiscard(discarded, path string) {
 		// Nothing further to try: report the directory's real location rather
 		// than leaving the operator to guess where the contents went.
 		w.logf("gitworktree: could not restore discarded worktree %q to %q: %v", discarded, path, err)
+		return
+	}
+	removeWalledTrash(discarded)
+}
+
+// removeWalledTrash removes the emptied folder that held a discarded walled worktree.
+func removeWalledTrash(discarded string) {
+	if box.Root(discarded) != "" {
+		_ = os.Remove(filepath.Dir(discarded))
 	}
 }
 
@@ -92,9 +102,9 @@ func (w *Workspace) removeInBackground(path string) {
 		defer w.discards.Done()
 		if err := removeAllWithRetry(context.Background(), path); err != nil {
 			w.logf("gitworktree: could not remove discarded worktree %q: %v", path, err)
-		} else if box.Root(path) != "" {
-			_ = os.Remove(filepath.Dir(path))
+			return
 		}
+		removeWalledTrash(path)
 	}()
 }
 

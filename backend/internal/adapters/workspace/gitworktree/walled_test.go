@@ -151,7 +151,6 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	if err := os.Remove(filepath.Join(info.Path, "unsaved.txt")); err != nil {
 		t.Fatalf("a refused Destroy lost unsaved work: %v", err)
 	}
-	ws.sweepDiscarded()
 	if err := ws.Destroy(ctx, renamed.Root); err != nil {
 		t.Fatal(err)
 	}
