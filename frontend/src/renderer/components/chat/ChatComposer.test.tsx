@@ -1024,7 +1024,7 @@ describe("send keys", () => {
 		await waitFor(() =>
 			expect(readChatSessionDraft(sessionId).composer.text).toBe("restored draft "),
 		);
-		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true);
+		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true, true);
 		firstView.unmount();
 
 		render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />);
@@ -5834,7 +5834,7 @@ describe("post-paint snapshot deferral", () => {
 				vi.advanceTimersByTime(0);
 			});
 			expect(onDraftInput).toHaveBeenCalledTimes(1);
-			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false);
+			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false, true);
 		} finally {
 			rafSpy.mockRestore();
 			cancelSpy.mockRestore();
@@ -5864,7 +5864,7 @@ describe("post-paint snapshot deferral", () => {
 			await act(async () => {
 				fireEvent.keyDown(field, { key: "Enter" });
 			});
-			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false);
+			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false, true);
 			expect(onSend).toHaveBeenCalledTimes(1);
 			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
 		} finally {
