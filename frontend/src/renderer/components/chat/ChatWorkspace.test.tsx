@@ -2224,17 +2224,6 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 	});
 
-	it("offers Stop for an active turn in bubble chat", async () => {
-		const interrupt = vi.fn();
-		const snapshot: ConversationSnapshot = {
-			...chatFixtureEmpty,
-			turns: [{ id: "turn-running", state: "running", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z" }],
-		};
-		render(<BubbleReplies.Provider value><ChatWorkspace snapshot={snapshot} onInterrupt={interrupt} /></BubbleReplies.Provider>);
-		await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
-		expect(interrupt).toHaveBeenCalledTimes(1);
-	});
-
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";
@@ -2305,15 +2294,17 @@ describe("ChatWorkspace timeline", () => {
 		for (const row of turns) expect(row.textContent).not.toBe("");
 	});
 
-	it("gives a bubbles chat no Stop while a turn runs; the button stays Send", () => {
+	it("offers Stop in a bubbles chat while a turn runs", async () => {
+		const interrupt = vi.fn();
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items = snapshot.items.filter((item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
 		render(
 			<BubbleReplies.Provider value>
-				<ChatWorkspace snapshot={snapshot} onInterrupt={vi.fn()} />
+				<ChatWorkspace snapshot={snapshot} onInterrupt={interrupt} />
 			</BubbleReplies.Provider>,
 		);
-		expect(screen.queryByRole("button", { name: "Stop turn" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
+		expect(interrupt).toHaveBeenCalledTimes(1);
 	});
 
 	it("draws a bubbles chat's failed turn as a bubble of the bot's, with no rows, and says nothing for a stopped one", () => {
