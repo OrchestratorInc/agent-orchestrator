@@ -2664,7 +2664,7 @@ paths:
                 $ref: "#/components/schemas/Secret"
         "422":
           description: >-
-            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            SECRET_VALUE_REQUIRED: the change moves where the value goes
             and the value was not sent again; invalid_request for rules the
             proxy cannot apply.
           content:
@@ -2793,7 +2793,7 @@ paths:
                 $ref: "#/components/schemas/Secret"
         "422":
           description: >-
-            SECRET_VALUE_REQUIRED: the change widens where the value can go
+            SECRET_VALUE_REQUIRED: the change moves where the value goes
             and the value was not sent again; invalid_request for rules the
             proxy cannot apply.
           content:
@@ -5925,6 +5925,107 @@ paths:
           description: The reviewer's running turn was asked to stop and its queued messages were dropped.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSubagents
+      tags: [Sessions]
+      description: >-
+        The session's subagents, newest 200, oldest first. A subagent is another
+        agent working on one task in the session's own sandbox, started by the
+        session's agent, by another subagent or by a person. Its chat is a side
+        chat with the subagent's id: the side-chat routes read its events, send
+        it messages, answer its permission requests, stop its turn and end it.
+        Every participant who can read the session sees them.
+      responses:
+        "200":
+          description: The session's subagents.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagents]
+                properties:
+                  subagents:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSubagent
+      tags: [Sessions]
+      description: >-
+        Starts a subagent on the brief, in the session's sandbox. It reports to
+        nobody: read its result with getSubagent. Refused with 409
+        SUBAGENT_UNSUPPORTED while the session's worker cannot run subagents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubagentCreateInput"
+      responses:
+        "201":
+          description: The subagent, working on its brief.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/subagents/{subagentId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SubagentId"
+    get:
+      operationId: getSubagent
+      tags: [Sessions]
+      responses:
+        "200":
+          description: The subagent, with its result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/subagents/{subagentId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SubagentId"
+    get:
+      operationId: findSubagent
+      tags: [Sessions]
+      description: A subagent by its id alone, for a client that does not know its session. 404 SUBAGENT_NOT_FOUND when the caller cannot read it.
+      responses:
+        "200":
+          description: The subagent, with its result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [subagent]
+                properties:
+                  subagent:
+                    $ref: "#/components/schemas/Subagent"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -6145,6 +6246,36 @@ paths:
       responses:
         "202":
           description: Approval decision accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveSideChatInput
+      tags: [Sessions]
+      description: Answers a question of a subagent's agent (side_chat.input_requested), as resolveChatInput does for the session's chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; side_chat.input_resolved follows on the subagent's events.
           content:
             application/json:
               schema:
@@ -6962,6 +7093,28 @@ paths:
                 $ref: "#/components/schemas/ChatSkillsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interrupt:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: interruptSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Stop what the session is doing: its running turn and the subagents
+        working for it. A session with no turn running stops its subagents
+        alone. Allowed as cancelTurn is. 409 SESSION_NO_ACTIVE_TURN when
+        neither runs.
+      responses:
+        "202":
+          description: The stop was durably requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -7623,9 +7776,11 @@ paths:
       description: >-
         Steer a message whose turn is still queued into the session's running
         turn, instead of leaving it to run as a turn of its own. The text
-        steered is the queued message's own; a steer carries text alone, so a
-        message with files (or with no text) is refused and runs as its own
-        turn. Allowed for whoever may stop the
+        steered is the queued message's own. Its files are placed in the
+        agent's workspace and named to it when offering.features lists
+        queued-steer-attachments; without that, or for a session whose
+        connected worker predates it, a message with files is refused and
+        runs as its own turn with them. Allowed for whoever may stop the
         queued turn (see deleteQueuedMessage) and, like a steer, only with the
         composer lease. Answers chat.turn_steer_requested naming the queued
         turn (payload.queuedTurnId). The message leaves the queue only once
@@ -7674,8 +7829,9 @@ paths:
             TURN_NOT_QUEUED: the agent started on the message, or it ended.
             TURN_NOT_STEERABLE: no running turn can take guidance (nothing is
             running, or its agent cannot steer); the message stays queued.
-            STEER_CONTENT_UNSUPPORTED: the message has files or no text,
-            which a steer cannot carry; it stays queued. STEER_IN_PROGRESS: a
+            STEER_CONTENT_UNSUPPORTED: the message has files the session's
+            worker cannot bring into a running turn; it stays queued and runs
+            next with them. STEER_IN_PROGRESS: a
             steer of this message is already in flight.
             COMPOSER_LOCKED, COMPOSER_LEASE_LOST: someone else holds the
             composer.
@@ -10990,9 +11146,13 @@ paths:
       operationId: setRemoteHostCloudSessions
       tags: [Remote Hosts]
       description: |
-        Turns on or off whether the account's own Cloud sessions may start
-        work on this machine with `ao spawn --host`. Off until turned on. Only
-        the account that lists the machine changes it; service keys cannot.
+        Sets what the account's own Cloud sessions may do on this machine
+        (`ao spawn --host`). `off`, the default, refuses them. `start` lets
+        them start sessions that the machine keeps in a sandbox. `full` lets
+        them start normal sessions, with no sandbox. Send exactly one of
+        `level` and the older `on`, where true means `start` and false means
+        `off`. Only the account that lists the machine changes it; service
+        keys cannot.
       requestBody:
         required: true
         content:
@@ -11000,10 +11160,12 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: ["on"]
               properties:
+                level:
+                  $ref: "#/components/schemas/RemoteHostCloudAccess"
                 "on":
                   type: boolean
+                  description: The older switch; send `level` instead.
       responses:
         "204":
           description: Saved.
@@ -11012,6 +11174,9 @@ paths:
         "404":
           description: "`not_found`: the account does not list this machine."
           $ref: "#/components/responses/Error"
+        "422":
+          description: "`validation_error`: the body has neither or both of `level` and `on`, or an unknown level."
+          $ref: "#/components/responses/ValidationError"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/push-devices/{installId}:
@@ -11309,6 +11474,13 @@ components:
         format: uuid
     SideChatId:
       name: sideChatId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SubagentId:
+      name: subagentId
       in: path
       required: true
       schema:
@@ -11777,7 +11949,16 @@ components:
           format: date-time
         cloudSessions:
           type: boolean
-          description: Whether the account's own Cloud sessions may start work on this machine (`ao spawn --host`); absent means false.
+          description: Whether `cloudAccess` is `start` or `full`; absent means false. Read `cloudAccess` instead where it is present.
+        cloudAccess:
+          $ref: "#/components/schemas/RemoteHostCloudAccess"
+    RemoteHostCloudAccess:
+      type: string
+      enum: ["off", start, full]
+      description: >-
+        What the account's own Cloud sessions may do on a machine
+        (`ao spawn --host`): `off` nothing, `start` start sessions that the
+        machine keeps in a sandbox, `full` start normal sessions.
     RemoteHostList:
       type: object
       additionalProperties: false
@@ -13427,7 +13608,8 @@ components:
             edited (editQueuedMessage), queued-delete when a queued message can
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
-            turn (steerQueuedMessage), turn-retry when a failed turn can be
+            turn (steerQueuedMessage), queued-steer-attachments when such a
+            steer brings the message's files, turn-retry when a failed turn can be
             sent again (retryTurn), message-rerun when an answered message
             can be edited and run again on a new conversation branch and the
             branches switched (rerunEditedMessage, getChatBranches,
@@ -13482,7 +13664,11 @@ components:
             without it a client reads no details, offers none of those writes
             and sends no merge method. session-fork when sessions can be forked
             (getSessionForkOptions, forkSession); without it a client offers
-            no Fork. Empty when none apply.
+            no Fork. cloud-desktop when the control plane serves Cloud
+            Desktop, each session's isolated virtual Linux desktop (its
+            desktop routes are outside this contract); without it those
+            routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
+            Desktop tab and doesn't poll the desktop. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -15169,9 +15355,10 @@ components:
             type: string
           description: >-
             The hosts the secret proxy may send it to; *.example.com matches
-            subdomains only. A wildcard on a public suffix (*.com, *.co.uk) or
-            on shared hosting (*.amazonaws.com, *.vercel.app, *.github.io) is
-            refused, since anyone can own a subdomain there.
+            subdomains only. A wildcard is refused where others can own hosts,
+            by the public suffix list's ICANN and private sections: on a
+            suffix (*.co.uk, *.vercel.app), above one (*.amazonaws.com,
+            *.run.app) or under a private one (*.storage.googleapis.com).
         methods:
           type: array
           items:
@@ -15257,10 +15444,10 @@ components:
       additionalProperties: false
       description: >-
         The secret's whole rules, as CreateSecretInput's; value to rotate it.
-        A change that lets the value go somewhere it could not before (to
-        machine mode, a host the old list did not match, or a different
-        injection) needs the value again: without it the answer is 422
-        SECRET_VALUE_REQUIRED.
+        A change of where the value goes (its mode, hosts or injection, in
+        either direction) needs the value again: without it the answer is
+        422 SECRET_VALUE_REQUIRED. A proxy secret sent in a header refuses a
+        value with a line break or another control character.
       properties:
         value:
           type: string
@@ -17639,7 +17826,8 @@ components:
             project for this project's repository. Refused with 403
             HOST_REFUSED, naming the rule, unless the session was started by
             its creator (not by an automation, a bot or a service key) in a
-            project shared with no one else, the machine's cloudSessions is on,
+            project shared with no one else, the machine's cloudAccess is `start`
+            or `full`,
             every service key that has messaged the session can itself start
             sessions on the machine, and the machine has exactly one project
             for the repository; 503
@@ -18016,7 +18204,11 @@ components:
       type: object
       additionalProperties: false
       required: [text]
-      description: Guidance for the running turn. SendMessageInput with the mentions a message may carry.
+      description: >-
+        Guidance for the running turn. SendMessageInput with the mentions a
+        message may carry. It takes no files: guidance with files is sent as a
+        message (sendMessage), which queues behind the running turn, and then
+        steered in with steerQueuedMessage.
       properties:
         text:
           type: string
@@ -22398,6 +22590,91 @@ components:
         updatedAt:
           type: string
           format: date-time
+    Subagent:
+      type: object
+      additionalProperties: false
+      required: [id, sessionId, name, agent, state, startedByAgent, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Also its side chat's id.
+        sessionId:
+          type: string
+          format: uuid
+        parentId:
+          type: string
+          format: uuid
+          description: The subagent that started it; absent when the session's agent or a person did.
+        name:
+          type: string
+          maxLength: 80
+        agent:
+          type: string
+        model:
+          type: string
+        effort:
+          type: string
+        state:
+          type: string
+          description: >-
+            Its newest turn: working while it is queued or runs, needs_input
+            while it waits for a permission answer, then done, stopped or
+            failed. A client that does not know a state treats it as failed.
+          enum: [working, needs_input, done, stopped, failed]
+        result:
+          type: string
+          description: Its final message when done, why it stopped or failed, or what it asks.
+        startedByAgent:
+          type: boolean
+          description: An agent started it, so its result is reported to that agent.
+        ended:
+          type: boolean
+          description: It was ended; it takes no more messages.
+        worktreePath:
+          type: string
+          description: Its own git worktree in the sandbox, when its starter gave it one.
+        worktreeBranch:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SubagentCreateInput:
+      type: object
+      additionalProperties: false
+      required: [brief]
+      properties:
+        brief:
+          type: string
+          minLength: 1
+          description: Everything it needs to know; it knows nothing else.
+        agent:
+          type: string
+          description: The agent to run; empty runs the session's own, on the session's model.
+        model:
+          type: string
+          maxLength: 200
+        effort:
+          type: string
+          maxLength: 64
+        mode:
+          type: string
+          description: Never looser than the session's, nor the caller's.
+          enum: [read-only, standard, trusted]
+        name:
+          type: string
+          maxLength: 100
+          description: A few words that name the task; empty names it after the brief's first line.
+        parentId:
+          type: string
+          format: uuid
+          description: A subagent of the session to start it under.
+        worktree:
+          type: boolean
+          description: Give it a git worktree of its own on a new branch, at the last commit of the folder it starts from.
     SideChatCreateInput:
       type: object
       additionalProperties: false
@@ -22482,13 +22759,14 @@ components:
         chat event of the same name carries: text, displayText, content,
         attachments, clientMessageId and authorUserId for a message; text and
         itemId for assistant text; activity for an activity; requestId,
-        summary and decisions for an approval; error or reason for a turn
-        that did not complete. side_chat.turn_waiting says a queued turn
-        waits because the session already runs as many side chats as it may
-        (reason running_limit, and limit); it starts by itself once one of
-        them finishes. side_chat.state carries state, contextMode,
-        errorMessage and rebuilt (true when the conversation was started
-        again from its recorded history).
+        summary and decisions for an approval; requestId, mode, message and
+        schema or url for a subagent's question, then its action and content;
+        error or reason for a turn that did not complete.
+        side_chat.turn_waiting says a queued turn waits because the session
+        already runs as many side chats as it may (reason running_limit, and
+        limit); it starts by itself once one of them finishes. side_chat.state
+        carries state, contextMode, errorMessage and rebuilt (true when the
+        conversation was started again from its recorded history).
       required: [sessionId, sequence, type, payload, createdAt]
       properties:
         sessionId:
@@ -22508,6 +22786,8 @@ components:
             - side_chat.activity
             - side_chat.approval_requested
             - side_chat.approval_decided
+            - side_chat.input_requested
+            - side_chat.input_resolved
             - side_chat.turn_completed
             - side_chat.turn_interrupted
             - side_chat.turn_aborted
@@ -23574,6 +23854,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -23666,6 +23958,18 @@ components:
               format: uuid
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:
@@ -23721,6 +24025,18 @@ components:
               description: The running turn the guidance is for.
             text:
               type: string
+            attachments:
+              type: array
+              description: >-
+                With queuedTurnId: the files the message carries. The agent is
+                handed them in its workspace.
+              items:
+                $ref: "#/components/schemas/MessageAttachment"
+            displayText:
+              type: string
+              description: >-
+                Empty when the message is files alone: text then names them,
+                for a client that shows no files on a steer.
             clientMessageId:
               type: string
             queuedTurnId:

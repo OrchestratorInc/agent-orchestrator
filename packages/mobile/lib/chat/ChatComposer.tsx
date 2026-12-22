@@ -9,6 +9,7 @@ import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, Sc
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import type { CardGlide } from "./cardGlide";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
 import { useHeldSettings } from "./useHeldSettings";
@@ -193,6 +194,7 @@ function Composer({
 	openDeficit,
 	openDeficitMeasured,
 	fieldGrowth,
+	cardGlide,
 	onOpenUsage,
 	request,
 	requestDismissed,
@@ -319,6 +321,8 @@ function Composer({
 	openDeficitMeasured?: SharedValue<boolean>;
 	/** How much taller the field row is than one empty line, on the UI thread. */
 	fieldGrowth?: SharedValue<number>;
+	/** The request card in the pill's place, while it changes height. */
+	cardGlide?: CardGlide;
 	/** Opens the context & usage sheet, from the quota chip. */
 	onOpenUsage?(): void;
 	/** A pending request, which takes the composer's place until it is answered. */
@@ -429,7 +433,10 @@ function Composer({
 	// rather than pointing at a card somewhere up the timeline.
 	const requestCard = request && !requestDismissed ? (
 		<RequestCard
+			key={request.sequence}
 			model={request}
+			growth={fieldGrowth}
+			glide={cardGlide}
 			onDecide={onRequestDecide}
 			onResolveInput={onRequestResolveInput}
 			onShow={onShowRequest}

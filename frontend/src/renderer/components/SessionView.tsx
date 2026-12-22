@@ -2,6 +2,7 @@ import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
+import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
@@ -31,7 +32,8 @@ import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { cloudFileAnnotationOpen, fileAnnotationRange } from "../lib/file-annotation-open";
 import { BrowserPanelView, useBrowserAnnotationQueue } from "./BrowserPanel";
 import { CenterPane } from "./CenterPane";
-import { MoveBanner } from "./MoveBanner";
+import { MoveBanner, Row as BannerRow } from "./MoveBanner";
+import { CloudMark } from "./CloudMark";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
@@ -178,7 +180,7 @@ import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
-import { SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
+import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
 import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
@@ -2204,6 +2206,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("device");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	// An agent's `ao computer ...` call in a Cloud sandbox auto-reveals the
+	// Desktop tab, matching how `ao preview` reveals Browser.
+	// Only while the control plane offers Cloud Desktop (AO_CLOUD_DESKTOP): off,
+	// there is no tab, no reveal and no /stats polling.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudCpReady && cloudCpBaseUrl)
+		&& sessionOffering.features.includes(CLOUD_DESKTOP_FEATURE);
+	const revealCloudDesktop = useCallback(() => {
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		transitionInspectorView("desktop");
+		setInspectorOpenForSession(uiSessionId, true);
+	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
 	// A completed session's HTML artifact is static output the daemon keeps
 	// serving, so an artifact preview stays live; every other preview of a
 	// terminated session is a stale DB fact and is suppressed while keeping manual browsing available.
@@ -3865,6 +3879,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				/>
 			) : null}
 			<DeviceRevealWatcher enabled={deviceAvailable} onReveal={revealDevice} sessionId={sessionId} terminated={terminated} uiSessionId={uiSessionId} />
+			{session?.cloud && cloudDesktopAvailable ? (
+				<CloudDesktopRevealWatcher
+					baseUrl={cloudCpBaseUrl}
+					enabled={cloudDesktopAvailable}
+					onReveal={revealCloudDesktop}
+					orgId={session.cloud.orgId}
+					sessionId={session.id}
+					terminated={terminated}
+					uiSessionId={uiSessionId}
+				/>
+			) : null}
 
 			{!session?.cloud && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError &&
 				!(pendingResume && transferState.data?.pending) ? (
@@ -3902,6 +3927,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						/>
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
 						{session ? <MoveBanner session={session} /> : null}
+						{session?.cloudOrigin && sessionIsActive(session) ? (
+							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "session.cloudOrigin.full", { project: session.cloudOrigin.projectName })}>
+								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
+							</BannerRow>
+						) : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
@@ -4327,6 +4357,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
+							cloudDesktopOffered={cloudDesktopAvailable}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
 							sideChatView={showSideChatTab ? <div key={uiSessionId} ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}

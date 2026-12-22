@@ -5151,6 +5151,7 @@ export function SteerMessage({
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
 	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
 	// Guidance that tags people started an aside: a dashed box, as a message.
@@ -5179,6 +5180,7 @@ export function SteerMessage({
 					ariaLabel="Steered attachments"
 					className={cn((body || annotations.length > 0) && "mt-2")}
 				/>
+				<CloudMessageAttachments attachments={cloudAttachments} className={cn((body || annotations.length > 0) && "mt-2")} />
 				<ConversationContentItems
 					content={remainingContent}
 					ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5222,7 +5224,7 @@ export function SteerMessage({
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
-					{attachments.length > 0 || remainingContent.length > 0 ? (
+					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
@@ -5231,6 +5233,7 @@ export function SteerMessage({
 								ariaLabel="Steered attachments"
 								className="contents"
 							/>
+							<CloudMessageAttachments attachments={cloudAttachments} className="contents" />
 							<ConversationContentItems
 								content={remainingContent}
 								ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5252,7 +5255,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
+					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && cloudAttachments.length === 0 && remainingContent.length === 0) ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
