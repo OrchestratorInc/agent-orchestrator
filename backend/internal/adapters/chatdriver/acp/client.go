@@ -20,12 +20,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/orchestratorshell"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -96,7 +96,7 @@ func (c *conversation) RequestPermission(
 			if !ok {
 				return refuseFileEdit(params), nil
 			}
-			if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+			if allowed, _ := localshell.Orchestrator.Allowed(command, writableDir); !allowed {
 				return refuseFileEdit(params), nil
 			}
 			// The provider runs ask-first here, so an allowed command in auto
@@ -111,7 +111,7 @@ func (c *conversation) RequestPermission(
 				return refuseFileEdit(params), nil
 			}
 			if command, ok := executeCommand(params.ToolCall.RawInput); ok {
-				if allowed, _ := orchestratorshell.Allowed(command, writableDir); !allowed {
+				if allowed, _ := localshell.Orchestrator.Allowed(command, writableDir); !allowed {
 					return refuseFileEdit(params), nil
 				}
 			}
@@ -287,7 +287,7 @@ func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
 		return false
 	}
 	for _, path := range paths {
-		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
+		if !orchestratorshell.Editable(dir, path) {
 			return false
 		}
 	}
@@ -296,7 +296,7 @@ func editsOnlyInside(call acpsdk.ToolCallUpdate, dir string) bool {
 
 func editsOutside(call acpsdk.ToolCallUpdate, dir string) bool {
 	for _, path := range editTargetPaths(call) {
-		if !sessionartifacts.Contains(dir, path) || orchestratorshell.GitConfigPath(path) {
+		if !orchestratorshell.Editable(dir, path) {
 			return true
 		}
 	}
