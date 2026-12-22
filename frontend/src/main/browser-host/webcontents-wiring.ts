@@ -222,8 +222,26 @@ export function wireNavEvents(
     syncTabs();
     if (isActive()) pushNavState(options, entry);
   };
+  contents.on("did-start-navigation", (event, legacyUrl, legacyInPlace, legacyMainFrame) => {
+    if (entry.agentTab !== undefined) return;
+    const details = event as unknown as {
+      url?: string;
+      isInPlace?: boolean;
+      isMainFrame?: boolean;
+    };
+    const isMainFrame = details.isMainFrame ?? legacyMainFrame;
+    const isInPlace = details.isInPlace ?? legacyInPlace;
+    const url = details.url ?? legacyUrl;
+    if (isMainFrame === false || isInPlace) return;
+    if (typeof url === "string" && url && url !== "about:blank" && isAllowedBrowserURL(url, options.rendererOrigin)) {
+      entry.navigatingUrl = url;
+      update();
+    }
+  });
   contents.on("did-navigate", (_event, url) => {
     resetFind();
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     entry.documentGeneration += 1;
     entry.navigationGeneration += 1;
     clearStaleFavicon(entry, url);
@@ -260,6 +278,8 @@ export function wireNavEvents(
     update();
   });
   contents.on("did-stop-loading", () => {
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
@@ -274,14 +294,31 @@ export function wireNavEvents(
   });
   contents.on(
     "did-fail-load",
-    (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
-      if (errorCode === -3) return;
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (errorCode === -3) {
+        if (isMainFrame !== false) {
+          let changed = false;
+          if (entry.navigatingUrl && (!validatedURL || entry.navigatingUrl === validatedURL)) {
+            entry.navigatingUrl = undefined;
+            changed = true;
+          }
+          if (entry.pendingNavigation?.adopted && (!validatedURL || entry.pendingNavigation.url === validatedURL)) {
+            entry.pendingNavigation = undefined;
+            changed = true;
+          }
+          if (changed) update();
+        }
+        return;
+      }
       // A page can contain third-party images, frames, or scripts that fail
       // independently. Only a main-frame failure means the browser page itself
       // should be replaced with AO's error state.
       if (isMainFrame === false) return;
+      entry.navigatingUrl = undefined;
+      if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (isActive()) entry.view.setVisible?.(false);
+      syncTabs();
       entry.state = {
         ...readNavState(entry),
         error: String(errorDescription || "Unable to load page"),

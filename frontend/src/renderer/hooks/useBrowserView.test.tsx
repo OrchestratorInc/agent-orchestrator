@@ -3261,4 +3261,113 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		await nextFrame();
 		expect(bridge.setBounds).toHaveBeenCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: false }));
 	});
+
+	it("reuses a pending blank tab for the same link and opens a new tab for a different link", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		const pendingTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", pendingUrl: "https://slow.example.test/docs", title: "", active: true, isLoading: true }],
+		};
+		bridge.getTabs.mockResolvedValueOnce(pendingTabs).mockResolvedValueOnce(pendingTabs);
+
+		await act(async () => {
+			await result.current.openLink("https://slow.example.test/docs");
+		});
+		expect(bridge.selectTab).toHaveBeenCalledWith({ viewId: "42:sess-1", tabId: "t1" });
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+
+		await act(async () => {
+			await result.current.openLink("https://other.example.test/");
+		});
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://other.example.test/" });
+	});
+
+	it("keeps a newer active tab's URL and controls intact when an earlier blank-tab openLink resolves last", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		let resolveSlowA!: (state: BrowserNavState) => void;
+		bridge.navigate.mockImplementationOnce(
+			() => new Promise<BrowserNavState>((resolve) => { resolveSlowA = resolve; }),
+		);
+
+		let openA!: Promise<void>;
+		act(() => {
+			openA = result.current.openLink("https://slow.example.test/a");
+		});
+		await waitFor(() =>
+			expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://slow.example.test/a" }),
+		);
+
+		const pendingATabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", pendingUrl: "https://slow.example.test/a", title: "", active: true, isLoading: true }],
+		};
+		const activeBTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t2",
+			tabs: [
+				{ id: "t1", url: "", pendingUrl: "https://slow.example.test/a", title: "", active: false, isLoading: true },
+				{ id: "t2", url: "https://fast.example.test/b", title: "Fast B", active: true },
+			],
+		};
+		bridge.getTabs.mockResolvedValueOnce(pendingATabs);
+		bridge.openTab.mockResolvedValueOnce(activeBTabs);
+
+		act(() => {
+			bridge.emitTabs(pendingATabs);
+		});
+
+		await act(async () => {
+			await result.current.openLink("https://fast.example.test/b");
+			bridge.emitTabs(activeBTabs);
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "https://fast.example.test/b",
+				title: "Fast B",
+				canGoBack: true,
+				canGoForward: false,
+				isLoading: false,
+			});
+		});
+
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://fast.example.test/b" });
+		expect(result.current.navState).toMatchObject({
+			url: "https://fast.example.test/b",
+			title: "Fast B",
+			canGoBack: true,
+			canGoForward: false,
+			isLoading: false,
+		});
+
+		await act(async () => {
+			resolveSlowA({
+				viewId: "42:sess-1",
+				url: "https://slow.example.test/a",
+				title: "Slow A",
+				canGoBack: false,
+				canGoForward: true,
+				isLoading: false,
+				error: "ERR_TIMED_OUT",
+			});
+			await openA;
+		});
+
+		expect(result.current.navState).toMatchObject({
+			url: "https://fast.example.test/b",
+			title: "Fast B",
+			canGoBack: true,
+			canGoForward: false,
+			isLoading: false,
+		});
+		expect(result.current.navState.error).toBeUndefined();
+	});
 });

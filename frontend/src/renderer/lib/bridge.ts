@@ -568,7 +568,7 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => undefined,
+			signOut: async () => true,
 			finishPaneSplit: async () => undefined,
 			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,
@@ -614,5 +614,6 @@ export const aoBridge: AoBridge =
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	} satisfies AoBridge);

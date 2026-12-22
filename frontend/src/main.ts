@@ -232,6 +232,7 @@ import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { DaemonShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
+import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
@@ -5313,6 +5314,9 @@ const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
 
 // Cloud sessions' agent browsers, served to the Browser panel's agent tabs.
 const cloudAgentProxy = createCloudAgentProxy(cloudDataDir, cloudControlPlaneUrl);
+// Cloud sessions' virtual desktops, served to the Cloud-only Desktop inspector tab.
+// Only the app's renderer may use the desktop proxy (Origin and CORS).
+const cloudDesktopProxy = createCloudDesktopProxy(cloudDataDir, cloudControlPlaneUrl, { rendererOrigin: rendererOriginOf(rendererUrl()) });
 
 // A sign-in completed through the website's return page also hands over that
 // visit's id (see CloudSignInContext). It waits here until the renderer takes
@@ -5362,6 +5366,7 @@ function notifyRenderersOfCloudSession(
 	if (!account) {
 		void remoteRegistry.disconnectAll();
 		void cloudAgentProxy.close();
+		void cloudDesktopProxy.close();
 	}
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
@@ -5451,6 +5456,8 @@ registerCloudSigninsIpc(ipcMain, {
 });
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));
+ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
+	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
 	const window = BaseWindow.getAllWindows()[0];
@@ -6202,6 +6209,7 @@ app.on("before-quit", (event) => {
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
+				cloudDesktopProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
 			]);
 			const finishQuit = () => {

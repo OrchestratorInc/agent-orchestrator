@@ -717,6 +717,7 @@ export function createBrowserViewHost(
     syncNativeOnActivate = false,
     preferredTabId?: string,
     popupOptions?: BrowserPopupOptions,
+    initialPendingNavigation?: BrowserEntry["pendingNavigation"],
   ): BrowserEntry => {
     if (session.tabs.size > 0) session.livePreviewPending = false;
     if (!preferredTabId && options.agentBrowserRuntime) {
@@ -810,6 +811,7 @@ export function createBrowserViewHost(
       driver: () => tabDriver(session, entry),
       ready: Promise.resolve(),
       state,
+      ...(initialPendingNavigation ? { pendingNavigation: initialPendingNavigation } : {}),
       findState: {
         viewId: session.viewId,
         tabId,
@@ -954,11 +956,19 @@ export function createBrowserViewHost(
       (url) => void openSessionLink(url),
       webPreferences,
       (windowOptions, details) => {
+        const popupPendingUrl =
+          details.url && details.url !== "about:blank" && isAllowedBrowserURL(details.url, options.rendererOrigin)
+            ? details.url
+            : undefined;
+        const popupPending = popupPendingUrl
+          ? { url: popupPendingUrl, ...(windowOptions.webContents ? { adopted: true } : {}) }
+          : undefined;
         // Adopt Electron's exact guest, rather than creating an unrelated
         // WebContents. Chromium then preserves the WindowProxy and opener.
         const popup = createTab(
           session, false, false, undefined,
           windowOptions.webContents ? windowOptions : undefined,
+          popupPending,
         );
         popup.isPopup = true;
         // Capture this before setImmediate: the opener can finish in between.
@@ -988,7 +998,17 @@ export function createBrowserViewHost(
                   extraHeaders: `content-type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ""}`,
                 }
               : {}),
-          }).catch(() => undefined);
+          })
+            .catch(() => undefined)
+            .finally(() => {
+              if (popupPending && popup.pendingNavigation === popupPending) {
+                popup.pendingNavigation = undefined;
+                if (isCurrentEntry()) {
+                  pushTabsState(options, session);
+                  if (session.activeTabId === popup.tabId) pushNavState(options, popup);
+                }
+              }
+            });
         }
         // The native guest is still being initialized inside createWindow.
         // Defer queries/layout until Electron has returned from that callback.
@@ -1737,7 +1757,15 @@ export function createBrowserViewHost(
         }
         normalizedURL = normalized.href;
       }
-      const entry = createTab(session, activate, syncNativeOnActivate);
+      const initialPending = normalizedURL ? { url: normalizedURL } : undefined;
+      const entry = createTab(
+        session,
+        activate,
+        syncNativeOnActivate,
+        undefined,
+        undefined,
+        initialPending,
+      );
       const agentTabBefore = session.agentTargetTabId;
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
@@ -1763,6 +1791,9 @@ export function createBrowserViewHost(
         opening.set(entry, closed);
         if (runSignal) runSignal = openingSignal;
       }
+      if (normalizedURL) {
+        pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+      }
       try {
         await abortableBrowserResult(entry.ready, openingSignal);
         throwIfAborted(openingSignal);
@@ -1778,7 +1809,8 @@ export function createBrowserViewHost(
             throwIfAborted(openingSignal);
             if (session.tabs.get(entry.tabId) !== entry || !entry.openedByAgent ||
                 entry.view.webContents !== contents || contents.isDestroyed?.() ||
-                contents.debugger !== debug || !isBlankBrowserEntry(entry) || entry.pendingNavigation)
+                contents.debugger !== debug || !isBlankBrowserEntry(entry) ||
+                entry.pendingNavigation !== initialPending)
               throw browserError("BROWSER_TARGET_MISMATCH", "New tab changed during press guard registration");
           };
           checkBlank();
@@ -1794,8 +1826,8 @@ export function createBrowserViewHost(
         initializing = false;
         reconcileTabZoom(session, entry);
         if (normalizedURL) {
+          if (entry.pendingNavigation !== initialPending) return entry;
           const navigation = navigateEntry(entry, normalizedURL);
-          pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
           // A failed load still yields a real, usable tab, exactly like
           // navigating an *existing* tab to a dead URL — navigateEntry sets
           // `.error` on the nav state (surfaced separately via
@@ -1854,7 +1886,7 @@ export function createBrowserViewHost(
         }
         if (session.tabs.get(entry.tabId) === entry && session.activeTabId !== entry.tabId &&
             (initializing
-              ? entry.openedByAgent && !entry.pendingNavigation && isBlankBrowserEntry(entry)
+              ? entry.openedByAgent && entry.pendingNavigation === initialPending && isBlankBrowserEntry(entry)
               : runSignal && (background || !runSignal.aborted)))
           closeTab(session, entry.tabId);
         throw error;
@@ -1862,6 +1894,13 @@ export function createBrowserViewHost(
         opening.delete(entry);
         pendingPopups.delete(entry);
         for (const popup of children) pendingPopups.delete(popup);
+        if (initialPending && entry.pendingNavigation === initialPending) {
+          entry.pendingNavigation = undefined;
+          if (entries.get(session.viewId) === session && session.tabs.get(entry.tabId) === entry) {
+            pushTabsState(options, session);
+            if (session.activeTabId === entry.tabId) pushNavState(options, entry);
+          }
+        }
       }
     });
   };
@@ -2060,13 +2099,23 @@ export function createBrowserViewHost(
     const { webContents } = entry.view;
     if (entry.agentTab === undefined)
       return {
-        page: () => ({
-          url: webContents.getURL(),
-          title: webContents.getTitle(),
-          canGoBack: webContents.canGoBack(),
-          canGoForward: webContents.canGoForward(),
-          isLoading: webContents.isLoading(),
-        }),
+        page: () => {
+          const url = webContents.getURL();
+          const blank = !url || url === "about:blank";
+          const pendingUrl = entry.pendingNavigation?.url ?? entry.navigatingUrl;
+          // Suppress the internal about:blank bootstrap load on a fresh blank tab
+          // so clicking "+" or clearing a preview never flashes a loading indicator.
+          const isLoading = blank
+            ? Boolean(pendingUrl)
+            : webContents.isLoading() || Boolean(entry.pendingNavigation) || Boolean(entry.navigatingUrl);
+          return {
+            url,
+            title: webContents.getTitle(),
+            canGoBack: webContents.canGoBack(),
+            canGoForward: webContents.canGoForward(),
+            isLoading,
+          };
+        },
         nav: (command) => {
           if (command === "back") {
             if (webContents.canGoBack()) webContents.goBack();
@@ -3106,11 +3155,27 @@ export function createBrowserViewHost(
     };
     const pendingNavigation = { url: href };
     entry.pendingNavigation = pendingNavigation;
+    const clearPending = () => {
+      if (entry.pendingNavigation === pendingNavigation)
+        entry.pendingNavigation = undefined;
+    };
+    const syncTabsIfCurrent = () => {
+      const current = entries.get(entry.state.viewId);
+      if (current && current.tabs.get(entry.tabId) === entry)
+        pushTabsState(options, current);
+    };
+    syncTabsIfCurrent();
+    announce(readNavState(entry));
     try {
       if (owner?.hostId) await options.routeBrowserPartition?.(owner.profilePartition, owner.hostId);
+      if (entry.pendingNavigation !== pendingNavigation) {
+        return readNavState(entry);
+      }
       if (loadOptions) await entry.view.webContents.loadURL(href, loadOptions);
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
+      clearPending();
+      syncTabsIfCurrent();
       const { errorCode, code } = err as { errorCode?: number; code?: string };
       // ERR_ABORTED on the agent's tab: it moved on mid-load, not a failure.
       if (errorCode === -3 || (entry.openedByAgent && code === "ERR_ABORTED"))
@@ -3121,12 +3186,12 @@ export function createBrowserViewHost(
         error: String((err as Error)?.message || "Unable to load page"),
       });
     } finally {
-      if (entry.pendingNavigation === pendingNavigation)
-        entry.pendingNavigation = undefined;
+      clearPending();
     }
     const session = entries.get(entry.state.viewId);
     if (session?.activeTabId === entry.tabId)
       applySessionBounds(session, entry);
+    syncTabsIfCurrent();
     return announce(readNavState(entry));
   };
 
@@ -3734,7 +3799,12 @@ export function createBrowserViewHost(
     if (cancelForNavigation || reapplyBounds) {
       applySessionBounds(session, entry);
     }
+    if (command === "stop") {
+      entry.navigatingUrl = undefined;
+      entry.pendingNavigation = undefined;
+    }
     entry.driver().nav(command);
+    if (command === "stop") pushTabsState(options, session);
     return pushNavState(options, entry);
   };
 

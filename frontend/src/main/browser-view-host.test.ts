@@ -8987,3 +8987,119 @@ describe("browser REPL host core safety and lifecycle", () => {
 		});
 	});
 });
+
+describe("browser link loading state", () => {
+	it("publishes isLoading and pendingUrl while a slow navigation is in flight and clears on finish or stop", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+
+		// Hold loadURL open so we can inspect the in-flight state before commit.
+		let finishLoad!: () => void;
+		const tab = views[0]!;
+		const defaultLoad = tab.webContents.loadURL.getMockImplementation() as (url: string) => Promise<void>;
+		tab.webContents.loadURL.mockImplementationOnce(
+			(url: string) =>
+				new Promise<void>((resolve, reject) => {
+					finishLoad = () => {
+						void defaultLoad(url).then(() => resolve(), reject);
+					};
+				}),
+		);
+
+		sent.length = 0;
+		const navPromise = invoke("browser:navigate", { viewId, url: "https://slow.example.test/docs" });
+		await vi.waitFor(() => {
+			expect(sent.some((entry) => entry.channel === "browser:navState" && (entry.payload as BrowserNavState).isLoading)).toBe(true);
+		});
+
+		const inFlightNav = sent.filter((entry) => entry.channel === "browser:navState").at(-1)?.payload as BrowserNavState;
+		expect(inFlightNav).toMatchObject({
+			url: "",
+			pendingUrl: "https://slow.example.test/docs",
+			isLoading: true,
+		});
+		const inFlightTabs = sent.filter((entry) => entry.channel === "browser:tabsState").at(-1)?.payload as BrowserTabsState;
+		expect(inFlightTabs.tabs[0]).toMatchObject({
+			pendingUrl: "https://slow.example.test/docs",
+			isLoading: true,
+		});
+
+		finishLoad();
+		const settled = (await navPromise) as BrowserNavState;
+		expect(settled).toMatchObject({ url: "https://slow.example.test/docs", isLoading: false });
+		expect(settled.pendingUrl).toBeUndefined();
+		const settledTabs = (await invoke("browser:getTabs", viewId)) as BrowserTabsState;
+		expect(settledTabs.tabs[0]?.isLoading).toBeUndefined();
+		expect(settledTabs.tabs[0]?.pendingUrl).toBeUndefined();
+	});
+
+	it("tracks in-page link clicks via did-start-navigation and clears loading on stop or did-stop-loading", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "https://origin.example.test/" });
+		const tab = views[0]!;
+		sent.length = 0;
+
+		tab.listeners.get("did-start-navigation")?.(
+			{ url: "https://dest.example.test/next", isInPlace: false, isMainFrame: true } as never,
+			"https://dest.example.test/next" as never,
+			false as never,
+			true as never,
+		);
+		const loadingNav = sent.filter((entry) => entry.channel === "browser:navState").at(-1)?.payload as BrowserNavState;
+		expect(loadingNav).toMatchObject({
+			url: "https://origin.example.test/",
+			pendingUrl: "https://dest.example.test/next",
+			isLoading: true,
+		});
+		const loadingTabs = sent.filter((entry) => entry.channel === "browser:tabsState").at(-1)?.payload as BrowserTabsState;
+		expect(loadingTabs.tabs[0]).toMatchObject({
+			isLoading: true,
+			pendingUrl: "https://dest.example.test/next",
+		});
+
+		// Stopping clears loading immediately.
+		const stopped = (await invoke("browser:stop", viewId)) as BrowserNavState;
+		expect(stopped.isLoading).toBe(false);
+		expect(stopped.pendingUrl).toBeUndefined();
+
+		// Same-document (in-place) hash navigation never triggers loading.
+		sent.length = 0;
+		tab.listeners.get("did-start-navigation")?.(
+			{ url: "https://origin.example.test/#section", isInPlace: true, isMainFrame: true } as never,
+			"https://origin.example.test/#section" as never,
+			true as never,
+			true as never,
+		);
+		expect(sent.filter((entry) => entry.channel === "browser:navState")).toHaveLength(0);
+	});
+
+	it("cancels a pending navigation awaiting routeBrowserPartition when Stop is invoked", async () => {
+		let finishRoute!: () => void;
+		const routeBrowserPartition = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishRoute = resolve;
+				}),
+		);
+		const { invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, {
+			routeBrowserPartition,
+		});
+		const { viewId } = (await invoke("browser:ensure", "remote:h_box:s1")) as BrowserNavState;
+		const tab = views[0]!;
+		tab.webContents.loadURL.mockClear();
+
+		const navPromise = invoke("browser:navigate", { viewId, url: "https://slow.remote.test/page" });
+		await vi.waitFor(() => expect(routeBrowserPartition).toHaveBeenCalledOnce());
+
+		const stopped = (await invoke("browser:stop", viewId)) as BrowserNavState;
+		expect(stopped.isLoading).toBe(false);
+		expect(stopped.pendingUrl).toBeUndefined();
+
+		finishRoute();
+		const settled = (await navPromise) as BrowserNavState;
+		expect(settled.isLoading).toBe(false);
+		expect(settled.pendingUrl).toBeUndefined();
+		expect(tab.webContents.loadURL).not.toHaveBeenCalled();
+	});
+});
