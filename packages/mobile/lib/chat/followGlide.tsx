@@ -27,11 +27,6 @@ type ScrollHost = Animated.ScrollView;
  * VirtualizedList clones its scroll component with its ref, so a ref given in
  * `renderScrollComponent` would be dropped; this one takes the list's ref and
  * hands the view to both.
- *
- * `lift` is the room the keyboard covers rather than lifts the list by. It
- * changes under an open keyboard as the reply fills it; keyboard-controller
- * reads its `offset` again only on a keyboard event or as a freeze ends, so a
- * moment's freeze has the list's room below its end follow.
  */
 export const FollowScrollView = forwardRef(function FollowScrollView(
 	{ followRef, lift, keyboardMoving, cardMoving, offset = 0, ...props }: Omit<ChatScrollProps, "freeze"> & { followRef: AnimatedRef<ScrollHost>; lift: SentRoomLift; keyboardMoving: SharedValue<boolean>; cardMoving?: SharedValue<boolean> },
@@ -43,11 +38,12 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 		else if (ref) (ref as { current: ScrollHost | null }).current = view;
 	}, [followRef, ref]);
 	const covered = useSyncExternalStore(lift.subscribe, lift.covered);
+	// keyboard-controller reads a new `offset` only on a keyboard event or as a freeze ends, so a change needs a brief freeze.
 	const resyncing = useSharedValue(false);
 	const freeze = useDerivedValue(() => resyncing.value || (cardMoving ? cardMoving.value : false), [cardMoving]);
-	// Ended once it has been seen: a freeze put off to the next frame could start and end between two readings.
-	useAnimatedReaction(() => freeze.value, (frozen) => {
-		if (frozen && resyncing.value) resyncing.value = false;
+	// Must read `resyncing` too: a request made as the last one ends leaves `freeze` unchanged and would never end.
+	useAnimatedReaction(() => resyncing.value && freeze.value, (seen) => {
+		if (seen) resyncing.value = false;
 	});
 	const drawn = useRef(covered);
 	useEffect(() => {

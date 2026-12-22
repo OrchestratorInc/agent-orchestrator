@@ -227,6 +227,26 @@ describe("the room the keyboard covers", () => {
 		expect(room.covering()).toBe(false);
 	});
 
+	it("keeps what it covers while a send closes the keyboard, then takes the new message's room", () => {
+		const room = lift(100);
+		room.setKeyboard(300);
+		room.hold();
+		room.setBlank(0);
+		room.setBlank(400);
+		expect(room.covered()).toBe(100);
+		room.setKeyboard(0);
+		expect(room.covered()).toBe(400);
+	});
+
+	it("covers the new message's room when the keyboard comes back before it has closed", () => {
+		const room = lift(100);
+		room.setKeyboard(300);
+		room.hold();
+		room.setBlank(400);
+		room.setKeyboard(300);
+		expect(room.covered()).toBe(400);
+	});
+
 	it("tells its listeners only of a change", () => {
 		const room = lift(400);
 		const heard: number[] = [];

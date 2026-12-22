@@ -675,7 +675,8 @@ function Timeline({
 		if (sentAt === undefined || roomKeyboard?.at === sentAt) return;
 		const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);
 		setRoomKeyboard({ at: sentAt, keyboard: closing ? 0 : keyboardRoom() });
-		if (!closing) roomLift.release();
+		if (closing) roomLift.hold();
+		else roomLift.release();
 	}, [sentAt, sentClosesKeyboard, keyboardMoving, keyboardOpening, roomKeyboard]);
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
