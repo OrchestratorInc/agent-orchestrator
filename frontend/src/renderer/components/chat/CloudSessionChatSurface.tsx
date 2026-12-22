@@ -3205,11 +3205,13 @@ export function CloudSessionChatSurface({
 	// one would turn stale, so it then shows as failed.
 	const [steerClock, setSteerClock] = useState(() => Date.now());
 	// A cached log can lack an answer that came while the chat was closed.
-	const caughtUp = eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !recentPending;
-	const [caughtUpSession, setCaughtUpSession] = useState<string>();
-	if (caughtUp && caughtUpSession !== session.id) setCaughtUpSession(session.id);
-	const steerHistoryRead = caughtUpSession === session.id;
-	const steerNow = steerHistoryRead ? steerClock : undefined;
+	const historySettled = !recentPending && !olderInFlight;
+	const caughtUpNow = eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && historySettled;
+	const [activation, setActivation] = useState({ id: session.id, caughtUp: false });
+	if (activation.id !== session.id || (caughtUpNow && !activation.caughtUp)) setActivation({ id: session.id, caughtUp: caughtUpNow });
+	const caughtUp = activation.id === session.id && activation.caughtUp;
+	const steerNow = caughtUp ? steerClock : undefined;
+	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, steerClock), [log.events, steerClock]);
 	useEffect(() => {
 		if (steerDeadline === undefined) return;

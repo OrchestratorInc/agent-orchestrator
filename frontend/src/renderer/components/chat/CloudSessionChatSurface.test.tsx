@@ -5525,6 +5525,25 @@ describe("what this device sends, from the keypress", () => {
 		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "steered" });
 	});
 
+	it("reads its history anew each time a session is shown, its recent half hour included, before giving up on a steer", async () => {
+		const { queryClient, view } = await mount(idle);
+		const show = (id: string) => view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, id, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(props().steerHistoryRead).toBe(true));
+		show("session-2");
+		await waitFor(() => expect(props().steerHistoryRead).toBe(false));
+		const answers: ((page: unknown) => void)[] = [];
+		cloudMocks.listChatEvents.mockReset().mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+		queryClient.removeQueries({ queryKey: eventsKey });
+		cloudMocks.chatProps.mockClear();
+		show(session.id);
+		await waitFor(() => expect(answers).toHaveLength(1));
+		await act(async () => { answers[0]!({ events: [message(40, "turn-9", "Later")], hasMore: false, nextAfter: 40, hasOlder: true, nextBefore: 40 }); });
+		await waitFor(() => expect(answers).toHaveLength(2));
+		expect(cloudMocks.chatProps.mock.calls.every(([given]) => given.steerHistoryRead === false)).toBe(true);
+		await act(async () => { answers[1]!({ events: idle, hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 1 }); });
+		await waitFor(() => expect(props().steerHistoryRead).toBe(true));
+	});
+
 	it("takes a steer the agent refused, or that its turn outran, out of the turn and says why", async () => {
 		const { deliver } = await mount(busy);
 		const requested = { turnId: "turn-1", text: "Keep the names", clientMessageId: "client-1" };

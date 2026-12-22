@@ -53,6 +53,8 @@ export interface CloudChatHistory {
 	nextBefore: number;
 	/** The half hour before the first page is still to be read. */
 	recentPending: boolean;
+	/** The read of that half hour has not succeeded: under way, or failed. */
+	recentUnread?: true;
 	/** An older page is being read. */
 	loadingOlder: boolean;
 	/** Changes each time the list starts over, so a page read for an earlier list is dropped. */
@@ -272,7 +274,7 @@ export async function loadOlderCloudChatEvents(
 	const generation = history.generation;
 	const oldestAt = Date.parse(events[0]?.createdAt ?? "");
 	const since = recent && Number.isFinite(oldestAt) ? new Date(oldestAt - CLOUD_CHAT_RECENT_MS).toISOString() : undefined;
-	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...history, loadingOlder: true, recentPending: recent ? false : history.recentPending });
+	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...history, loadingOlder: true, ...(recent ? { recentPending: false, recentUnread: true } : {}) });
 	const settle = (update: Partial<CloudChatHistory>) => queryClient.setQueryData<CloudChatHistory>(historyKey, (current) =>
 		current?.generation === generation ? { ...current, loadingOlder: false, ...update } : current);
 	let page: CloudCpChatEventsResponse;
@@ -285,7 +287,7 @@ export async function loadOlderCloudChatEvents(
 	if (queryClient.getQueryData<CloudChatHistory>(historyKey)?.generation !== generation) return;
 	if (!readBack(page)) {
 		// The control plane no longer reads back (a rollback): read the whole history again, forward.
-		settle({ hasOlder: false });
+		settle({ hasOlder: false, recentUnread: undefined });
 		await queryClient.resetQueries({ queryKey: eventsKey, exact: true });
 		return;
 	}
@@ -295,5 +297,5 @@ export async function loadOlderCloudChatEvents(
 		const older = page.events.filter((event) => event.sequence < first);
 		return older.length ? [...older, ...current] : current;
 	});
-	settle({ hasOlder: page.hasOlder, nextBefore: page.nextBefore ?? page.events[0]?.sequence ?? history.nextBefore });
+	settle({ hasOlder: page.hasOlder, nextBefore: page.nextBefore ?? page.events[0]?.sequence ?? history.nextBefore, recentUnread: undefined });
 }
