@@ -181,8 +181,13 @@ export function SideComposer({
 		if (!liveMatch && !staleMatch) return;
 		editor.current?.insertToken(liveTrigger, value);
 	};
+	// Texts the editor reported that have not come back as the draft. Writing one back
+	// after more was typed would move the caret to the start of the line.
+	const reported = useRef<{ sideId: string; texts: string[] }>({ sideId: side.id, texts: [] });
 	useEffect(() => {
-		if (editor.current?.getSnapshot().text === draft.text) return;
+		const own = reported.current.sideId === side.id ? reported.current.texts.indexOf(draft.text) : -1;
+		reported.current = { sideId: side.id, texts: own < 0 ? [] : reported.current.texts.slice(own + 1) };
+		if (own >= 0 || editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
 		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
 		// The composer is reused across sides: two equal drafts still need the destination's text.
@@ -300,6 +305,7 @@ export function SideComposer({
 						menuId="side-chat-completions"
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
+							if ((reported.current.texts.at(-1) ?? draft.text) !== next.text) reported.current.texts.push(next.text);
 							onChange(next.text);
 							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
