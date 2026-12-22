@@ -9642,6 +9642,17 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
   });
 
+  it("lists a Cloud orchestrator's workers on its session page, and leaves them to Sessions on its bot page", () => {
+    const home = session([], { kind: "orchestrator", cloud: { orgId: "org" } as WorkspaceSession["cloud"] });
+    const page = renderWithQuery(<SessionInspector orchestrator session={home} />);
+    expect(screen.getByRole("button", { name: "Workers" })).toBeInTheDocument();
+    page.unmount();
+
+    renderWithQuery(<SessionInspector orchestrator session={home} summaryTab={{ label: "Juno", icon: <span />, lead: <div data-testid="bot-details" /> }} />);
+    expect(screen.getByTestId("bot-details")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Workers" })).not.toBeInTheDocument();
+  });
+
   it("leaves Archive out of the Summary on an orchestrator's page, where it would end the orchestrator", () => {
     const home = session([], { kind: undefined, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
     renderWithQuery(

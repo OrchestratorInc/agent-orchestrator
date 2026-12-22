@@ -193,7 +193,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				sideChatView={showSideChatTab ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSideChatContainer} /> : undefined}
 				subagentsView={subagentsAvailable ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSubagentContainer} /> : undefined}
 				// Inset like Summary's own sections.
-				summaryTab={{ ...identity, lead: <BotPanel bot={bot} className="px-3" /> }}
+				summaryTab={{ ...identity, lead: <BotPanel bot={bot} className="px-3" open={panelOpen} /> }}
 			/>
 		),
 	};

@@ -6735,6 +6735,8 @@
 	"bots.sessions.empty": "Aucune session pour l'instant.",
 	"bots.sessions.loading": "Chargement des sessions…",
 	"bots.sessions.loadFailed": "Impossible de charger les sessions.",
+	"bots.sessions.noMatch": "Aucune session ne correspond à ces filtres",
+	"bots.sessions.sortLabel": "Trier",
 	"orchestratorView.loading": "Chargement de l'orchestrateur…",
 	"bots.noHome": "Le chat de ce bot n'a pas démarré. Supprimez le bot et recréez-le.",
 	"orchestratorView.details": "Détails de l'orchestrateur",

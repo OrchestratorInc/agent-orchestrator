@@ -6849,6 +6849,8 @@
 	"bots.sessions.empty": "Сеансов пока нет.",
 	"bots.sessions.loading": "Загрузка сеансов…",
 	"bots.sessions.loadFailed": "Не удалось загрузить сеансы.",
+	"bots.sessions.noMatch": "Нет сеансов по этим фильтрам",
+	"bots.sessions.sortLabel": "Сортировка",
 	"orchestratorView.loading": "Загрузка оркестратора…",
 	"bots.noHome": "Чат этого бота не запустился. Удалите бота и создайте его заново.",
 	"orchestratorView.details": "Сведения об оркестраторе",
