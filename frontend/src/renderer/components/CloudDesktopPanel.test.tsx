@@ -814,6 +814,50 @@ describe("CloudDesktopPanel", () => {
 			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
 
+		it("waits out a 429's Retry-After before the running signal probes again", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			const fetchMock = vi.fn()
+				.mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers({ "Retry-After": "120" }), json: async () => ({}) })
+				.mockResolvedValue(running());
+			vi.stubGlobal("fetch", fetchMock);
+			const panel = (detectedRunning: boolean) => (
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={detectedRunning} isActive orgId="org-1" sessionId="ses-wake-429" />
+				</TooltipProvider>
+			);
+			const { rerender } = render(panel(false));
+			await screen.findByText("Couldn’t check the cloud desktop (429).");
+
+			rerender(panel(true));
+			await advance(60_000);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			await advance(60_000);
+			await screen.findByTestId("cloud-desktop-canvas");
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		});
+
+		it("keeps a running signal that arrives while a probe is in flight", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			let answer: (value: unknown) => void = () => undefined;
+			const fetchMock = vi.fn()
+				.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }))
+				.mockResolvedValue(running());
+			vi.stubGlobal("fetch", fetchMock);
+			const panel = (detectedRunning: boolean) => (
+				<TooltipProvider>
+					<CloudDesktopPanel baseUrl="https://cloud.example.test" detectedRunning={detectedRunning} isActive orgId="org-1" sessionId="ses-wake-inflight" />
+				</TooltipProvider>
+			);
+			const { rerender } = render(panel(false));
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+			rerender(panel(true));
+			await act(async () => answer(cpError(409, "SESSION_PAUSED", "The session is paused.")));
+			await advance(0);
+			await screen.findByTestId("cloud-desktop-canvas");
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		});
+
 		it("disables Start for someone the control plane says can't start the desktop", async () => {
 			vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ running: false, available: true, canStart: false }) }));
 			renderPanel("ses-viewer");
