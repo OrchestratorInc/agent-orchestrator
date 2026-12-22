@@ -32332,6 +32332,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - zcode
           - cloudflared
           - cua-driver
           type: string
