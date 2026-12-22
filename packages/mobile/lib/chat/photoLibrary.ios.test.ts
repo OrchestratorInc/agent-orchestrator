@@ -18,7 +18,7 @@ vi.mock("expo-image-manipulator", () => ({
 	SaveFormat: { JPEG: "jpeg" },
 }));
 
-import { askForPhotoLibrary, jpegName, LIBRARY_PAGE_SIZE, readLibraryPhoto, recentPhotos } from "./photoLibrary.ios";
+import { askForPhotoLibrary, jpegName, LIBRARY_PAGE_SIZE, MAX_PHOTO_SIDE, readLibraryPhoto, recentPhotos } from "./photoLibrary.ios";
 
 const asset = { id: "A1/L0/001", uri: "ph://A1/L0/001", width: 4032, height: 3024, filename: "IMG_0001.HEIC", mediaType: "photo", creationTime: 1, modificationTime: 1, duration: 0 };
 
@@ -64,9 +64,16 @@ describe("photo library (iOS)", () => {
 			base64: "aGVsbG8=",
 			fileName: "IMG_0001.jpg",
 		});
-		expect(fixtures.manipulate).toHaveBeenCalledWith("ph://A1/L0/001");
+		expect(fixtures.manipulate).toHaveBeenCalledWith("ph://A1/L0/001", expect.anything());
 		expect(fixtures.saveAsync).toHaveBeenCalledWith({ format: "jpeg", compress: 0.82, base64: true });
 		expect(fixtures.released).toEqual(["image", "context"]);
+	});
+
+	it("decodes a large photo no bigger than an attachment can be, and reports the size it came out", async () => {
+		fixtures.saveAsync.mockResolvedValue({ uri: "file:///cache/out.jpg", width: 4096, height: 3072, base64: null });
+		const photo = { id: "x", uri: "ph://x", width: 8064, height: 6048, fileName: "IMG_0048.HEIC" };
+		await expect(readLibraryPhoto(photo, { base64: false })).resolves.toMatchObject({ width: 4096, height: 3072 });
+		expect(fixtures.manipulate).toHaveBeenCalledWith("ph://x", { maxWidth: MAX_PHOTO_SIDE, maxHeight: MAX_PHOTO_SIDE });
 	});
 
 	it("lets the native image go when saving fails", async () => {

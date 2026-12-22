@@ -58,14 +58,6 @@ describe("pickAttachmentPhotos", () => {
 		expect(isAskingForPanel()).toBe(false);
 	});
 
-	it("shows the panel on limited access too", async () => {
-		fixtures.access = "limited";
-		const chosen = pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
-		(await openedPanel()).resolve(null);
-		await expect(chosen).resolves.toBeNull();
-		expect(fixtures.launchImageLibraryAsync).not.toHaveBeenCalled();
-	});
-
 	it("opens the system picker for All Photos, with the caller's options", async () => {
 		const chosen = pickAttachmentPhotos({ base64: false, selectionLimit: 3, compatible: true });
 		(await openedPanel()).browse();
@@ -80,8 +72,8 @@ describe("pickAttachmentPhotos", () => {
 		});
 	});
 
-	it("goes straight to the system picker without access, letting the attach menu close first", async () => {
-		fixtures.access = "none";
+	it.each(["limited", "none"] as const)("goes straight to the system picker, which shows every photo, on %s access, letting the attach menu close first", async (access) => {
+		fixtures.access = access;
 		await expect(pickAttachmentPhotos({ base64: true, selectionLimit: 4 })).resolves.toEqual(picked);
 		expect(currentAttachPanel()).toBeNull();
 		expect(fixtures.askedWhilePicking).toEqual([false]);
