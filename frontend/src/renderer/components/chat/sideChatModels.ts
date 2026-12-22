@@ -15,10 +15,11 @@ export function sideChatChoices(
 	const effort = side.effort && side.effort !== "default" ? side.effort : undefined;
 	const modelOption = harness === "claude-code" ? options?.find(isModelOption) : undefined;
 	if (modelOption?.choices.length) {
-		const choices = !side.model || modelOption.choices.some((choice) => choice.value === side.model)
+		// With no model saved, the side chat runs the agent's default, whatever the main chat runs.
+		const currentValue = side.model || (modelOption.choices.find((choice) => choice.value === "default")?.value ?? models.find((model) => model.default)?.id);
+		const choices = !currentValue || modelOption.choices.some((choice) => choice.value === currentValue)
 			? modelOption.choices
-			: [...modelOption.choices, { value: side.model, name: models.find((model) => model.id === side.model)?.displayName ?? side.model }];
-		const currentValue = side.model || modelOption.currentValue;
+			: [...modelOption.choices, { value: currentValue, name: models.find((model) => model.id === currentValue)?.displayName ?? currentValue }];
 		// "default" and the model its description names are the same model.
 		const concrete = (value?: string) => {
 			const followed = value === "default" ? choices.find((choice) => choice.value === value)?.description?.trim().toLowerCase() : undefined;
