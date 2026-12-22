@@ -4217,6 +4217,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 }
 
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
+	}
+}
+
 func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 	cases := []struct {
 		name     string

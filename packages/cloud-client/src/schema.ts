@@ -1897,6 +1897,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns on or off whether the work of a session the usage enforcer paused for its plan's usage window or week (pausedReason window_limit or weekly_limit, paused with a turn in flight) resumes on its own once the plan admits it again. Off ("Stop auto-resume"), the session stays paused until someone resumes it; on again, it resumes at the next pass. The setting is the session's own: the organization's other paused sessions keep theirs, and a new pause starts with it on. A viewer gets 403. 409 SESSION_NOT_PLAN_PAUSED when the session is not paused that way with work to resume (it was idle, it was resumed, or it is paused for another reason). */
+        put: operations["setSessionPausedAutoResume"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account": {
         parameters: {
             query?: never;
@@ -3310,7 +3330,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description A project's merge requests, pending first, then newest first. A member of the organization sees them all; someone the project was shared with sees their own. */
+        /** @description A project's merge requests, pending first, then newest first. A private orchestrator's or standalone agent's are its owner's alone; anyone else gets 404, people it was shared with included (a share reaches it through the /shared routes, not this one). For a team project, a member of the organization sees them all and someone the project was shared with sees their own. */
         get: operations["listProjectMergeRequests"];
         put?: never;
         post?: never;
@@ -3354,6 +3374,66 @@ export interface paths {
         put?: never;
         /** @description Decline a pending merge request and tell the guest. */
         post: operations["rejectMergeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repository-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The project's repository requests, pending first, then newest first. A session asks for a repository when it needs to change one that is not among the project's repositories: GitHub writes outside the project are refused, apart from opening issues and posting comments as the person the session works for, so pushing, opening a pull request, reviewing, labelling or editing there needs the repository added to the project first. The control plane records the request itself when it refuses such a write (there is no route to create one), once per session and repository while it is pending, and tells the agent it is waiting for a decision. A private orchestrator's or standalone agent's requests are its owner's alone; anyone else gets 404, people it was shared with included (a share reaches it through the /shared routes, not this one), as on every project route. For a team project, a member of the organization sees every request and someone the project was shared with sees the requests made on their behalf. */
+        get: operations["listProjectRepositoryRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Add the requested repository to the project, as addProjectRepository does and with its rules: only the owner of a private orchestrator or an organization owner or admin decides (403 admin_required), the repository must be one the organization's GitHub App grants (404 until the App is installed on it), and a project already at its limit of additional repositories is refused with 422 validation_error. A project with no repository gains it as its main repository; otherwise it becomes an additional repository, listed with the others in the project's settings, and every new session checks it out. A session that is already running is not changed: the session that asked may push and open pull requests there at once, and its agent checks the repository out beside the session's other repositories by running `ao repo-request`. If that session is a running Chat session, its agent is also sent a message with the decision; other sessions learn it when the agent runs `ao repo-request`. Other running sessions keep their checkouts. The decision and the change to the project are made together: a request declined meanwhile adds nothing. A repository added to the project another way since the request was made still approves it. A request already decided is refused with 409 repository_request_decided. Pending requests of other sessions for the same repository are approved with it. */
+        post: operations["approveRepositoryRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/repository-requests/{requestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Decline a pending repository request. The session's agent works without the repository: a running Chat session's agent is sent a message with the decision, and any session's agent learns it when it runs `ao repo-request`. A declined request stands for the rest of that session: asking again, or another refused write to the repository, returns the declined request rather than asking again. Only this request is decided; other sessions' pending requests for the same repository stay pending. The same people who may approve it may decline it (403 admin_required otherwise). A request already decided is refused with 409 repository_request_decided. */
+        post: operations["declineRepositoryRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5756,7 +5836,7 @@ export interface components {
             sessionId?: string;
             /** @constant */
             source: "cloud";
-            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. `orchestrator_message`: the orchestrator of a project in Orchestrator V2 told the user something they asked to be notified of, titled with the orchestrator's name. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
+            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. `orchestrator_message`: the orchestrator of a project in Orchestrator V2 told the user something they asked to be notified of, titled with the orchestrator's name. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). `repository_requested`: a session asked for a repository outside its project (RepositoryRequest); it goes to the people who may approve it, and is resolved once the request is decided. Its metadata is a RepositoryRequestNotificationMetadata. */
             type: string;
             title: string;
             /** @description The notification's text. A `mentioned` or `aside_reply` row's copies the first line of what was written (a message, steer, comment or reply; a thread's quote first). It goes, with the row and its events, when the session's content is deleted at the end of its retention period (getDataRetention). */
@@ -5764,8 +5844,8 @@ export interface components {
             /** @enum {string} */
             status: "unread" | "read";
             eventId?: string;
-            /** @description Detail by type: a `mentioned` row's is a MentionNotificationMetadata, an `aside_reply` row's an AsideReplyNotificationMetadata. An automation run's notification carries automationId, runId, status (AutomationRunStatus) and errorCode (AutomationRun.errorCode, empty when it completed); other kinds carry their own keys. */
-            metadata: components["schemas"]["MentionNotificationMetadata"] | components["schemas"]["AsideReplyNotificationMetadata"] | {
+            /** @description Detail by type: a `mentioned` row's is a MentionNotificationMetadata, an `aside_reply` row's an AsideReplyNotificationMetadata, a `repository_requested` row's a RepositoryRequestNotificationMetadata. An automation run's notification carries automationId, runId, status (AutomationRunStatus) and errorCode (AutomationRun.errorCode, empty when it completed); other kinds carry their own keys. */
+            metadata: components["schemas"]["MentionNotificationMetadata"] | components["schemas"]["AsideReplyNotificationMetadata"] | components["schemas"]["RepositoryRequestNotificationMetadata"] | {
                 [key: string]: unknown;
             };
             /** Format: date-time */
@@ -5774,7 +5854,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-        } & (unknown & unknown);
+        } & (unknown & unknown & unknown);
         /** @description One change to a notification, as the personal inbox's replay serves it. A session's notifications and their events are deleted with its content at the end of its retention period (getDataRetention); the replay no longer returns them. */
         CloudNotificationEvent: {
             /** Format: int64 */
@@ -5803,6 +5883,16 @@ export interface components {
         NotificationEventPage: {
             items: components["schemas"]["CloudNotificationEvent"][];
             hasMore: boolean;
+        };
+        /** @description The metadata of a `repository_requested` notification. title is "{session} asks for {owner/name}"; body says what it was doing (RepositoryRequest.action). */
+        RepositoryRequestNotificationMetadata: {
+            /** Format: uuid */
+            repositoryRequestId: string;
+            /** @description owner/name. */
+            repository: string;
+            action: string;
+        } & {
+            [key: string]: unknown;
         };
         /** @description The metadata of a `mentioned` notification. The recipient has one active mention notification per aside: a newer mention in the same aside (its message, or a reply that names them) replaces it (same id, new title, body and metadata, unread again, and a notification_created event so it alerts again); a mention in another aside of the session is another notification. Named both directly and through a team in one aside, the notification is the personal one. Their own message or steer in the session resolves every one of theirs there, and their reply in an aside resolves that aside's. title is "{author} mentioned you", or "{author} mentioned {team}" when only the team named them; a mention in a comment (a reply in an aside, or createSessionAside's first comment) reads "{author} commented and mentioned you" (or "... mentioned {team}"). body is the message's (or the comment's) first line, about 200 characters, with each mention as @Name. */
         MentionNotificationMetadata: {
@@ -8870,8 +8960,15 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
-            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled). Absent for any other session. */
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled); window_limit or weekly_limit while the usage enforcer holds it paused because the organization used its plan's usage window or week (its work is kept; see pausedResetsAt and pausedAutoResume). A plan pause nothing resumes on its own (paused while idle, or its auto-resume stopped) keeps window_limit or weekly_limit past pausedResetsAt until the session is woken: a client says the limit has reset and offers to resume it. Absent for any other session. A client reads an unknown value as a pause it has no words for. */
             pausedReason?: string;
+            /**
+             * Format: date-time
+             * @description With pausedReason window_limit or weekly_limit, when that window or week resets. Absent otherwise, and from a control plane that does not record it.
+             */
+            pausedResetsAt?: string;
+            /** @description With pausedReason window_limit or weekly_limit, for a session paused with a turn in flight that is still left to run: whether that work resumes on its own once the plan admits it again (the window or week reset, the plan changed, or the organization runs on usage credits past its limits). True unless someone stopped it for this session (setSessionPausedAutoResume). Absent for a session paused while idle or whose turn finished before the pause took hold (nothing resumes it on its own), for any other session, and from a control plane without auto-resume. */
+            pausedAutoResume?: boolean;
             startupError?: components["schemas"]["SessionStartupError"];
             /**
              * Format: uri
@@ -9813,6 +9910,14 @@ export interface components {
             /** @description The session's new title, trimmed. */
             displayName: string;
         };
+        SessionPausedAutoResumeInput: {
+            enabled: boolean;
+        };
+        SessionPausedAutoResumeResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            autoResume: boolean;
+        };
         /** @description The session's coding agent stopped a turn at its own provider usage limit (its login's five-hour or weekly window, or another agent's rate limit), not the plan's: that turn (chat.turn_aborted of reason usage_limit) and the messages queued behind it wait, in order, and the session is not working while they do, so a client shows it as limited, not thinking. Absent when the session holds no such turn, and from a control plane that does not hold one. */
         SessionAgentUsageLimit: {
             /**
@@ -10272,6 +10377,8 @@ export interface components {
             canConfigure: boolean;
             /** @description Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none. */
             mergeRequestsVersion?: string;
+            /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */
+            repositoryRequestsVersion?: string;
             /**
              * Format: uuid
              * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
@@ -10309,6 +10416,38 @@ export interface components {
         MergeRequestPerson: {
             userId: string;
             name: string;
+        };
+        /** @description A session's request that a repository outside its project be added to the project (listProjectRepositoryRequests). */
+        RepositoryRequest: {
+            /** Format: uuid */
+            id: string;
+            projectId: string;
+            sessionId: string;
+            sessionName: string;
+            repository: {
+                /** @description owner/name, as GitHub names it. */
+                fullName: string;
+                /**
+                 * Format: uri
+                 * @description https://github.com/<owner>/<name>.
+                 */
+                url: string;
+                /** @description Present when the organization's GitHub App grants the repository, so approving can add it. Absent otherwise: approving is refused until the App is installed on it. */
+                githubRepositoryId?: string;
+            };
+            /** @description What the session was doing when it was refused: push (pushing commits), pull_request (opening a pull request), review (reviewing a pull request or commenting on its code), label (adding or removing labels), edit (changing, closing, reopening or deleting an issue, pull request or comment), or other. Clients show a value they do not know as other. */
+            action: string;
+            /** @description The person the session works for, on whose behalf it asked. */
+            requestedBy: components["schemas"]["MergeRequestPerson"];
+            /** @enum {string} */
+            status: "pending" | "approved" | "declined";
+            /** @description Whether the caller may approve or decline it (approveRepositoryRequest). */
+            canDecide: boolean;
+            decidedBy?: components["schemas"]["MergeRequestPerson"];
+            /** Format: date-time */
+            decidedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
         };
         SharedSessionParticipants: {
             /** Format: uuid */
@@ -10638,10 +10777,17 @@ export interface components {
                 /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
                 /**
-                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. plan_limit: the usage enforcer paused the session while the turn ran, because the organization reached its plan's limit (limit says which, resetsAt when it resets); the work is kept, and when the session resumes (on its own or by hand) the same turn starts again with a new chat.turn_started, so a client shows it running again then. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
                  * @enum {string}
                  */
-                reason?: "deleted" | "interface_switch" | "session_ended" | "steered";
+                reason?: "deleted" | "interface_switch" | "session_ended" | "steered" | "plan_limit";
+                /** @description With reason plan_limit, the plan refusal the session was paused for: WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, PLAN_REQUIRED or FREE_CLOUD_USED. A client reads an unknown value as a plan limit. */
+                limit?: string;
+                /**
+                 * Format: date-time
+                 * @description With reason plan_limit and a usage window or week, when it resets.
+                 */
+                resetsAt?: string;
                 /** @description With reason session_ended, who ended the session. orchestrator: the orchestrator session sessionId killed this worker (ao kill). user: the person userId deleted the session or its project. automation: the automation automationId ended its run's session (its time limit, or its next run). Absent when nobody is known to have ended it (a system cleanup, or a control plane that does not record enders). A client reads an unknown kind as nobody known. */
                 endedBy?: {
                     /** @enum {string} */
@@ -15762,6 +15908,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setSessionPausedAutoResume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionPausedAutoResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The session's auto-resume. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPausedAutoResumeResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSessionAgentAccount: {
         parameters: {
             query?: never;
@@ -18273,6 +18447,90 @@ export interface operations {
                 content: {
                     "application/json": {
                         mergeRequest: components["schemas"]["MergeRequest"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepositoryRequests: {
+        parameters: {
+            query?: {
+                status?: "all" | "pending";
+                /** @description Only this session's requests. */
+                sessionId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repository requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        repositoryRequests: components["schemas"]["RepositoryRequest"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    approveRepositoryRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved request, and the project and its repositories after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        repositoryRequest: components["schemas"]["RepositoryRequest"];
+                        project: components["schemas"]["Project"];
+                        repositories: components["schemas"]["ProjectRepositoryEntry"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    declineRepositoryRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The declined request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        repositoryRequest: components["schemas"]["RepositoryRequest"];
                     };
                 };
             };
