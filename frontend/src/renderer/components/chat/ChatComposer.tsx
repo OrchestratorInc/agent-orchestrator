@@ -497,6 +497,8 @@ function useDockEntrance(shown: string | null): boolean {
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
 
+const HELD_STEER_UNKNOWN_MS = 90_000;
+
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
 	onSend,
@@ -584,6 +586,7 @@ export const ChatComposer = memo(function ChatComposer({
 	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
 	steerOutcomes,
+	steerHistoryRead = false,
 	onPrepareSend,
 	freshSessionEnabled = false,
 	mentions: mentionSource,
@@ -820,6 +823,8 @@ export const ChatComposer = memo(function ChatComposer({
 	parkUnsentSends?: boolean;
 	/** AO Cloud only: with it a steer leaves the box at once, and one the agent refuses comes back. */
 	steerOutcomes?: CloudSteerOutcomes;
+	/** The chat's newest history is read, so a saved steer with no outcome has none to wait for. */
+	steerHistoryRead?: boolean;
 	/** Shows a message whose files are still uploading; what it returns takes that back. */
 	onPrepareSend?: (clientMessageId: string, preview: PreparedSend) => (() => void) | undefined;
 }) {
@@ -2195,6 +2200,7 @@ export const ChatComposer = memo(function ChatComposer({
 		[clearAcceptedDraft, draftScope, draftScopeKey, flushPendingDraftPersist],
 	);
 
+	const { restoreAttachments } = fileAttachments;
 	const takeBackSteer = useCallback((clientMessageId: string, reason: string) => {
 		if (!draftScope) return false;
 		flushPendingDraftPersist();
@@ -2223,8 +2229,9 @@ export const ChatComposer = memo(function ChatComposer({
 		historyBrowse.current = null;
 		editor.current?.setText(textRef.current, undefined, result.delivery.mentions ?? []);
 		if (draftScopeKey) writeDraftMentions(draftScopeKey, result.delivery.mentions ?? []);
+		restoreAttachments(result.draft.composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
 		return true;
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, holdCanvasComments]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, holdCanvasComments, restoreAttachments]);
 
 	const abandonUncertainSteer = useCallback(() => {
 		if (!draftScope || !durableDelivery || durableDelivery.kind !== "steer") return;
@@ -2398,6 +2405,10 @@ export const ChatComposer = memo(function ChatComposer({
 			confirmCanvasComments(taken.flatMap((steer) => steer.canvasCommentIds ?? []));
 			settleSteeringChatComposerDeliveries(draftScope, new Set(taken.map((steer) => steer.clientMessageId)));
 		}
+		const unknown = steerHistoryRead
+			? steering.filter((steer) => !steerOutcomes.has(steer.clientMessageId) && Date.parse(steer.sentAt) + HELD_STEER_UNKNOWN_MS <= Date.now())
+			: [];
+		for (const { clientMessageId } of unknown) takeBackSteer(clientMessageId, "chat.draft.steerUnknown");
 		for (const { clientMessageId } of [...(delivery && recorded ? [delivery] : []), ...steering]) {
 			const outcome = steerOutcomes.get(clientMessageId);
 			if (outcome?.state === "failed") takeBackSteer(clientMessageId, outcome.reason ?? "chat.draft.steerRefused");
@@ -2410,6 +2421,7 @@ export const ChatComposer = memo(function ChatComposer({
 		draftScope,
 		durableDelivery,
 		hasText,
+		steerHistoryRead,
 		steerOutcomes,
 		submitting,
 		takeBackSteer,

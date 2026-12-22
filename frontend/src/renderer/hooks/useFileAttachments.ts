@@ -701,6 +701,13 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		setAttachments(next);
 	}, [initialKey]);
 
+	/** Puts back the files of a message that was handed back, over whatever the shared draft holds. */
+	const restoreAttachments = useCallback((restored: FileAttachment[]) => {
+		attachmentsRef.current = restored;
+		setAttachments(restored);
+		if (initialKey) notifySharedAttachmentEntry(initialKey, { attachments: restored, error: null }, listenerTokenRef.current);
+	}, [initialKey]);
+
 	const toPayload = useCallback(
 		(): FileAttachmentPayload[] =>
 			attachments.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file })),
@@ -744,6 +751,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		dismissError,
 		clear,
 		reconcilePersistedAttachments,
+		restoreAttachments,
 		getAttachments: () => attachmentsRef.current,
 		toPayload,
 		toSettledPayload,

@@ -4657,6 +4657,7 @@
 	"chat.steer.delete": "删除排队的消息",
 	"chat.steer.deleteFailed": "无法删除该消息。",
 	"chat.draft.steerWaiting": "之前一条未送达的引导已保存。发送或清除输入框中的内容或未发送的消息，即可将其取回。",
+	"chat.draft.steerUnknown": "无法确定智能体是否接收了这条较早的引导。它可能已经送达，再次发送可能会重复。",
 	"chat.steer.pending": "正在引导",
 	"chat.draft.steerRestart": "Orchestrator 无法确定代理是否已收到此内容。请使用相同的投递 ID 安全重试，或放弃恢复后再编辑。放弃后再次发送可能导致重复投递。",
 	"chat.draft.sendRestart": "消息投递尚未确认。请使用相同的投递 ID 重试；确认前草稿将保持锁定。",

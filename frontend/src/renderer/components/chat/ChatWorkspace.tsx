@@ -861,6 +861,7 @@ export interface ChatWorkspaceProps {
 	 */
 	steeringQueuedTurnIds?: ReadonlySet<string>;
 	steerOutcomes?: CloudSteerOutcomes;
+	steerHistoryRead?: boolean;
 	/** The ids this device sent messages and steers under, which the snapshot holds from the keypress. */
 	sentMessageIds?: ReadonlySet<string>;
 	onPrepareSend?: (clientMessageId: string, preview: PreparedSend) => (() => void) | undefined;
@@ -1193,6 +1194,7 @@ function ChatWorkspaceContent({
 	queuedSteerErrors,
 	steeringQueuedTurnIds,
 	steerOutcomes,
+	steerHistoryRead,
 	sentMessageIds,
 	onPrepareSend,
 	onEditQueuedTurn,
@@ -3494,6 +3496,7 @@ function ChatWorkspaceContent({
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}
+										steerHistoryRead={steerHistoryRead}
 										onPrepareSend={newWorkDisabled ? undefined : onPrepareSend}
 									/>}
 								</div>

@@ -3204,6 +3204,12 @@ export function CloudSessionChatSurface({
 	// The clock an unanswered steer is read against, moved on when the oldest
 	// one would turn stale, so it then shows as failed.
 	const [steerClock, setSteerClock] = useState(() => Date.now());
+	// A cached log can lack an answer that came while the chat was closed.
+	const caughtUp = eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && !recentPending;
+	const [caughtUpSession, setCaughtUpSession] = useState<string>();
+	if (caughtUp && caughtUpSession !== session.id) setCaughtUpSession(session.id);
+	const steerHistoryRead = caughtUpSession === session.id;
+	const steerNow = steerHistoryRead ? steerClock : undefined;
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, steerClock), [log.events, steerClock]);
 	useEffect(() => {
 		if (steerDeadline === undefined) return;
@@ -3236,7 +3242,7 @@ export function CloudSessionChatSurface({
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
 		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
-			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerClock,
+			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
@@ -3245,7 +3251,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerClock]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow]);
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	const shownSnapshot = useMemo(
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
@@ -3548,12 +3554,12 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
-	const queuedSteerErrors = useMemo(() => cloudQueuedSteerErrors(log.events, steerClock), [log.events, steerClock]);
-	const steeringQueuedTurnIds = useMemo(() => cloudSteeringQueuedTurns(log.events, steerClock), [log.events, steerClock]);
+	const queuedSteerErrors = useMemo(() => cloudQueuedSteerErrors(log.events, steerNow), [log.events, steerNow]);
+	const steeringQueuedTurnIds = useMemo(() => cloudSteeringQueuedTurns(log.events, steerNow), [log.events, steerNow]);
 	const readSteerOutcomes = useMemo(() => {
 		const answered = new Set(sends.filter((sent) => sent.sequence !== undefined).map((sent) => sent.clientMessageId));
-		return cloudSteerOutcomes(log.events.filter((event) => Number.isInteger(event.sequence) || answered.has(String(eventPayload(event).clientMessageId))), steerClock);
-	}, [log.events, sends, steerClock]);
+		return cloudSteerOutcomes(log.events.filter((event) => Number.isInteger(event.sequence) || answered.has(String(eventPayload(event).clientMessageId))), steerNow);
+	}, [log.events, sends, steerNow]);
 	const steerOutcomesRef = useRef(readSteerOutcomes);
 	if (!sameOutcomes(steerOutcomesRef.current, readSteerOutcomes)) steerOutcomesRef.current = readSteerOutcomes;
 	const steerOutcomes = steerOutcomesRef.current;
@@ -4289,6 +4295,7 @@ export function CloudSessionChatSurface({
 			queuedSteerErrors={queuedSteerErrors}
 			steeringQueuedTurnIds={steeringQueuedTurnIds}
 			steerOutcomes={steerOutcomes}
+			steerHistoryRead={steerHistoryRead}
 			sentMessageIds={sentMessageIds}
 			onPrepareSend={prepareSend}
 			onEditQueuedTurn={queuedEditOffered ? (turnId, text) => editQueued.mutateAsync({ turnId, text }) : undefined}

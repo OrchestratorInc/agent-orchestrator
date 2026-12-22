@@ -44,9 +44,9 @@ async function startSend(onSend: ReturnType<typeof pendingSend>["onSend"], text:
 describe("steers AO Cloud records", () => {
 	const setup = (sessionId: string) => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
-		const ui = (outcomes: CloudSteerOutcomes) => (
+		const ui = (outcomes: CloudSteerOutcomes, historyRead = false) => (
 			<TooltipProvider>
-				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} />
+				<ChatComposer draftSessionId={sessionId} onSend={vi.fn()} onSteer={onSteer} canSteer showSteerButton steerOutcomes={outcomes} steerHistoryRead={historyRead} />
 			</TooltipProvider>
 		);
 		const view = render(ui(new Map()));
@@ -58,7 +58,8 @@ describe("steers AO Cloud records", () => {
 			await waitFor(() => expect(onSteer).toHaveBeenCalled());
 			return onSteer.mock.calls.at(-1)![2] as string;
 		};
-		return { answer, onSteer, steer, field: () => screen.getByLabelText("Message the agent") };
+		const reopen = (historyRead: boolean) => view.rerender(ui(new Map(), historyRead));
+		return { answer, onSteer, reopen, steer, field: () => screen.getByLabelText("Message the agent") };
 	};
 
 	it("clears the box at once, takes the next steer, and keeps each until the agent answers it", async () => {
@@ -81,7 +82,7 @@ describe("steers AO Cloud records", () => {
 		await waitFor(() => expect(readChatSessionDraft("cloud-steer-refused").steering).toHaveLength(1));
 		chat.answer(id, { state: "failed", reason: "The turn ended." });
 		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
-		expect(screen.getByText("The turn ended.")).toBeInTheDocument();
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
 		expect(readChatSessionDraft("cloud-steer-refused").composer.text).toBe("keep the names");
 		expect(readChatSessionDraft("cloud-steer-refused").steering).toBeUndefined();
 	});
@@ -103,6 +104,42 @@ describe("steers AO Cloud records", () => {
 		expect(parkChatComposerDelivery(sessionId, "other-unsent").ok).toBe(true);
 	};
 
+	it("returns a refused steer's file with its text, and sends it with the next message", async () => {
+		const sessionId = "cloud-steer-file";
+		const onSteer = vi.fn().mockResolvedValue({ status: "accepted", pending: true });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]);
+		const ui = (outcomes: CloudSteerOutcomes) => <TooltipProvider><ChatComposer draftSessionId={sessionId} onSend={onSend} onSteer={onSteer} onStageAttachments={stage} canSteer showSteerButton steerOutcomes={outcomes} /></TooltipProvider>;
+		const view = render(ui(new Map()));
+		const field = screen.getByLabelText("Message the agent");
+		fireEvent.paste(field, { clipboardData: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], items: [], getData: () => "", setData: () => undefined } });
+		await screen.findByLabelText("Remove notes.txt");
+		await typeInLexicalEditor(field, "look");
+		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		expect(screen.queryByLabelText("Remove notes.txt")).not.toBeInTheDocument();
+		view.rerender(ui(new Map([[onSteer.mock.calls[0]![2] as string, { state: "failed", reason: "The turn ended." }]])));
+		expect(await screen.findByLabelText("Remove notes.txt")).toBeInTheDocument();
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toContain(".ao/attachments/notes.txt");
+	});
+
+	it("returns a saved steer with no known outcome only once the history is read, without calling it refused", async () => {
+		const sessionId = "cloud-steer-unknown";
+		const chat = setup(sessionId);
+		await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+		chat.reopen(false);
+		await act(async () => {});
+		expect(chat.field().textContent).toBe("");
+		chat.reopen(true);
+		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
+		expect(await screen.findByText(/It may already have been delivered/)).toBeInTheDocument();
+		now.mockRestore();
+	});
+
 	it("says a refused steer is saved while both places are taken, then returns it", async () => {
 		const sessionId = "cloud-steer-no-place";
 		const chat = setup(sessionId);
@@ -116,7 +153,7 @@ describe("steers AO Cloud records", () => {
 		expect(readChatSessionDraft(sessionId)).toMatchObject({ composer: { text: "newer words" }, unsent: { clientMessageId: "other-unsent" }, steering: [{ clientMessageId: id, draft: { text: "keep the names" } }] });
 		act(() => clearLexicalEditor(chat.field()));
 		await waitFor(() => expect(chat.field()).toHaveTextContent("keep the names"));
-		expect(screen.getByText("The turn ended.")).toBeInTheDocument();
+		expect(await screen.findByText("The turn ended.")).toBeInTheDocument();
 	});
 
 	it.each(["abandoned", "refused by its request"])("keeps a steer %s while both places are taken", async (how) => {

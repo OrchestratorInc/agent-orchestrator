@@ -4815,6 +4815,7 @@
 	"chat.steer.delete": "Supprimer le message en attente",
 	"chat.steer.deleteFailed": "Impossible de supprimer le message.",
 	"chat.draft.steerWaiting": "Une consigne précédente non remise est enregistrée. Envoyez ou effacez le contenu du champ, ou le message non envoyé, pour la récupérer.",
+	"chat.draft.steerUnknown": "On ne sait pas si l’agent a pris en compte cette consigne précédente. Elle a peut-être déjà été remise ; la renvoyer pourrait la dupliquer.",
 	"chat.steer.pending": "Orientation en cours",
 	"chat.draft.steerRestart": "Orchestrator ne peut pas déterminer si ce contenu a déjà été transmis à l’agent. Réessayez avec le même identifiant de livraison, ou abandonnez la récupération pour le modifier. Un nouvel envoi après abandon peut créer un doublon.",
 	"chat.draft.sendRestart": "La livraison du message n’a pas été confirmée. Réessayez avec le même identifiant de livraison ; le brouillon reste verrouillé jusqu’à confirmation.",

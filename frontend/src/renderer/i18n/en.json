@@ -4730,6 +4730,7 @@
 	"chat.steer.delete": "Delete queued message",
 	"chat.steer.deleteFailed": "The message could not be deleted.",
 	"chat.draft.steerWaiting": "An earlier steer that wasn’t delivered is saved. Send or clear what’s in the box, or the unsent message, to get it back.",
+	"chat.draft.steerUnknown": "It isn’t known whether the agent took this earlier guidance. It may already have been delivered, so sending it again may duplicate it.",
 	"chat.steer.pending": "Steering",
 	"chat.draft.steerRestart": "Orchestrator can’t determine whether the agent may already have received this guidance before Chat restarted. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it.",
 	"chat.draft.sendRestart": "Message delivery wasn’t confirmed before Chat restarted. Retry safely to reuse the same delivery ID.",

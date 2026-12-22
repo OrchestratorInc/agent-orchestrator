@@ -4815,6 +4815,7 @@
 	"chat.steer.delete": "Excluir mensagem na fila",
 	"chat.steer.deleteFailed": "Não foi possível excluir a mensagem.",
 	"chat.draft.steerWaiting": "Uma orientação anterior que não foi entregue está salva. Envie ou limpe o que está na caixa, ou a mensagem não enviada, para recuperá-la.",
+	"chat.draft.steerUnknown": "Não se sabe se o agente aceitou esta orientação anterior. Ela pode já ter sido entregue, então enviá-la novamente pode duplicá-la.",
 	"chat.steer.pending": "Direcionando",
 	"chat.draft.steerRestart": "O Orchestrator não consegue determinar se o agente já recebeu este conteúdo. Tente novamente com o mesmo ID de entrega ou abandone a recuperação para editá-lo. Enviar novamente após abandonar pode duplicá-lo.",
 	"chat.draft.sendRestart": "A entrega da mensagem não foi confirmada. Tente novamente com o mesmo ID de entrega; o rascunho ficará bloqueado até a confirmação.",

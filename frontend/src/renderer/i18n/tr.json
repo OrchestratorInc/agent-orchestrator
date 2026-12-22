@@ -4618,6 +4618,7 @@
 	"chat.steer.delete": "Sıradaki mesajı sil",
 	"chat.steer.deleteFailed": "Mesaj silinemedi.",
 	"chat.draft.steerWaiting": "İletilmeyen önceki bir yönlendirme kaydedildi. Geri almak için kutudakini veya gönderilmemiş mesajı gönderin ya da temizleyin.",
+	"chat.draft.steerUnknown": "Ajanın bu önceki yönlendirmeyi alıp almadığı bilinmiyor. Zaten iletilmiş olabilir; yeniden göndermek onu yineleyebilir.",
 	"chat.steer.pending": "Yönlendiriliyor",
 	"chat.draft.steerRestart": "Orchestrator, Sohbet yeniden başlatılmadan önce aracının bu yönlendirmeyi alıp almadığını belirleyemiyor. Aynı teslim kimliğiyle güvenle yeniden deneyin veya metni düzenlemek için kurtarmadan vazgeçin. Vazgeçtikten sonra yeniden göndermek, aynı içeriğin iki kez iletilmesine yol açabilir.",
 	"chat.draft.sendRestart": "Sohbet yeniden başlamadan önce ileti teslimi onaylanmadı. Aynı teslim kimliğini yeniden kullanmak için güvenle yeniden deneyin.",

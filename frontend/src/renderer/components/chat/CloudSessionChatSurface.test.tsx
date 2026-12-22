@@ -5507,6 +5507,24 @@ describe("what this device sends, from the keypress", () => {
 		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "steered" });
 	});
 
+	it("does not call a steer unanswered from a cached log until the chat has caught up", async () => {
+		const { queryClient, view, deliver } = await mount(busy);
+		const requested = { turnId: "turn-1", text: "Keep the names", clientMessageId: "client-1" };
+		const old = new Date(Date.now() - 2 * QUEUED_STEER_STALE_MS).toISOString();
+		await deliver({ ...at(4, "chat.turn_steer_requested", requested), createdAt: old });
+		view.unmount();
+		let answer: (page: unknown) => void = () => {};
+		cloudMocks.listChatEvents.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		cloudMocks.chatProps.mockClear();
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		await waitFor(() => expect(props().steerOutcomes.get("client-1")).toEqual({ state: "pending" }));
+		expect(props().steerHistoryRead).toBe(false);
+		await act(async () => { answer({ events: [at(5, "chat.turn_steered", requested)], hasMore: false, nextAfter: 5 }); });
+		await waitFor(() => expect(props().steerHistoryRead).toBe(true));
+		expect(cloudMocks.chatProps.mock.calls.some(([given]) => given.steerOutcomes.get("client-1")?.state === "failed")).toBe(false);
+		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "steered" });
+	});
+
 	it("takes a steer the agent refused, or that its turn outran, out of the turn and says why", async () => {
 		const { deliver } = await mount(busy);
 		const requested = { turnId: "turn-1", text: "Keep the names", clientMessageId: "client-1" };
