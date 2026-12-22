@@ -290,6 +290,7 @@ type Props = {
 };
 
 export function PilotWorkspace({ routeProject, remoteId, local, remote, connected, remoteReady, activeId, activeHost, composing, sidebarOpen, onRetry, children }: Props) {
+	const { t } = useTranslation();
 	// An empty pane keeps the project of the last tab, so a split does not change the agent list.
 	const lastProject = useRef(PILOT_PROJECT);
 	const project = usePilotLayoutStore(state => activeTab(focusedPane(state.layout))?.project) ?? lastProject.current;
@@ -331,7 +332,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 	const describe = (tab: PilotTab): PilotTabInfo => {
 		const projectName = projects.get(tab.project) ?? tab.project;
 		if (tab.kind === "tasks") return { title: projectName, projectName };
-		if (tab.kind === "memory") return { title: projectName + " memory", projectName };
+		if (tab.kind === "memory") return { title: t("pilot.memory.tabTitle", { name: projectName }), projectName };
 		const machine = tab.host ? connected ? "the-closet" : "the-closet offline" : "PC";
 		if (tab.kind === "new") return { title: "New agent", projectName, machine };
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
@@ -345,7 +346,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 					<section className="pilot-projects">{[...projects].map(([id, name]) =>
 						<div key={id} className="pilot-project-row">
 							<button className="pilot-project" aria-current={project === id} title={name} onClick={() => choose(id)}><FolderTree width={16} /><span>{name}</span></button>
-							{id !== PILOT_PROJECT && <Button type="button" variant="quiet" size="icon-xs" aria-label={"Open " + name + " memory"} title="Open memory" onClick={() => reveal({ kind: "memory", project: id })}><BookOpen width={14} height={14} /></Button>}
+							{id !== PILOT_PROJECT && <Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.memory.open", { name })} title={t("pilot.memory.openTitle")} onClick={() => reveal({ kind: "memory", project: id })}><BookOpen width={14} height={14} /></Button>}
 						</div>)}</section>
 					{!projects.has(project) && <small>Selected project unavailable</small>}
 					{project !== PILOT_PROJECT && connected && (!!pc !== !!closet) && <button onClick={() => setDialog("link")}>Connect {pc ? "the-closet" : "PC"}</button>}
