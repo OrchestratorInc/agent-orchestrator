@@ -1437,7 +1437,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							orchestrators={!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
 								activeSessionId={selection.activeSessionId}
-								avatars={projectAvatars}
 								onOpenSettings={(projectId, cloudOrgId, hostId) =>
 									hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId)}
 								listed={listedBots}
@@ -2650,7 +2649,6 @@ function OrchestratorsSection({
 	listed,
 	remoteProjects,
 	selection,
-	avatars,
 	activeSessionId,
 	onOpenSettings,
 }: {
@@ -2658,7 +2656,6 @@ function OrchestratorsSection({
 	/** Self-hosted machines' projects, which V2 lists beside this computer's. */
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	selection: Pick<Selection, "activeRemoteHostId" | "activeRemoteSessionId">;
-	avatars: ReadonlyMap<string, string>;
 	activeSessionId?: string;
 	onOpenSettings: (projectId: string, cloudOrgId?: string, hostId?: string) => void;
 }) {
@@ -2785,7 +2782,6 @@ function OrchestratorsSection({
 								return (
 									<SortableOrchestratorListRow
 										activeSessionId={project.hostId ? (selection.activeRemoteHostId === project.hostId ? selection.activeRemoteSessionId : undefined) : activeSessionId}
-										avatarUrl={project.hostId ? undefined : avatars.get(projectAvatarKey(project))}
 										consumeDragClick={dragClickGuard.consumeClick}
 										dropTransitionDisabled={dropTransitionDisabledId === key}
 										hostLabel={project.hostId ? remoteProjects.find((item) => item.workspace === project)?.hostLabel : undefined}
@@ -2969,7 +2965,6 @@ function SessionsSectionHeader({
 
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	project,
-	avatarUrl,
 	activeSessionId,
 	optimisticActivityAt,
 	onActivity,
@@ -2982,7 +2977,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 }: {
 	project: BotWorkspace;
 	hostLabel?: string;
-	avatarUrl?: string;
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
 	onActivity: (projectKey: string, at: number) => void;
@@ -3002,7 +2996,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 	return (
 		<OrchestratorListRow
 			activeSessionId={activeSessionId}
-			avatarUrl={avatarUrl}
 			consumeDragClick={consumeDragClick}
 			hostLabel={hostLabel}
 			listIsDragging={listIsDragging}
@@ -3019,7 +3012,6 @@ const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({
 /** One Orchestrators row: the project's icon and name, opening its orchestrator. */
 const OrchestratorListRow = memo(function OrchestratorListRow({
 	project,
-	avatarUrl,
 	activeSessionId,
 	optimisticActivityAt,
 	onActivity,
@@ -3033,7 +3025,6 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	project: BotWorkspace;
 	/** The self-hosted machine it runs on, when not this computer. */
 	hostLabel?: string;
-	avatarUrl?: string;
 	/** Two lines: latest message preview under the orchestrator's name. */
 	activeSessionId?: string;
 	optimisticActivityAt?: number;
@@ -3251,7 +3242,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 						sideOffset={12}
 						{...preview.contentProps}
 					>
-						<OrchestratorPreviewCard activity={activity} avatarUrl={avatarUrl} hostLabel={hostLabel} orchestrator={orchestrator} project={project} />
+						<OrchestratorPreviewCard
+							activity={activity}
+							bot={bot}
+							hostLabel={hostLabel}
+							orchestrator={orchestrator}
+							project={project}
+							working={busy || isSessionRowWorkingIndicator(indicator)}
+						/>
 					</HoverCardContent>
 				) : null}
 			</HoverCard>
@@ -3273,20 +3271,22 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 const ORCHESTRATOR_PREVIEW_WORKERS = 3;
 
 /**
- * An orchestrator row's hover card: the project, the orchestrator's title,
- * what it is doing, where it runs and which agent runs it, then the project's
- * running workers, newest first. Read from the sidebar's own workspace data,
- * so it opens on its final contents.
+ * An orchestrator row's hover card: the bot's face and name, what it is doing,
+ * where it runs and which agent runs it, then the project's running workers,
+ * newest first. Read from the sidebar's own workspace data, so it opens on its
+ * final contents.
  */
 function OrchestratorPreviewCard({
 	project,
-	avatarUrl,
+	bot,
+	working,
 	orchestrator,
 	activity,
 	hostLabel,
 }: {
 	project: WorkspaceSummary;
-	avatarUrl?: string;
+	bot: { name: string; color: string };
+	working: boolean;
 	orchestrator?: WorkspaceSession;
 	activity: string;
 	/** The connected machine it runs on, when not this computer. */
@@ -3298,25 +3298,24 @@ function OrchestratorPreviewCard({
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	return (
 		<div className="flex flex-col gap-3 p-3" data-orchestrator-preview="">
-			<div className="flex min-w-0 flex-col gap-1">
-				<span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-					<ProjectIcon avatarUrl={avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.path || project.id} />
-					<span className="truncate">{project.name}</span>
-				</span>
-				<span className="truncate text-sm text-foreground">{orchestrator?.title || t("shell.orchestrator")}</span>
-				<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
-					<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
-					<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
-						{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
-						{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
-					</span>
-					{orchestrator ? (
-						<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
-							<AgentAvatar className="size-icon-xs! shrink-0" decorative provider={orchestrator.provider} />
-							<span className="truncate">{agentLabel(orchestrator.provider)}</span>
+			<div className="flex min-w-0 items-center gap-2.5">
+				<BotMascot color={bot.color} size="md" working={working} />
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<span className="truncate text-sm text-foreground" data-orchestrator-preview-name="">{bot.name}</span>
+					<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
+						<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+						<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
+							{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
+							{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
 						</span>
-					) : null}
-				</span>
+						{orchestrator ? (
+							<span className="inline-flex min-w-0 items-center gap-1" data-orchestrator-preview-agent={orchestrator.provider}>
+								<AgentAvatar className="size-icon-xs! shrink-0" decorative provider={orchestrator.provider} />
+								<span className="truncate">{agentLabel(orchestrator.provider)}</span>
+							</span>
+						) : null}
+					</span>
+				</div>
 			</div>
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
