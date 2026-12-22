@@ -31258,6 +31258,9 @@ components:
           - delete
           - cancel
           - unload
+          - language
+          type: string
+        language:
           type: string
         model:
           type: string
@@ -31273,6 +31276,8 @@ components:
         error:
           type: string
         installing:
+          type: string
+        language:
           type: string
         loaded:
           type: boolean
@@ -31302,6 +31307,7 @@ components:
           type: boolean
       required:
       - selected
+      - language
       - models
       - installing
       - stage

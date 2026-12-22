@@ -304,6 +304,52 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 	}
 }
 
+func TestSharedLanguagePreferencePersistenceAndResolution(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	defer s.Close()
+	if got := statusForTest(t, s).Language; got != "" {
+		t.Fatalf("initial language = %q, want empty", got)
+	}
+	if err := s.SetLanguage(context.Background(), "it_IT"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, s).Language; got != "it-IT" {
+		t.Fatalf("language = %q, want it-IT", got)
+	}
+	restored := New(dir)
+	defer restored.Close()
+	if got := statusForTest(t, restored).Language; got != "it-IT" {
+		t.Fatalf("restored language = %q, want it-IT", got)
+	}
+	phonon, _ := findModel("phonon-2.5")
+	whisper, _ := findModel("handy-computer/whisper-small-gguf")
+	parakeetEn, _ := findModel("handy-computer/parakeet-unified-en-0.6b-gguf")
+	if got, err := restored.resolveOpenLanguage(phonon, "", false); err != nil || got != "" {
+		t.Fatalf("phonon implicit language = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := restored.resolveOpenLanguage(whisper, "", false); err != nil || got != "it" {
+		t.Fatalf("whisper implicit language = (%q, %v), want (\"it\", nil)", got, err)
+	}
+	if got, err := restored.resolveOpenLanguage(parakeetEn, "", false); err != nil || got != "" {
+		t.Fatalf("english-only parakeet implicit language = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if _, err := restored.resolveOpenLanguage(phonon, "it", true); err == nil {
+		t.Fatal("explicit forced language on phonon must fail")
+	}
+	if err := restored.SetLanguage(context.Background(), "system"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, restored).Language; got != "" {
+		t.Fatalf("cleared language = %q, want empty", got)
+	}
+	for _, bad := range []string{"../etc/passwd", "en;rm", "-de", "de-", "de--DE", strings.Repeat("a", 33)} {
+		if err := restored.SetLanguage(context.Background(), bad); err == nil {
+			t.Fatalf("accepted invalid language %q", bad)
+		}
+	}
+}
+
 func TestModelAvailabilityAndDarwinFallbackLock(t *testing.T) {
 	phonon, ok := findModel("phonon-2.5")
 	if !ok {

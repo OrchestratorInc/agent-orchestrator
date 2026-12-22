@@ -68,7 +68,7 @@ vi.mock("expo-speech-recognition", () => ({
 	},
 }));
 
-const { createDeviceVoiceProvider, voiceLevel } = await import("./deviceProvider");
+const { createDeviceVoiceProvider, resolveRecognitionLocale, setSharedDictationLanguage, voiceLevel } = await import("./deviceProvider");
 
 function harness() {
 	const onReady = vi.fn();
@@ -583,5 +583,25 @@ describe("lifecycle", () => {
 		const opts = started[0] as { iosCategory?: Record<string, unknown> };
 		expect(opts.iosCategory?.category).toBe("playAndRecord");
 		expect(opts.iosCategory?.categoryOptions).toContain("allowBluetooth");
+	});
+});
+
+describe("resolveRecognitionLocale", () => {
+	it("prefers exact shared match, then same-language region, then device locale, then en-US", () => {
+		const locales = ["en-US", "en-GB", "de-DE", "it-IT"];
+		expect(resolveRecognitionLocale("it-IT", locales, "en-US")).toEqual({ locale: "it-IT", source: "shared" });
+		expect(resolveRecognitionLocale("de-AT", locales, "en-US")).toEqual({ locale: "de-DE", source: "shared-region" });
+		expect(resolveRecognitionLocale("ja-JP", locales, "en-GB")).toEqual({ locale: "en-GB", source: "device" });
+		expect(resolveRecognitionLocale("ja-JP", locales, "en-IN")).toEqual({ locale: "en-US", source: "device-region" });
+		expect(resolveRecognitionLocale("ja-JP", ["fr-FR"], "ko-KR")).toEqual({ locale: "en-US", source: "fallback" });
+	});
+
+	it("passes the updated shared language to ExpoSpeechRecognitionModule.start", async () => {
+		supportedLocales = ["en-US", "it-IT"];
+		setSharedDictationLanguage("it");
+		const p = createDeviceVoiceProvider();
+		await p.start(harness().cb);
+		expect(started[0]).toMatchObject({ lang: "it-IT" });
+		setSharedDictationLanguage(null);
 	});
 });

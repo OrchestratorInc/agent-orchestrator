@@ -5,6 +5,7 @@ const keys = {
 	streaming: "ao.dictation.streaming",
 	mode: "ao.dictation.mode",
 	language: "ao.dictation.language",
+	languageMigrated: "ao.dictation.language.migrated",
 	microphone: "ao.dictation.microphone",
 	stopAfterSilence: "ao.dictation.stopAfterSilence",
 } as const;
@@ -47,9 +48,92 @@ export function setDictationMode(mode: DictationMode) {
 	write(keys.mode, mode);
 }
 
-/** The language the person picked, or null to follow the app's. */
+let syncedLanguage: string | null | undefined;
+let migrationInFlight: Promise<string | null> | undefined;
+
+function normalizeStoredLanguage(value: string | null | undefined): string | null {
+	const trimmed = value?.trim();
+	if (!trimmed || trimmed.toLowerCase() === "system") return null;
+	return trimmed;
+}
+
 export function dictationLanguagePreference(): string | null {
-	return read(keys.language);
+	if (syncedLanguage !== undefined) return syncedLanguage;
+	return normalizeStoredLanguage(read(keys.language));
+}
+
+export function syncDictationLanguageFromStatus(status: { language?: string | null } | undefined) {
+	if (!status || typeof status.language !== "string") return;
+	const remote = normalizeStoredLanguage(status.language);
+	const migrated = read(keys.languageMigrated) === "1";
+	if (migrated || remote !== null) {
+		write(keys.languageMigrated, "1");
+		write(keys.language, null);
+		syncedLanguage = remote;
+		return;
+	}
+	if (!normalizeStoredLanguage(read(keys.language))) {
+		write(keys.languageMigrated, "1");
+		syncedLanguage = null;
+	}
+}
+
+export async function migrateDictationLanguage(
+	status: { language?: string | null } | undefined,
+	save: (language: string) => Promise<{ language?: string | null } | undefined>,
+): Promise<string | null> {
+	if (!status || typeof status.language !== "string") {
+		return normalizeStoredLanguage(read(keys.language));
+	}
+	const remote = normalizeStoredLanguage(status.language);
+	const migrated = read(keys.languageMigrated) === "1";
+	const legacy = migrated ? null : normalizeStoredLanguage(read(keys.language));
+	if (migrated || remote !== null || legacy === null) {
+		write(keys.languageMigrated, "1");
+		write(keys.language, null);
+		syncedLanguage = remote;
+		return remote;
+	}
+	if (!migrationInFlight) {
+		migrationInFlight = save(legacy)
+			.then((updated) => {
+				if (!updated || typeof updated.language !== "string") {
+					syncedLanguage = legacy;
+					return legacy;
+				}
+				const saved = normalizeStoredLanguage(updated.language) ?? legacy;
+				write(keys.languageMigrated, "1");
+				write(keys.language, null);
+				syncedLanguage = saved;
+				return saved;
+			})
+			.catch(() => {
+				syncedLanguage = legacy;
+				return legacy;
+			})
+			.finally(() => {
+				migrationInFlight = undefined;
+			});
+	}
+	return migrationInFlight;
+}
+
+export function dictationLanguageForModel(
+	language: string | null | undefined,
+	model: { languageControl?: boolean; languages?: readonly string[] } | undefined,
+): string | undefined {
+	const normalized = normalizeStoredLanguage(language);
+	if (!normalized || model?.languageControl === false) return undefined;
+	if (model?.languages && model.languages.length > 0) {
+		const base = normalized.toLowerCase().split(/[-_]/)[0] ?? "";
+		if (!model.languages.some((entry) => entry.toLowerCase() === base)) return undefined;
+	}
+	return normalized;
+}
+
+export function resetDictationLanguageCache() {
+	syncedLanguage = undefined;
+	migrationInFlight = undefined;
 }
 
 /** The language the person speaks, for choosing a model. Defaults to the app's configured locale. */
@@ -63,7 +147,13 @@ export function dictationForcedLanguage(): string | undefined {
 }
 
 export function setDictationLanguage(language: string | null) {
-	write(keys.language, language);
+	const next = normalizeStoredLanguage(language);
+	syncedLanguage = next;
+	if (read(keys.languageMigrated) === "1") {
+		write(keys.language, null);
+		return;
+	}
+	write(keys.language, next);
 }
 
 /** The chosen microphone, or undefined for the system default. */

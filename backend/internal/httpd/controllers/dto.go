@@ -5729,10 +5729,11 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model, releases it, or cancels its installation.
+// DictationRequest changes a catalog model, releases it, cancels its installation, or sets the shared language.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
-	Model  string `json:"model,omitempty"`
+	Action   string `json:"action" enum:"install,select,delete,cancel,unload,language"`
+	Model    string `json:"model,omitempty"`
+	Language string `json:"language,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.

@@ -53,6 +53,7 @@ type Model struct {
 // Status reports model selection and live installation/recording state.
 type Status struct {
 	Selected   string  `json:"selected"`
+	Language   string  `json:"language"`
 	Models     []Model `json:"models"`
 	Installing string  `json:"installing"`
 	Stage      string  `json:"stage"`
@@ -172,9 +173,9 @@ func (b *tailBuffer) lastLine() string {
 
 // Service serializes model installation and owns the reusable inference worker.
 type Service struct {
-	mu                                                   sync.Mutex
-	host                                                 hostEnv
-	root, selected, installing, deleting, stage, failure string
+	mu                                                             sync.Mutex
+	host                                                           hostEnv
+	root, selected, language, installing, deleting, stage, failure string
 	progressDone, progressTotal                          int64
 	stepFrom, stepTo                                     int64
 	cancelInstall                                        context.CancelFunc
@@ -197,6 +198,11 @@ func New(dataDir string) *Service {
 		id := strings.TrimSpace(string(data))
 		if _, ok := findModel(id); ok || (id == "native-macos" && runtime.GOOS == "darwin") {
 			s.selected = id
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(s.root, "language")); err == nil {
+		if lang, err := validateLanguagePreference(string(data)); err == nil {
+			s.language = lang
 		}
 	}
 	return s
@@ -246,7 +252,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	defer s.mu.Unlock()
 	supported, reason := platformSupport(s.host)
 	result := Status{
-		Selected: s.selected, Models: []Model{}, Installing: s.installing, Stage: s.stage,
+		Selected: s.selected, Language: s.language, Models: []Model{}, Installing: s.installing, Stage: s.stage,
 		ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording,
 		Platform: s.host.goos, Arch: s.host.goarch, Supported: supported, PlatformReason: reason,
 		Compute: computeFor(s.host), Loaded: s.worker != nil,
@@ -296,6 +302,74 @@ func (s *Service) Select(ctx context.Context, id string) error {
 	}
 	s.stopWorker()
 	s.selected = id
+	return nil
+}
+
+func validateLanguagePreference(language string) (string, error) {
+	language = strings.ReplaceAll(strings.TrimSpace(language), "_", "-")
+	if language == "" || strings.EqualFold(language, "system") {
+		return "", nil
+	}
+	if len(language) > 32 {
+		return "", InvalidError("invalid dictation language tag")
+	}
+	prevDash := true
+	for i := 0; i < len(language); i++ {
+		c := language[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if c == '-' {
+			if prevDash {
+				return "", InvalidError("invalid dictation language tag")
+			}
+			prevDash = true
+			continue
+		}
+		if !isAlphaNum {
+			return "", InvalidError("invalid dictation language tag")
+		}
+		prevDash = false
+	}
+	if prevDash {
+		return "", InvalidError("invalid dictation language tag")
+	}
+	return language, nil
+}
+
+// SetLanguage persists the shared dictation language preference. An empty value
+// or "system" follows the client locale and leaves recognition automatic.
+func (s *Service) SetLanguage(ctx context.Context, language string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	normalized, err := validateLanguagePreference(language)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ConflictError("dictation is shutting down")
+	}
+	if s.language == normalized {
+		return nil
+	}
+	path := filepath.Join(s.root, "language")
+	if normalized == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else {
+		if err := os.MkdirAll(s.root, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path+".tmp", []byte(normalized), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return err
+		}
+	}
+	s.language = normalized
 	return nil
 }
 
@@ -550,9 +624,35 @@ func startCommand(language string) string {
 	return string(data) + "\n"
 }
 
+func (s *Service) resolveOpenLanguage(m modelSpec, language string, explicit bool) (string, error) {
+	if explicit {
+		language = normalizeLanguage(language)
+		return language, languageSupported(m, language)
+	}
+	if s.language == "" || !m.gguf() {
+		return "", nil
+	}
+	base := normalizeLanguage(s.language)
+	if languageSupported(m, base) != nil {
+		return "", nil
+	}
+	return base, nil
+}
+
 // Open reserves the selected worker for one streaming recording. An empty
 // language leaves the engine's own detection in place.
 func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
+	return s.open(ctx, language, true)
+}
+
+// OpenStream reserves the selected worker for a stream request. When explicit
+// is false, the shared language preference is applied only if the active engine
+// reports language control and supports that language.
+func (s *Service) OpenStream(ctx context.Context, language string, explicit bool) (*Session, error) {
+	return s.open(ctx, language, explicit)
+}
+
+func (s *Service) open(ctx context.Context, language string, explicit bool) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -575,11 +675,14 @@ func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
 	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
 		return nil, ConflictError("dictation is busy")
 	}
+	if s.selected == "native-macos" {
+		return nil, errors.New("macOS on-device dictation runs only in the desktop app; choose a downloaded model in Settings → Dictation")
+	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")
 	}
-	language = normalizeLanguage(language)
-	if err := languageSupported(m, language); err != nil {
+	language, err := s.resolveOpenLanguage(m, language, explicit)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.ensureWorker(m); err != nil {

@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
 import { dictationClient } from "./dictation-client";
+import { resetDictationLanguageCache } from "./dictation-preferences";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
+	post: vi.fn(),
 	nativeStart: vi.fn().mockResolvedValue(true),
 	nativeStop: vi.fn(),
 	nativeCancel: vi.fn(),
 	nativeListeners: new Set<(event: DictationEvent) => void>(),
 }));
-vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get } }));
+vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get, POST: mocks.post } }));
 vi.mock("./bridge", () => ({
 	aoBridge: {
 		dictation: {
@@ -91,6 +93,7 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 	mocks.nativeListeners.clear();
 	localStorage.clear();
+	resetDictationLanguageCache();
 });
 
 it("carries a forced language to the local stream and to native dictation", async () => {
@@ -101,6 +104,43 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	mocks.get.mockResolvedValue({ data: { selected: "native-macos", models: [] } });
 	await dictationClient.start();
 	expect(mocks.nativeStart).toHaveBeenLastCalledWith(expect.any(Number), { onDeviceOnly: true, language: "de-DE" });
+	await dictationClient.cancel();
+});
+
+it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "handy-computer/whisper-small-gguf",
+			language: "",
+			models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true, languages: ["en", "it"] }],
+		},
+	});
+	mocks.post.mockResolvedValue({
+		data: {
+			selected: "handy-computer/whisper-small-gguf",
+			language: "it-IT",
+			models: [{ id: "handy-computer/whisper-small-gguf", installed: true, languageControl: true, languages: ["en", "it"] }],
+		},
+	});
+	await dictationClient.start();
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT" } });
+	expect(Socket.instances[0].url).toContain("language=it-IT");
+	expect(localStorage.getItem("ao.dictation.language")).toBeNull();
+	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");
+	await dictationClient.cancel();
+
+	mocks.post.mockClear();
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "phonon-2.5",
+			language: "it-IT",
+			models: [{ id: "phonon-2.5", installed: true, languageControl: false }],
+		},
+	});
+	await dictationClient.start();
+	expect(mocks.post).not.toHaveBeenCalled();
+	expect(Socket.instances[1].url).not.toContain("language=");
 	await dictationClient.cancel();
 });
 

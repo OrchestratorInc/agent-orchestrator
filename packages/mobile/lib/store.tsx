@@ -66,6 +66,7 @@ import {
 import { IncompatibleHostVersionError } from "./race";
 import { lastAnsweredRequestAt, onRequestAnswered } from "./answeredRequests";
 import { primeInstallId } from "./installId";
+import { syncSharedDictationLanguage } from "./voice/dictationSettings";
 import { collectPRs } from "./prView";
 import { rememberLastProject } from "./lastProject";
 import { ALL_PROJECTS, NO_PROJECTS_KNOWN, STANDALONE_PROJECT, projectsForMachine, resolveActiveProject, retainProjects, sessionRowsForMachine, type KnownProjects } from "./projectFilter";
@@ -689,6 +690,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		void primeInstallId();
 	}, []);
+
+	useEffect(() => {
+		void syncSharedDictationLanguage(config);
+	}, [config]);
 
 	// Load persisted active project once.
 	useEffect(() => {

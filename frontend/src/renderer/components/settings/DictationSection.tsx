@@ -8,12 +8,12 @@ import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-c
 import { cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import { checkDictationInput, probeMicrophone } from "../../lib/dictation-preflight";
 import {
-	dictationLanguage,
 	dictationLanguagePreference,
 	dictationMicrophoneId,
 	dictationMode,
 	dictationStopAfterSilenceMs,
 	dictationStreamingEnabled,
+	migrateDictationLanguage,
 	setDictationLanguage,
 	setDictationMicrophone,
 	setDictationMode,
@@ -43,7 +43,7 @@ function languageName(code: string, uiLanguage: string): string {
 }
 
 export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const cache = useQueryClient();
 	const [search, setSearch] = useState("");
 	const [sounds, setSounds] = useDictationSounds();
@@ -52,7 +52,6 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [authorizing, setAuthorizing] = useState(false);
 	const [advanced, setAdvanced] = useState(false);
 	const [mode, setMode] = useState<DictationMode>(dictationMode);
-	const [language, setLanguage] = useState<string>(() => dictationLanguagePreference() ?? "system");
 	const [streaming, setStreaming] = useState(dictationStreamingEnabled);
 	const [silence, setSilence] = useState(dictationStopAfterSilenceMs);
 	const [microphone, setMicrophone] = useState<string>(dictationMicrophoneId() ?? "default");
@@ -73,12 +72,36 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/dictation");
 			if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", t("dictation.loadFailed"));
+			const migrated = await migrateDictationLanguage(data, async (next) => {
+				const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next } });
+				return saved.error ? undefined : saved.data;
+			});
+			const next =
+				typeof data.language === "string" && (migrated ?? "") !== data.language ? { ...data, language: migrated ?? "" } : data;
 			// Keeps the composer's mic button in step with a download started here.
-			publishDictationStatus(data);
-			return data;
+			publishDictationStatus(next);
+			return next;
 		},
 		refetchInterval: 1500,
 	});
+	const changeLanguage = async (code: string) => {
+		const next = code === "system" ? "" : code;
+		setPending(true);
+		setError(undefined);
+		try {
+			const response = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next } });
+			if (response.error || !response.data) {
+				throw new AoError("DICTATION_UPDATE_FAILED", response.error?.message ?? t("dictation.updateFailed"));
+			}
+			setDictationLanguage(next || null);
+			publishDictationStatus(response.data);
+			cache.setQueryData(["dictation"], response.data);
+		} catch (error) {
+			setError(error instanceof Error ? error.message : t("dictation.updateFailed"));
+		} finally {
+			setPending(false);
+		}
+	};
 	const change = async (action: "install" | "select" | "delete" | "cancel" | "unload", model: string) => {
 		setPending(true);
 		setError(undefined);
@@ -130,11 +153,26 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const installed = (status.data?.models ?? []).filter(
 		(model) => model.installed && (model.id !== "native-macos" || nativeDictationAvailable()),
 	);
-	const languages = [...new Set((status.data?.models ?? []).flatMap((model) => model.languages ?? []))].sort();
+	const savedLanguage =
+		typeof status.data?.language === "string" ? status.data.language || "system" : (dictationLanguagePreference() ?? "system");
 	const compute = status.data?.compute === "mlx" ? t("dictation.computeMlx") : t("dictation.computeCpu");
 	const selectedModel = (status.data?.models ?? []).find((model) => model.id === selected);
 	// Phonon recognizes its languages on its own; the daemon refuses forcing one there.
 	const canForceLanguage = selectedModel?.languageControl !== false;
+	const displayLocale = i18n.language || "en";
+	const rawLanguages =
+		selectedModel?.languages && selectedModel.languages.length > 0
+			? selectedModel.languages
+			: (status.data?.models ?? []).flatMap((model) => model.languages ?? []);
+	const languages = [...new Set([...rawLanguages, ...(savedLanguage !== "system" ? [savedLanguage] : [])])].sort((a, b) =>
+		languageName(a, displayLocale).localeCompare(languageName(b, displayLocale), displayLocale),
+	);
+	const languageSummary = (codes: string[] | undefined) => {
+		if (!codes || codes.length === 0) return "";
+		const sorted = [...codes].sort((a, b) => languageName(a, displayLocale).localeCompare(languageName(b, displayLocale), displayLocale));
+		const first = languageName(sorted[0], displayLocale);
+		return sorted.length > 1 ? t("dictation.languageSummary", { first, count: sorted.length - 1 }) : first;
+	};
 	const startTest = async () => {
 		if (checkingMic.current) return;
 		checkingMic.current = true;
@@ -183,11 +221,19 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						<SelectValue placeholder={t("dictation.noEngine")} />
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
-						{installed.map((model) => (
-							<SelectItem key={model.id} value={model.id}>
-								{model.name}
-							</SelectItem>
-						))}
+						{installed.map((model) => {
+							const summary = languageSummary(model.languages);
+							return (
+								<SelectItem key={model.id} value={model.id}>
+									<span>{model.name}</span>
+									{summary ? (
+										<span className="ml-2 text-xs text-muted-foreground" aria-hidden="true">
+											{summary}
+										</span>
+									) : null}
+								</SelectItem>
+							);
+						})}
 					</SelectContent>
 				</Select>
 			</SettingsRow>
@@ -196,24 +242,27 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				description={canForceLanguage ? t("dictation.languageDescription") : t("dictation.languageUnsupported")}
 			>
 				<Select
-					value={language}
-					onValueChange={(code) => {
-						setLanguage(code);
-						setDictationLanguage(code === "system" ? null : code);
-					}}
+					value={canForceLanguage ? savedLanguage : "system"}
+					disabled={pending}
+					onValueChange={(code) => void changeLanguage(code)}
 				>
 					<SelectTrigger size="sm" className="w-56" aria-label={t("dictation.language")}>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						<SelectItem value="system">{t("dictation.systemLanguage")}</SelectItem>
-						{languages.map((code) => (
-							<SelectItem key={code} value={code} disabled={!canForceLanguage}>
-								{languageName(code, language === "system" ? dictationLanguage() : language)}
-							</SelectItem>
-						))}
+						{canForceLanguage
+							? languages.map((code) => (
+									<SelectItem key={code} value={code}>
+										{languageName(code, displayLocale)}
+									</SelectItem>
+								))
+							: null}
 					</SelectContent>
 				</Select>
+			</SettingsRow>
+			<SettingsRow label={t("dictation.mobileEngine")} description={t("dictation.mobileEngineDescription")}>
+				<span className="text-sm text-muted-foreground">{t("dictation.mobileEngineValue")}</span>
 			</SettingsRow>
 			<SettingsRow label={t("dictation.mode")} description={t("dictation.modeDescription")}>
 				<Select

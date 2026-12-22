@@ -3,7 +3,13 @@ import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
 import { checkDictationInput } from "./dictation-preflight";
-import { dictationForcedLanguage, dictationMicrophoneId, dictationMode, dictationStopAfterSilenceMs } from "./dictation-preferences";
+import {
+	dictationLanguageForModel,
+	dictationMicrophoneId,
+	dictationMode,
+	dictationStopAfterSilenceMs,
+	migrateDictationLanguage,
+} from "./dictation-preferences";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -42,13 +48,19 @@ export const dictationClient = {
 		active = undefined;
 		const started = ++generation;
 		finishRequested = false;
-		const language = dictationForcedLanguage();
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
 			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
+		const sharedLanguage = await migrateDictationLanguage(data, async (next) => {
+			const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next } });
+			return saved.error ? undefined : saved.data;
+		});
+		if (started !== generation) return;
+		const selectedModel = data.models.find((model) => model.id === data.selected);
+		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
