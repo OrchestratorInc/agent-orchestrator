@@ -1,10 +1,10 @@
 // A V2 orchestrator's details, as desktop's orchestrator panel: its face and
-// look, its name, its objective, the workers it started and the repos they
-// work in. Each change saves to the machine at once.
-import { useEffect, useState } from "react";
+// look, its name, its objective, its routines, the workers it started and the
+// repos they work in. Each change saves to the machine at once.
+import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
-import { getProject, setOrchestratorIdentity, type DashboardSession, type ProjectDetail } from "../api";
+import { setOrchestratorIdentity, type DashboardSession, type ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
@@ -17,14 +17,18 @@ import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
 import { CHARACTER_NAMES, COLOR_NAMES, objectiveTooLong } from "./objectives";
 import type { OrchestratorPresentation } from "./identity";
+import { OrchestratorRepos } from "./OrchestratorRepos";
+import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
 type Shown = Extract<OrchestratorPresentation, { kind: "orchestrator" }>;
 
-export function OrchestratorDetails({ config, projectId, presentation, machineName, workers, onSaved, onOpenChat, onOpenWorker }: {
+export function OrchestratorDetails({ config, projectId, presentation, machineName, projects, workers, onSaved, onOpenChat, onOpenWorker }: {
 	config: ServerConfig;
 	projectId: string;
 	presentation: Shown;
 	machineName: string;
+	/** The machine's projects, whose folders it can add. */
+	projects: readonly ProjectInfo[];
 	/** The workers its session started. */
 	workers: readonly DashboardSession[];
 	/** Saved: read the machine again so every face and name follows. */
@@ -43,12 +47,6 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 	const [savedObjective, setSavedObjective] = useState(presentation.objective ?? "");
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
-	const [detail, setDetail] = useState<ProjectDetail>();
-	useEffect(() => {
-		let cancelled = false;
-		getProject(config, projectId).then((project) => { if (!cancelled) setDetail(project); }).catch(() => {});
-		return () => { cancelled = true; };
-	}, [config, projectId]);
 
 	const save = async (body: Parameters<typeof setOrchestratorIdentity>[2], undo: () => void) => {
 		setError(undefined);
@@ -83,8 +81,6 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 		if (await save({ objective: objective.trim() }, () => {})) setSavedObjective(objective.trim());
 	};
 	const token = botLookToken(look.color, look.character);
-	// A workspace lists its repos; any other project's own folder is its repo.
-	const repos = detail?.workspaceRepos?.length ? detail.workspaceRepos : detail?.path && !detail.rootManaged ? [{ name: detail.name, sourcePath: detail.path }] : [];
 	const objectiveChanged = objective.trim() !== savedObjective.trim();
 	const tooLong = objectiveTooLong(objective);
 
@@ -134,6 +130,8 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 			{tooLong ? <Text accessibilityRole="alert" style={styles.error}>This objective is too long. Shorten it to save.</Text> : null}
 			{objectiveChanged ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong} onPress={() => void saveObjective()} /> : null}
 
+			<OrchestratorRoutines config={config} projectId={projectId} />
+
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
 			{workers.map((worker) => {
@@ -147,14 +145,7 @@ export function OrchestratorDetails({ config, projectId, presentation, machineNa
 				);
 			})}
 
-			<Text style={styles.section}>Repos</Text>
-			{detail && repos.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
-			{repos.map((repo) => (
-				<View key={repo.name} style={styles.row}>
-					<Text style={styles.rowTitle} numberOfLines={1}>{repo.name}</Text>
-					{repo.sourcePath ? <Text style={styles.rowMeta} numberOfLines={1}>{repo.sourcePath}</Text> : null}
-				</View>
-			))}
+			<OrchestratorRepos config={config} projectId={projectId} projects={projects} />
 		</ScrollView>
 	);
 }

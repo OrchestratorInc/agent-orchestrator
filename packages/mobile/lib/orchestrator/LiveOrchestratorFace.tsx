@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { FIGURES, figureFrame, type FigureFrame } from "../../../shared/orchestrator/bot-figure";
+import { previewFrames } from "../../../shared/orchestrator/bot-idle";
 import { parseBotLook } from "../../../shared/orchestrator/bot-look";
 import { useReducedMotion } from "../useReducedMotion";
 import { createLiveFigure, stillSprings, type LiveFigure } from "./liveFigure";
@@ -13,8 +14,9 @@ import { FigureDrawing } from "./OrchestratorFace";
  * plays and turns by itself. The desktop's looks toward the pointer; here a
  * finger dragged across it turns it. A new look swings it, to show its side.
  * For the one large face on a screen; `OrchestratorFace` draws the rest still.
+ * `preview`, for one being made, shows every move in turn from the start.
  */
-export function LiveOrchestratorFace({ look, size, label }: { look: string; size: number; label?: string }) {
+export function LiveOrchestratorFace({ look, size, label, preview = false }: { look: string; size: number; label?: string; preview?: boolean }) {
 	const reduced = useReducedMotion();
 	const focused = useIsFocused();
 	const { character } = parseBotLook(look);
@@ -26,7 +28,7 @@ export function LiveOrchestratorFace({ look, size, label }: { look: string; size
 
 	useEffect(() => {
 		if (!moves) return;
-		const next = createLiveFigure(figure, (frame) => setDrawn({ figure, frame }));
+		const next = createLiveFigure(figure, (frame) => setDrawn({ figure, frame }), preview ? { frames: previewFrames, startedAt: Date.now() } : undefined);
 		live.current = next;
 		next.setIdle(true);
 		return () => {
@@ -34,7 +36,7 @@ export function LiveOrchestratorFace({ look, size, label }: { look: string; size
 			live.current = undefined;
 			setDrawn(undefined);
 		};
-	}, [figure, moves]);
+	}, [figure, moves, preview]);
 
 	const shown = useRef(look);
 	useEffect(() => {

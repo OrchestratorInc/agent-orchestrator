@@ -14,7 +14,7 @@ import { EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
-/** A V2 orchestrator's details: its look, name, objective, workers and repos. */
+/** A V2 orchestrator's details: its look, name, objective, routines, workers and repos. */
 export default function OrchestratorDetailsScreen() {
 	const t = useTheme();
 	const router = useRouter();
@@ -61,6 +61,7 @@ export default function OrchestratorDetailsScreen() {
 					projectId={projectId}
 					presentation={presentation}
 					machineName={host.name}
+					projects={host.projects}
 					workers={workers}
 					onSaved={() => void refreshHost(host.hostId)}
 					onOpenChat={() => void openChat()}

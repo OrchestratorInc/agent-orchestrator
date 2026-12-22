@@ -1,5 +1,5 @@
 import { aimSprings, createSprings, figureFrame, figureTargets, rest, stepSprings, type Figure, type FigureFrame, type Kick, type Pose, type Springs } from "../../../shared/orchestrator/bot-figure";
-import { idleFrames, loopPosition } from "../../../shared/orchestrator/bot-idle";
+import { type Frame, idleFrames, loopPosition } from "../../../shared/orchestrator/bot-idle";
 
 /** How far a drag as wide as the face turns it: half way round, so its back comes to the front. */
 const TURN_PER_WIDTH = Math.PI;
@@ -37,6 +37,8 @@ export type LiveFigure = {
 	release(velocity: number, size: number): void;
 	/** Swings it to one side and back. */
 	nudge(): void;
+	/** Plays `frames` once, then rests facing front. */
+	play(frames: readonly Frame[]): void;
 	stop(): void;
 };
 
@@ -46,7 +48,10 @@ export function stillSprings(figure: Figure): Springs {
 	return springs;
 }
 
-export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) => void): LiveFigure {
+/** The loop it plays while idle, and when that began: 0 keeps every face on one clock, as the desktop's are. */
+export type IdleLoop = { frames: readonly Frame[]; startedAt: number };
+
+export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) => void, loop: IdleLoop = { frames: idleFrames, startedAt: 0 }): LiveFigure {
 	const springs = stillSprings(figure);
 	const buzz = { value: 0 };
 	let beat = -1;
@@ -101,13 +106,13 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 	};
 	const idle = () => {
 		halt();
-		const at = loopPosition(idleFrames, Date.now());
+		const at = loopPosition(loop.frames, Date.now() - loop.startedAt);
 		let index = at.index;
 		// Always aimed at once: a finger may have left the springs aimed elsewhere.
 		const next = (left?: number) => {
-			aim(idleFrames[index][1]);
-			const [duration] = idleFrames[index];
-			index = (index + 1) % idleFrames.length;
+			aim(loop.frames[index][1]);
+			const [duration] = loop.frames[index];
+			index = (index + 1) % loop.frames.length;
 			timer = setTimeout(next, left ?? duration);
 		};
 		next(at.left);
@@ -164,6 +169,21 @@ export function createLiveFigure(figure: Figure, onFrame: (frame: FigureFrame) =
 			springs.yaw.v += NUDGE;
 			springs.sy.v -= 1.2;
 			wake();
+		},
+		play(frames) {
+			if (held !== undefined) return;
+			halt();
+			let index = 0;
+			const next = () => {
+				const frame = frames[index++];
+				if (!frame) {
+					resume();
+					return;
+				}
+				aim(frame[1]);
+				timer = setTimeout(next, frame[0]);
+			};
+			next();
 		},
 		stop() {
 			halt();

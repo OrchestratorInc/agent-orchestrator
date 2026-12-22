@@ -23,9 +23,44 @@ export type OrchestratorListRow = {
 
 const PREVIEW_MAX = 140;
 
-/** The first line of a message, cut at a word near the end. */
+/** The daemon's mark on a reply meant for the digest. */
+const DIGEST_MARKER = /^\s*\[digest\]\s*/i;
+const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
+// A sentence ends at . ! ? or … (and any closing quote or bracket) before the next one's capital or digit.
+const SENTENCE_END = /[.!?…]["'”’)\]]*(?=\s+["'“‘([]?[A-Z0-9\u00C0-\u00DE\u0400-\u042F])/;
+
+/** A web address reads as its host; any other address (ao://, file://) is dropped. */
+function shortUrl(url: string): string {
+	return /^https?:\/\/(?:[^/@]*@)?(?:www\.)?([^/:?#]+)/i.exec(url)?.[1] ?? "";
+}
+
+/** One line of a message as plain words: links by their label, no marks, HTML or addresses. */
+function plainLine(line: string): string {
+	return line
+		.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/<!--.*?(?:-->|$)/g, " ")
+		.replace(/<\/?[a-z][^>]*>/gi, (tag) => (/^<[a-z][a-z\d+.-]*:/i.test(tag) ? tag : " "))
+		.replace(URL_PATTERN, shortUrl)
+		.replace(/[<>]|\(\s*\)/g, " ")
+		.replace(/\*\*|__|~~|`/g, "")
+		.replace(/(^|[^\w*])[*_]([^\s*_](?:[^*_]*[^\s*_])?)[*_](?!\w)/g, "$1$2")
+		.replace(/\s+/g, " ")
+		.replace(/\s+([,.;:!?])/g, "$1")
+		.trim();
+}
+
+/**
+ * A message's preview, as the desktop's: the first sentence of what its chat
+ * shows, in plain words. A lead-in ending in ":" runs on into what follows it.
+ */
 export function previewLine(text: string): string {
-	const line = text.split(/\n+/).map((part) => part.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*]\s+)/, "").replace(/\*\*|__|`/g, "").trim()).find(Boolean) ?? "";
+	const lines = text.replace(DIGEST_MARKER, "").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
+	const start = lines[0] ?? "";
+	const said = start.endsWith(":") && lines[1] ? `${start} ${lines[1]}` : start;
+	const end = SENTENCE_END.exec(said);
+	const line = end ? said.slice(0, end.index + end[0].length) : said;
 	if (line.length <= PREVIEW_MAX) return line;
 	const cut = line.slice(0, PREVIEW_MAX);
 	const space = cut.lastIndexOf(" ");

@@ -2299,6 +2299,37 @@ export async function addProjectRepo(cfg: ServerConfig, projectId: string, path:
 	}
 }
 
+/** A repo an orchestrator's agents work in. One that came with its folder can't be removed. */
+export type ProjectRepo = { name: string; path?: string; fixed: boolean };
+
+export async function listProjectRepos(cfg: ServerConfig, projectId: string): Promise<ProjectRepo[]> {
+	const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos`);
+	const data = (await res.json()) as { repos?: { name: string; sourcePath?: string; relativePath?: string; origin?: string }[] };
+	return (data.repos ?? []).map((repo) => ({ name: repo.name, path: repo.sourcePath || repo.relativePath, fixed: repo.origin !== "added" }));
+}
+
+export async function removeProjectRepo(cfg: ServerConfig, projectId: string, name: string): Promise<void> {
+	await setupReq(cfg, `${API}/projects/${encodeURIComponent(projectId)}/repos/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+/** Work an orchestrator does on a schedule. */
+export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; paused: boolean; lastResult?: string };
+
+/** A machine too old for routines lists none. */
+export async function listProjectRoutines(cfg: ServerConfig, projectId: string): Promise<OrchestratorRoutine[]> {
+	try {
+		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines`);
+		return ((await res.json()) as { routines?: OrchestratorRoutine[] }).routines ?? [];
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) return [];
+		throw cause;
+	}
+}
+
+export async function setRoutinePaused(cfg: ServerConfig, projectId: string, routineId: string, paused: boolean): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`, { method: "POST", body: JSON.stringify({ paused }) });
+}
+
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {
 	await req(cfg, `${API}/prs/${pr.number}/merge`, { method: "POST" });
 }

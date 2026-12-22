@@ -48,10 +48,17 @@ describe("orchestratorListSections", () => {
 
 describe("previewLine", () => {
 	it("keeps the first line, without markdown marks, cut at a word", () => {
-		expect(previewLine("\n**Done.** All green\nmore")).toBe("Done. All green");
+		expect(previewLine("\n**Done** and all green\nmore")).toBe("Done and all green");
 		const long = `${"word ".repeat(40)}end`;
 		const preview = previewLine(long);
 		expect(preview.endsWith("…")).toBe(true);
 		expect(preview.length).toBeLessThanOrEqual(141);
+	});
+	it("reads as the desktop's does: the first sentence, links by name, no addresses or digest mark", () => {
+		expect(previewLine("[digest] Opened [Fix the login](https://github.com/acme/app/pull/12). Tests pass.")).toBe("Opened Fix the login.");
+		expect(previewLine("See [the worker](ao://sessions/app/app-3) at https://www.example.com/a/b?c=1.")).toBe("See the worker at example.com.");
+		expect(previewLine("Two things need you:\n\n- **Merge** `v2.1`\n- Later")).toBe("Two things need you: Merge v2.1");
+		expect(previewLine("---\n\n## Weekly\nmore")).toBe("Weekly");
+		expect(previewLine("Set snake_case_name to 2 * 3 * 4")).toBe("Set snake_case_name to 2 * 3 * 4");
 	});
 });

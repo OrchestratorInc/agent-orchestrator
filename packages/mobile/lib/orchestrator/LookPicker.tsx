@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { BOT_CHARACTERS, BOT_COLORS, botColorHex, botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
 import { haptics } from "../haptics";
@@ -5,7 +6,7 @@ import type { Theme } from "../theme";
 import { useThemeState, useThemedStyles } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
 import { CHARACTER_NAMES, COLOR_NAMES } from "./objectives";
-import { OrchestratorFace } from "./OrchestratorFace";
+import { ChoiceOrchestratorFace } from "./ChoiceOrchestratorFace";
 
 const CELL_FACE = 36;
 const SWATCH = 28;
@@ -22,6 +23,7 @@ export function LookPicker({ color, character, onChange, disabled }: {
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
+	const [played, setPlayed] = useState<{ character: BotCharacter; times: number }>();
 	const pick = (next: { color: BotColor; character: BotCharacter }) => {
 		if (next.color === color && next.character === character) return;
 		haptics.select();
@@ -41,10 +43,13 @@ export function LookPicker({ color, character, onChange, disabled }: {
 							accessibilityLabel={CHARACTER_NAMES[item]}
 							accessibilityState={{ checked: on, disabled }}
 							disabled={disabled}
-							onPress={() => pick({ color, character: item })}
+							onPress={() => {
+								setPlayed((last) => ({ character: item, times: (last?.times ?? 0) + 1 }));
+								pick({ color, character: item });
+							}}
 							style={[styles.cell, on && styles.cellOn]}
 						>
-							<OrchestratorFace look={botLookToken(color, item)} size={CELL_FACE} />
+							<ChoiceOrchestratorFace look={botLookToken(color, item)} size={CELL_FACE} picked={played?.character === item ? played.times : 0} />
 						</Pressable>
 					);
 				})}
