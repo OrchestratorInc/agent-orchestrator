@@ -47,6 +47,7 @@ import { keyboardDragOffset } from "../session/keyboardInset";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { composerOpening } from "./composerOpening";
+import { useCardGlide } from "./cardGlide";
 import { useFlag } from "./flag";
 import { useComposerPadding } from "./useComposerPadding";
 import { McpServerNotice } from "./McpServerNotice";
@@ -99,7 +100,7 @@ import { TurnArtifactsContext, useTurnArtifactSourceFor } from "./TurnArtifacts"
 import { TurnRecoveryContext, type TurnRecovery } from "./UsageLimitNotice";
 import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
-import { sessionLink } from "./automationMessages";
+import { artifactLink, sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
@@ -290,6 +291,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	const cardGlide = useCardGlide();
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// The composer's height as drawn, lines typed and all: where a drag down the
@@ -745,6 +747,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const target = sessionLink(url);
 		if (target) {
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: currentHostId } });
+			return;
+		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: currentHostId } });
 			return;
 		}
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);
@@ -1362,6 +1369,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
@@ -1478,6 +1486,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					openDeficit={composerDeficit}
 					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					openingTurnId={startupView?.openingTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}

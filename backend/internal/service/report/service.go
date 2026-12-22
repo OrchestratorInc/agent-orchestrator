@@ -16,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Store is the report service's persistence and ownership boundary.
@@ -442,14 +443,11 @@ func (s *Service) stateForMode(ctx context.Context, input CreateInput, worker do
 		}
 		return input, nil
 	}
-	switch input.State {
-	case "":
-		return input, apierr.Invalid("REPORT_STATE_REQUIRED", "Report with --done, --blocked or --waiting and --note; free-form reports are not taken", nil)
-	case domain.ReportCheckpoint:
-		return input, apierr.Invalid("REPORT_CHECKPOINT_REMOVED", "Checkpoints are not taken: keep working, and report --done when finished, --blocked when you have a question or cannot proceed, or --waiting while you wait on CI or a long job", nil)
-	case domain.ReportNeedsInput, domain.ReportStuck:
-		input.State = domain.ReportBlocked
+	state, refused := orchestratorv2.WorkerReportState(string(input.State))
+	if refused != nil {
+		return input, apierr.Invalid(refused.Code, refused.Message, nil)
 	}
+	input.State = domain.ReportState(state)
 	return input, nil
 }
 

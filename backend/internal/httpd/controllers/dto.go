@@ -120,13 +120,14 @@ type ListReportsQuery struct {
 type CreateFollowUpRequest struct {
 	DelaySeconds   int64  `json:"delaySeconds,omitempty" minimum:"1" description:"Fire this many seconds from now (timer)."`
 	WorkerID       string `json:"workerId,omitempty" description:"Worker session the follow-up is about; required for a watch."`
-	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for."`
+	State          string `json:"state,omitempty" enum:"checkpoint,blocked,needs_input,stuck,done,any,silent,user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed" description:"Report state to watch for (silent fires when the worker stops mid-task without reporting); on a timer with workerId, the state that closes it early; with user, the user event to watch for; with pr, the PR event to watch for."`
 	Instruction    string `json:"instruction" maxLength:"1000" description:"What to do when it fires; for a checkpoint or any watch, the condition the worker is asked to confirm."`
 	TimeoutSeconds int64  `json:"timeoutSeconds,omitempty" minimum:"1" description:"Watch only: wake the orchestrator if it has not fired this many seconds from now. Checkpoint and any watches default to 2 hours."`
 	User           bool   `json:"user,omitempty" description:"A follow-up with the user rather than a worker."`
 	Unless         string `json:"unless,omitempty" enum:"user_replied,question_answered,user_returned" description:"With user and a delay: fire only if this user event has not happened by then (a nudge)."`
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
+	PR             string `json:"pr,omitempty" maxLength:"300" description:"Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -134,11 +135,12 @@ type FollowUpResponse struct {
 	ID              string     `json:"id"`
 	Kind            string     `json:"kind" enum:"timer,event_watch,worker_reminder"`
 	Status          string     `json:"status" enum:"open,fired,canceled,timed_out,satisfied"`
-	TargetKind      string     `json:"targetKind" enum:"worker,user"`
+	TargetKind      string     `json:"targetKind" enum:"worker,user,pr"`
 	TargetSessionID string     `json:"targetSessionId,omitempty"`
-	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned"`
+	Event           string     `json:"event,omitempty" enum:"user_replied,question_answered,user_returned,addressed,review_requested,new_commits,ci_finished,closed"`
 	FireMode        string     `json:"fireMode" enum:"on_event,at_time,unless_event_by"`
-	RelatedRef      string     `json:"relatedRef,omitempty"`
+	RelatedRef      string     `json:"relatedRef,omitempty" description:"What a user follow-up is about, or the watched PR as owner/repo#12."`
+	Outcome         string     `json:"outcome,omitempty" description:"What happened on the PR when its watch fired."`
 	Attempts        int        `json:"attempts"`
 	MaxAttempts     int        `json:"maxAttempts"`
 	DueAt           *time.Time `json:"dueAt,omitempty"`
@@ -803,6 +805,31 @@ type SessionArchiveSummary struct {
 	Total int `json:"total"`
 	// ByProject counts per project id. Standalone sessions count under "".
 	ByProject map[string]int `json:"byProject"`
+}
+
+// CloudSpawnRequest is the body of POST /api/v1/cloud-spawns: a session a Cloud
+// session starts on this computer, sent through the relay.
+type CloudSpawnRequest struct {
+	ProjectID       domain.ProjectID    `json:"projectId"`
+	Kind            domain.SessionKind  `json:"kind,omitempty" enum:"worker,orchestrator"`
+	Harness         domain.AgentHarness `json:"harness,omitempty"`
+	Prompt          string              `json:"prompt,omitempty" maxLength:"102400"`
+	Mode            domain.SessionMode  `json:"mode,omitempty" enum:"chat,tui"`
+	DisplayName     string              `json:"displayName,omitempty" maxLength:"100"`
+	Model           string              `json:"model,omitempty" maxLength:"256"`
+	Effort          string              `json:"effort,omitempty" maxLength:"32"`
+	Branch          string              `json:"branch,omitempty"`
+	ClientRequestID string              `json:"clientRequestId,omitempty" maxLength:"128"`
+	// Walled runs the session in the sandbox: Start sessions, not Full access.
+	Walled bool             `json:"walled"`
+	Origin CloudSpawnOrigin `json:"origin"`
+}
+
+// CloudSpawnOrigin is the Cloud session that asked for the start.
+type CloudSpawnOrigin struct {
+	SessionID   string `json:"sessionId" minLength:"1" maxLength:"128"`
+	Name        string `json:"name" maxLength:"200"`
+	ProjectName string `json:"projectName" maxLength:"200"`
 }
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
@@ -1760,6 +1787,20 @@ type DelegateTaskRequest struct {
 	TaskPreparation string `json:"taskPreparation,omitempty"`
 }
 
+// SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:
+// the new-chat page's current selection, with the same meaning as in
+// DelegateTaskRequest.
+type SetTaskAgentRequest struct {
+	Agent             domain.AgentHarness   `json:"agent,omitempty"`
+	Model             string                `json:"model,omitempty" maxLength:"256"`
+	Effort            *string               `json:"effort,omitempty" maxLength:"64"`
+	ApprovalMode      domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Mode              domain.SessionMode    `json:"mode,omitempty" enum:"tui,chat"`
+	AccountID         string                `json:"accountId,omitempty" maxLength:"128"`
+	FastMode          bool                  `json:"fastMode,omitempty"`
+	AutoCompactWindow string                `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+}
+
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
 type PrepareTaskResponse struct {
 	OK              bool   `json:"ok"`
@@ -1772,6 +1813,7 @@ type DelegateTaskResponse struct {
 	OK             bool             `json:"ok"`
 	WorkerID       domain.SessionID `json:"workerId"`
 	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	Session        *SessionView     `json:"session,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
@@ -2533,15 +2575,6 @@ type CodexAccountSwitchResponse struct {
 	CompletedAt            *time.Time              `json:"completedAt,omitempty"`
 }
 
-// AgentReadinessSnapshot is one normalized harness readiness view.
-type AgentReadinessSnapshot = domain.AgentReadinessSnapshot
-
-// AgentInstallationObservation is the normalized binary-presence observation.
-type AgentInstallationObservation = domain.AgentInstallationObservation
-
-// AgentAuthenticationObservation is the normalized authentication observation.
-type AgentAuthenticationObservation = domain.AgentAuthenticationObservation
-
 // AgentModelsQuery reads a model catalog. Catalogs are device-wide: a project
 // ID is accepted for compatibility and ignored; only a cloud credential scope
 // caches separately.
@@ -2566,12 +2599,6 @@ type AgentModelsRefreshQuery struct {
 
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
-
-// AgentModelInfo is one selectable model or agent-owned mode.
-type AgentModelInfo = ports.AgentModelInfo
-
-// AgentInfo is one supported or installed agent entry.
-type AgentInfo = agentsvc.Info
 
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.
@@ -5128,8 +5155,13 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
-	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
+	// HarnessDefaults are per-harness preferences, keyed by harness id: the
+	// models pickers leave out, and the model and effort a session on that
+	// harness starts with when neither the spawn nor the project role names one.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
+	// StandaloneDefault is the agent, model, and effort a session without a
+	// project starts with when the spawn names none.
+	StandaloneDefault domain.StandaloneDefault `json:"standaloneDefault" description:"The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place."`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
 	// never alters an existing session; only an explicit interface transition can.
 	DefaultSessionMode string `json:"defaultSessionMode" enum:"chat,tui"`
@@ -5196,6 +5228,20 @@ type UpdateHarnessDefaultRequest struct {
 	// Permissions is the mode new sessions start in when neither the session nor
 	// its project sets one; empty clears it. Claude Code only.
 	Permissions *domain.PermissionMode `json:"permissions,omitempty" enum:",default,accept-edits,auto,bypass-permissions"`
+	// DefaultModel is the model a session on this harness starts with when the
+	// spawn and the project role name none. Empty clears it.
+	DefaultModel *string `json:"defaultModel,omitempty" maxLength:"256"`
+	// DefaultEffort goes with DefaultModel where the harness takes an effort.
+	// Empty clears it.
+	DefaultEffort *string `json:"defaultEffort,omitempty" maxLength:"64"`
+}
+
+// UpdateStandaloneDefaultRequest replaces the default for sessions without a
+// project. An empty agent clears it; a model or effort needs an agent.
+type UpdateStandaloneDefaultRequest struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model,omitempty" maxLength:"256"`
+	Effort string `json:"effort,omitempty" maxLength:"64"`
 }
 
 // UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
@@ -5716,9 +5762,9 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model or cancels its installation.
+// DictationRequest changes a catalog model, releases it, or cancels its installation.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel"`
+	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
 	Model  string `json:"model,omitempty"`
 }
 
@@ -5913,6 +5959,8 @@ type MovePreviewResponse struct {
 	Changes       []MoveChange       `json:"changes"`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
+	// Artifacts are outside the worktree, so a move carries none of them.
+	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5958,6 +6006,7 @@ type MoveExportResponse struct {
 	HandoffNote string                  `json:"handoffNote"`
 	Changes     int                     `json:"changes"`
 	Submodules  []string                `json:"submodules,omitempty"`
+	Artifacts   *domain.ArtifactTotals  `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
 }
 
 // MoveImportRequest starts a session AO Cloud pushed in one of this machine's

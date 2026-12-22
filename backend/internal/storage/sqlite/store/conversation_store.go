@@ -3092,16 +3092,22 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 	}, nil
 }
 
-// ClearQueuedTurnProviderSwitch drops the switch a queued message waited for, once it has run.
-func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error {
+// SetQueuedComposerSwitch updates waiting human messages without changing explicit context resets.
+func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
-		ID: turnID, ConversationID: conversationID,
-	}); err != nil {
-		return errors.Errorf("clear provider switch of queued turn %s: %w", turnID, err)
-	}
-	return nil
+	return q.SetQueuedComposerSwitch(ctx, gen.SetQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
+}
+
+// ReleaseQueuedComposerSwitch releases messages sharing the completed switch.
+func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID, pick string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	return q.ReleaseQueuedComposerSwitch(ctx, gen.ReleaseQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
 }
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
@@ -3434,7 +3440,7 @@ func (s *Store) CompleteQueuedTurnPromotion(
 	})
 }
 
-// CancelQueuedTurns closes out everything queued at or before cutoff.
+// CancelQueuedTurns stops work through the cutoff, preserving a switch away from a named harness.
 //
 // They settle as interrupted rather than failed: nothing went wrong, the user
 // stopped the agent, and a message that was never dispatched did not fail. The
@@ -3443,6 +3449,7 @@ func (s *Store) CancelQueuedTurns(
 	ctx context.Context,
 	conversationID string,
 	cutoff, now time.Time,
+	harness domain.AgentHarness,
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -3450,6 +3457,7 @@ func (s *Store) CancelQueuedTurns(
 		CompletedAt:    sql.NullTime{Time: now, Valid: true},
 		ConversationID: conversationID,
 		RequestedAt:    cutoff,
+		CurrentHarness: string(harness),
 	}); err != nil {
 		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}
@@ -3725,6 +3733,16 @@ func (s *Store) AppendAssistantDelta(
 	conversationID, providerItemID, providerTurnID, delta, messageID string,
 	now time.Time,
 ) error {
+	_, err := s.AppendAssistantDeltaResult(ctx, conversationID, providerItemID, providerTurnID, delta, messageID, now)
+	return err
+}
+
+// AppendAssistantDeltaResult folds a streaming delta into its message and returns the committed row metadata.
+func (s *Store) AppendAssistantDeltaResult(
+	ctx context.Context,
+	conversationID, providerItemID, providerTurnID, delta, messageID string,
+	now time.Time,
+) (domain.AssistantDeltaResult, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 
@@ -3742,9 +3760,24 @@ func (s *Store) AppendAssistantDelta(
 				ConversationID: conversationID,
 				ProviderItemID: providerItemID,
 			}); appendErr != nil {
-			return errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
+			return domain.AssistantDeltaResult{}, errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
 		}
-		return nil
+		updated, readErr := q.SelectConversationMessageByProviderItem(ctx,
+			gen.SelectConversationMessageByProviderItemParams{
+				ConversationID: conversationID,
+				ProviderItemID: providerItemID,
+			})
+		if readErr != nil {
+			return domain.AssistantDeltaResult{}, errors.Errorf("read updated delta %s: %w", providerItemID, readErr)
+		}
+		return domain.AssistantDeltaResult{
+			MessageID: updated.ID,
+			TurnID:    updated.TurnID.String,
+			Sequence:  updated.Sequence,
+			Revision:  updated.Revision,
+			Streaming: updated.Streaming != 0,
+			CreatedAt: updated.CreatedAt,
+		}, nil
 
 	case errors.Is(err, sql.ErrNoRows):
 		var turnID sql.NullString
@@ -3760,11 +3793,13 @@ func (s *Store) AppendAssistantDelta(
 					streaming = 0
 				}
 			} else if !errors.Is(turnErr, sql.ErrNoRows) {
-				return errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
+				return domain.AssistantDeltaResult{}, errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
 			}
 		}
-		return s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
-			sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
+		var sequence int64
+		if txErr := s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
+			var seqErr error
+			sequence, seqErr = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 				UpdatedAt: now,
 				ID:        conversationID,
 			})
@@ -3784,10 +3819,20 @@ func (s *Store) AppendAssistantDelta(
 				CreatedAt:      now,
 				UpdatedAt:      now,
 			})
-		})
+		}); txErr != nil {
+			return domain.AssistantDeltaResult{}, txErr
+		}
+		return domain.AssistantDeltaResult{
+			MessageID: messageID,
+			TurnID:    turnID.String,
+			Sequence:  sequence,
+			Revision:  0,
+			Streaming: streaming != 0,
+			CreatedAt: now,
+		}, nil
 
 	default:
-		return errors.Errorf("lookup message %s: %w", providerItemID, err)
+		return domain.AssistantDeltaResult{}, errors.Errorf("lookup message %s: %w", providerItemID, err)
 	}
 }
 

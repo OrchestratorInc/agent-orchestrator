@@ -311,7 +311,17 @@ func IsActionableReviewComment(resolved, isBot bool, file string) bool {
 
 // IsActionableReview reports whether a submitted review should be surfaced to
 // the agent. A changes-requested review is actionable whoever wrote it, a
-// review bot included. Local and Cloud both apply it.
-func IsActionableReview(state ReviewDecision) bool {
-	return state == ReviewChangesRequest
+// review bot included. A comment-only review (GitHub's COMMENTED, which
+// providers normalize as ReviewNone) is actionable when a person wrote it and
+// its body says something: its inline comments are judged on their own.
+// Local and Cloud both apply it.
+func IsActionableReview(state ReviewDecision, isBot bool, body string) bool {
+	switch state {
+	case ReviewChangesRequest:
+		return true
+	case ReviewNone:
+		return !isBot && strings.TrimSpace(body) != ""
+	default:
+		return false
+	}
 }

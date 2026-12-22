@@ -226,6 +226,9 @@ type chatSpawn struct {
 	// (asynchronous spawn). The controller drains it; sending it again here
 	// would deliver the user's brief twice.
 	promptQueued bool
+	// keepWorkspace leaves the worktree of a failed start in place: a prepared
+	// task's agent starts again on send.
+	keepWorkspace bool
 }
 
 // launchChatController starts the provider controller for a chat session and
@@ -236,9 +239,14 @@ type chatSpawn struct {
 // first so no app-server process is left behind holding the worktree.
 func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domain.SessionRecord, error) {
 	id := in.record.ID
+	rollbackWorkspace := func() {
+		if !in.keepWorkspace {
+			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		}
+	}
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, in.cfg.Harness)
 	if err != nil {
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, err)
 	}
 	defer releaseCodexAdmission()
@@ -256,7 +264,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// minted inside its per-session launch gate and is never cached for reuse.
 	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, in.record.IssueID, in.project.Config.Env, in.record.Harness)
 	if err != nil {
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, err)
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
@@ -278,7 +286,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		// starts with AO's copy, as text.
 		forkHandoffNote, err = fork.Handoff(ctx, ports.ForkTarget{SessionID: id, DataDir: m.dataDir, WorkspacePath: in.workspace.Path, Env: env})
 		if err != nil {
-			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+			rollbackWorkspace()
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, errors.Errorf("fork: copy conversation: %w", err))
 		}
 	}
@@ -287,7 +295,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			SessionID: id, DataDir: m.dataDir, WorkspacePath: in.workspace.Path, Env: env,
 		})
 		if err != nil {
-			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+			rollbackWorkspace()
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, errors.Errorf("fork conversation: %w", err))
 		}
 	}
@@ -377,7 +385,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	if err != nil {
 		if completionErr != nil || controllerCommitted {
 			m.stopChatAfterSpawnFailure(ctx, id)
-			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
+			workspaceDestroyed := !in.keepWorkspace && m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			if in.promptQueued {
 				if workspaceDestroyed {
 					m.clearProvisionedWorkspace(ctx, id, in.workspace.Path)
@@ -395,7 +403,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		if providerConversationID != "" {
 			m.discardForkConversation(ctx, in.cfg.Harness, providerConversationID, in.workspace.Path, env)
 		}
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 	}
 

@@ -94,3 +94,10 @@ func (s *Service) ControllerBusy(id domain.SessionID) bool {
 	c, err := s.Controller(id)
 	return err == nil && c.busy()
 }
+
+// QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
+func (c *Controller) QueuedSwitchDeferred() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedSwitchDeferred
+}

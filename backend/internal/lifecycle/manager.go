@@ -269,6 +269,11 @@ type Manager struct {
 	deferredWG           sync.WaitGroup
 	deferredRetryDelay   time.Duration
 	teardownAdmitted     map[domain.SessionID]bool
+	desktopMerges        map[domain.SessionID]int
+	// heldFeedback is the last observation of each PR whose comment-only
+	// review waits for AO's review pass; the review sweep re-runs it from
+	// stored state. Guarded by mu.
+	heldFeedback map[string]heldObservation
 	// archiveOnMerge reads the Archive on merge setting at each merge; nil is on.
 	archiveOnMerge func(context.Context) bool
 	reportsPrompts func(domain.AgentHarness) bool
@@ -1378,9 +1383,27 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	return true, false, nil
 }
 
+// HoldMergeArchive covers the interval when the observer can see a merge before the provider replies.
+func (m *Manager) HoldMergeArchive(id domain.SessionID) func() {
+	m.mu.Lock()
+	if m.desktopMerges == nil {
+		m.desktopMerges = make(map[domain.SessionID]int)
+	}
+	m.desktopMerges[id]++
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.desktopMerges[id]--
+		if m.desktopMerges[id] == 0 {
+			delete(m.desktopMerges, id)
+		}
+	}
+}
+
 // mergeTeardownReady decides from stored facts alone; the caller holds m.mu.
 func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID) (ready, retry bool, err error) {
-	if m.teardownAdmitted[id] {
+	if m.teardownAdmitted[id] || m.desktopMerges[id] > 0 {
 		return false, false, nil
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
@@ -1434,7 +1457,10 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 		return false, err
 	}
 	for _, pr := range prs {
-		if pr.Merged && (pr.StateChangedAt.IsZero() || !used.After(pr.StateChangedAt)) {
+		if !pr.Merged {
+			continue
+		}
+		if pr.StateChangedAt.IsZero() || (!used.After(pr.StateChangedAt) && !rec.Metadata.EngagedAt.Equal(pr.StateChangedAt)) {
 			return false, nil
 		}
 	}

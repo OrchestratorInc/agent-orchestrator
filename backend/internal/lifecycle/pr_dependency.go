@@ -18,11 +18,6 @@ type prDeps struct {
 	merged []domain.PullRequest
 }
 
-// prDetailsReader is the store capability that reads a PR's body.
-type prDetailsReader interface {
-	GetPRDetails(ctx context.Context, prURL string) (domain.PullRequestDetails, bool, error)
-}
-
 // waitingOnDependency is what a dependency's notice key records while the
 // dependency is open, so its merge is news only for a PR AO saw wait on it.
 const waitingOnDependency = "waiting"

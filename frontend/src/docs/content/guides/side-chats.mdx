@@ -13,6 +13,10 @@ A side chat is a separate thread beside a session's main chat. Use it to ask abo
 
 Side chats open in the inspector's **Side chat** tab. The tab shows while the session has a side chat. Each side chat has its own tab there: double-click a name or use **Rename** to rename it.
 
+A new side chat starts on the model and effort the main chat has selected at that moment. Change them in the side chat's own composer: the choice stays with that side chat, and later changes in the main chat do not affect it.
+
+In a Cloud session, three side chats can answer at the same time, because each runs another agent in the session's sandbox. A message past that shows **Waiting for another side chat to finish** and starts on its own when one ends.
+
 Side chats work in Chat sessions on this computer, and in Cloud sessions where the Cloud deployment offers them. They are not offered for sessions on a remote host, for terminal-mode sessions, or for agents that cannot resume a conversation. An orchestrator's chat accepts `/btw` too.
 
 ## What a side chat can see
@@ -29,7 +33,7 @@ Select text in any chat and choose **Add to chat**, or press **Cmd+L** (Ctrl+L o
 
 Click the side chat tab's close button, then choose **Delete** in the **Delete side chat?** dialog. Deleting stops the side chat's running work and removes its messages and draft, so copy anything you want to keep first.
 
-Side chats last for the current run of Orchestrator. Restarting the app removes them.
+On this computer, side chats last for the current run of Orchestrator: restarting the app removes them. In a Cloud session, they stay until you delete them.
 
 <Cards>
 	<Card title="Dashboard" href="/dashboard" description="Where the Side chat tab sits in the inspector." />
