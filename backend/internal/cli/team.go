@@ -69,13 +69,20 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 	broadcast.Flags().StringVar(&reason, "reason", "", "What changed, shown to each agent")
 	root.AddCommand(broadcast)
 	root.AddCommand(newTeamSpecCommand(c, &projectID))
-	root.AddCommand(&cobra.Command{Use: "hook EVENT", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var agyHook bool
+	hook := &cobra.Command{Use: "hook EVENT", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		session := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 		if !sessionIDPattern.MatchString(session) {
 			_, err := fmt.Fprintln(c.deps.Out, "{}")
 			return err
 		}
-		if _, err := io.Copy(io.Discard, c.deps.In); err != nil {
+		var agyInput agyTeamHookInput
+		if agyHook {
+			if err := json.NewDecoder(c.deps.In).Decode(&agyInput); err != nil || !agyInput.handles(args[0]) {
+				_, err := fmt.Fprintln(c.deps.Out, "{}")
+				return err
+			}
+		} else if _, err := io.Copy(io.Discard, c.deps.In); err != nil {
 			return err
 		}
 		// The launch identity proves this callback belongs to the live
@@ -83,6 +90,9 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 		// the chat host boot id for Chat. Callbacks that predate it send ""
 		// and stay accepted for backward compatibility.
 		event, native := teamHookEvent(args[0])
+		if agyHook && native == "PreInvocation" {
+			event = "UserPromptSubmit"
+		}
 		body := map[string]string{"event": event}
 		if launchID := validLaunchID(os.Getenv("AO_RUNTIME_LAUNCH_ID")); launchID != "" {
 			body["launchId"] = launchID
@@ -94,12 +104,17 @@ func newTeamCommand(c *commandContext) *cobra.Command {
 			return err
 		}
 		result := response.Result
+		if agyHook {
+			return agyInput.writeResult(c.deps.Out, native, result)
+		}
 		if native != event {
 			result = nativeTeamHookResult(result, native)
 		}
 		_, err := fmt.Fprintln(c.deps.Out, string(result))
 		return err
-	}})
+	}}
+	hook.Flags().BoolVar(&agyHook, "agy", false, "Use the Antigravity hook format")
+	root.AddCommand(hook)
 	return root
 }
 

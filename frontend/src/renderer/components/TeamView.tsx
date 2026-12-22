@@ -120,11 +120,11 @@ type Field = {
 const optionValue = (option: Option) => (typeof option === "string" ? option : option.value);
 const optionLabel = (option: Option) => (typeof option === "string" ? option : option.label);
 
-/** The harnesses the Principal can choose for a team agent or thread. Muse and Gemini are terminal only. */
-export const HARNESSES = ["claude-code", "codex", "gemini", "muse"] as const;
+/** The harnesses the Principal can choose for a team agent or thread. Muse uses the terminal interface. */
+export const HARNESSES = ["claude-code", "codex", "agy", "muse"] as const;
 /** Harnesses with no Chat interface for team agents. */
-export const terminalOnly = (provider: string) => provider === "muse" || provider === "gemini";
-const PROVIDER_LABELS: Record<string, string> = { muse: "Muse", "claude-code": "Claude Code", gemini: "Gemini CLI", codex: "Codex" };
+export const terminalOnly = (provider: string) => provider === "muse";
+const PROVIDER_LABELS: Record<string, string> = { muse: "Muse", "claude-code": "Claude Code", agy: "Antigravity", codex: "Codex" };
 export const providerLabel = (provider: string) => PROVIDER_LABELS[provider] ?? "Codex";
 /** "Claude Code" or "Claude Code · claude-opus-5-5" when a model was chosen. */
 export const harnessLabel = (agent: { provider: string; model?: string | null }) =>

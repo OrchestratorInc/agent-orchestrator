@@ -303,3 +303,47 @@ func TestTeamHookMapsGeminiEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestTeamHookMapsAgyEvents(t *testing.T) {
+	const contextResult = `{"hookSpecificOutput":{"additionalContext":"team context"}}`
+	const injection = `{"injectSteps":[{"systemMessage":{"systemMessage":"team context"}}]}`
+	tests := []struct {
+		name, native, payload, event, result, want string
+	}{
+		{"start", "SessionStart", `{}`, "SessionStart", contextResult, injection},
+		{"first invocation", "PreInvocation", `{"invocationNum":0}`, "UserPromptSubmit", contextResult, injection},
+		{"later invocation", "PreInvocation", `{"invocationNum":1}`, "", "", `{}`},
+		{"missing invocation", "PreInvocation", `{}`, "", "", `{}`},
+		{"tool output", "PostToolUse", `{"result":"tool output"}`, "PostToolUse", contextResult, `{"overwriteResult":"tool output\n\nteam context"}`},
+		{"missing tool output", "PostToolUse", `{}`, "", "", `{}`},
+		{"idle with mail", "Stop", `{"fullyIdle":true}`, "Stop", `{"decision":"block","reason":"mail"}`, `{"decision":"continue","reason":"mail"}`},
+		{"idle without mail", "Stop", `{"fullyIdle":true}`, "Stop", `{}`, `{}`},
+		{"continuation", "Stop", `{"fullyIdle":true,"continuationActive":true}`, "", "", `{}`},
+		{"cancelled", "Stop", `{"fullyIdle":true,"terminationReason":"USER_CANCELED"}`, "", "", `{}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", "worker-1")
+			t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
+			var got map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				_, _ = io.WriteString(w, `{"result":`+tt.result+`}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			out, _, err := executeCLI(t, Deps{In: strings.NewReader(tt.payload)}, "team", "hook", "--agy", tt.native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got["event"] != tt.event || (tt.event != "" && got["launchId"] != "launch-1") {
+				t.Fatalf("posted %v, want event %q with the launch ID", got, tt.event)
+			}
+			if strings.TrimSpace(out) != tt.want {
+				t.Fatalf("output = %s, want %s", out, tt.want)
+			}
+		})
+	}
+}

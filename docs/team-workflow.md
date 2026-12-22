@@ -23,7 +23,7 @@ This guide documents the earlier mission and project team workflow. For the task
   conversation. See [Promote a thread](#promote-a-thread-to-a-mission).
 - **Agent choice.** For every thread and every team agent (orchestrator,
   planner, chief, worker) the Principal picks a harness (Claude Code, Codex,
-  Gemini CLI, or Muse), an interface, and optionally a model. See
+  Antigravity, or Muse), an interface, and optionally a model. See
   [Choose the agent](#choose-the-agent).
 - **Datashard.** Every agent starts with project context from datashard and may
   write, commit, and push it freely. Nothing enforces it; the orchestrator only
@@ -49,8 +49,8 @@ resume:
 
 | Field | Values |
 | --- | --- |
-| `provider` | `claude-code`, `codex`, `gemini`, or `muse` |
-| `mode` | `chat` or `tui` (Gemini and Muse are `tui` only) |
+| `provider` | `claude-code`, `codex`, `agy`, or `muse` |
+| `mode` | `chat` or `tui` (Muse uses `tui`) |
 | `model` | Optional model ID passed to the harness, such as `claude-opus-5-5` or `gpt-5.5`. Blank keeps the harness's default model. |
 
 AO does not check the model ID against a catalog; an ID the harness does not
@@ -61,7 +61,7 @@ There is no per-agent endpoint setting: each harness uses its own login and
 configuration.
 
 Team providers are Codex (Terminal UI and Chat), Muse Code (Terminal UI),
-Gemini CLI (Terminal UI), and Claude Code (Terminal UI and Chat). All receive the team mailbox hooks and
+Antigravity (Terminal UI and Chat), and Claude Code (Terminal UI and Chat). All receive the team mailbox hooks and
 llmwiki/datashard instructions. On Windows, Muse is discovered on PATH or at
 `%LOCALAPPDATA%\Programs\muse\muse.cmd`. Claude Code is discovered on PATH, at
 its native install location, or via npm/Homebrew, and authenticates with a
@@ -74,16 +74,9 @@ Claude agents (fixtures, labs), use `accept-edits` permissions plus a settings
 calls otherwise stall on approval dialogs, and `bypass-permissions` hangs
 Claude TUI startup instead of skipping it (observed with Claude 2.1.330).
 
-Gemini CLI is discovered on PATH, via npm, or at Homebrew's location, and uses
-its own Google login or API key. The model field becomes `gemini --model`.
-Gemini has no Chat driver in AO yet (its ACP mode has not passed AO's
-conformance gate), so team Gemini agents run in the Terminal UI. Known gaps:
-Gemini has no event for a turn that ends on an API error, so a turn stopped by
-a quota or rate limit fires no AfterAgent and the session keeps reading Active
-until its next prompt; the daemon does not wake it in that state. Gemini also
-receives AO's system prompt through BeforeAgent on every prompt, so its team
-instructions arrive twice per prompt (once in the system prompt, once from the
-mailbox hook).
+Antigravity uses the signed-in `agy` installation. Choose Terminal UI or Chat.
+AO passes the selected model to Antigravity. Use Antigravity CLI 1.6.1 or later
+for the team hooks.
 
 ## Run the desktop app
 
@@ -177,8 +170,8 @@ For example, to configure this Windows user's existing datashard:
 3. Enable its team. This validates llmwiki and creates a stable `.llmwiki.json`
    binding if the project needs one. Existing namespaces are preserved.
 4. Spawn an orchestrator, then chiefs under it and workers under their chiefs.
-   Choose a role, a provider (Codex Terminal UI/Chat, Muse Terminal UI, Gemini
-   CLI Terminal UI, or Claude Code Terminal UI/Chat), and optionally a model.
+   Choose a role, a provider (Codex Terminal UI/Chat, Muse Terminal UI, Antigravity
+   Terminal UI/Chat, or Claude Code Terminal UI/Chat), and optionally a model.
 5. Use Create planner to add a project planner, normally in Chat mode. Open its
    conversation through Work with planner. Request mission planning with a draft
    ID and goal, then refine the brief, acceptance criteria, constraints, and plan
@@ -341,7 +334,7 @@ Each argument file is one JSON object. These are the operation arguments.
 | `enable` | Optional `memory_root` |
 | `principal-set` | `name` (Principal only) |
 | `role-add` | `role`, `tier`, `instructions` |
-| `agent-add` | `agent`, `role`, optional `parent`, `provider` (`codex`, `muse`, `gemini`, or `claude-code`), `mode` (`tui` or `chat`; `muse` and `gemini` only support `tui`), `model` |
+| `agent-add` | `agent`, `role`, optional `parent`, `provider` (`codex`, `muse`, `agy`, or `claude-code`), `mode` (`tui` or `chat`; Muse uses `tui`), `model` |
 | `agent-control` | `agent`, `action` (`pause`, `resume`, `cancel`) |
 | `mission-create` | `mission`, `chief`, `objective`, `criteria` |
 | `draft-create` | `draft`, `objective`, optional `criteria`, `plan`, `chief` |
@@ -381,12 +374,11 @@ on every managed provider: Codex carries them as session flags (Chat launches
 also inspect the thread's hook list and trust only the four exact mailbox
 commands), Muse loads them from a managed hooks file, and Claude Code installs
 them into the worktree `.claude/settings.local.json` for both Terminal UI and
-Chat (SDK sessions execute settings hooks). Gemini CLI installs them into the
-worktree `.gemini/settings.json` under its own events: `ao team hook` maps
-BeforeAgent to UserPromptSubmit, AfterTool to PostToolUse, and AfterAgent to
-Stop, and answers under the Gemini event name. A blocked AfterAgent makes Gemini
-retry the turn with the pending mail as its next prompt. User hook settings
-remain untouched.
+Chat (SDK sessions execute settings hooks). Antigravity uses the
+worktree `.agents/hooks.json`. It maps the first `PreInvocation` of a turn to
+`UserPromptSubmit`. The `PostToolUse` hook appends team context to the tool output.
+`Stop` can continue an idle turn once to deliver pending mail. AO keeps user
+hook settings.
 An explicit recipient acknowledgement records handled or durably delegated mail.
 Reading an inbox records delivery. A Stop hook continues a turn while mail remains
 pending; it never holds a turn for memory. The daemon also wakes idle sessions from
@@ -504,7 +496,7 @@ python -B -m unittest discover -s backend/internal/service/team/python -p test_t
 cd backend
 go test ./internal/service/team ./internal/httpd/controllers -run 'TestTeam|TestEmbedded'
 go test ./internal/adapters/chatdriver/codexappserver -run TestAppServerTeam
-go test ./internal/adapters/agent/muse ./internal/adapters/agent/claudecode ./internal/adapters/agent/gemini
+go test ./internal/adapters/agent/muse ./internal/adapters/agent/claudecode ./internal/adapters/agent/agy
 go test ./internal/cli -run TestTeamHook
 go test ./internal/session_manager -run 'TestChatSpawnInstallsClaudeTeamHooks|TestChatSpawnInstallsNoTeamHooks|TestTeamEnvironment'
 AO_LIVE_CLAUDE_ACP=1 go test ./internal/adapters/chatdriver/claudeacp -run 'TestLiveClaudeChat'

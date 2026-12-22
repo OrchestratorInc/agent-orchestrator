@@ -570,3 +570,33 @@ func TestNativeConversationExistsModeScoped(t *testing.T) {
 		t.Fatalf("tui probe failed to find CLI database: exists = %v, err = %v; want true, nil", exists, err)
 	}
 }
+
+func TestAgyTeamHooksFollowWorkspaceManagement(t *testing.T) {
+	ctx := context.Background()
+	plugin := New()
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{"AO_TEAM_MANAGED": "1"}}
+	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := agyHooksPath(cfg.WorkspacePath)
+	raw := readHookRawMap(t, path)
+	var hooks agyNamedHook
+	if err := json.Unmarshal(raw[agyTeamHookName], &hooks); err != nil {
+		t.Fatal(err)
+	}
+	if len(hooks.SessionStart) != 1 || hooks.SessionStart[0].Command != "ao team hook --agy SessionStart" ||
+		len(hooks.PreInvocation) != 1 || hooks.PreInvocation[0].Command != "ao team hook --agy PreInvocation" ||
+		len(hooks.PostToolUse) != 1 || len(hooks.PostToolUse[0].Hooks) != 1 ||
+		hooks.PostToolUse[0].Hooks[0].Command != "ao team hook --agy PostToolUse" ||
+		len(hooks.Stop) != 1 || hooks.Stop[0].Command != "ao team hook --agy Stop" {
+		t.Fatalf("unexpected team hooks: %+v", hooks)
+	}
+	cfg.Env = nil
+	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw = readHookRawMap(t, path)
+	if raw[agyTeamHookName] != nil || raw[agyManagedHookName] == nil {
+		t.Fatalf("unexpected unmanaged hook groups: %v", raw)
+	}
+}
