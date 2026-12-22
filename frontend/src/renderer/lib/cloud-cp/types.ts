@@ -1172,9 +1172,20 @@ export interface CloudCpSession {
 	/**
 	 * Why the control plane paused the sandbox, other than for being idle:
 	 * "free_cloud_used" while the org's free first hour is used (work kept;
-	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 * it resumes on its own once the org is entitled), "window_limit" or
+	 * "weekly_limit" while its plan's usage window or week is used. Absent
+	 * otherwise.
 	 */
 	pausedReason?: string;
+	/** With pausedReason window_limit / weekly_limit, when that window or week resets. Absent from older control planes. */
+	pausedResetsAt?: string;
+	/**
+	 * With pausedReason window_limit / weekly_limit, for a session paused with
+	 * work in flight: whether that work resumes on its own once the plan admits
+	 * it ("Stop auto-resume" turns it off). Absent otherwise and from older
+	 * control planes.
+	 */
+	pausedAutoResume?: boolean;
 	/** The turn its coding agent stopped on at its own usage limit, while it is held. */
 	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 	/**
@@ -2571,7 +2582,7 @@ export type CloudCpTerminalKind = "workspace" | "agent";
 /** POST /orgs/{orgId}/sessions/{sessionId}/terminal-ticket */
 export interface CloudCpTerminalTicketRequest {
 	kind: CloudCpTerminalKind;
-	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
+	/** Reviewer terminal ID or pending Cloud pane request ID. */
 	terminalId?: string;
 }
 

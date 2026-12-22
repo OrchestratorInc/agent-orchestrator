@@ -130,7 +130,7 @@ export const APP_SHORTCUTS: readonly ShortcutDefinition[] = [
 	{ id: "keyboard-shortcuts", label: "Show keyboard shortcuts", category: "General" },
 	{ id: "previous-session", label: "Previous session", category: "Navigation" },
 	{ id: "next-session", label: "Next session", category: "Navigation" },
-	{ id: "jump-to-session", label: "Jump to session 1–9", category: "Navigation", customizable: false },
+	{ id: "jump-to-session", label: "Jump to orchestrator or session 1–9", category: "Navigation", customizable: false },
 	{ id: "previous-attention-session", label: "Previous session needing attention", category: "Navigation" },
 	{ id: "next-attention-session", label: "Next session needing attention", category: "Navigation" },
 	{ id: "history-back", label: "Go back", category: "Navigation" },
