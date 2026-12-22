@@ -76,7 +76,7 @@ export function SplitDialog({ task, actor, project, cancel, close, saved }: {
 				else if (!busy) void submit(cancel ? { ...target, kind: "cancel", reason } :
 					{ ...target, kind: "split", tasks: tasks.map(item => ({ ...item, ste_reviewed: reviewed })) });
 			}}>
-				<fieldset disabled={disabled}>
+				<div className="pilot-split-fields"><fieldset disabled={disabled}>
 					<p>{task.title}</p>
 					{cancel ? <>
 						<p>Tasks that depend on this task stay blocked. Subtasks keep their current state.</p>
@@ -122,7 +122,7 @@ export function SplitDialog({ task, actor, project, cancel, close, saved }: {
 							I checked all subtasks against ASD-STE100
 						</label>}
 					</>}
-				</fieldset>
+				</fieldset></div>
 				{error && <p role="alert">{error}</p>}
 				<footer>
 					<Button variant="outline" type="button" disabled={busy} onClick={close}>Close</Button>

@@ -166,6 +166,8 @@
 .pilot-plan { max-height: 92vh; padding: 20px; font-size: 13px; }
 .pilot-plan form, .pilot-plan fieldset { display: flex; flex-direction: column; gap: 13px; min-height: 0; min-width: 0; }
 .pilot-plan fieldset { overflow-y: auto; padding: 3px; }
+.pilot-split-fields { min-height: 0; overflow-y: auto; }
+.pilot-plan .pilot-split-fields fieldset { overflow: visible; }
 .pilot-plan label { display: flex; flex-direction: column; gap: 5px; font-weight: 500; min-width: 0; flex: 1; }
 .pilot-plan input:not([type=checkbox]), .pilot-plan textarea, .pilot-plan select {
 	width: 100%; min-width: 0; border: 1px solid var(--border); padding: 7px 9px;
