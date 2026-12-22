@@ -4107,7 +4107,7 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current).toMatchObject({ sidebar: { url: sidebarPR().url }, open: [] });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -4129,7 +4129,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {

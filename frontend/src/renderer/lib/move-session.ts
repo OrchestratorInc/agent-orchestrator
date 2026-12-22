@@ -20,12 +20,20 @@ export interface MoveTarget {
 
 export type MoveStep = "project" | "clone" | "stop" | "export" | "import" | "complete";
 
-/** Something the move left behind that the dialog had said would move, and why. */
-export interface MoveWarning {
-	kind: "transcript" | "sidecar" | "interface";
-	/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
-	reason: string;
+/** The session's artifact files, which no move carries. */
+export interface MoveArtifacts {
+	files: number;
+	bytes: number;
 }
+
+/** Something the move left behind. */
+export type MoveWarning =
+	| {
+			kind: "transcript" | "sidecar" | "interface";
+			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
+			reason: string;
+	  }
+	| ({ kind: "artifacts" } & MoveArtifacts);
 
 export interface MoveResult {
 	projectId: string;
@@ -134,6 +142,8 @@ export interface MoveCloudRequest {
 	key?: string;
 	pushed?: MovePushed;
 	createUnsettled?: boolean;
+	/** The artifact files as the export counted them, for an attempt that does not export again. */
+	artifacts?: MoveArtifacts;
 	/**
 	 * Whether the agent here was running when this move first stopped it. A
 	 * rollback starts it again only then: an agent that had already exited
@@ -207,7 +217,7 @@ export interface MoveDeps {
 	 * keep it past a quit: a relaunch then finishes this move under the same
 	 * key instead of starting a second Cloud session.
 	 */
-	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed }) => void;
+	onCreate?: (pending: { request: CloudSessionRequest; key: string; pushed?: MovePushed; artifacts?: MoveArtifacts }) => void;
 	/**
 	 * Uploads the agent's conversation, gzipped, under importId for the Cloud
 	 * session to resume. Unset when Cloud cannot resume it, which leaves the
@@ -229,7 +239,15 @@ export interface MoveDeps {
  * says what was pushed. moveId makes each call safe to retry.
  */
 export async function moveSession(
-	input: { sessionId: string; sourceLabel?: string; target: MoveTarget; createProject?: MoveNewProject; moveId?: string },
+	input: {
+		sessionId: string;
+		sourceLabel?: string;
+		target: MoveTarget;
+		createProject?: MoveNewProject;
+		moveId?: string;
+		/** The artifact files as the preview counted them, for a retry that does not export again. */
+		artifacts?: MoveArtifacts;
+	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const { sessionId, target } = input;
@@ -273,6 +291,7 @@ export async function moveSession(
 	const settle = "The agent here stays stopped; Try again finishes the move.";
 	// Said after the move: what the conversation upload could not carry.
 	let warnings: MoveWarning[] = [];
+	let artifacts = state.artifacts ?? input.artifacts;
 	// While a create of this move may have made the Cloud session, the agent here
 	// must not resume: both could then work on the branch.
 	const rollback = async (step: MoveStep, error: unknown, fallback: string, pushed?: MovePushed): Promise<never> => {
@@ -323,7 +342,7 @@ export async function moveSession(
 		let cloudSessionId: string | undefined;
 		let failure: unknown;
 		const key = state.key ?? moveId;
-		deps.onCreate?.({ request, key, pushed });
+		deps.onCreate?.({ request, key, pushed, artifacts });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
 				cloudSessionId = (await deps.cloud.createSession(target.orgId, request, { idempotencyKey: key })).session.id;
@@ -366,11 +385,12 @@ export async function moveSession(
 		} catch (error) {
 			completeError = apiErrorMessage(error, "Could not mark the session as moved");
 		}
+		const left: MoveWarning[] = artifacts?.files ? [...warnings, { kind: "artifacts", ...artifacts }] : warnings;
 		return {
 			projectId: request.projectId,
 			sessionId: cloudSessionId,
 			conversation: request.transcriptImportId ? "transcript" : "note",
-			...(warnings.length > 0 ? { warnings } : {}),
+			...(left.length > 0 ? { warnings: left } : {}),
 			...(completeError ? { completeError } : {}),
 		};
 	};
@@ -406,6 +426,7 @@ export async function moveSession(
 
 	deps.onStep?.("import");
 	const m = exported.data.manifest;
+	artifacts = state.artifacts = exported.data.artifacts ?? artifacts;
 	const sameAgent = target.harness === cloudHarness(m.harness);
 	const effort = sameAgent ? cloudReasoningEffort(m.effort) : undefined;
 	// The approval mode is a session setting like review and CI: it moves with the session.
