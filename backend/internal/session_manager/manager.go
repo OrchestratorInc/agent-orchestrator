@@ -9158,7 +9158,8 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Create a deliverable only when the user asks for a durable output or needs one to make a decision. " +
 		"An orchestrator instruction counts as a user request only when it says the human asked for that output. " +
 		"Keep routine summaries, final answers, plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files." + inThread + "\n\n" +
-		"Write deliverables outside a pull request to `" + dir + "`, never into the git workspace. " +
+		// The variable instead of the id keeps this text, and the prompt cache, the same for every session.
+		"Write deliverables outside a pull request to `" + strings.TrimSuffix(dir, string(id)) + "$" + EnvSessionID + "` (your session id is in `" + EnvSessionID + "`), never into the git workspace. " +
 		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory. " +
 		"Before/after pictures and recordings for a PR/MR go on that PR/MR, never here, and a brief you write asks for them there: `commands/pr.md` says how to attach them.\n\n" +
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +
