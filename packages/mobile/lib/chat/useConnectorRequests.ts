@@ -34,11 +34,20 @@ type Step =
 	| { kind: "continue"; key: string; name: string; id: string };
 
 const steps = new Map<string, Step>();
+const restarting = new Set<string>();
 const listeners = new Set<() => void>();
 function setStep(scope: string, step: Step | undefined) {
 	if (step) steps.set(scope, step);
 	else steps.delete(scope);
 	listeners.forEach((listener) => listener());
+}
+function setRestarting(scope: string, on: boolean) {
+	if (on) restarting.add(scope);
+	else restarting.delete(scope);
+	listeners.forEach((listener) => listener());
+}
+function modelKey(model: ConnectorCardModel) {
+	return model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.name}`;
 }
 function signedInFor(scope: string, connectorId: string, connector: ConnectorSummary) {
 	const current = steps.get(scope);
@@ -53,6 +62,7 @@ function subscribe(listener: () => void) {
 
 export function resetConnectorStepsForTest() {
 	steps.clear();
+	restarting.clear();
 }
 
 export type ConnectorRequests = {
@@ -86,9 +96,10 @@ export function useConnectorRequests({
 }): ConnectorRequests {
 	const scope = `${hostId ?? ""}|${sessionId}`;
 	const step = useSyncExternalStore(subscribe, () => steps.get(scope));
+	const restartRunning = useSyncExternalStore(subscribe, () => restarting.has(scope));
 	const [read, setRead] = useState<{ scope: string; list: ConnectorProposal[] }>({ scope, list: [] });
 	const proposals = read.scope === scope ? read.list : [];
-	const [dismissed, setDismissed] = useState<{ scope: string; key: string }>();
+	const [dismissed, setDismissed] = useState<{ scope: string; keys: string[] }>();
 	const [tick, setTick] = useState(0);
 	const configRef = useRef(config);
 	configRef.current = config;
@@ -204,35 +215,46 @@ export function useConnectorRequests({
 		restart: async () => {
 			const current = steps.get(scope);
 			if (current?.kind !== "ready" && current?.kind !== "continue") return;
-			const sendHere = sendRef.current;
-			let owned: Extract<Step, { kind: "continue" }>;
-			if (current.kind === "continue") owned = current;
-			else {
-				const cfg = need();
-				await exitSessionAgent(cfg, sessionId);
-				await resumeSessionAgent(cfg, sessionId);
-				owned = { kind: "continue", key: current.key, name: current.name, id: messageIdRef.current() };
-				setStep(scope, owned);
+			if (restarting.has(scope)) return;
+			setRestarting(scope, true);
+			try {
+				const sendHere = sendRef.current;
+				let owned: Extract<Step, { kind: "continue" }>;
+				if (current.kind === "continue") owned = current;
+				else {
+					const cfg = need();
+					await exitSessionAgent(cfg, sessionId);
+					await resumeSessionAgent(cfg, sessionId);
+					owned = { kind: "continue", key: current.key, name: current.name, id: messageIdRef.current() };
+					setStep(scope, owned);
+				}
+				await sendHere(connectorReadyMessage(owned.key), owned.id);
+				if (steps.get(scope) === owned) setStep(scope, undefined);
+			} finally {
+				setRestarting(scope, false);
 			}
-			await sendHere(connectorReadyMessage(owned.key), owned.id);
-			if (steps.get(scope) === owned) setStep(scope, undefined);
 		},
 	}), [need, openSignIn, proposal, scope, sessionId]);
 
-	const model = useMemo<ConnectorCardModel | null>(() => {
-		if (step?.kind === "signIn") return { kind: "signIn", name: step.connector.name };
-		if (view) return { kind: "request", view };
-		if (step?.kind === "ready" && !loaded) return { kind: "ready", name: step.name, agentBusy };
-		if (step?.kind === "continue") return { kind: "ready", name: step.name, agentBusy, restarted: true };
-		return null;
-	}, [agentBusy, loaded, step, view]);
-
-	const modelKey = model ? (model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.name}`) : undefined;
+	const candidates = useMemo(() => {
+		const list: ConnectorCardModel[] = [];
+		if (step?.kind === "signIn") list.push({ kind: "signIn", name: step.connector.name });
+		if (view) list.push({ kind: "request", view });
+		if (step?.kind === "ready" && !loaded) list.push({ kind: "ready", name: step.name, agentBusy, restarting: restartRunning });
+		if (step?.kind === "continue") list.push({ kind: "ready", name: step.name, agentBusy, restarted: true, restarting: restartRunning });
+		return list;
+	}, [agentBusy, loaded, restartRunning, step, view]);
+	const hidden = dismissed?.scope === scope ? dismissed.keys : [];
+	const open = candidates.find((one) => !hidden.includes(modelKey(one)));
+	const model = open ?? candidates[0] ?? null;
+	const shownKey = open ? modelKey(open) : undefined;
 	return {
 		model,
 		actions,
-		dismissed: Boolean(modelKey && dismissed?.scope === scope && dismissed.key === modelKey),
-		dismiss: useCallback(() => setDismissed(modelKey ? { scope, key: modelKey } : undefined), [modelKey, scope]),
+		dismissed: !open && candidates.length > 0,
+		dismiss: useCallback(() => {
+			if (shownKey) setDismissed((old) => ({ scope, keys: [...(old?.scope === scope ? old.keys : []), shownKey] }));
+		}, [scope, shownKey]),
 		restore: useCallback(() => setDismissed(undefined), []),
 	};
 }

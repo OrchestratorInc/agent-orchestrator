@@ -82,7 +82,7 @@ it("shows the open request, then the restart offer after a plain approval", asyn
 	api.listConnectorProposals.mockResolvedValue([]);
 	await act(async () => latest.actions.approve({}, ""));
 	expect(api.approveConnectorProposal).toHaveBeenCalledWith(cfg, "p1", { projectId: "", values: {} });
-	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false });
+	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarting: false });
 });
 
 it("signs an OAuth connector in through the browser and finishes from a pasted address", async () => {
@@ -151,7 +151,7 @@ it("keeps a Continue offer until the message goes, without restarting again", as
 	await act(async () => latest.actions.approve({}, "ao"));
 	send.mockRejectedValueOnce(new Error("offline"));
 	await act(async () => { await expect(latest.actions.restart()).rejects.toThrow("offline"); });
-	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarted: true });
+	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarted: true, restarting: false });
 	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot({ mcpServers: [{ name: "stripe", status: "ready" }] }) })); });
 	expect(latest.model).toMatchObject({ restarted: true });
 	await act(async () => latest.actions.restart());
@@ -170,5 +170,40 @@ it("drops the Continue offer once the banner's Retry delivers that message", asy
 	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot(), deliveredId: "other" })); });
 	expect(latest.model).toMatchObject({ restarted: true });
 	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot(), deliveredId: "m1" })); });
+	expect(latest.model).toBeNull();
+});
+
+it("lets a postponed sign-in step aside for the next request, and brings it back on restore", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector({ id: "c1", name: "notion", auth: "oauth", status: "needs_signin" }));
+	api.startConnectorSignIn.mockResolvedValue({ authorizationUrl: "https://notion.test/auth", connector: connector({ auth: "oauth" }) });
+	api.getConnector.mockResolvedValue(connector({ auth: "oauth", signedIn: false }));
+	api.listConnectorProposals.mockResolvedValue([proposal({ id: "p2", key: "linear", name: "linear" })]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	await act(async () => {});
+	expect(latest.model).toEqual({ kind: "signIn", name: "notion" });
+	act(() => latest.dismiss());
+	expect(latest.model).toMatchObject({ kind: "request", view: { id: "p2" } });
+	expect(latest.dismissed).toBe(false);
+	act(() => latest.dismiss());
+	expect(latest.dismissed).toBe(true);
+	act(() => latest.restore());
+	expect(latest.model).toEqual({ kind: "signIn", name: "notion" });
+});
+
+it("runs one restart at a time, and a restored card shows it still going", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	let finishExit = () => {};
+	api.exitSessionAgent.mockReturnValueOnce(new Promise<void>((resolve) => { finishExit = resolve; }));
+	let first: Promise<void> | undefined;
+	act(() => { first = latest.actions.restart(); });
+	expect(latest.model).toMatchObject({ kind: "ready", restarting: true });
+	await act(async () => latest.actions.restart());
+	expect(api.exitSessionAgent).toHaveBeenCalledTimes(1);
+	await act(async () => { finishExit(); await first; });
+	expect(send).toHaveBeenCalledTimes(1);
 	expect(latest.model).toBeNull();
 });
