@@ -203,7 +203,8 @@ describe("ShareSessionDialog people and teams", () => {
 		mocks.projectAccess = { entries: [entry("g-data", { kind: "team", teamId: "t-data", teamName: "Data infra", memberCount: 4 }, { scope: "project", sessionId: undefined, source: "team" })] };
 		renderDialog();
 		await screen.findByText("Platform");
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		const workspace = await screen.findByText("Everyone in your workspace");
 		const first = workspace.closest("li")!;
 		expect(first.hasAttribute("data-share-workspace-row")).toBe(true);
@@ -215,7 +216,8 @@ describe("ShareSessionDialog people and teams", () => {
 		mocks.projectAccess = { entries: [] };
 		renderDialog();
 		await screen.findByText("Platform");
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: /Share project/ })).toBeInTheDocument();
 		await waitFor(() => expect(mocks.calls).toContainEqual(["getShareAccess", undefined]));
 		const workspace = await screen.findByText("Everyone in your workspace");
@@ -394,7 +396,8 @@ describe("ShareSessionDialog people and teams", () => {
 		await within(list).findByText("Platform");
 		await userEvent.click(menuOf(row(list, "Platform")));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Can watch/ }));
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		const projectList = await accessList();
 		await within(projectList).findByText("Data infra");
 		// The project's list is never read again, so what it shows is what the cache holds.
@@ -533,11 +536,13 @@ describe("ShareSessionDialog people and teams", () => {
 	it("shares the whole project without naming a session, and comes back to the session", async () => {
 		renderDialog();
 		await screen.findByText("Platform");
-		await userEvent.click(screen.getByRole("button", { name: "Share the whole project instead" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project" })).toBeInTheDocument();
 		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
 		await waitFor(() => expect(mocks.calls.some((call) => call[0] === "getShareAccess" && call[1] === undefined)).toBe(true));
-		await userEvent.click(screen.getByRole("button", { name: "Share only this session" }));
+		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "This session" }));
 		expect(await screen.findByRole("heading", { name: "Share session" })).toBeInTheDocument();
 	});
 

@@ -49,15 +49,16 @@ export type TrayControllerOptions = {
 	openSession: (target: TrayOpenSessionTarget) => void;
 	quitCompletely: () => void;
 	locale: AppLocale;
+	iconPath?: string;
 };
 
 export function createTrayController(options: TrayControllerOptions): TrayController | null {
-	const iconPath = trayIconPath();
+	const iconPath = options.iconPath ?? trayIconPath();
 	if (!iconPath) return null;
 	const icon = nativeImage.createFromPath(iconPath);
 	if (icon.isEmpty()) return null;
 	icon.setTemplateImage(true);
-	const awakeIconPath = trayIconPath("trayAwakeIconTemplate.png");
+	const awakeIconPath = options.iconPath ? undefined : trayIconPath("trayAwakeIconTemplate.png");
 	const loadedAwakeIcon = awakeIconPath ? nativeImage.createFromPath(awakeIconPath) : icon;
 	const awakeIcon = loadedAwakeIcon.isEmpty() ? icon : loadedAwakeIcon;
 	awakeIcon.setTemplateImage(true);
@@ -96,7 +97,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		// icon; keep the text title when a screen reader is active, because that
 		// title is what VoiceOver reads.
 		const accessibleText = app.isAccessibilitySupportEnabled?.() === true;
-		const renderedIcon = accessibleText ? baseIcon : buildTrayIconWithLabel(baseIcon, badgeLabel);
+		const renderedIcon = accessibleText || options.iconPath ? baseIcon : buildTrayIconWithLabel(baseIcon, badgeLabel);
 		tray.setImage(renderedIcon);
 		tray.setTitle(accessibleText || renderedIcon === baseIcon ? badgeLabel : "");
 		const awakeLabel = awake === true ? t("tray.awakeActive") : awake === null && lastAwake ? t("tray.awakeUnknown") : "";
@@ -137,6 +138,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 
 	// Re-render when a screen reader comes or goes so the title reflects the
 	// accessible-text mode immediately instead of waiting for the next update.
+	if (process.platform === "win32") tray.on("click", () => options.focusWindow());
 	const onAccessibilityChange = () => render();
 	app.on("accessibility-support-changed", onAccessibilityChange);
 	render();

@@ -252,10 +252,13 @@ export function DropdownMenuSubContent({
 	// panels touching, and -5 lines the submenu's first row up with the trigger.
 	sideOffset = 9,
 	alignOffset = -5,
+	portalContainer,
 	...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
+	portalContainer?: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>["container"];
+}) {
 	return (
-		<DropdownMenuPrimitive.Portal>
+		<DropdownMenuPrimitive.Portal container={portalContainer}>
 			<DropdownMenuPrimitive.SubContent
 				alignOffset={alignOffset}
 				sideOffset={sideOffset}

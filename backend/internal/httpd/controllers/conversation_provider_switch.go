@@ -20,12 +20,24 @@ import (
 )
 
 func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, false)
+}
+
+func (c *ConversationsController) freshSession(w http.ResponseWriter, r *http.Request) {
+	c.switchProviderRequest(w, r, true)
+}
+
+func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r *http.Request, resetContext bool) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 		return
 	}
 	var req ProviderSwitchRequest
 	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if resetContext && req.Message == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_EMPTY", "message text is required", nil)
 		return
 	}
 	// A message sent with the switch is checked before anything stops, so a
@@ -43,13 +55,21 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	// the client goes away (a restarted app); its retry of the message is a duplicate.
 	ctx, cancel := withoutClientCancel(r.Context())
 	defer cancel()
+	if resetContext && (strings.TrimSpace(message.ClientMessageID) == "" || strings.TrimSpace(message.ClientMessageID) != message.ClientMessageID) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MESSAGE_ID_REQUIRED", "client message id must be nonempty and have no surrounding whitespace", nil)
+		return
+	}
+	if resetContext {
+		req.IdempotencyKey = "fresh:" + message.ClientMessageID
+	}
 	request := domain.ProviderSwitchRequest{
+		ResetContext:  resetContext,
 		TargetHarness: domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
 		Model:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
-		QueueWhenBusy: req.QueueWhenBusy && req.Message != nil,
+		QueueWhenBusy: req.QueueWhenBusy,
 		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
 	warnings, err := c.checkSwitchPicks(ctx, &request)

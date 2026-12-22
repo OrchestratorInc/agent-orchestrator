@@ -29,6 +29,8 @@
 #   AO_INSTALL_BASE_URL  release download base, for mirrors and tests
 #                        (default: https://github.com/OrchestratorInc/agent-orchestrator/releases)
 #   AO_INSTALL_API_URL   release API base (default: https://api.github.com/repos/OrchestratorInc/agent-orchestrator)
+#   AO_INSTALL_NIGHTLY_PROBE_TIMEOUT   seconds per nightly asset check (default: 15)
+#   AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT  seconds for all nightly asset checks (default: 60)
 
 set -eu
 
@@ -39,6 +41,10 @@ REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orches
 API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
 HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
 BIN_DIR="${AO_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+NIGHTLY_PROBE_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_PROBE_TIMEOUT:-15}" | sed 's/^0*//')"
+NIGHTLY_LOOKUP_TIMEOUT="$(printf '%s' "${AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT:-60}" | sed 's/^0*//')"
+case "$NIGHTLY_PROBE_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_PROBE_TIMEOUT=15 ;; esac
+case "$NIGHTLY_LOOKUP_TIMEOUT" in ''|*[!0-9]*) NIGHTLY_LOOKUP_TIMEOUT=60 ;; esac
 # Absolute, so the printed `<bin>/ao setup` and PATH line work from any folder.
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$(pwd)/$BIN_DIR" ;; esac
 
@@ -132,9 +138,30 @@ fetch() { # url output
 	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
 	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
 }
-exists() { # url: a HEAD request, nothing downloaded
+exists() { # url [max_time]: a HEAD request, nothing downloaded
+	probe_max="${2:-$NIGHTLY_PROBE_TIMEOUT}"
+	connect_max="$probe_max"
+	[ "$connect_max" -le 20 ] || connect_max=20
+	probe_http=""
+	probe_rc=0
 	# shellcheck disable=SC2046 # as in fetch
-	run_child curl $(tls_only "$1") -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
+	run_child curl $(tls_only "$1") -sIL --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null -w '%{http_code}' "$1" >"$stage/probe.code" || probe_rc=$?
+	case "$1" in
+		file://*)
+			[ "$probe_rc" -ne 37 ] || return 22
+			return "$probe_rc"
+			;;
+	esac
+	if [ "$probe_rc" -ne 0 ]; then
+		return "$probe_rc"
+	fi
+	probe_code=""
+	[ -s "$stage/probe.code" ] && probe_code="$(cat "$stage/probe.code")"
+	case "$probe_code" in
+		2??) return 0 ;;
+		404) return 22 ;;
+		*) probe_http="$probe_code"; return 1 ;;
+	esac
 }
 # Signals the download and reaps it, so it neither keeps running nor lingers as a
 # zombie (a container without an init). One that ignores TERM is killed after 5 s.
@@ -228,10 +255,37 @@ api_digest() {
 newest_nightly() {
 	fetch "$API_URL/releases?per_page=30" "$stage/releases.json" || die "could not list releases from $API_URL"
 	tags="$(tr ',{}[]' '\n\n\n\n\n' < "$stage/releases.json" | sed -n 's/.*"tag_name": *"\([^"]*-nightly\.[^"]*\)".*/\1/p')"
+	deadline=$(( $(date +%s) + NIGHTLY_LOOKUP_TIMEOUT ))
+	probe_err=0
+	last_http=""
 	for tag in $tags; do
-		exists "$REPO_URL/download/$tag/$asset" && return 0
+		remaining=$(( deadline - $(date +%s) ))
+		if [ "$remaining" -le 0 ]; then
+			die "timed out looking up nightly release from $REPO_URL"
+		fi
+		probe_max="$NIGHTLY_PROBE_TIMEOUT"
+		[ "$remaining" -lt "$probe_max" ] && probe_max="$remaining"
+		rc=0
+		exists "$REPO_URL/download/$tag/$asset" "$probe_max" || rc=$?
+		case "$rc" in
+			0) return 0 ;;
+			22) ;;
+			*)
+				probe_err="$rc"
+				last_http="$probe_http"
+				break
+				;;
+		esac
 	done
-	die "no nightly release has $asset yet"
+	case "$probe_err" in
+		0) die "no nightly release has $asset yet" ;;
+		28) die "timed out looking up nightly release from $REPO_URL" ;;
+		*)
+			if [ -n "$last_http" ]; then
+				die "could not check nightly release at $REPO_URL (HTTP $last_http)"
+			fi
+			die "could not check nightly release at $REPO_URL (curl exited $probe_err)" ;;
+	esac
 }
 
 if [ -n "$bundle" ]; then
@@ -581,18 +635,6 @@ EOF
 done
 
 
-# --- running daemon ---------------------------------------------------------
-if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
-	# Under `ao service`, a clean `ao stop` stays stopped; reinstalling the service restarts it.
-	restart="ao stop, then ao serve"
-	for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
-		"${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/agent-orchestrator-serve*.service; do
-		[ -f "$f" ] && restart="ao service install (it restarts the service)" && break
-	done
-	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: $restart"
-fi
-
-# --- next steps -------------------------------------------------------------
 # A path as the user would type it: as is when it is plain, else single-quoted.
 sh_quote() {
 	case "$1" in
@@ -600,7 +642,6 @@ sh_quote() {
 		*) printf '%s' "$1" ;;
 	esac
 }
-ao_cmd=ao
 # Compare folders by their resolved path, so `~/.local/bin/` or a linked HOME match.
 real_dir() { (cd -P "$1" 2>/dev/null && pwd -P); }
 bin_real="$(real_dir "$BIN_DIR")"
@@ -612,34 +653,48 @@ done
 IFS="$old_ifs"
 found="$(command -v ao 2>/dev/null || true)"
 [ -z "$found" ] || [ "$(real_dir "$(dirname "$found")")/ao" != "$bin_real/ao" ] || found="$BIN_DIR/ao"
-if [ "$link" != "$BIN_DIR/ao" ]; then
-	ao_cmd="$link"
-elif ! "$on_path"; then
-	ao_cmd="$link"
-	shell_name="$(basename "${SHELL:-sh}")"
-	case "$shell_name" in
-		zsh) rc="$HOME/.zshrc" ;;
-		bash) rc="$HOME/.bashrc" ;;
-		fish) rc="$HOME/.config/fish/config.fish" ;;
-		*) rc="$HOME/.profile" ;;
-	esac
-	warn "$BIN_DIR is not on your PATH. Add it for new shells:"
-	if [ "$shell_name" = fish ]; then
-		printf '    fish_add_path %s\n' "$(sh_quote "$BIN_DIR")" >&2
-	else
-		# shellcheck disable=SC2016 # $PATH is meant literally: it is expanded when the rc file runs.
-		printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
+ao_cmd=ao
+if [ "$link" != "$BIN_DIR/ao" ] || ! "$on_path" || { [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; }; then
+	ao_cmd="$(sh_quote "$link")"
+fi
+
+# --- running daemon ---------------------------------------------------------
+if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
+	# Under `ao service`, a clean `ao stop` stays stopped; reinstalling the service restarts it.
+	restart="$ao_cmd stop, then $ao_cmd serve"
+	for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
+		"${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/agent-orchestrator-serve*.service; do
+		[ -f "$f" ] && restart="$ao_cmd service install (it restarts the service)" && break
+	done
+	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: $restart"
+fi
+
+# --- next steps -------------------------------------------------------------
+if [ "$link" = "$BIN_DIR/ao" ]; then
+	if ! "$on_path"; then
+		shell_name="$(basename "${SHELL:-sh}")"
+		case "$shell_name" in
+			zsh) rc="$HOME/.zshrc" ;;
+			bash) rc="$HOME/.bashrc" ;;
+			fish) rc="$HOME/.config/fish/config.fish" ;;
+			*) rc="$HOME/.profile" ;;
+		esac
+		warn "$BIN_DIR is not on your PATH. Add it for new shells:"
+		if [ "$shell_name" = fish ]; then
+			printf '    fish_add_path %s\n' "$(sh_quote "$BIN_DIR")" >&2
+		else
+			# shellcheck disable=SC2016 # $PATH is meant literally: it is expanded when the rc file runs.
+			printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
+		fi
+	elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
+		warn "another ao comes first on your PATH: $found. Use $ao_cmd, or put $BIN_DIR earlier on PATH."
 	fi
-elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
-	ao_cmd="$link"
-	warn "another ao comes first on your PATH: $found. Use $link, or put $BIN_DIR earlier on PATH."
 fi
 
 # Sessions run in git worktrees; the package brings its own Node and tmux, not git.
 command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"
-[ "$ao_cmd" = ao ] || ao_cmd="$(sh_quote "$ao_cmd")"
 printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
 printf 'It starts the daemon, picks your coding agent and registers the project.\n'
 printf 'Then hand it work:  %s task start "<what to do>" --wait\n' "$ao_cmd"

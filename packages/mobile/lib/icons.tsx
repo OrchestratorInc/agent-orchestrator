@@ -26,6 +26,7 @@ import CornerDownRight from "lucide-react-native/icons/corner-down-right";
 import Delete from "lucide-react-native/icons/delete";
 import Disc from "lucide-react-native/icons/disc";
 import CloudDownload from "lucide-react-native/icons/cloud-download";
+import Download from "lucide-react-native/icons/download";
 import PenLine from "lucide-react-native/icons/pen-line";
 import File from "lucide-react-native/icons/file";
 import FileText from "lucide-react-native/icons/file-text";
@@ -90,6 +91,24 @@ import Info from "lucide-react-native/icons/info";
 import CircleX from "lucide-react-native/icons/circle-x";
 import User from "lucide-react-native/icons/user";
 import WifiOff from "lucide-react-native/icons/wifi-off";
+// The timeline's step marks (see stepGlyph in chat/stepGlyph.ts).
+import FolderOpen from "lucide-react-native/icons/folder-open";
+import FileSearch from "lucide-react-native/icons/file-search";
+import CircleDot from "lucide-react-native/icons/circle-dot";
+import Tag from "lucide-react-native/icons/tag";
+import FolderPlus from "lucide-react-native/icons/folder-plus";
+import FilePlus from "lucide-react-native/icons/file-plus";
+import FilePen from "lucide-react-native/icons/file-pen";
+import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
+import FlaskConical from "lucide-react-native/icons/flask-conical";
+import Package from "lucide-react-native/icons/package";
+import Hammer from "lucide-react-native/icons/hammer";
+import Paintbrush from "lucide-react-native/icons/paintbrush";
+import Box from "lucide-react-native/icons/box";
+import Database from "lucide-react-native/icons/database";
+import Cloud from "lucide-react-native/icons/cloud";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
+import Bot from "lucide-react-native/icons/bot";
 import X from "lucide-react-native/icons/x";
 import { useTheme } from "./ThemeProvider";
 
@@ -125,6 +144,7 @@ export const glyphs = {
 	"corner-down-right": CornerDownRight,
 	"delete": Delete,
 	"disc": Disc,
+	"download": Download,
 	"download-cloud": CloudDownload,
 	"edit-3": PenLine,
 	"external-link": ExternalLink,
@@ -189,6 +209,23 @@ export const glyphs = {
 	"wifi-off": WifiOff,
 	"x": X,
 	"x-circle": CircleX,
+	"folder-open": FolderOpen,
+	"file-search": FileSearch,
+	"circle-dot": CircleDot,
+	"tag": Tag,
+	"folder-plus": FolderPlus,
+	"file-plus": FilePlus,
+	"file-pen": FilePen,
+	"arrow-right-left": ArrowRightLeft,
+	"flask-conical": FlaskConical,
+	"package": Package,
+	"hammer": Hammer,
+	"paintbrush": Paintbrush,
+	"box": Box,
+	"database": Database,
+	"cloud": Cloud,
+	"square-terminal": SquareTerminal,
+	"bot": Bot,
 } as const;
 
 export type FeatherIconName = keyof typeof glyphs;

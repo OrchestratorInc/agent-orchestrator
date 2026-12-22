@@ -24,11 +24,14 @@ export const aoBridge: AoBridge =
 			start: async () => false,
 			stop: async () => undefined,
 			cancel: async () => undefined,
+			authorize: async () => ({ granted: true }),
 			onEvent: () => () => undefined,
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
+			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");
@@ -63,6 +66,8 @@ export const aoBridge: AoBridge =
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onOpenSettingsShortcut: () => () => undefined,
 			onPreviousSessionShortcut: () => () => undefined,
 			onNextSessionShortcut: () => () => undefined,
@@ -107,6 +112,9 @@ export const aoBridge: AoBridge =
 					window.removeEventListener("blur", onBlur);
 				};
 			},
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -279,6 +287,7 @@ export const aoBridge: AoBridge =
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -389,6 +398,7 @@ export const aoBridge: AoBridge =
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			detachAgentTabs: async (viewId: string) => ({ viewId, activeTabId: "", tabs: [] }),
 			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId) => ({ viewId, profileId: null, temporary: true }),
@@ -449,6 +459,7 @@ export const aoBridge: AoBridge =
 			usage: async () => ({ sessions: [] }),
 			delete: async () => ({}),
 			setDefault: async () => undefined,
+			hasSiteData: async () => true,
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
@@ -471,6 +482,7 @@ export const aoBridge: AoBridge =
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -541,8 +553,11 @@ export const aoBridge: AoBridge =
 			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
-			setComputerUseTarget: async () => { throw new Error("remote hosts need the desktop app"); },
+			setLend: async () => { throw new Error("remote hosts need the desktop app"); },
+			startMove: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
+			onLendChanged: () => () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
@@ -551,7 +566,9 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => undefined,
+			signOut: async () => true,
+			finishPaneSplit: async () => undefined,
+			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {
@@ -565,6 +582,9 @@ export const aoBridge: AoBridge =
 				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
@@ -592,5 +612,6 @@ export const aoBridge: AoBridge =
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 	} satisfies AoBridge);

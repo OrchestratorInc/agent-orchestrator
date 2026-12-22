@@ -3,6 +3,7 @@ package skillassets
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -166,7 +167,9 @@ func TestEmbeddedSetupGuidanceStartsOrchestratorAndHandsOffInApp(t *testing.T) {
 		"Resume one marked `[exited]`",
 		"ao project set-config <project-id> --default-branch <branch>",
 		"ao session resume-agent <id>",
-		"do not give them `ao` commands to run",
+		"give them an `ao` command only when `command -v ao` finds one",
+		"run `ao skills install`",
+		"Run `ao login`",
 		"ao://sessions/{project-id}/{session-id}",
 	} {
 		if !strings.Contains(text, required) {
@@ -315,8 +318,11 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	guidance := strings.Join(strings.Fields(string(body)), " ")
 	for _, want := range []string{
 		"working material, not deliverables",
-		"Do not attach them unless requested or needed to explain an actionable failure",
-		"Summarize validation in the report note",
+		"Register evidence only when the user explicitly requests it as a deliverable",
+		"An orchestrator instruction counts as a user request only when it says the human asked",
+		"needed to explain an actionable failure",
+		"`ao artifact ls <session> --json` for a file with",
+		"attach it with `--artifact` without registering it",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 	} {
@@ -362,7 +368,7 @@ func TestArtifactGuidanceTreatsIterationAsRevision(t *testing.T) {
 		"register it once, and add each round to it",
 		"A before/after the user asked to see but not keep goes in the chat thread",
 		"A terminal session has no thread, so it uses the one comparison page above.",
-		"Review visuals nobody asked to see go in the system temp directory",
+		"Keep internal review visuals in the system temp directory",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
@@ -381,7 +387,7 @@ func TestArtifactGuidanceUsesPathsThatWorkInLocalSessions(t *testing.T) {
 		t.Fatal("artifact guidance names a variable local sessions do not set")
 	}
 	guidance := strings.Join(strings.Fields(string(body)), " ")
-	for _, want := range []string{"ao artifact add report.html", "`artifact: true` in `html_render`"} {
+	for _, want := range []string{"embed small assets and use relative links for large media", "ao artifact add report.html", "`artifact: true` in `html_render`"} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
 		}
@@ -428,5 +434,28 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	}
 	if _, err := InstallManaged(skills); err == nil {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
+}
+
+func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
+	body, err := files.ReadFile("using-ao/orchestrator-v2.md")
+	if err != nil {
+		t.Fatalf("read orchestrator-v2.md: %v", err)
+	}
+	text := string(body)
+	for _, link := range regexp.MustCompile(`\]\((commands/[a-z-]+\.md)\)`).FindAllStringSubmatch(text, -1) {
+		if _, err := files.ReadFile("using-ao/" + link[1]); err != nil {
+			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
+		}
+	}
+	for _, want := range []string{"`spawn`", "`subagent`", "`send`", "`session`", "`follow-up`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("orchestrator-v2.md is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "| `wake`", "commands/setup.md", "commands/device.md", "commands/task.md"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
+		}
 	}
 }

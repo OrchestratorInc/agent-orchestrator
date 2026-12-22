@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 
 // dev:web (VITE_NO_ELECTRON=1) serves lib/mock-data.ts. Use stable session URLs
 // so fixture title changes do not prevent these tests from reaching Reviews.
@@ -9,7 +9,7 @@ test("the Reviews tab renders the reviewer and the PR's comments for a session t
 
 	const inspector = await openInspector(page);
 
-	await inspector.getByRole("tab", { name: "Reviews" }).click();
+	await openInspectorPanel(page, "reviews");
 
 	await expect(inspector.getByText("Reviews start once the worker opens a pull request.")).toHaveCount(0);
 	await expect(inspector.getByRole("button", { name: /Select reviewer agent/ })).toBeVisible();
@@ -25,7 +25,7 @@ test("the Reviews tab says where reviews start for a worker with no PR yet", asy
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 
 	const inspector = await openInspector(page);
-	await inspector.getByRole("tab", { name: "Reviews" }).click();
+	await openInspectorPanel(page, "reviews");
 	await expect(inspector.getByText("Reviews start once the worker opens a pull request.")).toBeVisible();
 	await expect(inspector.getByRole("button", { name: "Review now" })).toBeDisabled();
 });
@@ -38,7 +38,7 @@ test("reviewer controls and comment rows fit the inspector at minimum width", as
 	await page.goto("/#/projects/ao-demo/sessions/demo-needs-input");
 
 	const inspector = await openInspector(page);
-	await inspector.getByRole("tab", { name: "Reviews" }).click();
+	await openInspectorPanel(page, "reviews");
 
 	const reviewerSelect = inspector.getByRole("button", { name: /Select reviewer agent/ });
 	const reviewNow = inspector.getByRole("button", { name: "Review now" });
