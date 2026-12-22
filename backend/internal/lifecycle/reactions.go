@@ -304,7 +304,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}()
 	// Whether every nudge condition was read, kept before a needs-input session
 	// discards the policy error: an unread condition must not prune its hold.
-	builtAll := buildErr == nil && ciPolicyErr == nil && discussionErr == nil
+	commentsRead := buildErr == nil && discussionErr == nil
+	builtAll := commentsRead && ciPolicyErr == nil
 	if needsInput {
 		ciPolicyErr, discussionErr = nil, nil
 	} else if buildErr != nil {
@@ -388,8 +389,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// The session's flush sends these with its other PRs' feedback and any
 	// "review done" notice, which goes after the comments it reports on.
-	m.recordReviewFeedback(id, o.URL, nudges, exited, buildErr == nil)
-	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges); err != nil {
+	if err := m.queueFeedback(ctx, id, o.URL, ident, nudges, exited, commentsRead); err != nil {
 		return err
 	}
 	// Surface deferred policy/parent-stack read errors only after independent

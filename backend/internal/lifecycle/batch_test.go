@@ -793,6 +793,17 @@ type wakeHookStore struct {
 	*fakeStore
 	listCommentsErr error
 	onListComments  func()
+	afterGetSession func(domain.SessionRecord)
+}
+
+func (s *wakeHookStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, ok, err := s.fakeStore.GetSession(ctx, id)
+	if err == nil && ok && s.afterGetSession != nil {
+		fn := s.afterGetSession
+		s.afterGetSession = nil
+		fn(rec)
+	}
+	return rec, ok, err
 }
 
 func (s *wakeHookStore) ListPRComments(ctx context.Context, prURL string) ([]domain.PullRequestComment, error) {
@@ -936,6 +947,123 @@ func TestWakeForReviewGuardsConcurrentUpdatesAndReadErrors(t *testing.T) {
 		}
 		if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "fix this") {
 			t.Fatalf("want review delivered after read error clears, got %q", got)
+		}
+	})
+
+	t.Run("earlier idle snapshot does not clear a newer wake arm", func(t *testing.T) {
+		m, st, msg := newManager()
+		hs := &wakeHookStore{fakeStore: st}
+		m.store = hs
+		m.SetBatchWindow(time.Hour)
+		stopBatchTimer(t, m, "mer-1")
+
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		wakes := 0
+		m.SetAgentWaker(wakeWith(st, &wakes, nil))
+
+		hs.afterGetSession = func(domain.SessionRecord) {
+			st.sessions["mer-1"] = exitedChat("mer-1")
+			st.comments["pr1"] = []domain.PullRequestComment{comment("1", "arrived after exit")}
+			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+				t.Errorf("concurrent ApplyPRObservation: %v", err)
+			}
+		}
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 1 {
+			t.Fatalf("wakes = %d, want 1", wakes)
+		}
+		if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "arrived after exit") {
+			t.Fatalf("want feedback delivered after wake, got %q", got)
+		}
+	})
+
+	t.Run("failed wake from an older generation does not spend a newer wake budget", func(t *testing.T) {
+		m, st, _ := newManager()
+		now := time.Now()
+		m.clock = func() time.Time { return now }
+		m.SetBatchWindow(time.Hour)
+		stopBatchTimer(t, m, "mer-1")
+
+		st.sessions["mer-1"] = exitedChat("mer-1")
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "old review")}
+		wakes := 0
+		m.SetAgentWaker(func(_ context.Context, _ domain.SessionID) error {
+			wakes++
+			if wakes == 1 {
+				st.comments["pr1"] = append(st.comments["pr1"], comment("2", "newer review"))
+				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+					t.Errorf("concurrent ApplyPRObservation: %v", err)
+				}
+			}
+			return errors.New("usage limited")
+		})
+
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.flushFeedback(ctx, "mer-1"); err == nil {
+			t.Fatal("first wake should fail")
+		}
+		m.batch.mu.Lock()
+		sb := m.batch.sessions["mer-1"]
+		gotWakes, gotAfter := sb.wakes, sb.wakeAfter
+		m.batch.mu.Unlock()
+		if gotWakes != 0 || !gotAfter.IsZero() {
+			t.Fatalf("new generation bookkeeping tainted: wakes = %d, wakeAfter = %v; want 0 and zero", gotWakes, gotAfter)
+		}
+	})
+
+	t.Run("comment-only discussion review wakes exited agent and stops on PR close", func(t *testing.T) {
+		m, st, msg := newManager()
+		now := time.Now().UTC()
+		m.clock = func() time.Time { return now }
+		rec := exitedChat("mer-1")
+		rec.CreatedAt = now.Add(-time.Hour)
+		rec.TerminateOnPRMerge = false
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1"}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{
+			ID:               "r-comment",
+			Author:           "alice",
+			State:            domain.ReviewNone,
+			Body:             "please rename this helper",
+			SubmittedAt:      now.Add(time.Minute),
+			AutoInjectReview: true,
+		}}
+		wakes := 0
+		wakeErr := errors.New("usage limited")
+		m.SetAgentWaker(func(_ context.Context, id domain.SessionID) error {
+			wakes++
+			if wakeErr != nil {
+				return wakeErr
+			}
+			r := st.sessions[id]
+			r.Activity.State = domain.ActivityIdle
+			st.sessions[id] = r
+			return nil
+		})
+
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err == nil {
+			t.Fatal("failed wake for comment-only review should surface")
+		}
+		if wakes != 1 {
+			t.Fatalf("wakes = %d, want 1", wakes)
+		}
+
+		// Closing the PR in the store stops retries even for multi-colon discussion keys.
+		st.prs["mer-1"][0].Closed = true
+		now = now.Add(agentWakeRetryDelay)
+		if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if wakes != 1 || len(msg.sent()) != 0 {
+			t.Fatalf("wakes = %d, sent = %q; want no retry after PR closed", wakes, msg.sent())
 		}
 	})
 }
