@@ -1,6 +1,7 @@
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { resumeSessionAgent } from "../api";
 import type { ServerConfig } from "../config";
 import {
@@ -180,7 +181,7 @@ export function useConnectorRequests({
 
 	const need = useCallback(() => {
 		const cfg = configRef.current;
-		if (!cfg) throw new Error("This phone is not connected to the machine.");
+		if (!cfg) throw new AoError("MACHINE_NOT_CONNECTED", "This phone is not connected to the machine.");
 		return cfg;
 	}, []);
 
