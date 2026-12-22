@@ -1,5 +1,5 @@
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -1883,6 +1883,32 @@ describe("controller recovery", () => {
 		});
 	});
 
+	it("switches stale merged chat records to archived when resume reports termination", async () => {
+		const client = new QueryClient();
+		apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+		const session = { id: "ao-1", status: "merged", isTerminated: false };
+		const stale = [{ sessions: [session] }];
+		client.setQueryData(workspaceQueryKey, stale);
+		client.setQueryData(["session", session.id], session);
+		const pending = deferred<typeof session>();
+		const read = client.fetchQuery({ queryKey: ["session", session.id], queryFn: () => pending.promise, staleTime: 0 }).catch(() => undefined);
+		postMock.mockResolvedValueOnce({ error: { code: "SESSION_TERMINATED", message: "Session is terminated" }, response: { status: 409 } });
+		const { result } = renderHook(() => {
+			useQuery({ queryKey: workspaceQueryKey, queryFn: async () => stale, staleTime: Infinity });
+			return useConversationCommands(session.id);
+		}, {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => {
+			await expect(result.current.resumeAgent()).rejects.toMatchObject({ code: "SESSION_TERMINATED" });
+		});
+		pending.resolve(session);
+		await read;
+		const archived = { ...session, isTerminated: true };
+		expect(client.getQueryData(workspaceQueryKey)).toEqual([{ sessions: [archived] }]);
+		expect(client.getQueryData(["session", session.id])).toEqual(archived);
+	});
+
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
 		postMock.mockResolvedValue({ data: {}, error: undefined, response: { status: 200 } });
 
@@ -2394,7 +2420,7 @@ describe("toSnapshot", () => {
 		if (expectedAction) expect(item.inputResponse?.content).toEqual(content);
 	});
 
-	it("keeps the sender's clientMessageId on a user message so its echo can be matched", () => {
+	it("keeps the client ID and routing when a queued message replaces its echo", () => {
 		const snapshot = toSnapshot({
 			conversationId: "c1",
 			sessionId: "s1",
@@ -2402,7 +2428,7 @@ describe("toSnapshot", () => {
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 1,
-			turns: [],
+			turns: [{ id: "t1", state: "queued", requestedAt: "2026-10-08T00:00:00Z", switchTo: "codex", resetContext: true }],
 			messages: [
 				{
 					kind: "message",
@@ -2424,6 +2450,7 @@ describe("toSnapshot", () => {
 
 		const message = snapshot.items.find((item) => item.kind === "message");
 		expect(message).toMatchObject({ id: "m1", clientMessageId: "client-1" });
+		expect(snapshot.turns[0]).toMatchObject({ id: "t1", switchTo: "codex", resetContext: true });
 	});
 });
 

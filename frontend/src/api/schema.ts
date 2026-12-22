@@ -1413,6 +1413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cloud-spawns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a session a Cloud session asked for */
+        post: operations["cloudSpawnSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/computer-use/agent-tools": {
         parameters: {
             query?: never;
@@ -8350,6 +8367,11 @@ export interface components {
             partSize: number;
             parts: components["schemas"]["ArtifactSnapshotPart"][];
         };
+        ArtifactTotals: {
+            /** Format: int64 */
+            bytes: number;
+            files: number;
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -8915,6 +8937,27 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudSpawnOrigin: {
+            name: string;
+            projectName: string;
+            sessionId: string;
+        };
+        CloudSpawnRequest: {
+            branch?: string;
+            clientRequestId?: string;
+            displayName?: string;
+            effort?: string;
+            harness?: string;
+            /** @enum {string} */
+            kind?: "worker" | "orchestrator";
+            /** @enum {string} */
+            mode?: "chat" | "tui";
+            model?: string;
+            origin: components["schemas"]["CloudSpawnOrigin"];
+            projectId: string;
+            prompt?: string;
+            walled: boolean;
         };
         CloudSuggestionConfig: {
             batteryLowPct: number;
@@ -9956,6 +9999,7 @@ export interface components {
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
             chatProviderPreserved: boolean;
+            cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
             createdAt: string;
             displayName?: string;
@@ -10615,6 +10659,7 @@ export interface components {
         DelegateTaskResponse: {
             ok: boolean;
             orchestratorId?: string;
+            session?: components["schemas"]["ControllersSessionView"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {
@@ -10768,6 +10813,12 @@ export interface components {
             /** Format: date-time */
             lastActivityAt: string;
             state: string;
+        };
+        DomainCloudOrigin: {
+            name: string;
+            projectName: string;
+            sessionId: string;
+            walled: boolean;
         };
         DomainConversationBatchedDelivery: {
             deliveredWithTurnId: string;
@@ -11550,6 +11601,8 @@ export interface components {
             sourceLabel?: string;
         };
         MoveExportResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             changes: number;
             handoffNote: string;
             manifest: components["schemas"]["MoveManifest"];
@@ -11590,6 +11643,8 @@ export interface components {
             wip: boolean;
         };
         MovePreviewResponse: {
+            /** @description The session's artifact files, which stay on this computer. Absent when they cannot be read. */
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             changes: components["schemas"]["MoveChange"][];
             /** @description The repository's default branch: the project's configured one, else origin's. Absent when neither is known. */
@@ -11945,6 +12000,7 @@ export interface components {
         };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
+            currentRepoKey?: string;
             folderMissing: boolean;
             id: string;
             identity?: components["schemas"]["OrchestratorIdentityView"];
@@ -12612,6 +12668,7 @@ export interface components {
             branchNaming?: boolean;
             branchState?: components["schemas"]["SessionBranchState"];
             chatProviderPreserved: boolean;
+            cloudOrigin?: components["schemas"]["DomainCloudOrigin"];
             /** Format: date-time */
             createdAt: string;
             displayName?: string;
@@ -13137,8 +13194,10 @@ export interface components {
         };
         SessionTransfer: {
             archive?: components["schemas"]["DomainSessionTransferArchive"];
+            artifacts?: components["schemas"]["ArtifactTotals"];
             branch: string;
             bundle?: boolean;
+            currentRepoKey?: string;
             displayName?: string;
             effort?: string;
             effortPinned?: boolean;
@@ -19994,6 +20053,66 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cloudSpawnSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSpawnRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

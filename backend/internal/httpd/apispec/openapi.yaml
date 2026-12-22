@@ -4134,6 +4134,49 @@ paths:
       summary: Check whether the desktop browser runtime is connected for a session
       tags:
       - browser
+  /api/v1/cloud-spawns:
+    post:
+      operationId: cloudSpawnSession
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloudSpawnRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpawnSessionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Start a session a Cloud session asked for
+      tags:
+      - sessions
   /api/v1/computer-use/agent-tools:
     get:
       operationId: listComputerUseAgentTools
@@ -25282,6 +25325,17 @@ components:
       - partSize
       - parts
       type: object
+    ArtifactTotals:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        files:
+          type: integer
+      required:
+      - files
+      - bytes
+      type: object
     ArtifactVersionResponse:
       properties:
         content:
@@ -26668,6 +26722,65 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudSpawnOrigin:
+      properties:
+        name:
+          maxLength: 200
+          type: string
+        projectName:
+          maxLength: 200
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - sessionId
+      - name
+      - projectName
+      type: object
+    CloudSpawnRequest:
+      properties:
+        branch:
+          type: string
+        clientRequestId:
+          maxLength: 128
+          type: string
+        displayName:
+          maxLength: 100
+          type: string
+        effort:
+          maxLength: 32
+          type: string
+        harness:
+          type: string
+        kind:
+          enum:
+          - worker
+          - orchestrator
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        model:
+          maxLength: 256
+          type: string
+        origin:
+          $ref: '#/components/schemas/CloudSpawnOrigin'
+        projectId:
+          type: string
+        prompt:
+          maxLength: 102400
+          type: string
+        walled:
+          type: boolean
+      required:
+      - projectId
+      - walled
+      - origin
       type: object
     CloudSuggestionConfig:
       properties:
@@ -29113,6 +29226,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string
@@ -30915,6 +31030,8 @@ components:
           type: boolean
         orchestratorId:
           type: string
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
         workerId:
           type: string
       required:
@@ -31314,6 +31431,22 @@ components:
       required:
       - state
       - lastActivityAt
+      type: object
+    DomainCloudOrigin:
+      properties:
+        name:
+          type: string
+        projectName:
+          type: string
+        sessionId:
+          type: string
+        walled:
+          type: boolean
+      required:
+      - sessionId
+      - name
+      - projectName
+      - walled
       type: object
     DomainConversationBatchedDelivery:
       properties:
@@ -33380,6 +33513,10 @@ components:
       type: object
     MoveExportResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         changes:
           type: integer
         handoffNote:
@@ -33489,6 +33626,10 @@ components:
       type: object
     MovePreviewResponse:
       properties:
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
+          description: The session's artifact files, which stay on this computer.
+            Absent when they cannot be read.
         branch:
           type: string
         changes:
@@ -34360,6 +34501,8 @@ components:
           items:
             $ref: '#/components/schemas/AutoSpawnPause'
           type: array
+        currentRepoKey:
+          type: string
         folderMissing:
           type: boolean
         id:
@@ -36014,6 +36157,8 @@ components:
           $ref: '#/components/schemas/SessionBranchState'
         chatProviderPreserved:
           type: boolean
+        cloudOrigin:
+          $ref: '#/components/schemas/DomainCloudOrigin'
         createdAt:
           format: date-time
           type: string
@@ -37448,10 +37593,14 @@ components:
       properties:
         archive:
           $ref: '#/components/schemas/DomainSessionTransferArchive'
+        artifacts:
+          $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
         bundle:
           type: boolean
+        currentRepoKey:
+          type: string
         displayName:
           type: string
         effort:

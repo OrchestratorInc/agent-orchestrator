@@ -53,6 +53,22 @@ address all pending ones, push once, and resolve the threads you fixed. With
 several PRs, look at every failure and comment first, then order the work by
 blockers, stack order, failing scope, and user priority.
 
+## Admin merge
+
+Only when the human explicitly requests an admin merge and project rules allow
+it, verify their conditions (including any CI and review requirements) on the
+current head of the tracked PR. For a squash merge, run
+
+```sh
+ao pr merge <number> --url <pr-url> --expected-head-sha <verified-sha> --admin
+```
+
+This is a merge request, not a dry run. It checks the same access as the desktop
+app before requesting a direct merge. GitHub's repository role, review decision
+or admin flag alone can be misleading. The provider still enforces its rules.
+If access is unconfirmed or the merge fails, stop and report the blocker.
+Never self-approve or retry through another account.
+
 ## Reviewing someone else's
 
 1. Claim it with `ao session claim-pr <pr-ref> --no-takeover --review`. This first

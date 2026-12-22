@@ -74,3 +74,10 @@ func SetWriteSnapshotRefs(fn func(context.Context, string, string, ...string) er
 	writeSnapshotRefs = fn
 	return func() { writeSnapshotRefs = previous }
 }
+
+// QueuedSwitchDeferred reports when the drain has reached the cleanup barrier.
+func (c *Controller) QueuedSwitchDeferred() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queuedSwitchDeferred
+}
