@@ -5530,6 +5530,8 @@
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
 	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "Запуск бокового чата…",
+	"sideChat.openLimit": "Здесь уже открыто столько боковых чатов, сколько может хранить эта сессия. Удалите ненужный и откройте новый.",
+	"sideChat.waitingForAnother": "Ожидание завершения другого бокового чата",
 	"sideChat.openingSideChat": "Открытие дополнительного чата…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Ваш черновик остаётся в этой ветке. Попробуйте загрузить её снова или вернитесь в основной чат, пока подключение восстанавливается автоматически.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Подготовка отдельной ветки. Вы можете продолжать работу в основном чате.",

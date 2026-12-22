@@ -530,6 +530,44 @@ describe("side panel navigation and recovery", () => {
 		remove.mockResolvedValue({});
 	});
 
+	it.each([
+		["keeps loaded history when a tab is chosen again", "latest", true, true],
+		["drops loaded history a returning tab cannot join without a gap", "much-later", true, false],
+		["drops loaded history the open tab cannot join without a gap", "much-later", false, false],
+	])("%s", async (_name, newest, leaves, kept) => {
+		const normalGet = get.getMockImplementation()!;
+		let latest = "latest";
+		const page = (id: string, name: string, second: number, hasMore: boolean) => ({ data: { snapshot: {
+			side: panelSides.find((side) => side.id === id), activities: [], hasMore,
+			turns: [{ id: `${id}-${name}`, state: "completed", createdAt: `2026-01-01T00:00:0${second}Z` }],
+			messages: [{ id: `${id}-${name}-message`, turnId: `${id}-${name}`, role: "assistant", text: `${name} answer ${id}`, revision: 1, sequence: second, createdAt: `2026-01-01T00:00:0${second}Z` }],
+		} } });
+		get.mockImplementation(async (path, options) => {
+			if (!path.endsWith("/{sideId}")) return normalGet(path, options);
+			const id = options.params.path.sideId;
+			return options.params.query?.before ? page(id, "older", 1, false) : page(id, latest, latest === "latest" ? 2 : 3, true);
+		});
+		await act(async () => { render(<SidePanelHarness />); });
+		await userEvent.click(await screen.findByRole("button", { name: "Load earlier messages" }));
+		await screen.findByText("older answer side");
+		if (leaves) {
+			await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+			await screen.findByText("latest answer other");
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+		}
+		latest = newest;
+		const reads = get.mock.calls.length;
+		if (leaves) await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		else act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		await waitFor(() => expect(get.mock.calls.slice(reads).some(([path]) => path.endsWith("/{sideId}"))).toBe(true));
+		await screen.findByText(`${newest} answer side`);
+		if (kept) expect(screen.getByText("older answer side")).toBeInTheDocument();
+		else {
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
+		}
+	});
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
 		const pending = new Map<string, (value: object) => void>();

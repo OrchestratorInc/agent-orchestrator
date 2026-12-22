@@ -5309,6 +5309,8 @@
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
 	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "사이드 채팅 시작 중…",
+	"sideChat.openLimit": "이 세션에서 유지할 수 있는 만큼 사이드 채팅이 이미 열려 있습니다. 필요 없는 채팅을 삭제한 후 새로 여세요.",
+	"sideChat.waitingForAnother": "다른 사이드 채팅이 끝나기를 기다리는 중",
 	"sideChat.openingSideChat": "Opening side chat…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Your draft stays in this thread. Try loading it again, or return to the main chat while the connection retries automatically.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Preparing this separate thread. You can keep working in the main chat.",

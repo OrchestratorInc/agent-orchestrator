@@ -2713,7 +2713,7 @@ export interface paths {
         /** @description The caller's open side chats in the session. A side chat is a private conversation with a second copy of the session's agent, running in the session's own sandbox. Only the person who started it sees it; another participant's side chats are never listed. */
         get: operations["listSideChats"];
         put?: never;
-        /** @description Opens a side chat. Nothing starts in the sandbox until its first message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's sideChats.available is false, and with 409 SIDE_CHAT_LIMIT when the caller already has the most open side chats a session allows. */
+        /** @description Opens a side chat on the model and reasoning effort the session is using now; a later pick in either changes only that one. Nothing starts in the sandbox until its first message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's sideChats.available is false, and with 409 SIDE_CHAT_LIMIT when the caller already has the most open side chats a session allows. */
         post: operations["createSideChat"];
         delete?: never;
         options?: never;
@@ -2754,7 +2754,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description One side chat's events after a sequence. They are session events, but only this route serves them: the session's chat-events and event stream never carry them. */
+        /** @description One side chat's events after a sequence, as JSON or, with Accept text/event-stream, as a replay after `after` followed by a live stream. They are session events, but only this route serves them: the session's chat-events and event stream never carry them. */
         get: operations["listSideChatEvents"];
         put?: never;
         post?: never;
@@ -10477,7 +10477,10 @@ export interface components {
          *     attachments, clientMessageId and authorUserId for a message; text and
          *     itemId for assistant text; activity for an activity; requestId,
          *     summary and decisions for an approval; error or reason for a turn
-         *     that did not complete. side_chat.state carries state, contextMode,
+         *     that did not complete. side_chat.turn_waiting says a queued turn
+         *     waits because the session already runs as many side chats as it may
+         *     (reason running_limit, and limit); it starts by itself once one of
+         *     them finishes. side_chat.state carries state, contextMode,
          *     errorMessage and rebuilt (true when the conversation was started
          *     again from its recorded history).
          *      */
@@ -10486,7 +10489,7 @@ export interface components {
             /** Format: int64 */
             sequence: number;
             /** @enum {string} */
-            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
+            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_waiting" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
             payload: {
                 [key: string]: unknown;
             };
@@ -17791,6 +17794,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SideChatEventPage"];
+                    "text/event-stream": string;
                 };
             };
             default: components["responses"]["Error"];

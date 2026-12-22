@@ -5304,6 +5304,8 @@
 	"sideChat.tooManyAttachments": "A side chat message can carry up to {{max}} files.",
 	"sideChat.receiptNotSaved": "Could not save this question on this device, so it was not sent. Try again.",
 	"sideChat.starting": "Yan sohbet başlatılıyor…",
+	"sideChat.openLimit": "Burada bu oturumun tutabileceği kadar yan sohbet açık. Artık ihtiyacınız olmayan birini silin, ardından yenisini açın.",
+	"sideChat.waitingForAnother": "Başka bir yan sohbetin bitmesi bekleniyor",
 	"sideChat.openingSideChat": "Yan sohbet açılıyor…",
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Taslağınız bu konuşmada kalır. Yeniden yüklemeyi deneyin veya bağlantı otomatik olarak yeniden denenirken ana sohbete dönün.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Bu ayrı konuşma hazırlanıyor. Ana sohbette çalışmaya devam edebilirsiniz.",
