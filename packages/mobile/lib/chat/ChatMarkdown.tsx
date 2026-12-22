@@ -84,7 +84,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	text: string;
 	streaming?: boolean;
 	continuousSelection?: boolean;
-	/** The box is as wide as its text. iOS's selectable text view cuts off new words when it widens, so it waits for the last one. */
+	/** The box is as wide as its text. iOS's selectable text view cuts off new words when its size changes (table cells too), so it waits for the last one. */
 	fitsText?: boolean;
 	selectionSource?: Omit<ChatExcerpt, "text">;
 	/**
@@ -138,7 +138,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} growing={fitsText && streaming} source={selectionSource} onSelect={onAddSelection} /></View>;
 				if (run.kind === "rule") return <View key={index} style={styles.rule} />;
 				if (run.kind === "image") return <MarkdownImage key={index} alt={run.alt} url={run.url} selectionColor={selectionColor} resolve={resolveImage} />;
-				return <MarkdownTable key={index} headers={run.headers} align={run.align} rows={run.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />;
+				return <MarkdownTable key={index} headers={run.headers} align={run.align} rows={run.rows} growing={streaming} selectionColor={selectionColor} nestedScroll={nestedScroll} />;
 			})}
 			{images.map((image, index) => <MarkdownImage key={`${image.url}-${index}`} alt={image.alt} url={image.url} selectionColor={selectionColor} showCaption={false} resolve={resolveImage} />)}
 		</View>;
@@ -164,7 +164,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		if (block.kind === "code" && diagrams && isMermaidFence(block.language)) content.push(<DiagramFence key={index} code={block.text} streaming={streaming} codeBlock={<CodeBlock {...block} streaming={streaming} nestedScroll={nestedScroll} />} />);
 		else if (block.kind === "code") content.push(<CodeBlock key={index} {...block} streaming={streaming} nestedScroll={nestedScroll} />);
 		else if (block.kind === "image") content.push(<MarkdownImage key={index} alt={block.alt} url={block.url} selectionColor={selectionColor} resolve={resolveImage} />);
-		else if (block.kind === "table") content.push(<MarkdownTable key={index} headers={block.headers} align={block.align} rows={block.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />);
+		else if (block.kind === "table") content.push(<MarkdownTable key={index} headers={block.headers} align={block.align} rows={block.rows} growing={streaming} selectionColor={selectionColor} nestedScroll={nestedScroll} />);
 		else if (block.kind === "rule") content.push(<View key={index} style={styles.rule} />);
 		else if (block.kind === "quote") content.push(<View key={index} style={styles.quote}><SelectableInlineText value={block.text} selectionColor={selectionColor} style={styles.quoteText} styles={styles} /></View>);
 		else content.push(<View key={index} style={styles.list}>{block.items.map((item, itemIndex) => <View key={itemIndex} style={[styles.listRow, item.depth > 0 && { paddingLeft: item.depth * LIST_INDENT }]}><ListMarker checked={item.checked} number={item.number} depth={item.depth} styles={styles} /><SelectableInlineText value={item.text} selectionColor={selectionColor} style={[styles.body, styles.listBody, item.checked && styles.taskDone]} styles={styles} /></View>)}</View>);
@@ -341,13 +341,13 @@ function useStableBlocks(blocks: MarkdownBlock[]): MarkdownBlock[] {
 	return stable;
 }
 
-function SelectableInlineText({ value, selectionColor, style, styles, codeStyle }: { value: string; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
+function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	const content = inline(value, styles, true, codeStyle, openFiles);
 	// The native UITextView flattens inline children into one accessibility node.
 	// Keep links on RN Text on iOS so VoiceOver can focus their link role.
 	const hasLink = containsLink(content);
-	return <Text selectable uiTextView={Platform.OS !== "ios" || !hasLink} selectionColor={selectionColor} style={style}>{content}</Text>;
+	return <Text selectable uiTextView={!growing && (Platform.OS !== "ios" || !hasLink)} selectionColor={selectionColor} style={style}>{content}</Text>;
 }
 
 let preferredCodeWrap = false;
@@ -379,11 +379,11 @@ function tableColumnWidth(cells: string[]): number {
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
-const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; selectionColor: string; nestedScroll: boolean }) {
+const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, growing, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; growing: boolean; selectionColor: string; nestedScroll: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const widths = headers.map((header, column) => tableColumnWidth([header, ...rows.map((row) => row[column] ?? "")]));
 	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
-		<SelectableInlineText value={cells[column] ?? ""} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
+		<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
 	</View>);
 	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} showsHorizontalScrollIndicator contentContainerStyle={styles.tableScroll}>
 		<View style={styles.table}>
