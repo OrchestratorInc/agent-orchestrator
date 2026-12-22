@@ -9,6 +9,7 @@ import {
 	font,
 	foregroundStyle,
 	frame,
+	labelsHidden,
 	lineLimit,
 	minimumScaleFactor,
 	multilineTextAlignment,
@@ -26,6 +27,9 @@ import { useActionFit } from "./elicitationActionFit";
 import { iconSize, space, touchTarget } from "../tokens";
 import { useNativeTextInput } from "../useNativeTextInput";
 import { InlineHost } from "../native-host";
+
+/** An empty label still holds space, which pushed the switch past its slot. */
+export const switchModifiers: ViewModifier[] = [labelsHidden()];
 
 export function ElicitationChoiceList({ choices, selected, multi, onChange }: ElicitationChoiceListProps) {
 	const t = useTheme();
