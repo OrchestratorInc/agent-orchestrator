@@ -2327,6 +2327,11 @@ func (s *Service) Interrupt(ctx context.Context, id domain.SessionID) error {
 // InterruptTurn cancels a session's in-flight turn only while it is still the
 // turn the user pressed Stop on. See Controller.InterruptTurn.
 func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	return s.InterruptTurnWithCleanup(ctx, id, turnID, nil)
+}
+
+// InterruptTurnWithCleanup defers queued switches until the stopped turn's subagent cleanup returns.
+func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.SessionID, turnID string, cleanup func() error) error {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return err
 	}
@@ -2334,7 +2339,28 @@ func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID
 	if err != nil {
 		return err
 	}
-	return controller.InterruptTurn(ctx, turnID)
+	if cleanup == nil {
+		return controller.InterruptTurn(ctx, turnID)
+	}
+	controller.mu.Lock()
+	controller.stopCleanups++
+	controller.mu.Unlock()
+	defer func() {
+		controller.mu.Lock()
+		controller.stopCleanups--
+		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
+		if release {
+			controller.queuedSwitchDeferred = false
+		}
+		controller.mu.Unlock()
+		if release {
+			controller.triggerDrain()
+		}
+	}()
+	if err := controller.InterruptTurn(ctx, turnID); err != nil {
+		return err
+	}
+	return cleanup()
 }
 
 // InterruptForOwner cancels the in-flight turn for an owner-specific controller.
