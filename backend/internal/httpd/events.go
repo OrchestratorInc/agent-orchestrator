@@ -1,12 +1,14 @@
 package httpd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -16,8 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
-
-	"time"
 )
 
 const (
@@ -25,6 +25,8 @@ const (
 	eventsLiveBuffer  = 1024
 	eventAfterHeader  = "X-AO-Event-After"
 )
+
+var chatDeltaPayloadMarker = []byte(`"chatDelta"`)
 
 type taskSubscription func() (<-chan domain.SessionID, func())
 type chatDeltaSubscription func() (<-chan domain.ChatDeltaEvent, func())
@@ -72,6 +74,20 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 			"after must be a non-negative integer or latest", nil)
 		return
 	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED",
+			"Streaming is not supported by this server", nil)
+		return
+	}
+
+	var chatDeltas <-chan domain.ChatDeltaEvent
+	if c.ChatDeltas != nil && r.URL.Query().Get("deltas") == "1" {
+		var stop func()
+		chatDeltas, stop = c.ChatDeltas()
+		defer stop()
+	}
+
 	latestSeq, err := c.Source.LatestSeq(r.Context())
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "EVENT_CURSOR_FAILED",
@@ -86,13 +102,6 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	startAtHead := r.URL.Query().Get("after") == "latest" && r.Header.Get("Last-Event-ID") == ""
 	if startAtHead || after > latestSeq {
 		after = latestSeq
-	}
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED",
-			"Streaming is not supported by this server", nil)
-		return
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
@@ -113,12 +122,6 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 	if c.TaskChanges != nil {
 		var stop func()
 		taskChanges, stop = c.TaskChanges()
-		defer stop()
-	}
-	var chatDeltas <-chan domain.ChatDeltaEvent
-	if c.ChatDeltas != nil && r.URL.Query().Get("deltas") == "1" {
-		var stop func()
-		chatDeltas, stop = c.ChatDeltas()
 		defer stop()
 	}
 
@@ -207,8 +210,7 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case delta, ok := <-chatDeltas:
 			if !ok {
-				chatDeltas = nil
-				continue
+				return
 			}
 			data, err := json.Marshal(delta)
 			if err != nil {
@@ -226,6 +228,10 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case e := <-live:
+			if chatDeltas != nil && isChatDeltaOnlyCDCEvent(e) {
+				skipStreamEvent(e, &sentSeq, rows)
+				continue
+			}
 			if err := writeStreamEvent(ctx, w, flusher, e, &sentSeq, rows); err != nil {
 				return
 			}
@@ -237,6 +243,10 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 			for drained := false; !drained; {
 				select {
 				case e := <-live:
+					if chatDeltas != nil && isChatDeltaOnlyCDCEvent(e) {
+						skipStreamEvent(e, &sentSeq, rows)
+						continue
+					}
 					if err := writeStreamEvent(ctx, w, flusher, e, &sentSeq, rows); err != nil {
 						return
 					}
@@ -272,6 +282,20 @@ func writeStreamEvent(ctx context.Context, w http.ResponseWriter, flusher http.F
 		}
 	}
 	return writeSSEEvent(w, flusher, e, sentSeq)
+}
+
+// skipStreamEvent passes over a notice the stream's live deltas already carry.
+// While a chat frame is waiting, the frame stands for the notice too, so the
+// cursor never moves past a change the client has not been sent.
+func skipStreamEvent(e cdc.Event, sentSeq *int64, rows *chatRowsPusher) {
+	if e.Seq <= *sentSeq {
+		return
+	}
+	if rows != nil && rows.pending() {
+		rows.covered = max(rows.covered, e.Seq)
+		return
+	}
+	*sentSeq = e.Seq
 }
 
 func (c *EventsController) replay(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sentSeq *int64, rows *chatRowsPusher) error {
@@ -329,6 +353,21 @@ func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, e cdc.Event, sen
 	*sentSeq = e.Seq
 	flusher.Flush()
 	return nil
+}
+
+func isChatDeltaOnlyCDCEvent(e cdc.Event) bool {
+	if e.Type != cdc.EventSessionUpdated || !bytes.Contains(e.Payload, chatDeltaPayloadMarker) {
+		return false
+	}
+	var payload struct {
+		ChatDelta    bool   `json:"chatDelta"`
+		ReviewID     string `json:"reviewId"`
+		TurnSettings bool   `json:"turnSettings"`
+	}
+	if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		return false
+	}
+	return payload.ChatDelta && payload.ReviewID == "" && !payload.TurnSettings
 }
 
 func sseEventName(t cdc.EventType) string {
