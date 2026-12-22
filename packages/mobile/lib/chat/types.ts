@@ -235,6 +235,8 @@ export type ActivityDetail = {
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
