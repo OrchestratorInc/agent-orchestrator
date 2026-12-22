@@ -205,7 +205,7 @@ export function NewOrchestratorOnboarding() {
 	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
 	const [hoverColor, setHoverColor] = useState<BotColor>();
 	const shownColor = hoverColor ?? color;
-	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
+	// A template brings its own bot; from scratch starts from the next free colour and the Orchestrator character.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
 		if (id === objectiveId) return;
 		const ready = ORCHESTRATOR_OBJECTIVES.find((item) => item.id === id);

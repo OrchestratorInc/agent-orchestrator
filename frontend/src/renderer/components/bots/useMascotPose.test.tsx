@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rest } from "../../lib/bot-figure";
 import { BotMascot } from "./BotMascot";
@@ -33,15 +34,17 @@ describe("a working mascot", () => {
 			<BotMascot color="violet.drummer" />
 		</WorkingMascot.Provider>
 	);
+	// Each face names its own blur filter, so two mounts differ only in that id.
+	const drawn = (ui: ReactElement) => render(ui).container.innerHTML.replace(/bot-smooth-[^"')]+/g, "bot-smooth");
 
 	it("draws a thinking face where the wall clock says, so a switch, reload or second pane carries on instead of starting over", () => {
 		vi.setSystemTime(2010);
-		const first = render(working()).container.innerHTML;
+		const first = drawn(working());
 		// Mounted again at the same moment: the same face, not the start of a loop.
-		const again = render(working()).container.innerHTML;
+		const again = drawn(working());
 		vi.setSystemTime(5400);
-		const later = render(working()).container.innerHTML;
-		const resting = render(<BotMascot color="violet.drummer" />).container.innerHTML;
+		const later = drawn(working());
+		const resting = drawn(<BotMascot color="violet.drummer" />);
 		expect(again).toBe(first);
 		expect(later).not.toBe(first);
 		expect(first).not.toBe(resting);

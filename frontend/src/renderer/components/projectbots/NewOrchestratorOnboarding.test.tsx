@@ -237,8 +237,8 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		const characters = screen.getByRole("radiogroup", { name: "Character" });
 		expect(within(characters).getAllByRole("radio")).toHaveLength(10);
-		await userEvent.click(within(characters).getByRole("radio", { name: "Drummer" }));
-		expect(within(characters).getByRole("radio", { name: "Drummer" })).toHaveAttribute("aria-checked", "true");
+		await userEvent.click(within(characters).getByRole("radio", { name: "Builder" }));
+		expect(within(characters).getByRole("radio", { name: "Builder" })).toHaveAttribute("aria-checked", "true");
 		await next();
 		await next();
 		expect(create).toHaveBeenCalledWith(expect.objectContaining({ color: "violet.drummer" }));
