@@ -42,6 +42,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a queued message steered into the running turn brings its files. */
+export const QUEUED_STEER_ATTACHMENTS_FEATURE = "queued-steer-attachments";
 /** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
 export const TURN_CONTINUE_FEATURE = "turn-continue";
 export const TURN_RETRY_FEATURE = "turn-retry";
