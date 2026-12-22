@@ -134,9 +134,17 @@ func TestV2GlobalOrchestratorStartRefusesBypassBeyondCallerCeiling(t *testing.T)
 	ctx := context.Background()
 	st := openStore(t)
 	now := time.Now()
-	parent, err := st.CreateSession(ctx, domain.SessionRecord{
+	ancestor, err := st.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeBypassPermissions},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindSubagent, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now, ParentSessionID: ancestor.ID,
 		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeAuto},
 	})
 	if err != nil {

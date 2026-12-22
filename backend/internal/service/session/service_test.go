@@ -3301,6 +3301,26 @@ func (f *preflightCommander) PreflightOrchestratorStart(context.Context, domain.
 	return f.preflightErr
 }
 
+func TestSpawnGlobalOrchestratorCleanCarriesIncumbentApprovalMode(t *testing.T) {
+	st := newFakeStore()
+	existing := domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
+	existing.Metadata.Permissions = domain.PermissionModeAuto
+	st.sessions["global-1"] = existing
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st, preferredAgent: func(context.Context) domain.AgentHarness {
+		return domain.HarnessClaudeCode
+	}}
+	ctx := access.WithCaller(context.Background(), access.Caller{
+		Kind: access.CallerToken, ID: "ops-token", Grant: &access.Grant{Level: access.LevelOperate},
+	})
+	if _, err := svc.SpawnOrchestrator(ctx, "", true, "", ""); err != nil {
+		t.Fatalf("SpawnOrchestrator(global clean): %v", err)
+	}
+	if got := fc.spawnedCfg.AgentConfig.Permissions; got != domain.PermissionModeAuto {
+		t.Fatalf("replacement approval = %q, want the incumbent's %q carried", got, domain.PermissionModeAuto)
+	}
+}
+
 func TestSpawnGlobalOrchestratorChecksPreflightBeforeRetiring(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["global-1"] = domain.SessionRecord{ID: "global-1", Kind: domain.KindOrchestrator}
