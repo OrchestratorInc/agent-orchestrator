@@ -3590,7 +3590,7 @@ describe("Sidebar", () => {
 		const projects = screen.getByTestId("sidebar-projects-scroller");
 		expect(projects).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
 		expect(projects.style.maxHeight).toBe("");
-		expect(section.parentElement).toHaveClass("grid", "min-h-0", "auto-rows-[minmax(2.25rem,auto)]");
+		expect(section.parentElement).toHaveClass("grid", "min-h-0", "auto-rows-[auto]");
 		expect(section.parentElement?.style.getPropertyValue("--sidebar-scratchpad-reserved-height")).toBe("");
 	});
 

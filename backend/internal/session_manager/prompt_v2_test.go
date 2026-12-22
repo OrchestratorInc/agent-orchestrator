@@ -135,6 +135,12 @@ func TestGlobalOrchestratorPromptsDelegateAcrossProjects(t *testing.T) {
 			}
 		}
 	}
+	if strings.Contains(orchestratorV2SystemPrompt(project), "ao://automations") {
+		t.Error("global V2 prompt still links ao://automations")
+	}
+	if !strings.Contains(orchestratorSystemPrompt(project), "ao://automations") {
+		t.Error("global V1 prompt lost the automations link")
+	}
 }
 
 func TestGlobalOrchestratorV2ModeDispatchesV2Prompt(t *testing.T) {

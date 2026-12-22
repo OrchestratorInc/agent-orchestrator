@@ -1145,9 +1145,10 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	min-height: 0;
 	flex: 0 1 auto;
 	grid-template-columns: minmax(0, 1fr);
-	/* Rows never shrink below a section header (36px): a squeezed header row
-	   would overflow its track and print over the row above it. */
-	grid-auto-rows: minmax(2.25rem, auto);
+	/* `auto` keeps each row's intrinsic floor: a section header keeps its 36px
+	   instead of collapsing and printing over the row above, while content rows
+	   with min-height: 0 shrink and scroll inside the space the divider leaves. */
+	grid-auto-rows: auto;
 	align-content: start;
 }
 

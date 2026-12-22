@@ -1181,7 +1181,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				<SidebarGroup className="min-h-0 flex-1 p-0">
 					{/* Tree (project-sidebar__tree) */}
 					<SidebarGroupContent
-						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(2.25rem,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
+						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[auto] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						<SidebarProjectFlow
 							existingProjectPaths={existingProjectPaths}
@@ -1621,8 +1621,15 @@ function GlobalOrchestratorRow({
 	const working = indicator === "working" || indicator === "fixing_ci";
 	const readKey = session ? sessionReadKey(session) : "";
 	const readUntil = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
+	const markRead = useSessionReadStore((state) => state.markRead);
 	const updatedAt = session ? Date.parse(session.updatedAt) : Number.NaN;
 	const unread = Boolean(session && !active && Number.isFinite(updatedAt) && updatedAt > readUntil);
+	// Having the global chat open reads it, including anything that lands while
+	// it is open; the badge alone only hid the unread state until navigation.
+	useEffect(() => {
+		if (!active || !session || !Number.isFinite(updatedAt)) return;
+		markRead(readKey, updatedAt);
+	}, [active, markRead, readKey, session, updatedAt]);
 	const activityText = indicator
 		? t(indicator === "attention" ? attentionLabelKey(session?.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
 		: null;

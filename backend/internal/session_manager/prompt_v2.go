@@ -19,6 +19,9 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 		scope := projectOrchestratorScope(project)
 		scope.heading = "## Your Role: Orchestrator"
 		scope.tail = globalOrchestratorContextSection("## Where You Work") + "\n\n" + orchestratorV2GlobalWakeSection + "\n\n" + orchestratorV2GlobalRecurringSection
+		// V2 forbids standalone automations to the orchestrator; drop the
+		// in-app links section's ao://automations suggestion so the prompt does
+		// not recommend a surface it forbids.
 		return strings.ReplaceAll(orchestratorPromptText(scope), "`ao://automations`, ", "")
 	}
 	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
