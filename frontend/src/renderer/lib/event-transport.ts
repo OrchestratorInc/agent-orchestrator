@@ -388,7 +388,18 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					running.dirty = true;
 					return;
 				}
-				if (!queryClient.getQueryCache().find({ queryKey, type: "active" }) || queryClient.isFetching({ queryKey }) > 0) {
+				const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+				const isActive = query !== undefined && typeof query.getObserversCount === "function"
+					? query.getObserversCount() > 0
+					: Boolean(queryClient.getQueryCache().find({ queryKey, type: "active" }));
+				if (!isActive) {
+					if (query && typeof query.getObserversCount === "function" && query.state.isInvalidated && query.state.fetchStatus !== "fetching") {
+						return;
+					}
+					invalidate(queryKey);
+					return;
+				}
+				if (queryClient.isFetching({ queryKey }) > 0) {
 					invalidate(queryKey);
 					return;
 				}

@@ -8369,11 +8369,11 @@ describe("ChatWorkspace message actions", () => {
 		view.unmount();
 
 		class Boundary extends Component<{ children: ReactNode }, { caught: boolean }> {
-			state = { caught: false };
+			override state = { caught: false };
 			static getDerivedStateFromError() {
 				return { caught: true };
 			}
-			render() {
+			override render() {
 				return this.state.caught ? <div role="alert">discarded</div> : this.props.children;
 			}
 		}
