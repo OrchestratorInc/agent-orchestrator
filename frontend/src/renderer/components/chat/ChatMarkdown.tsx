@@ -42,6 +42,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { QueryClientContext } from "@tanstack/react-query";
+import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
@@ -1454,7 +1455,9 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		for (const href of fresh) artifactListsAsked.add(`${remoteHostId ?? sessionLinkSourceKind ?? ""}:${href}`);
 		void queryClient.invalidateQueries({ queryKey: remoteHostId ? remoteWorkspaceQueryKey(remoteHostId) : sessionLinkSourceKind === "cloud" ? cloudSessionsQueryKey : workspaceQueryKey });
 		// A Cloud session's file list is its own read: one that failed is asked again too.
-		if (!remoteHostId && sessionLinkSourceKind === "cloud") void queryClient.invalidateQueries({ queryKey: ["cloud-artifact-files"] });
+		if (remoteHostId || sessionLinkSourceKind !== "cloud") return;
+		const sessionIds = new Set(fresh.flatMap((href) => parseArtifactLink(href)?.sessionId ?? []));
+		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
 	if (cards.length === 0) return null;
 	return (
