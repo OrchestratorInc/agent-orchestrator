@@ -1850,7 +1850,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(await outcome(new TypeError("Failed to fetch")))
 			.toBe("Couldn't steer: Orchestrator Cloud could not be reached. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("Its files can't go in.", { status: 409, code: "STEER_CONTENT_UNSUPPORTED" })))
-			.toBe("Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued and runs next with its files.");
+			.toBe("Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued with its files.");
 		expect(await outcome(new CloudCpError("The agent is not running a turn it can take guidance in.", { status: 409, code: "TURN_NOT_STEERABLE" })))
 			.toBe("Couldn't steer: the agent's running turn can't take guidance. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The request could not be completed.", { status: 500, code: "internal_error" })))
