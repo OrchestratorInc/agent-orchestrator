@@ -3458,4 +3458,88 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		expect(bridge.navigate).not.toHaveBeenCalled();
 		expect(bridge.openTab).not.toHaveBeenCalled();
 	});
+
+	it("opens a second tab when two openLink calls overlap on a blank tab", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		const blankTabs: BrowserTabsState = {
+			viewId: "42:sess-1",
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
+		};
+		let resolveFirst!: (value: BrowserTabsState) => void;
+		let resolveSecond!: (value: BrowserTabsState) => void;
+		bridge.getTabs
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveFirst = resolve; }))
+			.mockImplementationOnce(() => new Promise<BrowserTabsState>((resolve) => { resolveSecond = resolve; }));
+
+		let first!: Promise<void>;
+		let second!: Promise<void>;
+		act(() => {
+			first = result.current.openLink("https://first.example.test/");
+			second = result.current.openLink("https://second.example.test/");
+		});
+
+		await act(async () => {
+			resolveFirst(blankTabs);
+			resolveSecond(blankTabs);
+			await Promise.all([first, second]);
+		});
+
+		expect(bridge.navigate).toHaveBeenCalledTimes(1);
+		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://first.example.test/" });
+		expect(bridge.openTab).toHaveBeenCalledTimes(1);
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://second.example.test/" });
+	});
+
+	it("keeps optimistic loading state while openLink awaits getTabs even if an earlier navigation emits navState", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		let resolveTabs!: (value: BrowserTabsState) => void;
+		bridge.getTabs.mockImplementationOnce(
+			() => new Promise<BrowserTabsState>((resolve) => { resolveTabs = resolve; }),
+		);
+
+		let opening!: Promise<void>;
+		act(() => {
+			opening = result.current.openLink("https://next.example.test/");
+		});
+		expect(result.current.navState.isLoading).toBe(true);
+
+		act(() => {
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "https://earlier.example.test/",
+				title: "Earlier",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: true,
+			});
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "https://earlier.example.test/",
+				title: "Earlier",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: false,
+			});
+		});
+
+		expect(result.current.navState.isLoading).toBe(true);
+
+		await act(async () => {
+			resolveTabs({
+				viewId: "42:sess-1",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "https://earlier.example.test/", title: "Earlier", active: true }],
+			});
+			await opening;
+		});
+
+		expect(bridge.openTab).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://next.example.test/" });
+	});
 });
