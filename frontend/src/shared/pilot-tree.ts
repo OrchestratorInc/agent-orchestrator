@@ -27,6 +27,11 @@ export type PilotTask = {
 	id: string;
 	seq: number;
 	summary: boolean;
+	split?: boolean;
+	split_level?: number;
+	split_allowed?: boolean;
+	stacked_on?: string | null;
+	generation?: number;
 	parent: string | null;
 	creator: string;
 	revision: number;
@@ -51,17 +56,35 @@ export type PilotTask = {
 };
 export type PilotTree = { tasks: PilotTask[]; progress: Progress; actor: string };
 export function canPlan(task: PilotTask, actor: string) {
-	return !task.archived_at && task.state === "open" && (actor === "principal" || task.creator === actor);
+	return !task.archived_at && !task.split && task.state === "open" && (actor === "principal" || task.creator === actor);
+}
+export function canSplit(task: PilotTask, actor: string) {
+	return (task.split_allowed ?? (actor === "principal" || task.creator === actor)) &&
+		!task.archived_at && !task.summary && !task.split && task.state === "open" &&
+		!task.owner && !task.generation && (task.split_level ?? 1) < 3;
 }
 export type TaskEvent = Pick<PilotTask, "title" | "revision" | "state" | "definition" | "result" | "evidence" | "feedback"> &
-	{ action: "created" | "edited" | "submitted" | "reviewed" | "archived" | "restored"; actor: string; created_at: string };
-export type TaskDetails = { history?: TaskEvent[]; task: PilotTask; dependencies: string[]; dependents: string[] };
+	{ action: "created" | "edited" | "submitted" | "reviewed" | "archived" | "restored" | "split" | "split_completed" | "cancelled"; actor: string; created_at: string };
+export type TaskDetails = { history?: TaskEvent[]; task: PilotTask; dependencies: string[]; inherited_dependencies?: string[]; dependents: string[] };
 export type PlanFields = { definition?: TaskDefinition; review?: boolean; title: string; priority: string; brief: string; hosts: string[] };
+export type SplitSubtask = {
+	key: string;
+	title: string;
+	definition: TaskDefinition;
+	after: string[];
+	stacked_on?: string;
+	priority?: string;
+	hosts?: string[];
+	review?: "principal";
+	ste_reviewed?: boolean;
+};
 type Target = { id: string; revision: number };
 export type PlanChange = { requestId: string } & (
 	| ({ kind: "create"; parent: string | null; after: string[] } & PlanFields)
 	| ({ kind: "edit" } & Target & PlanFields)
 	| ({ kind: "archive" | "restore" } & Target)
+	| ({ kind: "split"; tasks: SplitSubtask[] } & Target)
+	| ({ kind: "cancel"; reason: string } & Target)
 	| ({ kind: "review"; approve: boolean; body: string } & Target)
 	| ({ kind: "move"; parent: string | null } & Target)
 	| ({ kind: "add" | "remove"; prerequisite: string } & Target)

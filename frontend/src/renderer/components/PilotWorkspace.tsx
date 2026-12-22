@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { taskSections, type TaskDefinition, canPlan, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
+import { taskSections, type TaskDefinition, canPlan, canSplit, isSharedProject, PILOT_PROJECT, type PilotTask } from "../../shared/pilot-tree";
 import { aoBridge } from "../lib/bridge";
 import { sortedSessions, type WorkspaceSummary } from "../types/workspace";
 import { ChevronDown, ChevronRight, Circle, CircleCheck, CircleDot, FolderTree, Laptop, MessageSquarePlus, Pencil, Plus, RefreshCw, Search, Server, X } from "./app-icons";
 import { PlanDialog, type PlanTarget } from "./PilotPlan";
+import { SplitDialog } from "./PilotSplit";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import "./pilot-workspace.css";
 import { SidebarUsageSummary } from "./usage/SidebarUsageSummary";
@@ -93,13 +94,13 @@ export function filterArchive(tasks: PilotTask[], archived: boolean): PilotTask[
 	return tasks.flatMap(task => {
 		const children = filterArchive(task.children ?? [], archived);
 		if (Boolean(task.archived_at) !== archived && !children.length) return [];
-		return [task.summary ? { ...task, children } : task];
+		return [task.summary || task.split ? { ...task, children } : task];
 	});
 }
 
 function canArchive(task: PilotTask): boolean {
-	return task.summary ? (task.children ?? []).every(canArchive) :
-		task.state === "done" || task.state === "cancelled";
+	return (task.summary || task.state === "done" || task.state === "cancelled") &&
+		(task.children ?? []).every(canArchive);
 }
 
 export function filterTasks(tasks: PilotTask[], search: string, state: string): PilotTask[] {
@@ -107,7 +108,7 @@ export function filterTasks(tasks: PilotTask[], search: string, state: string): 
 	if (!term && !state) return tasks;
 	return tasks.flatMap(task => {
 		const children = filterTasks(task.children ?? [], term, state);
-		const match = (!state || (!task.progress && task.state === state)) &&
+		const match = (!state || (!task.summary && task.state === state)) &&
 			[task.id, task.title, task.owner, task.execution_host, ...task.hosts].some(value => value?.toLowerCase().includes(term));
 		if (match) return [task];
 		return children.length ? [{ ...task, children }] : [];
@@ -116,10 +117,21 @@ export function filterTasks(tasks: PilotTask[], search: string, state: string): 
 
 function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: PilotTask; actor: string; plan: (target: PlanTarget) => void; archive: (task: PilotTask) => void; busy: boolean; archiveAllowed: (id: string) => boolean }) {
 	const [open, setOpen] = useState(Boolean(task.progress));
-	const done = task.progress ? task.progress.total > 0 && task.progress.done === task.progress.total : task.state === "done";
+	const done = task.summary ? !!task.progress?.total && task.progress.done === task.progress.total : task.state === "done";
 	const Status = done ? CircleCheck : task.state === "running" ? CircleDot : Circle;
 	const Chevron = open ? ChevronDown : ChevronRight;
 	const host = task.execution_host || task.hosts.map(h => h === "pc" ? "PC" : h === "any" ? "Any machine" : h).join(", ");
+	const details = !task.summary && <dl>
+		<Definition definition={task.definition} />
+		{Object.entries({ Owner: task.split ? null : task.owner ?? "Unassigned", Reviewer: task.reviewer,
+			"Parent specification": task.split_level && task.split_level > 1 ? task.parent : null,
+			"Pull request base": task.split_level && task.split_level > 1 && !task.split ? task.stacked_on ? "Branch of " + task.stacked_on : "main" : null,
+			[task.state === "done" ? "Review notes" : "Requested changes"]: task.feedback,
+			"Original brief": task.brief, Source: task.source, "Original criteria": task.acceptance,
+			[task.feedback && task.state !== "done" ? "Previous result" : "Result"]: task.result, Evidence: task.evidence })
+			.map(([key, value]) => value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+		<TaskLinks task={task} />
+	</dl>;
 	return <li>
 		<div className="pilot-row-actions">
 		<button className="pilot-row" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -129,7 +141,7 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 				<span className="pilot-title">{task.title}</span>
 				<small>{task.id} · {task.priority}{task.archived_at && " · Archived"}{!task.progress && " · " + (host === "pc" ? "PC" : host)}</small>
 			</span>
-			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}</span> :
+			{task.progress ? <span className="pilot-count">{task.progress.done} / {task.progress.total}{task.state === "cancelled" && " · Cancelled"}</span> :
 				<small className={done ? "pilot-green" : ""}>{task.state === "open" && task.feedback ? "Changes requested" : task.state}</small>}
 		</button>
 		{!task.archived_at && task.summary && <button aria-label={"Add subtask to " + task.id} title="Add subtask" onClick={() => plan({ parent: task.id })}><Plus width={15} /></button>}
@@ -137,17 +149,13 @@ function TaskRow({ task, actor, plan, archive, busy, archiveAllowed }: { task: P
 			<button aria-label={"Review " + task.id} onClick={() => plan({ edit: task })}>Review</button>}
 		{actor === "principal" && archiveAllowed(task.id) && <button disabled={busy} aria-label={(task.archived_at ? "Restore " : "Archive ") + task.id} onClick={() => archive(task)}>{task.archived_at ? "Restore" : "Archive"}</button>}
 		{canPlan(task, actor) && <button aria-label={"Edit " + task.id} title="Edit task" onClick={() => plan({ edit: task })}><Pencil width={14} /></button>}
+		{canSplit(task, actor) && <button title="Split into subtasks" aria-label={"Split " + task.id + " into subtasks"} onClick={() => plan({ split: task })}>Split</button>}
+		{task.split && task.state === "open" && actor === "principal" &&
+			<button aria-label={"Cancel " + task.id} onClick={() => plan({ cancel: task })}>Cancel</button>}
 		</div>
-		{open && (task.progress ? <ul>{task.children?.map(child =>
-			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul> :
-			<dl><Definition definition={task.definition} />
-			{Object.entries({ Owner: task.owner ?? "Unassigned", Reviewer: task.reviewer,
-				[task.state === "done" ? "Review notes" : "Requested changes"]: task.feedback,
-				"Original brief": task.brief, Source: task.source, "Original criteria": task.acceptance,
-				[task.feedback && task.state !== "done" ? "Previous result" : "Result"]: task.result, Evidence: task.evidence })
-				.map(([key, value]) => value && <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
-				<TaskLinks task={task} />
-			</dl>)}
+		{open && (task.split ? <details><summary>Parent specification</summary>{details}</details> : details)}
+		{open && task.progress && <ul>{task.children?.map(child =>
+			<TaskRow key={child.id} task={child} actor={actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
 	</li>;
 }
 
@@ -163,7 +171,7 @@ function Definition({ definition }: { definition?: TaskDefinition | null }) {
 function TaskLinks({ task }: { task: PilotTask }) {
 	const { project } = useContext(Machines)!;
 	const { data, isError } = useQuery({ queryKey: ["pilot-task", project, task.id, task.revision], queryFn: () => aoBridge.remotes.taskDetails(task.id, project), retry: false });
-	return <><div><dt>Depends on</dt><dd>{data ? data.dependencies.join(", ") || "None" : isError ? "Unavailable" : "Loading…"}</dd></div>
+	return <><div><dt>Depends on</dt><dd>{data ? [...data.dependencies, ...(data.inherited_dependencies ?? [])].join(", ") || "None" : isError ? "Unavailable" : "Loading…"}</dd></div>
 		{!!data?.history?.length && <div><dt>Task history</dt><dd>{data.history.map(event =>
 			<details key={event.revision}>
 				<summary>R{event.revision} · {event.actor} · {event.action === "reviewed" ?
@@ -247,13 +255,18 @@ function TaskTree({ onNew, available }: { onNew: () => void; available: boolean 
 		{data && !tasks.length && <p>{search || state || archived ? "No matching tasks." : "Use New task to start a plan."}</p>}
 		{saved && <div className="pilot-saved" role="status">{saved}<button aria-label="Dismiss" onClick={() => setSaved("")}><X width={14} /></button></div>}
 		{graph && data ? <DependencyGraph tasks={tasks} actor={data.actor} plan={plan} /> : <ul key={archived + "/" + state + "/" + search + "/" + saved}>{tasks.map(task => <TaskRow key={task.id} task={task} actor={data!.actor} plan={plan} archive={archive} busy={busy} archiveAllowed={archiveAllowed} />)}</ul>}
-		{target && data && <PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={task => {
+		{target && data && ((target.split || target.cancel) ?
+			<SplitDialog project={project} actor={data.actor} task={(target.split ?? target.cancel)!} cancel={!!target.cancel}
+				close={() => plan(undefined)} saved={saveTask} /> :
+			<PlanDialog project={project} target={target} tree={data} close={() => plan(undefined)} saved={saveTask} />)}
+	</section>;
+
+	function saveTask(task: PilotTask) {
 			setSaved(task.id + " saved");
 			setSearch("");
 			setState("");
 			void refetch();
-		}} />}
-	</section>;
+	}
 }
 
 type Props = {

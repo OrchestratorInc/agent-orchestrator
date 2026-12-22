@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -108,9 +109,18 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 				}
 				values["definition"] = definition
 			}
-			if action == "batch" {
+			if action == "batch" || action == "split" {
+				raw := []byte(values["tasks"].(string))
+				if action == "split" && string(raw) == "-" {
+					const limit = 190000
+					var err error
+					raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), limit+1))
+					if err != nil || len(raw) > limit {
+						return usageError{fmt.Errorf("cannot read a subtask list of at most %d bytes", limit)}
+					}
+				}
 				var tasks []map[string]any
-				if err := json.Unmarshal([]byte(values["tasks"].(string)), &tasks); err != nil || len(tasks) < 1 || len(tasks) > 100 {
+				if err := json.Unmarshal(raw, &tasks); err != nil || len(tasks) < 1 || len(tasks) > 100 {
 					return usageError{fmt.Errorf("expected a JSON array of 1..100 task objects")}
 				}
 				values["tasks"] = tasks
@@ -159,6 +169,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 	)
 	root.AddCommand(deps, role,
 		command("batch JSON", "Create a plan atomically with @key references", "batch", []string{"tasks"}, "request-id"),
+		command("split TASK JSON", "Split an unclaimed task into subtasks with @key references", "split", []string{"task", "tasks"}, "rev", "request-id"),
 		command("create TITLE", "Create an open task or summary", "create", []string{"title"}, "priority", "hosts", "parent", "summary", "after", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("edit TASK", "Change an open task", "edit", id, "rev", "title", "priority", "hosts", "review", "definition", "ste-reviewed", "brief", "acceptance", "source", "request-id"),
 		command("move TASK", "Change a task's parent without changing readiness", "move", id, "rev", "parent", "request-id"),
@@ -173,6 +184,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 		command("next", "Select and claim the highest-priority eligible task", "next", nil, "request-id"),
 		command("release TASK", "Return owned work to the queue", "release", id, "rev", "reason", "request-id"),
 		command("submit TASK", "Record results and request review if configured", "submit", id, "rev", "result", "evidence", "request-id"),
+		command("cancel TASK", "Cancel an open task (Principal only)", "cancel", id, "rev", "reason", "request-id"),
 		command("review TASK", "Approve a submission or return it with feedback", "review", id, "rev", "approve", "return", "body", "request-id"),
 		command("post TASK", "Start a task discussion", "post", id, "to", "body", "request-id"),
 		command("reply MESSAGE", "Reply to an agent on the same task", "reply", []string{"message"}, "body", "request-id"),
@@ -184,7 +196,7 @@ func newTaskCommand(c *commandContext) *cobra.Command {
 }
 
 var taskRequired = map[string][]string{
-	"move": {"parent"}, "release": {"reason"}, "submit": {"result", "evidence"},
+	"move": {"parent"}, "release": {"reason"}, "cancel": {"reason"}, "submit": {"result", "evidence"},
 	"review": {"body"}, "post": {"to", "body"}, "reply": {"body"}, "role_request": {"reason"},
 }
 

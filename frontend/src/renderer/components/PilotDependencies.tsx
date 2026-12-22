@@ -1,23 +1,30 @@
 import dagre, { type GraphEdge, type Node } from "@dagrejs/dagre";
 import { useMemo, useState } from "react";
-import { canPlan, type PilotTask } from "../../shared/pilot-tree";
+import { canPlan, canSplit, type PilotTask } from "../../shared/pilot-tree";
 import type { PlanTarget } from "./PilotPlan";
 
 const width = 184, height = 84;
 
-function leaves(tasks: PilotTask[]): PilotTask[] {
-	return tasks.flatMap(task => task.summary ? leaves(task.children ?? []) : [task]);
+function graphItems(tasks: PilotTask[]): PilotTask[] {
+	return tasks.flatMap(task => task.summary ? graphItems(task.children ?? []) : [task]);
 }
 
-// Use real prerequisite edges, never parent relationships. A shared prerequisite
-// occupies one node even if several downstream tasks depend on it.
+function members(task: PilotTask): PilotTask[] {
+	return [task, ...(task.children ?? []).flatMap(members)];
+}
+
+// A split uses one node at this level. Edges across splits connect the groups.
 export function dependencyLayout(tasks: PilotTask[]) {
-	const items = leaves(tasks);
+	const items = graphItems(tasks);
+	const groups = new Map(items.flatMap(task => members(task).map(member => [member.id, task.id] as const)));
 	const graph = new dagre.graphlib.Graph().setGraph({ rankdir: "LR", ranksep: 62, nodesep: 18, marginx: 16, marginy: 14 });
 	for (const task of items) graph.setNode(task.id, { width, height });
 	for (const task of items) {
-		for (const id of task.dependencies ?? []) {
-			if (graph.hasNode(id)) graph.setEdge(id, task.id, {});
+		for (const member of members(task)) {
+			for (const id of member.dependencies ?? []) {
+				const prerequisite = groups.get(id);
+				if (prerequisite && prerequisite !== task.id) graph.setEdge(prerequisite, task.id, {});
+			}
 		}
 	}
 	if (items.length) dagre.layout(graph);
@@ -29,13 +36,17 @@ export function dependencyLayout(tasks: PilotTask[]) {
 }
 
 export function DependencyGraph({ tasks, actor, plan }: { tasks: PilotTask[]; actor: string; plan: (target: PlanTarget) => void }) {
-	const { nodes, edges, size } = useMemo(() => dependencyLayout(tasks), [tasks]);
+	const [path, setPath] = useState<string[]>([]);
+	const cluster = path.reduce<PilotTask | undefined>((parent, id, index) =>
+		graphItems(index === 0 ? tasks : parent?.children ?? []).find(task => task.id === id), undefined);
+	const { nodes, edges, size } = useMemo(() => dependencyLayout(cluster?.children ?? tasks), [cluster, tasks]);
 	const [selected, select] = useState("");
 	const [zoom, setZoom] = useState(1);
 	const current = nodes.find(n => n.task.id === selected)?.task;
 	if (!nodes.length) return tasks.length ? <p>No individual tasks in these groups.</p> : null;
 	return <>
 		<div className="pilot-graph-tools">
+			{cluster && <button onClick={() => { setPath(path.slice(0, -1)); select(cluster.id); }}>Back to parent graph</button>}
 			<span>Prerequisite → Dependent</span>
 			<button aria-label="Zoom out" disabled={zoom <= .5} onClick={() => setZoom(zoom - .25)}>−</button>
 			<button aria-label="Reset zoom" onClick={() => setZoom(1)}>{zoom * 100}%</button>
@@ -53,11 +64,14 @@ export function DependencyGraph({ tasks, actor, plan }: { tasks: PilotTask[]; ac
 					onClick={() => select(selected === task.id ? "" : task.id)}>
 					<span><small>{task.id} · {task.priority}</small><small className={task.state === "done" ? "pilot-green" : ""}>{task.state}</small></span>
 					<strong>{task.title}</strong>
+					{task.split && task.progress && <small>Subtasks · {task.progress.done} / {task.progress.total} done</small>}
 				</button>)}
 			</div>
 		</div>
 		{current && <div className="pilot-graph-tools">
 			<span>{current.id} · {current.title}<br />Depends on {current.dependencies?.join(", ") || "no tasks"}</span>
+			{current.split && <button onClick={() => { setPath([...path, current.id]); select(""); }}>Show subtasks</button>}
+			{canSplit(current, actor) && <button onClick={() => plan({ split: current })}>Split into subtasks</button>}
 			{canPlan(current, actor) && <button onClick={() => plan({ edit: current })}>Edit task</button>}
 		</div>}
 	</>;

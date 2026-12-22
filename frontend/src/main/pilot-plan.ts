@@ -22,6 +22,13 @@ export function planArgs(change: PlanChange): string[] {
 		case "archive":
 		case "restore":
 			return [change.kind, change.id, ...flags];
+		case "cancel":
+			if (typeof change.reason !== "string" || !change.reason.trim() || change.reason.length > 12000 || change.reason.includes("\0")) throw new Error("Invalid reason");
+			return ["cancel", change.id, ...flags, "--reason=" + change.reason.trim()];
+		case "split": {
+			if (!Array.isArray(change.tasks) || change.tasks.length < 1 || change.tasks.length > 100) throw new Error("Invalid subtask list");
+			return ["split", change.id, "-", ...flags];
+		}
 		case "move":
 			return ["move", change.id, ...flags, "--parent=" + (change.parent === null ? "root" : taskId(change.parent))];
 		case "add":
@@ -81,21 +88,21 @@ export function buildTree({ tasks, actor }: { tasks: PilotTask[]; actor: string 
 	const root: PilotTree = { actor, tasks: [], progress: { done: 0, total: 0 } };
 	const nodes = new Map<string, PilotTask>();
 	for (const task of tasks) {
-		nodes.set(task.id, task.summary ? { ...task, children: [], progress: { done: 0, total: 0 } } : task);
+		nodes.set(task.id, task.summary || task.split ? { ...task, children: [], progress: { done: 0, total: 0 } } : task);
 	}
 	for (const node of [...nodes.values()].sort((a, b) => a.seq - b.seq)) {
 		const children = node.parent ? nodes.get(node.parent)?.children : root.tasks;
 		if (!children) throw new Error("Invalid parent");
 		children.push(node);
-		if (node.summary || node.archived_at) continue;
-		let parent = node.parent;
-		let progress = root.progress;
-		for (;;) {
+		if (node.summary || node.split) continue;
+		const count = (progress: PilotTree["progress"]) => {
 			progress.total++;
 			if (node.state === "done") progress.done++;
-			if (!parent) break;
+		};
+		if (!node.archived_at) count(root.progress);
+		for (let parent = node.parent; parent;) {
 			const group = nodes.get(parent)!;
-			progress = group.progress!;
+			if (group.split || !node.archived_at) count(group.progress!);
 			parent = group.parent;
 		}
 	}

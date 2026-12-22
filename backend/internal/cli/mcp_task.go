@@ -43,6 +43,7 @@ func (c *commandContext) taskCLI(ctx context.Context, raw json.RawMessage) map[s
 	cmd := newTaskCommand(&commandContext{deps: deps})
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
+	cmd.SetIn(strings.NewReader(""))
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetArgs(append([]string{"--json"}, input.Args...))

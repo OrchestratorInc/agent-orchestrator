@@ -74,25 +74,26 @@ CREATE TABLE IF NOT EXISTS queue_receipts (
 """
 
 READS = {"list", "show", "tree", "ready", "why", "deps", "thread", "roles"}
-WRITES = {"create", "batch", "edit", "move", "dep_add", "dep_remove", "claim", "next",
+WRITES = {"create", "batch", "split", "edit", "move", "dep_add", "dep_remove", "claim", "next",
           "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack",
           "role_request", "role_set", "role_approve", "role_deny"}
 # Queue roles of pilot agents. Each role is also the agent's authority tier.
 QUEUE_ROLES = ("worker", "planner", "orchestrator")
 # Actions that the Principal's desktop can take through its planner certificate.
-DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "edit", "move", "dep_add", "dep_remove",
-                   "review", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
+DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "split", "edit", "move", "dep_add", "dep_remove",
+                   "review", "cancel", "archive", "restore", "roles", "role_set", "role_approve", "role_deny"}
 PRIORITIES = ("P0", "P1", "P2", "P3")
 FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
+MAX_SPLIT_LEVEL = 3
 
 
 def initialize(db):
     db.executescript(SCHEMA)
     db.execute("BEGIN IMMEDIATE")
     version = db.execute("SELECT value FROM settings WHERE key='queue_schema'").fetchone()
-    if version and version[0] not in ("1", "2", "3", "4"):
+    if version and version[0] not in ("1", "2", "3", "4", "5"):
         raise ContractError("Unsupported queue schema")
-    if not version or version[0] != "4":
+    if not version or version[0] in ("1", "2", "3"):
         columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
         for field in (*FIELDS, "definition", "archived_at"):
             if field not in columns:
@@ -104,6 +105,24 @@ def initialize(db):
             FROM queue_tasks t JOIN native_agents n ON n.agent=t.owner
             WHERE t.state='running' AND n.session_id IS NOT NULL""", (now(),))
         db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','4')")
+    if not version or version[0] != "5":
+        columns = {r[1] for r in db.execute("PRAGMA table_info(queue_tasks)")}
+        if "split" not in columns:
+            db.execute("ALTER TABLE queue_tasks ADD COLUMN split INTEGER NOT NULL DEFAULT 0 CHECK(split IN (0,1))")
+        if "stacked_on" not in columns:
+            db.execute("ALTER TABLE queue_tasks ADD COLUMN stacked_on TEXT REFERENCES queue_tasks(id)")
+        db.execute("""CREATE VIEW IF NOT EXISTS queue_split_ancestors AS
+            WITH RECURSIVE chain(task, ancestor, depth) AS (
+                SELECT t.id, p.id, 1 FROM queue_tasks t JOIN queue_tasks p ON p.id=t.parent WHERE p.split=1
+                UNION ALL
+                SELECT c.task, p.id, c.depth+1 FROM chain c
+                JOIN queue_tasks a ON a.id=c.ancestor JOIN queue_tasks p ON p.id=a.parent WHERE p.split=1
+            ) SELECT * FROM chain""")
+        db.execute("""CREATE VIEW IF NOT EXISTS queue_requirements AS
+            SELECT task, prerequisite FROM queue_deps
+            UNION SELECT a.task, d.prerequisite FROM queue_split_ancestors a
+                JOIN queue_deps d ON d.task=a.ancestor""")
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('queue_schema','5')")
     db.commit()
 
 
@@ -187,12 +206,13 @@ def priority_value(value):
     return value
 
 
-def links(db, task, reverse=False, transitive=False):
+def links(db, task, reverse=False, transitive=False, *, effective=False):
     source, target = ("prerequisite", "task") if reverse else ("task", "prerequisite")
-    walk = f"SELECT {target} FROM queue_deps WHERE {source}=?"
+    table = "queue_requirements" if effective else "queue_deps"
+    walk = f"SELECT {target} FROM {table} WHERE {source}=?"
     if transitive:
         walk = f"""WITH RECURSIVE walk(id) AS (
-          {walk} UNION SELECT d.{target} FROM queue_deps d JOIN walk w ON d.{source}=w.id
+          {walk} UNION SELECT d.{target} FROM {table} d JOIN walk w ON d.{source}=w.id
         ) SELECT id FROM walk"""
     return [r[0] for r in db.execute(walk + " ORDER BY 1", (task,))]
 
@@ -201,6 +221,7 @@ def decode(row):
     item = dict(row)
     item["hosts"] = json.loads(item["hosts"])
     item["summary"] = bool(item["summary"])
+    item["split"] = bool(item["split"])
     if item["definition"]:
         item["definition"] = json.loads(item["definition"])
     return item
@@ -221,13 +242,13 @@ def check_revision(item, revision):
                          task=item["id"], revision=item["revision"])
 
 
-def check_parent(db, parent, task=None):
+def check_parent(db, parent, task=None, *, splitting=False):
     if parent is None:
         return
     parent_item = get_task(db, parent)
     if parent_item["archived_at"]:
         raise ContractError("Restore the parent group first")
-    if not parent_item["summary"]:
+    if not (parent_item["summary"] or (splitting and parent_item["split"])):
         raise ContractError("Only a summary task can contain subtasks")
     row = db.execute("""WITH RECURSIVE ancestors(id) AS (
         SELECT ? UNION SELECT q.parent FROM queue_tasks q JOIN ancestors a ON q.id=a.id
@@ -241,13 +262,23 @@ def add_edge(db, task, prerequisite):
     other = get_task(db, prerequisite)
     if other["summary"]:
         raise ContractError("Dependencies must reference executable tasks")
-    if task == prerequisite or task in links(db, prerequisite, transitive=True):
+    # A split task completes only after all its direct children complete.
+    # Include those implicit edges in the cycle check and its error path.
+    cycle = db.execute("""WITH RECURSIVE walk(id) AS (
+        SELECT ? UNION SELECT d.prerequisite FROM queue_requirements d JOIN walk w ON d.task=w.id
+        UNION SELECT c.id FROM queue_tasks c JOIN walk w ON c.parent=w.id
+            JOIN queue_tasks p ON p.id=w.id WHERE p.split=1
+        ) SELECT 1 FROM walk WHERE id=?""", (prerequisite, task)).fetchone()
+    if cycle:
         previous = {prerequisite: None}
         pending = [prerequisite]
         for node in pending:
             if node == task:
                 break
-            for child in links(db, node):
+            steps = links(db, node, effective=True)
+            steps.extend(r[0] for r in db.execute("""SELECT c.id FROM queue_tasks c
+                JOIN queue_tasks p ON c.parent=p.id WHERE p.id=? AND p.split=1 ORDER BY c.seq""", (node,)))
+            for child in steps:
                 if child not in previous:
                     previous[child] = node
                     pending.append(child)
@@ -398,7 +429,8 @@ class TaskQueue:
 
     def record(self, db, decision, action, task, **extra):
         item = get_task(db, task)
-        if action in ("archived", "restored") or (action in ("created", "edited", "submitted", "reviewed") and not item["summary"]):
+        if action in ("archived", "restored", "split", "split_completed", "cancelled") or (
+                action in ("created", "edited", "submitted", "reviewed") and not item["summary"]):
             snapshot = {key: item[key] for key in (
                 "title", "definition", "brief", "source", "acceptance", "reviewer", "state", "generation", "archived_at")}
             if action in ("submitted", "reviewed"):
@@ -413,15 +445,23 @@ class TaskQueue:
             "owner": item["owner"], "state": item["state"], **extra})
         return {"task": item}
 
-    def create(self, db, title, priority="P2", summary=False, parent=None, hosts=None, after=None, review=None,
-               brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False):
+    def create(self, db, **fields):
+        if {"split_parent", "stacked_on"} & fields.keys():
+            raise ContractError("Use split to set a split parent or stack base")
+        return self.create_task(db, **fields)
+
+    def create_task(self, db, title, priority="P2", summary=False, parent=None, hosts=None, after=None, review=None,
+                    brief=None, acceptance=None, source=None, definition=None, ste_reviewed=False, *, split_parent=None,
+                    stacked_on=None):
         decision = self.permit(db, "create")
         if type(summary) is not bool or (summary and (after or review or hosts)):
             raise ContractError("Summary tasks group work and cannot have hosts, prerequisites or a reviewer")
         if after is not None and (not isinstance(after, list) or not all(isinstance(x, str) for x in after)
                                   or len(set(after)) != len(after)):
             raise ContractError("Expected distinct prerequisite IDs")
-        check_parent(db, parent)
+        if split_parent:
+            parent = split_parent
+        check_parent(db, parent, splitting=bool(split_parent))
         if review is not None and review != PRINCIPAL:
             self.store.get(db, "agents", review)
         seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_tasks").fetchone()[0]
@@ -430,16 +470,19 @@ class TaskQueue:
         fields = metadata(dict(brief=brief, acceptance=acceptance, source=source))
         encoded = task_definition(self.actor, summary, definition, ste_reviewed, title, fields)
         db.execute("""INSERT INTO queue_tasks
-            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition)
-            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)""",
+            (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition,stacked_on)
+            VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)""",
                    (seq, task, text(title, "task title", 500), self.actor, now(), summary, parent,
                     priority_value(priority), json.dumps(placement), review,
-                    fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded))
+                    fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded, stacked_on))
         for dep in after or ():
             add_edge(db, task, dep)
         return self.record(db, decision, "created", task, parent=parent, after=after or [])
 
     def batch(self, db, tasks):
+        return self.create_batch(db, tasks)
+
+    def create_batch(self, db, tasks, split_parent=None):
         if not isinstance(tasks, list) or not 1 <= len(tasks) <= 100:
             raise ContractError("Expected 1..100 tasks")
         start = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_tasks").fetchone()[0]
@@ -462,10 +505,21 @@ class TaskQueue:
             return ref
 
         edges = {}
+        earlier = set()
         for row in tasks:
             item = dict(row)
             task = ids[item.pop("key")]
-            if "parent" in item:
+            stacked_on = None
+            if split_parent:
+                if "parent" in item or item.get("summary"):
+                    raise ContractError("A split must contain individual tasks of the same parent")
+                if "stacked_on" in item:
+                    stacked_on = resolve(item.pop("stacked_on"))
+                    if stacked_on not in earlier:
+                        raise ContractError("Stack on an earlier subtask")
+                item.setdefault("hosts", split_parent["hosts"])
+                item.setdefault("priority", split_parent["priority"])
+            elif "parent" in item:
                 item["parent"] = resolve(item["parent"])
             after = item.pop("after", [])
             if not isinstance(after, list) or (after and item.get("summary")):
@@ -473,19 +527,38 @@ class TaskQueue:
             edges[task] = [resolve(ref) for ref in after]
             if len(set(edges[task])) != len(after):
                 raise ContractError("Duplicate prerequisite")
-            self.create(db, **item)
+            if stacked_on and stacked_on not in edges[task]:
+                edges[task].append(stacked_on)
+            if split_parent is None:
+                self.create(db, **item)
+            else:
+                if "split_parent" in item:
+                    raise ContractError("The split sets the parent")
+                self.create_task(db, **item, split_parent=split_parent["id"], stacked_on=stacked_on)
+            earlier.add(task)
         for task, deps in edges.items():
             for dep in deps:
                 add_edge(db, task, dep)
         self.store.record(db, self.permit(db, "create"), "queue.planned", {"ids": ids, "after": edges})
         return {"ids": ids}
 
+    def split(self, db, task, revision, tasks):
+        item, decision = self.plan(db, task, revision)
+        if item["summary"] or item["generation"] or item["owner"] is not None:
+            raise QueueError("TASK_STATE", "Only a task that has never had an owner can be split")
+        level = 1 + db.execute("SELECT count(*) FROM queue_split_ancestors WHERE task=?", (task,)).fetchone()[0]
+        if level >= MAX_SPLIT_LEVEL:
+            raise QueueError("TASK_STATE", "A split can contain at most three levels")
+        db.execute("UPDATE queue_tasks SET split=1,revision=revision+1 WHERE id=?", (task,))
+        result = self.create_batch(db, tasks, split_parent=item)
+        return self.record(db, decision, "split", task, ids=result["ids"]) | result
+
     def plan(self, db, task, revision):
         item = get_task(db, task)
         decision = self.permit(db, "plan", item)
         check_revision(item, revision)
-        if item["state"] != "open" or item["archived_at"]:
-            raise QueueError("TASK_STATE", "Only open tasks that are not archived can be changed")
+        if item["state"] != "open" or item["archived_at"] or item["split"]:
+            raise QueueError("TASK_STATE", "Only active, open tasks can be changed before a split")
         return item, decision
 
     def edit(self, db, task, revision, title=None, priority=None, hosts=None,
@@ -509,7 +582,9 @@ class TaskQueue:
         return self.record(db, decision, "edited", task)
 
     def move(self, db, task, revision, parent):
-        _, decision = self.plan(db, task, revision)
+        item, decision = self.plan(db, task, revision)
+        if item["parent"] and get_task(db, item["parent"])["split"]:
+            raise ContractError("A split subtask must stay with its parent")
         check_parent(db, parent, task)
         db.execute("UPDATE queue_tasks SET parent=?,revision=revision+1 WHERE id=?", (parent, task))
         return self.record(db, decision, "moved", task, parent=parent)
@@ -523,7 +598,9 @@ class TaskQueue:
         return self.record(db, decision, "dependency_added", task, prerequisite=prerequisite)
 
     def dep_remove(self, db, task, prerequisite, revision):
-        _, decision = self.plan(db, task, revision)
+        item, decision = self.plan(db, task, revision)
+        if item["stacked_on"] == prerequisite:
+            raise ContractError("A stacked subtask must wait for its base task")
         if not db.execute("DELETE FROM queue_deps WHERE task=? AND prerequisite=?", (task, prerequisite)).rowcount:
             raise ContractError("Dependency does not exist")
         db.execute("UPDATE queue_tasks SET revision=revision+1 WHERE id=?", (task,))
@@ -532,13 +609,16 @@ class TaskQueue:
     def deps(self, db, task, reverse=False, transitive=False):
         get_task(db, task)
         return {"task_id": task, "reverse": reverse, "transitive": transitive,
-                "dependencies": links(db, task, reverse, transitive)}
+                "dependencies": links(db, task, reverse, transitive, effective=True)}
 
     def show(self, db, task):
         history = [dict(revision=row["revision"], actor=row["actor"], created_at=row["created_at"],
                         action=row["action"], **json.loads(row["snapshot"]))
                    for row in db.execute("SELECT * FROM queue_history WHERE task=? ORDER BY revision", (task,))]
-        return {"task": get_task(db, task), "history": history, "dependencies": links(db, task),
+        direct = links(db, task)
+        inherited = sorted(set(links(db, task, effective=True)) - set(direct))
+        return {"task": get_task(db, task), "history": history, "dependencies": direct,
+                "inherited_dependencies": inherited,
                 "dependents": links(db, task, reverse=True)}
 
     def tree(self, db, task=None, limit=100, offset=0, depth=12, include_archived=False):
@@ -554,16 +634,17 @@ class TaskQueue:
 
         def expand(item, levels, start=0):
             nonlocal remaining
-            if item is not None and not item["summary"]:
+            if item is not None and not (item["summary"] or item["split"]):
                 return
             parent = item["id"] if item is not None else None
             result = item if item is not None else {}
-            total, done = db.execute("""WITH RECURSIVE nodes(id,summary,state) AS (
-                SELECT id,summary,state FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL)
-                UNION ALL SELECT t.id,t.summary,t.state FROM queue_tasks t JOIN nodes n ON t.parent=n.id
+            total, done = db.execute("""WITH RECURSIVE nodes(id,summary,split,state) AS (
+                SELECT id,summary,split,state FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL)
+                UNION ALL SELECT t.id,t.summary,t.split,t.state FROM queue_tasks t JOIN nodes n ON t.parent=n.id
                 WHERE (? OR t.archived_at IS NULL))
-                SELECT count(*),count(*) FILTER (WHERE state='done') FROM nodes WHERE summary=0""",
-                                     (parent, include_archived, include_archived)).fetchone()
+                SELECT count(*),count(*) FILTER (WHERE state='done') FROM nodes WHERE summary=0 AND split=0""",
+                                     (parent, include_archived or bool(item and item["split"]),
+                                      include_archived or bool(item and item["split"]))).fetchone()
             result["progress"] = {"done": done, "total": total}
             size = min(limit, remaining) if levels else 0
             rows = db.execute("""SELECT * FROM queue_tasks WHERE parent IS ? AND (? OR archived_at IS NULL) ORDER BY seq
@@ -593,10 +674,14 @@ class TaskQueue:
         rows = db.execute("SELECT * FROM queue_tasks ORDER BY priority,seq")
         who = self.actor if owner == "me" else None if owner == "unassigned" else owner
         reviewer = self.actor if reviewer == "me" else reviewer
+        planner = is_principal(self.actor) or self.store.get(db, "agents", self.actor)["tier"] == "planner"
         prerequisites = {}
         for task, prerequisite in db.execute("SELECT task, prerequisite FROM queue_deps ORDER BY task, prerequisite"):
             prerequisites.setdefault(task, []).append(prerequisite)
-        return {"tasks": [dict(decode(r), dependencies=prerequisites.get(r["id"], [])) for r in rows if (state is None or r["state"] == state)
+        levels = dict(db.execute("SELECT task, 1+max(depth) FROM queue_split_ancestors GROUP BY task"))
+        return {"tasks": [dict(decode(r), dependencies=prerequisites.get(r["id"], []), split_level=levels.get(r["id"], 1),
+                               split_allowed=planner or r["creator"] == self.actor)
+                          for r in rows if (state is None or r["state"] == state)
                           and (archive == "all" or bool(r["archived_at"]) == (archive == "archived"))
                           and (owner == "any" or r["owner"] == who)
                           and (reviewer is None or r["reviewer"] == reviewer)]}
@@ -633,17 +718,19 @@ class TaskQueue:
         busy = db.execute("SELECT id FROM queue_tasks WHERE owner=? AND state='running'",
                           (self.actor,)).fetchone()
         blocked = {}
-        for edge in db.execute("""SELECT d.task,d.prerequisite FROM queue_deps d
+        for edge in db.execute("""SELECT d.task,d.prerequisite FROM queue_requirements d
                LEFT JOIN queue_tasks p ON p.id=d.prerequisite
                WHERE p.state IS NOT 'done' ORDER BY d.prerequisite"""):
             blocked.setdefault(edge[0], []).append(edge[1])
         items = [get_task(db, task)] if task is not None else (
             decode(row) for row in db.execute(
-                "SELECT * FROM queue_tasks WHERE state='open' AND summary=0 ORDER BY priority,seq"))
+                "SELECT * FROM queue_tasks WHERE state='open' AND summary=0 AND split=0 ORDER BY priority,seq"))
         for item in items:
             reasons = []
             if item["summary"]:
                 reasons.append("summary")
+            if item["split"]:
+                reasons.append("split")
             if item["state"] != "open":
                 reasons.append(item["state"])
             if item["owner"] not in (None, self.actor):
@@ -659,8 +746,12 @@ class TaskQueue:
             blockers = blocked.get(item["id"], [])
             if blockers:
                 reasons.append("dependencies")
-            yield {"task": item, "eligible": not reasons, "reasons": reasons,
-                   "blockers": blockers, "active_task": busy[0] if busy else None}
+            result = {"task": item, "eligible": not reasons, "reasons": reasons,
+                      "blockers": blockers, "active_task": busy[0] if busy else None}
+            if item["split"]:
+                result["unfinished_subtasks"] = [r[0] for r in db.execute(
+                    "SELECT id FROM queue_tasks WHERE parent=? AND state<>'done' ORDER BY seq", (item["id"],))]
+            yield result
 
     def why(self, db, task):
         return next(self.candidates(db, task))
@@ -709,7 +800,7 @@ class TaskQueue:
         item = get_task(db, task)
         decision = self.permit(db, action, item)
         check_revision(item, revision)
-        if item["summary"] or item["state"] not in states:
+        if item["summary"] or (item["split"] and action != "cancel") or item["state"] not in states:
             raise QueueError("TASK_STATE", f"Cannot {action} this task in its current state")
         if item["state"] == "running":
             run = db.execute("SELECT * FROM queue_runs WHERE task=? AND generation=? AND ended_at IS NULL",
@@ -736,7 +827,10 @@ class TaskQueue:
         state = "review" if item["reviewer"] else "done"
         db.execute("UPDATE queue_tasks SET state=?,result=?,evidence=?,feedback=NULL,revision=revision+1 WHERE id=?",
                    (state, text(result, "result"), text(evidence, "evidence"), task))
-        return self.record(db, decision, "submitted", task)
+        response = self.record(db, decision, "submitted", task)
+        if state == "done":
+            self.complete_parents(db, item, decision)
+        return response
 
     def review(self, db, task, revision, approve, body):
         item, decision = self.transition(db, task, revision, "review", ("review",))
@@ -747,9 +841,23 @@ class TaskQueue:
         state = "done" if approve else "open"
         db.execute("UPDATE queue_tasks SET state=?,feedback=?,revision=revision+1 WHERE id=?",
                    (state, text(body, "feedback"), task))
-        return self.record(db, decision, "reviewed", task, feedback=body)
+        response = self.record(db, decision, "reviewed", task, feedback=body)
+        if state == "done":
+            self.complete_parents(db, item, decision)
+        return response
+
+    def complete_parents(self, db, item, decision):
+        parent = item["parent"]
+        while parent and db.execute("""UPDATE queue_tasks SET state='done',revision=revision+1
+                WHERE id=? AND split=1 AND state='open'
+                AND NOT EXISTS (SELECT 1 FROM queue_tasks WHERE parent=? AND state<>'done')""",
+                                    (parent, parent)).rowcount:
+            parent = self.record(db, decision, "split_completed", parent)["task"]["parent"]
 
     def cancel(self, db, task, revision, reason):
+        item = get_task(db, task)
+        if self.planner and not item["split"]:
+            raise QueueError("TASK_FORBIDDEN", "The desktop can cancel only a split parent")
         _, decision = self.transition(db, task, revision, "cancel", ("open",))
         db.execute("UPDATE queue_tasks SET state='cancelled',owner=NULL,revision=revision+1 WHERE id=?", (task,))
         return self.record(db, decision, "cancelled", task, reason=text(reason, "reason"))

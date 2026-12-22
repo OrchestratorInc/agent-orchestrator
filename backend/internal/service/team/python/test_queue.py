@@ -133,6 +133,81 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(row["brief"], "Original")
         self.assertEqual(row["definition"], EXECUTION)
 
+    def test_split_preserves_specification_and_dependencies_until_review(self):
+        prerequisite = self.create()
+        parent = self.run_action("create", None, title="Original task", definition=EXECUTION,
+                                 after=[prerequisite])["task"]
+        task = parent["id"]
+        dependent = self.create(after=[task])
+        base = dict(title="Prepare", definition=EXECUTION, ste_reviewed=True)
+        request = dict(task=task, revision=1, request_id="split-check", tasks=[
+            base | dict(key="prepare"),
+            base | dict(key="install", stacked_on="@prepare"),
+            base | dict(key="check", after=["@install"], review="principal"),
+        ])
+        split = self.run_action("split", None, **request)
+        self.assertEqual(self.run_action("split", None, **request)["ids"], split["ids"])
+        for field in ("id", "title", "definition", "brief"):
+            self.assertEqual(split["task"][field], parent[field])
+        prepare, install, check = (split["ids"][key] for key in ("prepare", "install", "check"))
+        self.assertEqual(self.ready(), [prerequisite])
+        self.assertEqual(self.run_action("why", task=prepare)["blockers"], [prerequisite])
+        self.assertEqual(self.run_action("why", task=task)["unfinished_subtasks"], [prepare, install, check])
+        self.assertIn("split", self.run_action("why", task=task)["reasons"])
+        self.assertEqual(self.run_action("show", task=dependent)["dependencies"], [task])
+        self.assertEqual(self.run_action("show", task=task)["dependencies"], [prerequisite])
+        self.assertEqual(self.run_action("show", task=install)["task"]["stacked_on"], prepare)
+        self.finish(prerequisite)
+        self.assertEqual(self.ready(), [prepare])
+        self.finish(prepare)
+        self.assertEqual(self.ready(), [install])
+        self.finish(install)
+        submitted = self.finish(check)
+        self.assertEqual(self.run_action("why", task=dependent)["blockers"], [task])
+        self.assertEqual(self.run_action("tree", task=task)["tasks"][0]["progress"], {"done": 2, "total": 3})
+        self.run_action("review", None, task=check, revision=submitted["revision"], approve=True, body="Verified")
+        self.assertEqual(self.run_action("show", task=task)["task"]["state"], "done")
+        self.assertEqual(self.ready(), [dependent])
+
+    def test_split_permissions_depth_and_rollback(self):
+        parent = self.create()
+        dependent = self.create(after=[parent])
+        row = dict(key="part", title="Check the part", definition=EXECUTION, ste_reviewed=True)
+        with self.assertRaises(QueueError) as rejected:
+            self.run_action("split", "bob", task=parent, revision=1, tasks=[row])
+        self.assertEqual(rejected.exception.code, "TASK_FORBIDDEN")
+        with self.assertRaises(QueueError) as cycle:
+            self.run_action("split", task=parent, revision=1, tasks=[row | dict(after=[dependent])])
+        self.assertEqual(cycle.exception.code, "TASK_CYCLE")
+        self.assertFalse(self.run_action("show", task=parent)["task"]["split"])
+        self.assertEqual(len(self.run_action("list")["tasks"]), 2)
+        with self.store.connect(True) as db:
+            db.execute("UPDATE agents SET tier='planner', role='planner' WHERE id='bob'")
+        middle = self.run_action("split", "bob", task=parent, revision=1, tasks=[row])["ids"]["part"]
+        leaf = self.run_action("split", "bob", task=middle, revision=1, tasks=[row])["ids"]["part"]
+        with self.assertRaisesRegex(QueueError, "three levels"):
+            self.run_action("split", "bob", task=leaf, revision=1, tasks=[row])
+        claimed = self.run_action("claim", task=leaf)["task"]
+        with self.assertRaises(QueueError):
+            self.run_action("split", "bob", task=leaf, revision=claimed["revision"], tasks=[row])
+        self.run_action("submit", task=leaf, revision=claimed["revision"], result="Passed", evidence="log")
+        self.assertEqual(self.ready(), [dependent])
+        separate = self.create()
+        claimed = self.run_action("claim", task=separate)["task"]
+        released = self.run_action("release", task=separate, revision=claimed["revision"], reason="Reassign")["task"]
+        with self.assertRaises(QueueError):
+            self.run_action("split", task=separate, revision=released["revision"], tasks=[row])
+
+    def test_only_principal_can_cancel_split_parent(self):
+        task = self.create()
+        row = dict(key="part", title="Check the part", definition=EXECUTION, ste_reviewed=True)
+        child = self.run_action("split", task=task, revision=1, tasks=[row])["ids"]["part"]
+        with self.assertRaises(QueueError):
+            self.run_action("cancel", task=task, revision=2, reason="Cancel work")
+        self.run_action("cancel", None, task=task, revision=2, reason="Cancel work")
+        self.finish(child)
+        self.assertEqual(self.run_action("show", task=task)["task"]["state"], "cancelled")
+
     def test_batch_forward_refs_cycle_path_paging_and_progress(self):
         rows = [dict(key="group", title="Group", summary=True),
                 dict(key="end", title="Publish", definition=EXECUTION, ste_reviewed=True, parent="@group", after=["@start"]),
