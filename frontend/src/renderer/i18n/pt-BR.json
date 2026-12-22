@@ -5171,5 +5171,6 @@
 	"pilot.role.approveFor": "Aprovar {{role}} para {{name}}",
 	"pilot.role.denyFor": "Negar {{role}} para {{name}}",
 	"pilot.role.picker": "Função do agente",
-	"pilot.role.pickerValue": "Função do agente: {{role}}"
+	"pilot.role.pickerValue": "Função do agente: {{role}}",
+	"pilot.queue.versionWarning": "As versões da fila não correspondem. O host da fila usa o contrato de fila {{home}}. Este desktop usa o contrato {{desktop}}. Os agentes podem receber instruções de tarefa incorretas. Instale a mesma versão do AO em todas as máquinas."
 }

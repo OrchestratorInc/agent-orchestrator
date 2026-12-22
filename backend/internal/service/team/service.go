@@ -56,14 +56,16 @@ type Request struct {
 }
 
 type Service struct {
-	linked   *linkedQueue
-	dataDir  string
-	projects Projects
-	sessions NativeSessions
-	log      *slog.Logger
-	once     sync.Once
-	runtime  string
-	err      error
+	linked *linkedQueue
+	// linkedState holds the queue roles that linked chats received.
+	linkedState linkedState
+	dataDir     string
+	projects    Projects
+	sessions    NativeSessions
+	log         *slog.Logger
+	once        sync.Once
+	runtime     string
+	err         error
 }
 
 func New(dataDir string, projects Projects, sessions NativeSessions, log *slog.Logger) *Service {
@@ -313,7 +315,7 @@ func (s *Service) resolve(ctx context.Context, project domain.ProjectID, session
 // Instructions is invoked by AO's normal system-prompt builder, including restore.
 func (s *Service) Instructions(ctx context.Context, project domain.ProjectID, session domain.SessionID) (string, error) {
 	if s.linked != nil && s.linked.matches(project) && session != "" {
-		return linkedInstructions, nil
+		return s.linkedInstructions(ctx, project, session), nil
 	}
 	if !s.enabled(project) {
 		return "", nil
@@ -545,11 +547,14 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		broadcast := map[domain.ProjectID]bool{}
-		for {
+		for tick := 0; ; tick++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if tick%5 == 0 {
+					s.syncLinkedRoles(ctx)
+				}
 				projects, err := s.projects.List(ctx)
 				if err != nil {
 					s.log.Warn("team project scan", "error", err)

@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
-import type { PilotTask, PlanChange, RoleChange } from "../shared/pilot-tree";
-import { canSplit } from "../shared/pilot-tree";
+import { canSplit, QUEUE_CONTRACT, type PilotTask, type PlanChange, type RoleChange } from "../shared/pilot-tree";
 import { buildTree, planArgs, roleArgs } from "./pilot-plan";
 
 const requestId = "cab1cbf3-9e60-4506-9433-34cbbb55b66d";
@@ -78,4 +79,9 @@ it("builds role changes from structured values and refuses other roles and malfo
 		expect(() => roleArgs({ ...change, requestId } as RoleChange)).toThrow();
 	}
 	expect(() => roleArgs({ kind: "approve", request: "R-1", requestId: "x" })).toThrow();
+});
+
+it("uses the queue contract of the embedded Python queue", () => {
+	const source = readFileSync(path.resolve(process.cwd(), "../backend/internal/service/team/python/aoteam/queue.py"), "utf8");
+	expect(source.match(/^CONTRACT = (\d+)$/m)?.[1]).toBe(String(QUEUE_CONTRACT));
 });

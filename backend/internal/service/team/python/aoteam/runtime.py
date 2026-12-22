@@ -492,6 +492,10 @@ class Team:
         arguments = self.request.get("arguments") or {}
         if operation == "pilot-init":
             return self.initialize_pilot()
+        if operation == "memory-bind":
+            # Internal. A linked daemon binds a pilot worktree. It has no local team state.
+            from .memory import pilot_binding
+            return pilot_binding(self.project, self.request["workspace_path"])
         if not self.exists and operation not in {"enable", "status"}:
             return {"managed": False} if operation in {"resolve", "instructions", "hook", "dispatch"} else self.disabled()
         if operation == "status" and not self.exists:

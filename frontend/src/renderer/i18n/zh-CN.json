@@ -5025,5 +5025,6 @@
 	"pilot.role.approveFor": "为 {{name}} 批准 {{role}}",
 	"pilot.role.denyFor": "为 {{name}} 拒绝 {{role}}",
 	"pilot.role.picker": "智能体角色",
-	"pilot.role.pickerValue": "智能体角色：{{role}}"
+	"pilot.role.pickerValue": "智能体角色：{{role}}",
+	"pilot.queue.versionWarning": "队列版本不匹配。队列主机使用队列契约 {{home}}。此桌面使用契约 {{desktop}}。代理可能会收到错误的任务说明。请在所有机器上安装相同版本的 AO。"
 }

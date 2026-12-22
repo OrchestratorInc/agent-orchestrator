@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS queue_receipts (
 );
 """
 
-READS = {"list", "show", "tree", "ready", "why", "deps", "thread", "roles"}
+READS = {"list", "show", "tree", "ready", "why", "deps", "thread", "roles", "guide"}
 WRITES = {"create", "batch", "split", "edit", "move", "dep_add", "dep_remove", "claim", "next",
           "release", "submit", "review", "cancel", "archive", "restore", "post", "reply", "inbox", "ack",
           "role_request", "role_set", "role_approve", "role_deny"}
@@ -85,6 +85,16 @@ DESKTOP_ACTIONS = {"list", "show", "tree", "deps", "create", "split", "edit", "m
 PRIORITIES = ("P0", "P1", "P2", "P3")
 FIELDS = {"brief": 12000, "acceptance": 8000, "source": 2048}
 MAX_SPLIT_LEVEL = 3
+# The agent guide reads these limits, so the instructions match the validation.
+TITLE_LIMIT = 500
+DEFINITION_LIMIT = 12000
+SENTENCE_WORDS = 25
+BATCH_LIMIT = 100
+BATCH_KEY = r"[a-zA-Z][a-zA-Z0-9_-]{0,63}"
+# Increase CONTRACT when an agent-visible queue action, field or limit changes.
+# Each queue response gives it, so a daemon can compare it with its own value.
+# Responses without a contract come from contract 1.
+CONTRACT = 2
 
 
 def initialize(db):
@@ -155,23 +165,23 @@ def task_definition(actor, summary, definition, ste_reviewed, title, fields, exi
         for key in sections:
             if key == "hypothesis" and key not in definition:
                 continue
-            value = text(definition.get(key), key, 12000).strip()
+            value = text(definition.get(key), key, DEFINITION_LIMIT).strip()
             if "\x00" in value or value.lower() in {"todo", "tbd", "...", "?"}:
                 raise ContractError(f"Replace the placeholder in {key} with specific information")
             result[key] = value
-        if sum(map(len, result.values())) - len(kind) > 12000:
-            raise ContractError("Task sections exceed 12000 characters in total")
+        if sum(map(len, result.values())) - len(kind) > DEFINITION_LIMIT:
+            raise ContractError(f"Task sections exceed {DEFINITION_LIMIT} characters in total")
 
     if not is_principal(actor) and (definition is not None or title is not None):
         if ste_reviewed is not True:
             raise ContractError("Check clarity, jargon and ASD-STE100 compliance before setting --ste-reviewed")
         prose = dict(result) if definition is not None else {}
         if title is not None:
-            prose["title"] = text(title, "task title", 500)
+            prose["title"] = text(title, "task title", TITLE_LIMIT)
         for key, value in prose.items():
             for sentence in re.split(r"[.!?](?:\s+|$)|\n", value):
-                if len(sentence.split()) > 25:
-                    raise ContractError(f"Shorten the sentence in {key}. Use at most 25 words.")
+                if len(sentence.split()) > SENTENCE_WORDS:
+                    raise ContractError(f"Shorten the sentence in {key}. Use at most {SENTENCE_WORDS} words.")
     return json.dumps(result) if result else None
 
 
@@ -418,7 +428,7 @@ class TaskQueue:
 
             # Only names in the explicit action sets are callable.
             result = getattr(self, action)(db, **args)
-            response = {"version": 1, "actor": self.actor, "host": self.host, **result}
+            response = {"version": 1, "contract": CONTRACT, "actor": self.actor, "host": self.host, **result}
             if request_id:
                 response["request_id"] = request_id
                 db.execute("INSERT INTO queue_receipts VALUES (?,?,?,?)",
@@ -470,7 +480,7 @@ class TaskQueue:
         db.execute("""INSERT INTO queue_tasks
             (seq,id,title,creator,created_at,summary,parent,priority,hosts,reviewer,state,brief,acceptance,source,definition,stacked_on)
             VALUES (?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)""",
-                   (seq, task, text(title, "task title", 500), self.actor, now(), summary, parent,
+                   (seq, task, text(title, "task title", TITLE_LIMIT), self.actor, now(), summary, parent,
                     priority_value(priority), json.dumps(placement), review,
                     fields.get("brief"), fields.get("acceptance"), fields.get("source"), encoded, stacked_on))
         for dep in after or ():
@@ -481,15 +491,15 @@ class TaskQueue:
         return self.create_batch(db, tasks)
 
     def create_batch(self, db, tasks, split_parent=None):
-        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 100:
-            raise ContractError("Expected 1..100 tasks")
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= BATCH_LIMIT:
+            raise ContractError(f"Expected 1..{BATCH_LIMIT} tasks")
         start = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM queue_tasks").fetchone()[0]
         ids = {}
         for index, item in enumerate(tasks):
             if not isinstance(item, dict) or not isinstance(item.get("key"), str):
                 raise ContractError("Each task requires a key")
             key = item["key"]
-            if key in ids or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", key):
+            if key in ids or not re.fullmatch(BATCH_KEY, key):
                 raise ContractError("Invalid or duplicate task key")
             ids[key] = f"T-{start+index}"
 
@@ -573,7 +583,7 @@ class TaskQueue:
         encoded = task_definition(self.actor, item["summary"], definition, ste_reviewed, title, fields, item)
         db.execute("""UPDATE queue_tasks SET title=?,priority=?,hosts=?,brief=?,acceptance=?,source=?,definition=?,reviewer=?,
                    revision=revision+1 WHERE id=?""",
-                   (item["title"] if title is None else text(title, "task title", 500),
+                   (item["title"] if title is None else text(title, "task title", TITLE_LIMIT),
                     item["priority"] if priority is None else priority_value(priority),
                     json.dumps(item["hosts"] if hosts is None else self.placement(hosts)),
                     *(fields.get(field, item[field]) for field in FIELDS), encoded, review or item["reviewer"], task))
@@ -873,6 +883,11 @@ class TaskQueue:
         presets = db.execute("SELECT host,label AS session,role,created_at FROM queue_role_presets ORDER BY host,label")
         return {"agents": [dict(row) for row in rows], "requests": [dict(row) for row in requests],
                 "presets": [dict(row) for row in presets]}
+
+    def guide(self, db):
+        """Your queue identity, role instructions, permissions and the task format of this queue."""
+        from .guide import build
+        return build(self.store, db, self.actor)
 
     def role_request(self, db, agent, role, reason):
         decision = self.permit(db, "role_request")

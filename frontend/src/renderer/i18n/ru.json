@@ -5291,5 +5291,6 @@
 	"pilot.role.approveFor": "Одобрить {{role}} для {{name}}",
 	"pilot.role.denyFor": "Отклонить {{role}} для {{name}}",
 	"pilot.role.picker": "Роль агента",
-	"pilot.role.pickerValue": "Роль агента: {{role}}"
+	"pilot.role.pickerValue": "Роль агента: {{role}}",
+	"pilot.queue.versionWarning": "Версии очереди не совпадают. Хост очереди использует контракт очереди {{home}}. Этот рабочий стол использует контракт {{desktop}}. Агенты могут получить неверные инструкции к задачам. Установите одну и ту же версию AO на всех компьютерах."
 }

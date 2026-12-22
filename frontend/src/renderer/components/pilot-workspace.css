@@ -83,6 +83,8 @@
 .pilot-agent-row { flex-wrap: wrap; }
 .pilot-rail nav .pilot-agent-row > button.pilot-role-menu { flex: none; width: auto; flex-direction: row; align-items: center; padding: 4px; }
 .pilot-role-error { flex-basis: 100%; padding: 0 8px 4px; color: var(--destructive); overflow-wrap: anywhere; }
+.pilot-version-warning { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--color-text-primary); }
+.pilot-version-warning > svg { flex: none; margin-top: 2px; color: var(--color-warning); }
 .pilot-role-requests { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .pilot-role-requests > small { font-size: 11px; color: var(--muted-foreground); padding: 0 8px; }
 .pilot-role-request { display: grid; gap: 2px; padding: 4px 8px; min-width: 0; }

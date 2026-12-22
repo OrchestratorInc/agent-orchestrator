@@ -6,8 +6,13 @@ import tempfile
 import threading
 import unittest
 
+import json
+import os
+from unittest import mock
+
 from aoteam.config import ContractError
-from aoteam.queue import QueueError
+from aoteam.guide import ROLE_INSTRUCTIONS
+from aoteam.queue import CONTRACT, QueueError
 from aoteam.runtime import Team
 
 
@@ -550,3 +555,89 @@ class PilotRoleTests(unittest.TestCase):
         # A planner cannot change a task after an agent claims it.
         with self.assertRaises(QueueError):
             self.chat("alice", "edit", task=reviewed, revision=row["revision"], priority="P0")
+
+    def test_guide_gives_the_role_the_permission_table_and_the_task_format(self):
+        alice = self.agent("alice")
+        guide = self.chat("alice", "guide")
+        self.assertEqual((guide["contract"], guide["agent"]["id"], guide["agent"]["role"]), (CONTRACT, alice, "worker"))
+        text = guide["instructions"]
+        self.assertIn(f"Your queue identity is {alice}. Your queue role is worker.", text)
+        self.assertIn("Your supervisor is the principal. The principal is Principal.", text)
+        self.assertIn(ROLE_INSTRUCTIONS["worker"], text)
+        self.assertIn("| Action | ao task commands | Worker |", text)
+        self.assertIn("| edit, move, and change dependencies of open queue tasks | edit, move, deps add, deps remove, split "
+                      "| only when you are the task creator |", text)
+        self.assertIn("| archive or restore closed queue work | archive, restore | no, only the principal |", text)
+        self.assertIn("- Definition type execution: type, objective, inputs, implementation, deliverables, verification.", text)
+        self.assertIn("- Definition type discovery: type, question, background, hypothesis (optional), method, expected_output.", text)
+        self.assertIn("ao task batch JSON. JSON is an array of 1 to 100 objects.", text)
+        self.assertIn("title, priority, summary, parent, hosts, after, review, definition, ste_reviewed", text)
+        self.assertNotIn("brief", text)
+        self.assertIn("ao task split TASK JSON --rev N", text)
+        self.assertNotIn("--stacked-on", text)
+        self.assertTrue(guide["guide"].startswith(text))
+        self.assertIn("TASK_STALE", guide["guide"])
+        self.assertIn('"key":"release"', guide["guide"])
+        self.assertNotIn('"key":"release"', text)
+        # Each queue response gives the contract, so a daemon can compare versions.
+        self.assertEqual(self.chat("alice", "list")["contract"], CONTRACT)
+        self.assertEqual(self.desk("roles")["contract"], CONTRACT)
+
+        self.desk("role_set", agent=alice, role="planner")
+        planner = self.chat("alice", "guide")
+        self.assertEqual(planner["agent"]["role"], "planner")
+        self.assertIn(ROLE_INSTRUCTIONS["planner"], planner["instructions"])
+        self.assertIn("| edit, move, and change dependencies of open queue tasks | edit, move, deps add, deps remove, split | yes |",
+                      planner["instructions"])
+        self.desk("role_set", agent=alice, role="orchestrator")
+        self.assertIn(ROLE_INSTRUCTIONS["orchestrator"], self.chat("alice", "guide")["instructions"])
+
+    def test_the_batch_example_in_the_guide_is_valid(self):
+        example = self.chat("alice", "guide")["task_format"]["batch"]["example"]
+        ids = self.chat("alice", "batch", tasks=example)["ids"]
+        self.assertEqual(sorted(ids), ["compare", "linux", "release"])
+        self.assertEqual(self.desk("show", task=ids["compare"])["dependencies"], [ids["linux"]])
+
+
+class PilotMemoryTests(unittest.TestCase):
+    """A linked daemon binds each pilot worktree to the project Datashard namespace."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project, self.workspace, self.memory = (self.root / name for name in ("project", "worktree", "memory"))
+        for path in (self.project, self.workspace, self.memory / "projects" / "ao-demo"):
+            path.mkdir(parents=True)
+        (self.memory / "projects" / "ao-demo" / "POLICY.md").write_text("Policy", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"DATASHARD_MEMORY_ROOT": str(self.memory)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def bind(self):
+        return Team(dict(operation="memory-bind", project_id="aoq-demo", project_path=str(self.project),
+                         state_path=str(self.root / "state"), workspace_path=str(self.workspace))).execute()
+
+    @staticmethod
+    def write(path, project_id):
+        path.write_text(json.dumps({"schema": 2, "project_id": project_id}), encoding="utf-8")
+
+    def test_worktree_gets_the_project_binding_and_the_policy_pointer(self):
+        self.write(self.project / ".datashard.json", "ao-demo")
+        result = self.bind()
+        self.assertEqual((result["project_id"], result["policy"]),
+                         ("ao-demo", str(self.memory / "projects" / "ao-demo" / "POLICY.md")))
+        self.assertEqual(json.loads((self.workspace / ".datashard.json").read_text(encoding="utf-8"))["project_id"], "ao-demo")
+
+    def test_committed_binding_in_the_worktree_is_enough(self):
+        self.write(self.workspace / ".datashard.json", "ao-demo")
+        self.assertEqual(self.bind()["project_id"], "ao-demo")
+        self.write(self.workspace / ".datashard.json", "ao-other")
+        self.write(self.project / ".datashard.json", "ao-demo")
+        with self.assertRaises(ContractError):
+            self.bind()
+
+    def test_no_binding_and_no_policy(self):
+        self.assertEqual(self.bind(), {"bound": False})
+        self.write(self.project / ".datashard.json", "ao-missing")
+        self.assertIsNone(self.bind()["policy"])

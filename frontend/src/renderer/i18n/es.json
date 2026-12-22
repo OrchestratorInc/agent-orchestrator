@@ -5171,5 +5171,6 @@
 	"pilot.role.approveFor": "Aprobar {{role}} para {{name}}",
 	"pilot.role.denyFor": "Rechazar {{role}} para {{name}}",
 	"pilot.role.picker": "Rol del agente",
-	"pilot.role.pickerValue": "Rol del agente: {{role}}"
+	"pilot.role.pickerValue": "Rol del agente: {{role}}",
+	"pilot.queue.versionWarning": "Las versiones de la cola no coinciden. El host de la cola usa el contrato de cola {{home}}. Este escritorio usa el contrato {{desktop}}. Los agentes pueden recibir instrucciones de tareas incorrectas. Instale la misma versión de AO en todas las máquinas."
 }
