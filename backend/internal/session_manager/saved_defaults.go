@@ -139,6 +139,35 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 			model, effort = own.Model, cmp.Or(effort, own.Effort)
 		}
 	}
+	return applyDefault(cfg, base, model, effort)
+}
+
+// withDefaultAfterRefused applies the default that follows one the launch check
+// refused: Settings, then AO's own, after an orchestrator's model, and AO's own
+// after a Settings one.
+func (m *Manager) withDefaultAfterRefused(ctx context.Context, cfg ports.SpawnConfig, config domain.ProjectConfig, refused string, inherited bool) ports.SpawnConfig {
+	reader, ok := m.defaults.(SavedModelDefaults)
+	if !ok {
+		return cfg
+	}
+	project, err := m.loadProject(ctx, cfg.ProjectID)
+	if err != nil {
+		m.logger.Warn("spawn: could not load the project for its default model", "projectID", cfg.ProjectID, "error", err)
+		return cfg
+	}
+	project.Config = config
+	if inherited {
+		return m.withSavedModelDefault(ctx, cfg, project)
+	}
+	harness := effectiveHarness(cfg.Harness, cfg.Kind, config)
+	own := m.newSessionDefault(ctx, cfg, harness, project, reader.HarnessDefault(ctx, harness).DisabledModels)
+	if own == nil || own.Model == refused {
+		return cfg
+	}
+	return applyDefault(cfg, effectiveAgentConfig(harness, cfg.Kind, config), own.Model, own.Effort)
+}
+
+func applyDefault(cfg ports.SpawnConfig, base ports.AgentConfig, model, effort string) ports.SpawnConfig {
 	if model != "" {
 		cfg.AgentConfig.Model = model
 		cfg.ModelFromSettings = true

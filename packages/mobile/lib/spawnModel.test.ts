@@ -161,7 +161,7 @@ describe("the default a paired machine starts a new task on", () => {
 	});
 
 	it("skips a saved model the machine can't run, and leaves an older machine's catalog as it was", () => {
-		const gone = { model: "claude-opus-4-1" };
+		const gone = { model: "claude-opus-4-1", effort: "low" };
 		expect(shown(newSessionCatalog(machine, gone))).toEqual([["claude-opus-5-6", "high"]]);
 		const older = { selectionMode: machine.selectionMode, models: machine.models };
 		expect(defaultRowModelToSend({ catalog: newSessionCatalog(older) })).toBe("claude-sonnet-5-6");

@@ -219,7 +219,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if sameAgent {
 		adopt.AutoCompactWindow = sourceLaunch.AutoCompactWindow
 	}
-	m.adoptTUISwitchSettings(ctx, id, adopt)
+	m.adoptTUISwitchSettings(ctx, id, adopt, !sameAgent || !strings.EqualFold(md.Model, source.Metadata.Model))
 	m.clearHandoffNote(ctx, id)
 	return nil
 }
@@ -256,10 +256,12 @@ func (m *Manager) clearHandoffNote(ctx context.Context, id domain.SessionID) {
 
 // adoptTUISwitchSettings gives the chat, if the store keeps one, the target's
 // model and effort: the saved ones belong to the outgoing agent, and the chat
-// would start the target on a model it does not have.
-func (m *Manager) adoptTUISwitchSettings(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) {
+// would start the target on a model it does not have. picked says the agent or
+// the model changed; a new effort or permission mode alone picks no model.
+func (m *Manager) adoptTUISwitchSettings(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, picked bool) {
 	store, ok := m.store.(interface {
 		ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+		SetConversationSettings(context.Context, string, domain.ConversationSettings, time.Time) error
 		SetSwitchedConversationSettings(context.Context, string, domain.ConversationSettings, time.Time) error
 	})
 	if !ok {
@@ -278,7 +280,11 @@ func (m *Manager) adoptTUISwitchSettings(ctx context.Context, id domain.SessionI
 	if request.PermissionMode != "" {
 		settings.ApprovalMode = ports.NormalizePermissionMode(request.PermissionMode)
 	}
-	if err := store.SetSwitchedConversationSettings(ctx, conversation.ID, settings, m.clock()); err != nil {
+	save := store.SetConversationSettings
+	if picked {
+		save = store.SetSwitchedConversationSettings
+	}
+	if err := save(ctx, conversation.ID, settings, m.clock()); err != nil {
 		m.logger.Warn("adopt terminal switch settings", "session", id, "error", err)
 	}
 }

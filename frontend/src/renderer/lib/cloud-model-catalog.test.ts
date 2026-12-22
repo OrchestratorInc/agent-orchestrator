@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { claudeModelName, cloudCatalogOffers, cloudModelVerdict, sameCloudModel } from "./cloud-model-catalog";
+import { claudeModelName, cloudCatalogModel, cloudCatalogOffers, cloudModelVerdict, sameCloudModel } from "./cloud-model-catalog";
 
 // The same cases as the control plane's modelcatalog TestOffersMatchesWhatTheHarnessWouldRun,
 // so the desktop and the server agree on what a list offers.

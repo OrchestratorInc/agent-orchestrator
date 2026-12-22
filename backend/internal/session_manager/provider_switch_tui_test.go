@@ -297,3 +297,53 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
 }
+
+type switchSettingsStore struct {
+	*launchOptionsFakeStore
+	saved []string
+}
+
+func (s *switchSettingsStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "chat"}, nil
+}
+
+func (s *switchSettingsStore) SetConversationSettings(_ context.Context, _ string, settings domain.ConversationSettings, _ time.Time) error {
+	s.saved = append(s.saved, "kept "+settings.Model+" "+settings.ReasoningEffort)
+	return nil
+}
+
+func (s *switchSettingsStore) SetSwitchedConversationSettings(_ context.Context, _ string, settings domain.ConversationSettings, _ time.Time) error {
+	s.saved = append(s.saved, "picked "+settings.Model+" "+settings.ReasoningEffort)
+	return nil
+}
+
+func TestTUIEffortChangeIsNotAModelPick(t *testing.T) {
+	settle, poll := tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll
+	tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = 20*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { tuiSwitchTargetSettle, tuiSwitchTargetSettlePoll = settle, poll })
+	for _, tc := range []struct{ name, model, effort, want string }{
+		{"effort only", "", "high", "kept sonnet high"},
+		{"effort, naming the running model", "Sonnet", "high", "kept Sonnet high"},
+		{"model", "opus", "", "picked opus low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rec := mkLive("mer-1")
+			rec.Harness, rec.Mode, rec.Kind = domain.HarnessClaudeCode, domain.SessionModeTUI, domain.KindOrchestrator
+			rec.Activity.State = domain.ActivityIdle
+			rec.Metadata.Branch, rec.Metadata.Model, rec.Metadata.Effort, rec.Metadata.AgentSessionID = "branch", "sonnet", "low", "own-native"
+			st.sessions[rec.ID] = rec
+			store := &switchSettingsStore{launchOptionsFakeStore: &launchOptionsFakeStore{fakeStore: st}}
+			m := New(Deps{Runtime: &childProbeRuntime{fakeRuntime: &fakeRuntime{}, childAlive: true}, Agents: singleAgent{agent: &recordingAgent{}},
+				Workspace: &fakeWorkspace{}, Store: store, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
+				LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			if err := m.SwitchTUIProvider(context.Background(), rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: tc.model, Effort: tc.effort}); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.saved) != 1 || store.saved[0] != tc.want {
+				t.Fatalf("saved %q, want %q", store.saved, tc.want)
+			}
+		})
+	}
+}

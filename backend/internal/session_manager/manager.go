@@ -2510,18 +2510,15 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		case errors.Is(err, ErrUnsupportedModel) && cfg.ModelFromSettings:
 			m.logger.Warn("spawn: default model is unavailable; using the next default",
 				"harness", cfg.Harness, "model", cfg.AgentConfig.Model, "error", err)
-			cfg.AgentConfig.Model, cfg.ModelFromSettings = "", false
+			refused, inherited := cfg.AgentConfig.Model, cfg.ModelInherited
+			cfg.AgentConfig.Model, cfg.ModelFromSettings, cfg.ModelInherited = "", false, false
 			if cfg.EffortFromSettings {
 				cfg.AgentConfig.Effort, cfg.EffortFromSettings = "", false
 			}
-			if cfg.ModelInherited {
-				cfg.ModelInherited = false
-				if cfg.AgentConfig.Effort == "" {
-					cfg.EffortOverride = false
-				}
-				cfg = m.withSavedModelDefault(ctx, cfg, domain.ProjectRecord{Config: project})
+			if inherited && cfg.AgentConfig.Effort == "" {
+				cfg.EffortOverride = false
 			}
-			return m.resolveAgentConfig(ctx, cfg, project)
+			return m.resolveAgentConfig(ctx, m.withDefaultAfterRefused(ctx, cfg, project, refused, inherited), project)
 		}
 	}
 	if err != nil && cfg.Fork != nil && cfg.AgentConfig.Model != "" && errors.Is(err, ErrUnsupportedModel) {

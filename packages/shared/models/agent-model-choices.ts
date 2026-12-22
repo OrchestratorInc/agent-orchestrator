@@ -218,7 +218,7 @@ export function newSessionCatalog<T extends { models?: { id: string; isDefault?:
 ): T {
 	const listed = catalog.models?.find((model) => model.id === saved?.model && !model.unavailableReason);
 	const newSessionDefault = listed ? { model: listed.id, effort: saved?.effort || undefined }
-		: catalog.newSessionDefault && { ...catalog.newSessionDefault, effort: saved?.effort || catalog.newSessionDefault.effort };
+		: catalog.newSessionDefault && { ...catalog.newSessionDefault, effort: (!saved?.model && saved?.effort) || catalog.newSessionDefault.effort };
 	return newSessionDefault ? { ...catalog, newSessionDefault, models: withNewSessionDefault({ models: catalog.models, newSessionDefault }) } : catalog;
 }
 

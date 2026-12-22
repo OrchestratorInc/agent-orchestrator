@@ -39,6 +39,7 @@ func savedDefaultsManager(defaults savedDefaultsFake, models ...ports.AgentModel
 		backgroundContext: context.Background(),
 		logger:            slog.New(slog.DiscardHandler),
 		defaults:          defaults,
+		store:             newFakeStore(),
 		modelCatalog:      &refreshCountingCatalog{catalog: ports.AgentModelCatalog{Models: models}},
 	}
 }
@@ -340,6 +341,58 @@ func TestNewSessionDefaultAppliesOnlyWhenNobodyChose(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := m.resolveAgentConfig(context.Background(), cfg, tc.project.Config)
+			if err != nil || got.Model != tc.wantModel || got.Effort != tc.wantEffort {
+				t.Fatalf("got %q %q (%v), want %q %q", got.Model, got.Effort, err, tc.wantModel, tc.wantEffort)
+			}
+		})
+	}
+}
+
+// A default the launch check refuses, though it looked available when it was
+// chosen, gives way to the next one in the same order.
+func TestARefusedDefaultGivesWayToTheNext(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("ANTHROPIC_MODEL", "")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".claude", "settings.json"), []byte(`{"model":"sonnet"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const refused, own = "claude-refused", "claude-own"
+	cases := []struct {
+		name       string
+		inherited  bool
+		settings   string
+		own        string
+		path       string
+		wantModel  string
+		wantEffort string
+	}{
+		{name: "a Settings model", settings: refused, own: own, wantModel: own, wantEffort: "high"},
+		{name: "an orchestrator's model", inherited: true, settings: "claude-settings", own: own, wantModel: "claude-settings"},
+		{name: "an orchestrator's model that is also the Settings one", inherited: true, settings: refused, own: own, wantModel: own, wantEffort: "high"},
+		{name: "an orchestrator's model in a repository with its own", inherited: true, own: own, path: repo},
+		{name: "our own default", own: refused},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := savedDefaultsManager(savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{domain.HarnessClaudeCode: {DefaultModel: tc.settings}}})
+			store := newFakeStore()
+			store.projects["p"] = domain.ProjectRecord{ID: "p", Path: tc.path}
+			m.store = store
+			m.modelCatalog = &refreshCountingCatalog{catalog: ports.AgentModelCatalog{
+				Models: []ports.AgentModelInfo{
+					{ID: refused, RequiresVersion: "9.9.9", UnavailableReason: "Update Claude Code"},
+					{ID: own, Efforts: []string{"high"}}, {ID: "claude-settings"},
+				},
+				NewSessionDefault: &ports.NewSessionModelDefault{Model: tc.own, Effort: "high"},
+			}}
+			got, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+				ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeTUI,
+				AgentConfig: ports.AgentConfig{Model: refused, Effort: "max"}, ModelFromSettings: true, EffortFromSettings: true, ModelInherited: tc.inherited,
+			}, domain.ProjectConfig{})
 			if err != nil || got.Model != tc.wantModel || got.Effort != tc.wantEffort {
 				t.Fatalf("got %q %q (%v), want %q %q", got.Model, got.Effort, err, tc.wantModel, tc.wantEffort)
 			}
