@@ -619,4 +619,35 @@ describe("a burst of stream events or hints", () => {
 		inbox.release();
 		hook.unmount();
 	});
+
+	it("reads again after a refresh that failed, and nothing more once the list is closed", async () => {
+		const inbox = slowList(7);
+		let emit: (event: unknown) => void = () => undefined;
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const { hook } = render({ listMyNotifications: inbox.read });
+		await until(() => inbox.read.mock.calls.length === 1);
+		inbox.release();
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 1);
+
+		// The refresh and its three retries all fail.
+		for (let attempt = 0; attempt < 4; attempt++) inbox.read.mockRejectedValueOnce(new CloudCpError("Unavailable.", { status: 503 }));
+		emit(meEvent(8));
+		await vi.advanceTimersByTimeAsync(10_000);
+		const failed = inbox.read.mock.calls.length;
+		expect(failed).toBe(5);
+		emit(meEvent(9));
+		await until(() => inbox.read.mock.calls.length === failed + 1);
+
+		// Closed (or signed out) with a read under way and one more owed after it.
+		emit(meEvent(10));
+		hook.unmount();
+		inbox.release();
+		emit(meEvent(11));
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(inbox.read).toHaveBeenCalledTimes(failed + 1);
+		expect(hints.listeners.size).toBe(0);
+	});
 });
