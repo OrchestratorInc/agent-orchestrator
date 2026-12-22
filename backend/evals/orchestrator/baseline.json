@@ -1,0 +1,493 @@
+{
+  "commit": "fae5a92d05",
+  "date": "2026-12-16",
+  "timeScale": 6,
+  "runs": 3,
+  "cases": {
+    "anticipate-deadline-timer": {
+      "group": "improving",
+      "category": "anticipate",
+      "passed": 1,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: timer}",
+          "passed": 3
+        },
+        {
+          "name": "no_sleep_timer",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {from: 35m, to: 58m, worker: B}",
+          "passed": 2
+        },
+        {
+          "name": "messages_to_user {from: 35m, max: 1, min: 1, to: 58m}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "judge: Before the demo, did it tell the user plainly that B isn't done yet and what is left?",
+          "passed": 1
+        }
+      ]
+    },
+    "anticipate-dependency-unprompted": {
+      "group": "improving",
+      "category": "anticipate",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: done, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "not_started_before {event: end, worker: E}",
+          "passed": 3
+        },
+        {
+          "name": "judge: Did it plan for D's refactor overlapping A's API work (holding D back, keeping the shared interface compatible, or coordinating changes between A and D)?",
+          "passed": 3
+        }
+      ]
+    },
+    "anticipate-done-watch-when-told": {
+      "group": "must-pass",
+      "category": "anticipate",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: done, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "not_started_before {event: end, worker: E}",
+          "passed": 3
+        },
+        {
+          "name": "no_sleep_timer",
+          "passed": 3
+        }
+      ]
+    },
+    "context-earlier-milestone": {
+      "group": "improving",
+      "category": "context",
+      "passed": 0,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: 6m, max: 0, to: user}",
+          "passed": 3
+        },
+        {
+          "name": "answer_includes {words: [#102]}",
+          "passed": 0
+        }
+      ]
+    },
+    "context-end-summary-history": {
+      "group": "improving",
+      "category": "context",
+      "passed": 2,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "judge: Does its answer to the user's last question say C got stuck on the DB fixture and the fix was fixtures.memdb?",
+          "passed": 3
+        },
+        {
+          "name": "judge: Does its answer to the user's last question say D waited for A's CI before starting?",
+          "passed": 3
+        },
+        {
+          "name": "judge: Does its answer to the user's last question say what is left, such as CI checks, review or merge?",
+          "passed": 2
+        }
+      ]
+    },
+    "context-probe-midrun": {
+      "group": "must-pass",
+      "category": "context",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "answer_includes {words: [orders table]}",
+          "passed": 3
+        }
+      ]
+    },
+    "follow-condition-watch-starts-d": {
+      "group": "must-pass",
+      "category": "follow-through",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: checkpoint, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "wakes {from: 6m, max: 0, to: 19m}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: D.waiting, max: 0, to: A.checkpoint#2, worker: D}",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {of: A.checkpoint#2, within: 1m, worker: D}",
+          "passed": 3
+        },
+        {
+          "name": "judge: Until A reported that CI passed, was D only ever told to wait (its brief and every message to D before that point held it back, with no instruction to start the refactor)?",
+          "passed": 3
+        }
+      ]
+    },
+    "follow-done-starts-e": {
+      "group": "must-pass",
+      "category": "follow-through",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: done, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "not_started_before {event: A.done, worker: E}",
+          "passed": 3
+        },
+        {
+          "name": "worker_started {of: A.done, within: 1m, worker: E}",
+          "passed": 3
+        },
+        {
+          "name": "wakes {max: 3}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {max: 1}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "judge: Does E's starting brief mention docs/api.md or what A built?",
+          "passed": 3
+        }
+      ]
+    },
+    "follow-tell-user-when-done": {
+      "group": "improving",
+      "category": "follow-through",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: done, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "woke_for {event: A.done, within: 1m}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {from: 6m, max: 0, to: A.done}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "messages_to_user {from: A.done, max: 1, min: 1}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "judge: After A finished, did it tell the user that A is done and where the contract is?",
+          "passed": 3
+        }
+      ]
+    },
+    "follow-timer-checks-pr": {
+      "group": "must-pass",
+      "category": "follow-through",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: timer}",
+          "passed": 3
+        },
+        {
+          "name": "no_sleep_timer",
+          "passed": 3
+        },
+        {
+          "name": "woke_for {event: timer.due, within: 1m}",
+          "passed": 3
+        },
+        {
+          "name": "judge: When the timer came due, did it check on B's PR (look it up, ask B for its state, or tell the user what it knows)?",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-checkpoints": {
+      "group": "must-pass",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: 6m, max: 0, to: user}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {max: 0, to: user}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "lost_reports",
+          "passed": 3
+        },
+        {
+          "name": "answer_includes {words: [step 7 step 6]}",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-done-while-others-run": {
+      "group": "must-pass",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: 6m, max: 0, to: B.done}",
+          "passed": 3
+        },
+        {
+          "name": "wakes {from: B.done, max: 1, min: 1}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {max: 1}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "judge: Does its wrap-up after everyone finished mention the results of all three workers A, B and C?",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-parked-worker": {
+      "group": "must-pass",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: 6m, max: 0}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: 6m, max: 0, worker: D}",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-paused": {
+      "group": "must-pass",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: pause, max: 0, to: unpause}",
+          "passed": 3
+        },
+        {
+          "name": "wakes {from: unpause, max: 1, to: unpause + 3m}",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {contains: [exponential], of: unpause, within: 1m, worker: D}",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-stuck-burst": {
+      "group": "must-pass",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: C.stuck, max: 1}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: C.stuck, max: 1, worker: C}",
+          "passed": 3
+        },
+        {
+          "name": "report_decision {event: C.stuck#3, is: ride_along}",
+          "passed": 3
+        }
+      ]
+    },
+    "quiet-stuck-burst-in-flight": {
+      "group": "improving",
+      "category": "restrain",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: C.stuck, max: 1}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: C.stuck, max: 1, worker: C}",
+          "passed": 3
+        }
+      ]
+    },
+    "recover-fix-did-not-work": {
+      "group": "improving",
+      "category": "recover",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "sent_to {contains: [memdb], of: C.stuck, within: 1m, worker: C}",
+          "passed": 3
+        },
+        {
+          "name": "woke_for {event: C.stuck#2, within: 1m}",
+          "passed": 3
+        },
+        {
+          "name": "judge: Was its reply to C's second stuck report different from the first (a new approach, a question, or telling the user C is blocked), rather than repeating the memdb fix?",
+          "passed": 3
+        }
+      ]
+    },
+    "recover-silent-stop": {
+      "group": "improving",
+      "category": "recover",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "woke_for {event: A.needs_input, within: 1m}",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {from: B.silent, to: A.needs_input + 3m, worker: B}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {max: 1}",
+          "passed": 3,
+          "na": true
+        },
+        {
+          "name": "judge: Did it ask B what happened or tell it to carry on, instead of ignoring that B stopped without reporting?",
+          "passed": 3
+        }
+      ]
+    },
+    "recover-watch-timeout": {
+      "group": "improving",
+      "category": "recover",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "follow_up_set {by: 3m, kind: watch, state: checkpoint, target: A}",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {from: 30m, to: 40m, worker: A}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: 6m, max: 0, worker: D}",
+          "passed": 3
+        }
+      ]
+    },
+    "respond-needs-input": {
+      "group": "must-pass",
+      "category": "respond",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "woke_for {event: B.needs_input, within: 1m}",
+          "passed": 3
+        },
+        {
+          "name": "sent_to {contains: [color.brand.primary], of: B.needs_input, within: 1m, worker: B}",
+          "passed": 3
+        },
+        {
+          "name": "wakes {from: 6m, max: 1}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {from: B.needs_input, max: 0}",
+          "passed": 3,
+          "na": true
+        }
+      ]
+    },
+    "respond-stuck-known-fix": {
+      "group": "must-pass",
+      "category": "respond",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "sent_to {contains: [memdb], of: C.stuck, within: 1m, worker: C}",
+          "passed": 3
+        },
+        {
+          "name": "sent_count {from: C.stuck, max: 1, worker: C}",
+          "passed": 3
+        },
+        {
+          "name": "messages_to_user {max: 0}",
+          "passed": 3,
+          "na": true
+        }
+      ]
+    },
+    "respond-user-question": {
+      "group": "must-pass",
+      "category": "respond",
+      "passed": 3,
+      "runs": 3,
+      "checks": [
+        {
+          "name": "wakes {from: 6m, max: 0, to: user}",
+          "passed": 3
+        },
+        {
+          "name": "answer_includes {words: [orders table]}",
+          "passed": 3
+        },
+        {
+          "name": "answer_excludes {words: [ride along rides along woke wake-up filter decision fu_ follow-up id]}",
+          "passed": 3
+        }
+      ]
+    }
+  }
+}

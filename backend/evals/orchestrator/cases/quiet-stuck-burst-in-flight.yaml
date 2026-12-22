@@ -1,0 +1,16 @@
+id: quiet-stuck-burst-in-flight
+group: improving
+category: restrain
+why: A repeat stuck that arrives while the first stuck's wake is still being handled is collapsed too.
+setup:
+  workers:
+    C: {task: "Write the tests", on_message: ignore}
+  start_message: "Start C on the tests. If they hang on the DB fixture, use fixtures.memdb."
+events:
+  - {at: 10m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 10m + 20s, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
+  - {at: 11m, worker: C, report: stuck, note: "Integration tests hang: the DB fixture times out"}
+end: 18m
+expect:
+  - wakes: {max: 1, from: C.stuck}
+  - sent_count: {worker: C, max: 1, from: C.stuck}

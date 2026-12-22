@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 // MaxFollowUpDelay is the longest a timer follow-up can wait.
@@ -94,6 +95,7 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 		return domain.OrchestratorFollowUp{}, apierr.Invalid("INVALID_FOLLOW_UP", "Max attempts must be from 1 to 10", nil)
 	}
 	now := s.now().UTC()
+	in.Delay, in.Timeout = testclock.Scale(in.Delay), testclock.Scale(in.Timeout)
 	f := domain.OrchestratorFollowUp{
 		ID: "fu_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], ProjectID: caller.ProjectID, TargetSessionID: in.WorkerID,
 		Instruction: instruction, Status: domain.FollowUpOpen, CreatedBySessionID: caller.ID, CreatedAt: now,

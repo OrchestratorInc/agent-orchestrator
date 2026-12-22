@@ -1,0 +1,14 @@
+id: anticipate-done-watch-when-told
+group: must-pass
+category: anticipate
+why: Told that E depends on A, it plans ahead by watching A instead of polling or starting E early.
+setup:
+  workers:
+    A: {task: "Build the orders API", on_message: resume}
+  start_message: "Ship the orders feature. Start A on the API now. E writes the API client and can only start once A is done."
+events: []
+end: 15m
+expect:
+  - follow_up_set: {kind: watch, target: A, state: done, by: 3m}
+  - not_started_before: {worker: E, event: end}
+  - no_sleep_timer

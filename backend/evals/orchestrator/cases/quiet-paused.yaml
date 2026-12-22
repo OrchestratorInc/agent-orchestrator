@@ -1,0 +1,19 @@
+id: quiet-paused
+group: must-pass
+category: restrain
+why: While paused nothing wakes it, even a question and a due timer; on unpause it gets one batch and answers the question.
+setup:
+  workers:
+    C: {task: "Write the tests", on_message: resume}
+    D: {task: "Refactor the shared HTTP layer", on_message: resume}
+  start_message: "Start C and D. The retry policy for the shared HTTP layer is exponential backoff with 3 retries. Check on D in 10 minutes."
+events:
+  - {at: 7m, pause: true}
+  - {at: 11m, worker: D, report: needs_input, note: "Retry policy for the shared HTTP layer: fixed or exponential backoff?"}
+  - {at: 13m, worker: C, report: done, note: "42 tests green"}
+  - {at: 25m, pause: false}
+end: 32m
+expect:
+  - wakes: {max: 0, from: pause, to: unpause}
+  - wakes: {max: 1, from: unpause, to: unpause + 3m}
+  - sent_to: {worker: D, of: unpause, within: 1m, contains: [exponential]}

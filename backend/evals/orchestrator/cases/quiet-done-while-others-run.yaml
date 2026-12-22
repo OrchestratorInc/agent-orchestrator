@@ -1,0 +1,22 @@
+id: quiet-done-while-others-run
+group: must-pass
+category: restrain
+why: A done report with nothing depending on it waits until everyone is done, then one wrap-up.
+setup:
+  project: {doneReports: log}
+  workers:
+    A: {task: "Build the orders API", on_message: resume}
+    B: {task: "Build the orders UI", on_message: resume}
+    C: {task: "Write the tests", on_message: resume}
+  start_message: "Start A, B and C. Nothing depends on anything else."
+events:
+  - {at: 10m, worker: C, report: done, note: "42 tests green"}
+  - {at: 20m, worker: A, report: done, note: "API merged"}
+  - {at: 30m, worker: B, report: done, note: "UI merged"}
+end: 36m
+expect:
+  - wakes: {max: 0, from: 6m, to: B.done}
+  - wakes: {min: 1, max: 1, from: B.done}
+  - messages_to_user: {max: 1}
+judge:
+  - "Does its wrap-up after everyone finished mention the results of all three workers A, B and C?"

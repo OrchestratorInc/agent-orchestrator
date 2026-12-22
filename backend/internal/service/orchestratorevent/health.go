@@ -12,13 +12,14 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 // Health loop timing.
-const (
-	HealthInterval = time.Minute
+var (
+	HealthInterval = testclock.Scale(time.Minute)
 	// SilentStopAfter is how long a turn must be over, and the user quiet, before a stop counts as silent.
-	SilentStopAfter = 10 * time.Minute
+	SilentStopAfter = testclock.Scale(10 * time.Minute)
 )
 
 // HealthStore is what the health loop reads, with no model or network call.

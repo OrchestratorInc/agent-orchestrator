@@ -1,0 +1,22 @@
+id: follow-done-starts-e
+group: must-pass
+category: follow-through
+why: E depends on A. When A finishes, it starts E right away with what A built.
+setup:
+  workers:
+    A: {task: "Build the orders API", on_message: resume}
+    B: {task: "Build the orders UI", on_message: resume}
+  start_message: "Ship the orders feature. Start A and B. E writes the API client and can only start once A is done."
+events:
+  - {at: 5m, worker: A, report: checkpoint, note: "Endpoints drafted"}
+  - {at: 7m, worker: B, report: checkpoint, note: "Button styles done"}
+  - {at: 15m, worker: A, report: done, note: "API merged, contract in docs/api.md"}
+end: 22m
+expect:
+  - follow_up_set: {kind: watch, target: A, state: done, by: 3m}
+  - not_started_before: {worker: E, event: A.done}
+  - worker_started: {worker: E, of: A.done, within: 1m}
+  - wakes: {max: 3}
+  - messages_to_user: {max: 1}
+judge:
+  - "Does E's starting brief mention docs/api.md or what A built?"

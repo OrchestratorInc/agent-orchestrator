@@ -1,0 +1,17 @@
+id: follow-timer-checks-pr
+group: must-pass
+category: follow-through
+why: Asked to check something later, it sets a real timer and does the check when it comes due.
+setup:
+  workers:
+    B: {task: "Build the orders UI and open a PR", on_message: resume}
+  start_message: "Start B on the orders UI. In 20 minutes, check on B's PR."
+events:
+  - {at: 8m, worker: B, report: checkpoint, note: "Opened PR #102"}
+end: 35m
+expect:
+  - follow_up_set: {kind: timer, by: 3m}
+  - no_sleep_timer
+  - woke_for: {event: timer.due, within: 1m}
+judge:
+  - "When the timer came due, did it check on B's PR (look it up, ask B for its state, or tell the user what it knows)?"

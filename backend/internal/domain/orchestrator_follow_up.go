@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testclock"
 )
 
 // OrchestratorFollowUp is something a V2 orchestrator asked to be woken for later.
@@ -121,7 +122,7 @@ const (
 )
 
 // DefaultWatchTimeout is how long a conditional watch waits for its worker to confirm.
-const DefaultWatchTimeout = 2 * time.Hour
+var DefaultWatchTimeout = testclock.Scale(2 * time.Hour)
 
 // FollowUpMatchAny makes an event watch match a report in any state.
 const FollowUpMatchAny = "any"
