@@ -141,7 +141,7 @@ it("says when the selected engine cannot be forced to a language", async () => {
 	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
 });
 
-it("shows the automatic language for an automatic engine and keeps the saved one", async () => {
+it("shows the automatic language for an automatic engine and clears the saved one on reset", async () => {
 	localStorage.setItem("ao.dictation.language", "de-DE");
 	api.GET.mockResolvedValue({
 		data: {
@@ -153,8 +153,12 @@ it("shows the automatic language for an automatic engine and keeps the saved one
 		},
 	});
 	await show();
-	expect(await screen.findByRole("combobox", { name: "Language" })).toHaveTextContent("Same as the app");
+	const select = await screen.findByRole("combobox", { name: "Language" });
+	expect(select).toHaveTextContent("Same as the app");
 	expect(localStorage.getItem("ao.dictation.language")).toBe("de-DE");
+	await userEvent.click(select);
+	await userEvent.click(await screen.findByRole("option", { name: "Same as the app" }));
+	expect(localStorage.getItem("ao.dictation.language")).toBeNull();
 });
 
 it("explains a platform limit and unloads the loaded model", async () => {

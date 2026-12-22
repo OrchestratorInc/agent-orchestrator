@@ -49,8 +49,6 @@ export const dictationClient = {
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
-		// An engine that detects its language refuses a forced one, so its saved choice stays out of the request.
-		const language = data.models.find((model) => model.id === data.selected)?.languageControl === false ? undefined : savedLanguage;
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
@@ -64,7 +62,7 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
+			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(savedLanguage ? { language: savedLanguage } : {}) });
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;
@@ -82,6 +80,8 @@ export const dictationClient = {
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
+		// An engine that detects its language refuses a forced one, so its saved choice stays out of the request.
+		const language = data.models.find((model) => model.id === data.selected)?.languageControl === false ? undefined : savedLanguage;
 		// The daemon passes this to the worker's decoder; absent leaves detection automatic.
 		if (language) base.searchParams.set("language", language);
 		const socket = new WebSocket(base);
