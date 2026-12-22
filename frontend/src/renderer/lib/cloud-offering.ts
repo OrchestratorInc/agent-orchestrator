@@ -80,6 +80,12 @@ export const ORCHESTRATOR_OBJECTIVES_FEATURE = "orchestrator.objectives";
  */
 export const MENTIONS_FEATURE = "mentions";
 /**
+ * Offering feature the control plane sends while Cloud Desktop is on for its
+ * deployment (AO_CLOUD_DESKTOP): each Cloud session's virtual Linux desktop.
+ * Without it the Desktop tab doesn't show and nothing polls the desktop.
+ */
+export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
+/**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the
  * compute picker on a new task, a project's default compute and the session's
