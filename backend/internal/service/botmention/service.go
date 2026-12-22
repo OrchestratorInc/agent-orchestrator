@@ -199,19 +199,25 @@ func (s *Service) orchestrator(ctx context.Context, project domain.ProjectID) (d
 func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 	for _, mention := range plan.mentions {
 		mention.CreatedAt = s.now().UTC()
+		failure := "Your message did not reach " + mention.TargetName + ". Send it again."
 		recorded, err := s.store.InsertBotMention(ctx, mention)
-		if err == nil && !recorded {
+		if err != nil {
+			s.log.Warn("bot mention not recorded", "session", mention.TargetSessionID, "error", err)
+			// There is no pending row to settle, so report it directly.
+			if err := s.tell(ctx, mention, domain.BotReplyFailed, failure); err != nil {
+				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
+			}
 			continue
 		}
-		failure := "Your message did not reach " + mention.TargetName + ". Send it again."
-		if err == nil {
-			relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
-			err = s.relay(relay, mention, sharedText(mention, plan.mentions, text))
-			if errors.Is(relay.Err(), context.DeadlineExceeded) {
-				failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
-			}
-			cancel()
+		if !recorded {
+			continue
 		}
+		relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
+		err = s.relay(relay, mention, sharedText(mention, plan.mentions, text))
+		if errors.Is(relay.Err(), context.DeadlineExceeded) {
+			failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
+		}
+		cancel()
 		if err != nil {
 			s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
 			if err := s.fail(ctx, mention, failure); err != nil {

@@ -310,3 +310,24 @@ func TestStalePollKeepsTheFirstOutcome(t *testing.T) {
 		t.Fatalf("a stale poll replaced the outcome: %+v", f.chat.replies)
 	}
 }
+
+type failingInsert struct{ *sqlitestore.Store }
+
+func (failingInsert) InsertBotMention(context.Context, domain.BotMention) (bool, error) {
+	return false, errors.New("disk full")
+}
+
+func TestUnrecordedMentionIsStillReported(t *testing.T) {
+	f := newFixture(t)
+	f.service = botmention.New(botmention.Deps{
+		Store: failingInsert{f.store}, Chat: f.chat,
+		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+	})
+	f.share(t, "m1")
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+	if len(f.chat.delivered) != 0 {
+		t.Fatalf("delivered %v", f.chat.delivered)
+	}
+}
