@@ -67,11 +67,9 @@ import {
 	elicitationPromptCopy,
 	elicitationStepPresentation,
 	groupedQuestionInputs,
-	humanizeInputName,
 	initialInputValue,
-	missingRequiredInputs,
+	inputProblem,
 	safeHttpURL,
-	validateInput,
 } from "./elicitationModel";
 import { previewFilePath } from "../api";
 import { ImageViewer } from "../ImageViewer";
@@ -87,7 +85,8 @@ import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
-import { FollowScrollView, glideStyles, useFollowGlide } from "./followGlide";
+import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
+import type { CardGlide } from "./cardGlide";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** The jump back to the newest message fades in and out rather than popping. */
@@ -112,6 +111,8 @@ const SEND_SCROLL_MS = 600;
 const ROOM_PLACE_CAP_MS = 300;
 // Longest a send that closes the keyboard waits for it to finish before its move.
 const KEYBOARD_CLOSE_CAP_MS = 600;
+/** How often a follow that waits for a gliding request card looks again. */
+const CARD_MOVING_RECHECK_MS = 100;
 import { useMessageEdit } from "./useMessageEdit";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
@@ -238,6 +239,7 @@ function Timeline({
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
+	cardGlide,
 	composerDeficit,
 	jumpHidden,
 	sendAnchor,
@@ -310,6 +312,8 @@ function Timeline({
 	 * `extraContentPadding`), so its start can still be scrolled to.
 	 */
 	composerGrowth?: SharedValue<number>;
+	/** The request card in the composer's place, while it changes height. */
+	cardGlide?: CardGlide;
 	/**
 	 * How much shorter the composer is drawn than `bottomInset` allows for
 	 * (the pill closed, without its controls row). The jump to the newest
@@ -405,12 +409,13 @@ function Timeline({
 			keyboardLiftBehavior="always"
 			offset={keyboardOffset}
 			extraContentPadding={composerGrowth}
+			freeze={cardGlide?.moving}
 			onContentInsetChange={(insets) => {
 				scrollInset.current = insets.bottom;
 				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
 			}}
 		/>
-	), [composerGrowth, followRef, keyboardOffset]);
+	), [cardGlide, composerGrowth, followRef, keyboardOffset]);
 	// On Android the conversation is held to the composer through the keyboard's
 	// stretch behind the navigation bar, where the composer has already come to
 	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
@@ -422,6 +427,9 @@ function Timeline({
 	// A conversation shorter than the list is lifted only as far as it can
 	// scroll, not on the straight line, so it is not held either.
 	const fillsList = useSharedValue(false);
+	const scrollRange = useSharedValue(0);
+	const restingTop = Platform.OS === "ios" ? -underHeader : 0;
+	useCardFollow(glide, { top: restingTop, range: scrollRange, growth: composerGrowth, card: keyboardOffset === undefined ? undefined : cardGlide });
 	const growthLift = useAnimatedStyle(() => {
 		const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;
 		let hold = 0;
@@ -437,7 +445,10 @@ function Timeline({
 		}
 		return { transform: [{ translateY: hold - growth }] };
 	}, [composerGrowth, keyboardOffset, keyboardRest]);
-	const measureFill = () => { fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current; };
+	const measureFill = () => {
+		fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current;
+		scrollRange.value = contentHeight.current - viewportHeight.current;
+	};
 	const latestFollow = useRef<() => void>(() => {});
 	useEffect(() => onKeyboardEnd(() => latestFollow.current()), [onKeyboardEnd]);
 	const dragging = follow.dragging;
@@ -789,8 +800,16 @@ function Timeline({
 	// It runs a frame after it was asked for, so it checks again: a drag that
 	// began in between has stopped the follow, and scrolling to the end then
 	// carried the person back mid-fling.
+	const cardRest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(cardRest.current), []);
 	const followTail = () => {
 		if (!followsTail.current || dragging.current) return;
+		const cardRests = Math.max((cardGlide?.restsAt.value ?? 0) - Date.now(), cardGlide?.moving.value ? CARD_MOVING_RECHECK_MS : 0);
+		if (cardRests > 0) {
+			clearTimeout(cardRest.current);
+			cardRest.current = setTimeout(() => latestFollowTail.current(), cardRests);
+			return;
+		}
 		if (keyboardOffset !== undefined && keyboardMoving.value) {
 			followAfterKeyboard.current = true;
 			return;
@@ -1169,7 +1188,7 @@ function Timeline({
 						</View> : null}
 						{/* Floating above whatever sits over the list's end, so it never moves
 						    the composer or the conversation; it fades rather than pops. */}
-						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}
+						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} rise={keyboardOffset === undefined ? undefined : composerGrowth} onPress={jumpToLatest} /> : null}
 						{renderScrollComponent ? <Animated.View pointerEvents="none" style={[glideStyles.commit, glide.commitStyle]} /> : null}
 					</Animated.View>
 				</LiveRepliesContext.Provider>
@@ -1329,9 +1348,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
  * shadow and icon layer faded apart from it: an empty box lingered over the
  * conversation as it scrolled to the end.
  */
-function JumpOverlay({ hidden, bottom, drop, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; onPress(): void }) {
+function JumpOverlay({ hidden, bottom, drop, rise, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; rise?: SharedValue<number>; onPress(): void }) {
 	const composerOpen = useFlagValue(hidden);
-	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0)) }), [bottom, drop]);
+	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0) + (rise ? rise.value : 0)) }), [bottom, drop, rise]);
 	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
 		<JumpToLatest onPress={onPress} />
 	</Animated.View>;
@@ -2484,13 +2503,8 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		} finally { setSubmitting(false); }
 	};
 	const submit = () => {
-		const visibleRequired = visibleProperties.flatMap(([name]) => schema?.required?.includes(name) ? [name] : []);
-		const missing = missingRequiredInputs(visibleRequired, values);
-		if (missing.length) { setValidationError(`Complete ${missing.join(", ")} before continuing.`); haptics.error(); return; }
-		for (const [name, property] of visibleProperties) {
-			const problem = validateInput(property, values[name]);
-			if (problem) { setValidationError(`${property.title || humanizeInputName(name)} ${problem}.`); haptics.error(); return; }
-		}
+		const problem = inputProblem(visibleProperties, schema?.required, values);
+		if (problem) { setValidationError(problem); haptics.error(); return; }
 		setValidationError(undefined);
 		if (hasNextQuestion) {
 			setActiveQuestion((current) => current + 1);
