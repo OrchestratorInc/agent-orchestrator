@@ -53,7 +53,7 @@ vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./effort-slider-veil", () => ({ EffortSliderVeil: "EffortSliderVeil" }));
 vi.mock("./gradient-text", () => ({ GradientText: "GradientText" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
-vi.mock("./useKeysWithPickers", () => ({ keysWereAsked: () => fixtures.keysAsked }));
+vi.mock("./useKeysWithPickers", () => ({ keysWereAsked: () => fixtures.keysAsked, keysAreUp: () => fixtures.keysUp }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 
 import { ComposerOverlay, overlayStages, VEIL_LEAD } from "./composer-overlay";
@@ -149,7 +149,7 @@ describe("composer overlay over the keyboard", () => {
 			const onDismiss = vi.fn();
 			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
 			act(() => fixtures.keys.get("keyboardWillShow")!());
-			act(() => fixtures.keys.get("keyboardDidHide")!());
+			act(() => fixtures.keys.get("keyboardWillHide")!());
 			expect(onDismiss).toHaveBeenCalledOnce();
 		});
 
@@ -162,7 +162,18 @@ describe("composer overlay over the keyboard", () => {
 			act(() => fixtures.shown.finish!());
 			act(() => renderer!.update(picker(true)));
 			expect(attached()).toBe(false);
-			act(() => fixtures.keys.get("keyboardDidHide")!());
+			act(() => fixtures.keys.get("keyboardWillHide")!());
+			expect(attached()).toBe(true);
+			expect(onDismiss).not.toHaveBeenCalled();
+		});
+
+		it("opens over the keys brought back when it opens while they are sliding away", () => {
+			const onDismiss = vi.fn();
+			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
+			act(() => fixtures.keys.get("keyboardDidHide")?.());
+			expect(attached()).toBe(false);
+			act(() => fixtures.keys.get("keyboardWillShow")!());
+			act(() => fixtures.keys.get("keyboardDidHide")?.());
 			expect(attached()).toBe(true);
 			expect(onDismiss).not.toHaveBeenCalled();
 		});
@@ -171,7 +182,7 @@ describe("composer overlay over the keyboard", () => {
 			fixtures.keysAsked = false;
 			const onDismiss = vi.fn();
 			act(() => { renderer = create(<ComposerOverlay overKeyboard visible onDismiss={onDismiss}><></></ComposerOverlay>); });
-			act(() => fixtures.keys.get("keyboardDidHide")!());
+			act(() => fixtures.keys.get("keyboardWillHide")!());
 			expect(onDismiss).not.toHaveBeenCalled();
 		});
 

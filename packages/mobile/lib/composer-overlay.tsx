@@ -12,7 +12,7 @@ import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, space, type } from "./tokens";
 import { markTouchInside } from "./touchOutside";
-import { keysWereAsked } from "./useKeysWithPickers";
+import { keysAreUp, keysWereAsked } from "./useKeysWithPickers";
 import { useReducedMotion } from "./useReducedMotion";
 
 /*
@@ -105,16 +105,16 @@ export function overlayStages(shown: number): { veil: number; content: number } 
  * which then rise behind the overlay; the app's, which they cover, before that.
  */
 function whenKeysCome(waitMs: number, attach: (waited: boolean, withKeys: boolean) => void): () => void {
-	if (Platform.OS !== "ios" || Keyboard.isVisible() || !keysWereAsked()) {
-		attach(false, Keyboard.isVisible());
+	if (Platform.OS !== "ios" || keysAreUp() || !keysWereAsked()) {
+		attach(false, keysAreUp());
 		return () => {};
 	}
 	const stop = () => { for (const event of events) event.remove(); clearTimeout(fallback); };
 	const came = () => { stop(); attach(true, true); };
 	const none = () => { stop(); rememberNoKeys(); attach(true, false); };
 	// didShow too: opened while the keys were already on their way, willShow has passed.
-	// didHide: iOS's word, on focus, that a hardware keyboard keeps them down.
-	const events = [Keyboard.addListener("keyboardWillShow", came), Keyboard.addListener("keyboardDidShow", came), Keyboard.addListener("keyboardDidHide", none)];
+	// willHide: iOS's word, on focus, that a hardware keyboard keeps them down. Not didHide, which can end a hide begun before.
+	const events = [Keyboard.addListener("keyboardWillShow", came), Keyboard.addListener("keyboardDidShow", came), Keyboard.addListener("keyboardWillHide", none)];
 	const fallback = setTimeout(none, waitMs);
 	return stop;
 }
@@ -247,7 +247,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	// cover it, until it attaches again.
 	useEffect(() => {
 		if (!overKeyboard || !visible || Platform.OS !== "ios") return;
-		const hidden = Keyboard.addListener("keyboardDidHide", () => { if (openedWithKeys.current && windowUpRef.current) dismissed.current?.(); });
+		const hidden = Keyboard.addListener("keyboardWillHide", () => { if (openedWithKeys.current && windowUpRef.current) dismissed.current?.(); });
 		let again: ReturnType<typeof setTimeout> | undefined;
 		const late = Keyboard.addListener("keyboardWillShow", () => {
 			if (openedWithKeys.current || !windowUpRef.current) return;

@@ -1,8 +1,11 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ keysUp: false }));
-vi.mock("react-native", () => ({ Keyboard: { isVisible: () => fixtures.keysUp } }));
+const fixtures = vi.hoisted(() => ({ keysUp: false, keys: new Map<string, () => void>() }));
+vi.mock("react-native", () => ({ Keyboard: {
+	isVisible: () => fixtures.keysUp,
+	addListener: (event: string, listener: () => void) => { fixtures.keys.set(event, listener); return { remove: () => fixtures.keys.delete(event) }; },
+} }));
 const setFocusTo = vi.hoisted(() => vi.fn());
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo } }));
 
@@ -27,6 +30,18 @@ describe("keys with pickers", () => {
 		act(() => effort.setOpen(false));
 		fixtures.keysUp = true;
 		act(() => model.setOpen(true));
+		expect(focus).toHaveBeenCalledOnce();
+	});
+
+	it("brings back keys that are still sliding away as a picker opens", () => {
+		const focus = vi.fn();
+		const field = { current: { focus, isFocused: () => false } } as never;
+		const effort = createEffortSliderSwitch();
+		function Harness() { useKeysWithPickers(field, [effort]); return null; }
+		act(() => { renderer = create(<Harness />); });
+		fixtures.keysUp = true;
+		fixtures.keys.get("keyboardWillHide")!();
+		act(() => effort.setOpen(true));
 		expect(focus).toHaveBeenCalledOnce();
 	});
 

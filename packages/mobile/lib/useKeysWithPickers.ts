@@ -7,6 +7,10 @@ let keysAsked = true;
 /** Whether the picker opened last asked for the keyboard; a field that can't be edited can't bring it up. */
 export const keysWereAsked = () => keysAsked;
 
+let keysLeaving = false;
+/** Whether the keyboard is up to stay: Keyboard.isVisible() holds until it has finished sliding away. */
+export const keysAreUp = () => Keyboard.isVisible() && !keysLeaving;
+
 /**
  * Brings the keyboard up with a composer picker (model, effort, permissions)
  * opened while it is down: the field takes the focus as the picker opens, so
@@ -17,13 +21,22 @@ export function useKeysWithPickers(field: RefObject<TextInputInstance | null>, s
 	const canType = useRef(editable);
 	canType.current = editable;
 	useEffect(() => {
+		keysLeaving = false;
+		const events = [
+			Keyboard.addListener("keyboardWillHide", () => { keysLeaving = true; }),
+			Keyboard.addListener("keyboardDidHide", () => { keysLeaving = false; }),
+			Keyboard.addListener("keyboardWillShow", () => { keysLeaving = false; }),
+		];
+		return () => { for (const event of events) event.remove(); };
+	}, []);
+	useEffect(() => {
 		const unsubscribe = switches.map((picker) => {
 			let wasOpen = picker.isOpen();
 			return picker.subscribe(() => {
 				const open = picker.isOpen();
 				if (open && !wasOpen) {
 					keysAsked = canType.current;
-					if (keysAsked && !Keyboard.isVisible()) showKeys(field.current);
+					if (keysAsked && !keysAreUp()) showKeys(field.current);
 				}
 				wasOpen = open;
 			});
