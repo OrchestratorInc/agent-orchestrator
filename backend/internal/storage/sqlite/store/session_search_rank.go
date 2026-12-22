@@ -11,8 +11,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// sessionLastUsedSQL is when a person last used the session aliased as s.
-const sessionLastUsedSQL = `COALESCE(s.latest_interaction_at, s.latest_user_prompt_at, s.created_at)`
+// sessionLastUsedSQL is when a person last used the session aliased as s: the
+// newer of its two activity times, or its creation when it has neither.
+const sessionLastUsedSQL = `MAX(COALESCE(s.latest_interaction_at, s.latest_user_prompt_at, s.created_at),
+    COALESCE(s.latest_user_prompt_at, s.latest_interaction_at, s.created_at))`
 
 const sessionLastUsedMillisSQL = `CAST(COALESCE(strftime('%s', substr(` + sessionLastUsedSQL + `, 1, 19)), '0') AS INTEGER) * 1000`
 
@@ -39,7 +41,8 @@ func (s *Store) searchSessions(ctx context.Context, params domain.SessionSearchP
 	hits := make([]domain.SessionSearchHit, 0, len(page))
 	for _, session := range page {
 		hit, found := documents[session.Shown.DocID]
-		if !found {
+		// A reindex between the two reads can give the id to another session.
+		if !found || hit.SessionID != session.SessionID {
 			continue
 		}
 		hit.Rank = -session.Score
@@ -123,7 +126,7 @@ func sessionSearchRankTerms(params domain.SessionSearchParams) []domain.SessionS
 }
 
 // sessionSearchMaskTerms is how many terms fit a document's bit mask, at two
-// bits each. Terms past it still have to match when required, but do not rank.
+// bits each. Terms past it still select sessions, but do not rank them.
 const sessionSearchMaskTerms = 31
 
 // sessionSearchEvidence reads, in one pass, how many of each session's
@@ -147,6 +150,10 @@ func (s *Store) sessionSearchEvidence(ctx context.Context, params domain.Session
 			selects = append(selects, `SELECT rowid, ?, 0.0 FROM session_search_fts WHERE session_search_fts MATCH ?`)
 			args = append(args, int64(1)<<(sessionSearchMaskTerms+index), scope+term.Exact)
 		}
+	}
+	if len(terms) > len(masked) {
+		selects = append(selects, `SELECT rowid, 0, 0.0 FROM session_search_fts WHERE session_search_fts MATCH ?`)
+		args = append(args, params.MatchQuery)
 	}
 	args = append(args, sessionSearchFilterArgs(params)...)
 	rows, err := s.searchReader().QueryContext(ctx, `

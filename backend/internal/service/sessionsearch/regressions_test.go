@@ -322,10 +322,13 @@ func TestRecentSessionsAreOrderedByLastUse(t *testing.T) {
 	inUse := seedChatSessionAt(t, f.store, "proj", "sess-in-use", "conv-in-use", now.AddDate(0, -2, 0))
 	untouched := seedChatSessionAt(t, f.store, "proj", "sess-untouched", "conv-untouched", now.AddDate(0, 0, -3))
 	recordInteraction(t, f, inUse, now.Add(-time.Hour))
+	typedIn := seedChatSessionAt(t, f.store, "proj", "sess-typed-in", "conv-typed-in", now.AddDate(0, -2, 0))
+	recordInteraction(t, f, typedIn, now.AddDate(0, 0, -5))
+	userMessageAt(t, f.store, typedIn, "conv-typed-in", "typed-in-msg", "carry on", now.Add(-2*time.Hour))
 
 	recents := searchWith(t, f.svc, "", domain.SessionSearchParams{Sort: domain.SessionSearchSortRecent})
-	if got := strings.Join(sessionIDs(recents.Results), ","); got != ids(inUse, untouched) {
-		t.Fatalf("recents = %s, want the session used an hour ago before the newer, untouched one", got)
+	if got := strings.Join(sessionIDs(recents.Results), ","); got != ids(inUse, typedIn, untouched) {
+		t.Fatalf("recents = %s, want the sessions used one and two hours ago before the newer, untouched one", got)
 	}
 	if got := recents.Results[0].LastUsedAt; !got.Equal(now.Add(-time.Hour).Truncate(time.Second)) {
 		t.Fatalf("lastUsedAt = %s, want an hour ago: the palette merges machines' recents by it", got)
@@ -355,6 +358,25 @@ func TestSessionRankingPrefersFocusedAndRecentSessions(t *testing.T) {
 	got := search(t, f.svc, "keyboard toolbar")
 	if strings.Join(sessionIDs(got.Results), ",") != ids(recent, stale, hub) {
 		t.Fatalf("results = %v, want recent, then stale, then the long session that mentions it in passing", sessionIDs(got.Results))
+	}
+}
+
+func TestEveryAlternativeOfALongQueryFindsItsSessions(t *testing.T) {
+	f := newFixture(t, sessionsearch.TranscriptRoots{})
+	first := seedChatSession(t, f.store, "proj", "sess-first", "conv-first")
+	appendUserMessage(t, f.store, first, "conv-first", "first-msg", "first-turn", "word00 is here")
+	last := seedChatSession(t, f.store, "proj", "sess-last", "conv-last")
+	appendUserMessage(t, f.store, last, "conv-last", "last-msg", "last-turn", "word31 is here")
+	if _, err := f.svc.IndexAll(context.Background()); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+
+	words := make([]string, 32)
+	for i := range words {
+		words[i] = fmt.Sprintf("'word%02d", i)
+	}
+	if got := strings.Join(sessionIDs(search(t, f.svc, strings.Join(words, " OR ")).Results), ","); got != ids(first, last) {
+		t.Fatalf("results = %s, want the sessions holding the first and the last word", got)
 	}
 }
 

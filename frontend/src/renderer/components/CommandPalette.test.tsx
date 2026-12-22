@@ -2201,8 +2201,11 @@ describe("CommandPalette session-text search", () => {
 		}, { timeout: 2_000 });
 	});
 
-	it("lists a session found by name once, and keeps the same id on another machine", async () => {
-		const named = { ...hit, sessionName: "fix flake", namedForQuery: true };
+	it.each([
+		["once when both rows only open it", { kind: "title", messageId: "" }, 0],
+		["again when that row opens at a message", {}, 1],
+	])("lists a session found by name %s, and keeps the same id on another machine", async (_name, match, rows) => {
+		const named = { ...hit, ...match, sessionName: "fix flake", namedForQuery: true };
 		mockSearch([named, { ...hit, sessionId: "w-archived", sessionName: "archived cleanup" }]);
 		remoteSearchMock.value = {
 			settled: true,
@@ -2214,7 +2217,7 @@ describe("CommandPalette session-text search", () => {
 
 		await waitFor(() => expect(groupText("Past sessions")).toContain("archived cleanup"), { timeout: 2_000 });
 		expect(groupText("Sessions")).toContain("fix flake");
-		expect(document.querySelectorAll('[cmdk-item][data-value^="search::w-fix:"]')).toHaveLength(0);
+		expect(document.querySelectorAll('[cmdk-item][data-value^="search::w-fix:"]')).toHaveLength(rows);
 		expect(document.querySelectorAll('[cmdk-item][data-value^="search:h_air:w-fix:"]')).toHaveLength(1);
 	});
 

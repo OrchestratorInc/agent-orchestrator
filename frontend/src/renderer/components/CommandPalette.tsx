@@ -846,10 +846,10 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				? group.items.map((item) => item.id.slice(item.id.indexOf(":") + 1))
 				: [])),
 		]);
-		// A typed query keeps a listed session's text row unless its name holds the
-		// words: only then is its session row sure to be near the top.
+		// A typed query keeps a listed session's text row when it opens at a message,
+		// or when the name lacks the words, so its session row may be far down.
 		const repeated = new Set(sessionSearchHits
-			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || hit.namedForQuery))
+			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || (hit.namedForQuery && !hit.messageId)))
 			.map((hit) => hit.sessionId));
 		const searchRows = sessionSearchItems
 			.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || !repeated.has(item.action.sessionId))
