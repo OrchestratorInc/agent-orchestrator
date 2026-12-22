@@ -77,10 +77,11 @@ var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 // the telemetry routes under /internal/, and the Connect Mobile control
 // surface under /api/v1/mobile, developer maintenance routes under /api/v1/dev,
 // host-mutating installer routes under /api/v1/system/install, desktop control
-// through Cua Driver under /api/v1/computer-use and the switch that hands it to
+// through Cua Driver under /api/v1/computer-use (except a session's timeline
+// and screenshot reads, see computerUseRead) and the switch that hands it to
 // new chat sessions at /api/v1/settings/computer-use (the user's other
 // computers drive it only through /api/v1/remote-computer-use, which refuses
-// every call until that computer's row is on; see ADR 0009), and personal
+// every call until that computer's row is on; see ADR 0009 and ADR 0010), and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -118,7 +119,7 @@ var lanControlBlockedPrefixes = []string{
 // no 403/401 that would confirm the path exists.
 func lanControlBlock(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isLANControlBlockedPath(r.URL.Path) || isLANControlBlockedRequest(r.Method, r.URL.Path) {
+		if isLANControlBlockedRequest(r.Method, r.URL.Path) {
 			notFoundJSON(w, r)
 			return
 		}
@@ -126,7 +127,23 @@ func lanControlBlock(next http.Handler) http.Handler {
 	})
 }
 
+// A paired phone can inspect the same saved steps as the desktop. Match just
+// these two GETs before the control prefix block; see ADR 0010. The shared
+// folder holds calls made outside any session and is never part of a phone's
+// session inspector, under any spelling Windows resolves to it ("shared.").
+// This check is a fast refusal only: the service refuses
+// the shared folder for LAN reads however its name is spelled.
+var computerUseRead = regexp.MustCompile(`^/api/v1/computer-use/sessions/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(timeline|screenshots/[A-Za-z0-9][A-Za-z0-9._-]*[.](png|jpg|gif|webp))$`)
+
 func isLANControlBlockedRequest(method, path string) bool {
+	if isLANControlBlockedPath(path) {
+		if method == http.MethodGet {
+			if match := computerUseRead.FindStringSubmatch(path); len(match) > 1 && !strings.EqualFold(strings.TrimRight(match[1], "."), "shared") {
+				return false
+			}
+		}
+		return true
+	}
 	trimmed := strings.TrimSuffix(path, "/")
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {
 		return false
@@ -160,9 +177,12 @@ func isLANControlBlockedPath(path string) bool {
 	return false
 }
 
-// IsLANControlBlockedPathForTest exposes the LAN block check to package-external
-// tests so route-level invariants can be asserted without a live listener.
-func IsLANControlBlockedPathForTest(path string) bool { return isLANControlBlockedPath(path) }
+// IsLANControlBlockedRequestForTest exposes the LAN block check, the one
+// lanControlBlock applies, to package-external tests so route-level invariants
+// can be asserted without a live listener.
+func IsLANControlBlockedRequestForTest(method, path string) bool {
+	return isLANControlBlockedRequest(method, path)
+}
 
 // NewMobileLAN constructs a LANManager with its own private authState. Callers
 // outside this package (the daemon) cannot construct an authState directly

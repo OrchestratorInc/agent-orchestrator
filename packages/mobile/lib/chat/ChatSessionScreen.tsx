@@ -75,6 +75,7 @@ import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
+import { useComputerUseActivity } from "../useComputerUseActivity";
 import { useSessionDevice } from "../useSessionDevice";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
@@ -895,6 +896,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuCompacting = conversation.pendingActions.includes("compact");
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
+	const runningTurn = terminated ? undefined : conversation.snapshot?.turns.find((turn) => turn.state === "running");
+	const computerUse = useComputerUseActivity("projectName" in session ? undefined : config, session.id, chatFocused && foreground, runningTurn);
+	const refreshComputerUse = computerUse.refresh;
+	const openComputerUse = useCallback(() => router.push({ pathname: "/computer-use/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const previewReady = useSessionPreview(config, session.id);
 	// Only a local worker can hold a simulator or emulator.
 	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
@@ -1005,6 +1010,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
+		hasComputerUse: computerUse.hasSteps,
 		artifactCount: menuArtifactCount,
 		hasPullRequest: menuHasPullRequest,
 		// Orchestrators are not pinned or archived from here; the board owns their lifecycle.
@@ -1019,7 +1025,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, computerUse.hasSteps, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -1038,6 +1044,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A local chat's sheet never offers the cloud-only actions (see conversationMenuSections).
 	const menuActions: Record<Exclude<ConversationMenuAction, CloudConversationMenuAction>, () => void> = {
 		preview: () => router.push({ pathname: "/preview/[id]", params: { id: session.id, title, hostId: currentHostId } }),
+		computer_use: openComputerUse,
 		device: () => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }),
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
@@ -1110,8 +1117,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// composer. A folded PR card comes back from the strip it leaves there too.
 	const openActions = useCallback(() => {
 		const groups = latestMenuGroups.current;
-		if (groups) void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
-	}, [presentSheet, runMenuAction, subscribeMenuGroups, title]);
+		if (!groups) return;
+		// The sheet is a route of its own and takes the chat's focus, which
+		// stops the timeline reads: read once now, so a session's first steps
+		// reach the open sheet through its group subscription.
+		refreshComputerUse();
+		void presentSheet({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: runMenuAction });
+	}, [presentSheet, refreshComputerUse, runMenuAction, subscribeMenuGroups, title]);
 	// Android's "⋯" floats on a pill of its own, as the back button and title
 	// do, where the toolbar's would sit on the bar bare.
 	useLayoutEffect(() => {
@@ -1446,6 +1458,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onRetryMachine={() => void retryMachine()}
 					snapshot={composerSnapshot ?? snapshot}
 					changes={composerChanges}
+					onOpenComputerUse={computerUse.active ? openComputerUse : undefined}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
 					request={request}

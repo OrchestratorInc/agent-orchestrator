@@ -9,6 +9,7 @@ import { isConfigured } from "../config";
 import { terminalTheme, type Theme } from "../theme";
 import { haptics } from "../haptics";
 import { resetHeaderRightForSwap } from "../headerRightSwap";
+import { useComputerUseActivity } from "../useComputerUseActivity";
 import { useSessionDevice } from "../useSessionDevice";
 import type { MuxStatus } from "../mux";
 import { filesRoute } from "../files/navigation";
@@ -285,6 +286,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
 	// Only an agent session can hold a simulator or emulator for the menu to open.
 	const deviceName = useSessionDevice(shellOnly ? null : activeConfig, id)?.device.name;
+	// Listed once the agent has used the computer; read when the terminal comes on screen.
+	const hasComputerUse = useComputerUseActivity(shellOnly ? null : activeConfig, id, focused, undefined).hasSteps;
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
@@ -794,6 +797,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const menuActions: Record<TerminalMenuAction, () => void> = {
 		switch_chat: () => void requestInterfaceSwitch(),
 		preview: toggleBrowser,
+		computer_use: () => router.push({ pathname: "/computer-use/[id]", params: { id: sessionId, hostId: params.hostId } }),
 		device: openDevice,
 		files: openFiles,
 		artifacts: openArtifacts,
@@ -816,6 +820,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		switchingToChat: interfaceSwitch.starting || switchCardShown,
 		previewReady: hasPreview,
 		deviceName,
+		hasComputerUse,
 		artifactCount,
 		// Zoom only the mobile viewport; the shared PTY grid stays unchanged.
 		// Pinch and double-tap zoom too.
@@ -823,7 +828,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		// A dead session's way back is Restore, in the overlay; a dead shell can
 		// still be closed.
 		close: reviewerPane ? "reviewer" : shellOnly ? "shell" : dead ? undefined : "archive",
-	}), [artifactCount, dead, deviceName, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
+	}), [artifactCount, dead, deviceName, hasComputerUse, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
 	// The bar holds only "⋯", as Chat's does: switch, preview and files buttons
 	// beside it cut the iOS title to about nine characters. Chat opens its
 	// actions as a sheet; the terminal keeps the platform's menu.

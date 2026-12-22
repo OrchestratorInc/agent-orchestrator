@@ -459,3 +459,29 @@ func TestFailedCallKeepsItsScreenshot(t *testing.T) {
 		t.Fatalf("entries = %+v", entries)
 	}
 }
+
+func TestSessionOnlyReadsNeverReachTheSharedFolder(t *testing.T) {
+	s := newTestService(t, screenshotDriver(), "darwin")
+	if _, err := s.Call(context.Background(), CallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 1, "window_id": 2}}); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	entries, err := s.Timeline(context.Background(), sharedScope)
+	if err != nil || len(entries) != 1 || len(entries[0].Screenshots) != 1 {
+		t.Fatalf("local shared Timeline() = %v, %v", entries, err)
+	}
+	name := entries[0].Screenshots[0]
+	// Another name the file system resolves to the shared folder is refused the same way.
+	if err := os.Symlink(filepath.Join(s.images.root, sharedScope), filepath.Join(s.images.root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	only := WithSessionOnly(context.Background())
+	for _, scope := range []string{sharedScope, "alias"} {
+		if entries, err := s.Timeline(only, scope); err != nil || len(entries) != 0 {
+			t.Fatalf("session-only Timeline(%q) = %v, %v", scope, entries, err)
+		}
+		var apiErr *apierr.Error
+		if _, err := s.ScreenshotPath(only, scope, name); !errors.As(err, &apiErr) || apiErr.Code != "COMPUTER_USE_SCREENSHOT_NOT_FOUND" {
+			t.Fatalf("session-only ScreenshotPath(%q) error = %v", scope, err)
+		}
+	}
+}

@@ -156,6 +156,7 @@ function Composer({
 	machine,
 	changes,
 	device,
+	onOpenComputerUse,
 	snapshot,
 	skills,
 	filePaths,
@@ -232,6 +233,7 @@ function Composer({
 	changes?: { files: number; additions: number; deletions: number; onOpen(): void };
 	/** The simulator or emulator this session holds, when it holds one; opens its screen. */
 	device?: { name: string; onOpen(): void };
+	onOpenComputerUse?: () => void;
 	snapshot: ConversationSnapshot;
 	skills: ChatSkill[];
 	filePaths: string[];
@@ -1186,7 +1188,7 @@ function Composer({
 	// The session's state as chips over the composer, open or not: the account's
 	// quota once that matters, its PR, what it changed, the device it holds, and
 	// how full the context is once that matters.
-	const chips = presence || prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
+	const chips = presence || prChip || changes || device || onOpenComputerUse || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
 			{/* First: who else is in a shared session, a pair of circles. */}
 			{presence ? <ComposerChip accessibilityLabel={presence.accessibilityLabel} accessibilityHint="Lists who has this session open" onPress={presence.onPress} compact>
@@ -1207,6 +1209,10 @@ function Composer({
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.chipText}>{changes.files}</Text>
 				{changes.additions ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.chipCount, { color: t.green }]}>+{compactCount(changes.additions)}</Text> : null}
 				{changes.deletions ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.chipCount, { color: t.red }]}>−{compactCount(changes.deletions)}</Text> : null}
+			</ComposerChip> : null}
+			{onOpenComputerUse ? <ComposerChip accessibilityLabel="Open Computer use" accessibilityHint="Shows the agent’s steps and screenshots" onPress={onOpenComputerUse}>
+				<AppSymbol name="desktop" size={iconSize.xs} color={t.textSecondary} />
+				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.chipText}>Computer use</Text>
 			</ComposerChip> : null}
 			{device ? <ComposerChip accessibilityLabel={`Open ${device.name}`} accessibilityHint="Opens the device screen" onPress={device.onOpen}>
 				<AppSymbol name="phone" size={iconSize.xs} color={t.textSecondary} />

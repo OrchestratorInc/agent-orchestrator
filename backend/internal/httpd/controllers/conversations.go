@@ -1804,7 +1804,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),
 			RequestedAt:     turn.RequestedAt.UTC().Format(time.RFC3339),
-			StartedAt:       optionalTimestamp(turn.StartedAt),
+			StartedAt:       optionalPreciseTimestamp(turn.StartedAt),
 			CompletedAt:     optionalTimestamp(turn.CompletedAt),
 			Diff:            turnDiffPayload(turn.Diff),
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
@@ -2199,6 +2199,17 @@ func optionalTimestamp(t *time.Time) *string {
 		return nil
 	}
 	formatted := t.UTC().Format(time.RFC3339)
+	return &formatted
+}
+
+// optionalPreciseTimestamp keeps fractions of a second. A turn's start is
+// compared with computer-use steps logged at full precision: a whole-second
+// start would match a step the previous turn made earlier in that second.
+func optionalPreciseTimestamp(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	formatted := t.UTC().Format(time.RFC3339Nano)
 	return &formatted
 }
 

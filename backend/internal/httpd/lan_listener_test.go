@@ -715,6 +715,46 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 	}
 }
 
+func TestLANComputerUseSessionReadsRequirePairing(t *testing.T) {
+	m := NewMobileLAN(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}), "lab", 0, nil, nil)
+	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	const session = "/api/v1/computer-use/sessions/ao-1/"
+	for _, tc := range []struct {
+		method, path string
+		auth         bool
+		want         int
+	}{
+		{"GET", session + "timeline", false, 401},
+		{"GET", session + "screenshots/shot.png", false, 401},
+		{"GET", session + "timeline", true, 204},
+		{"GET", session + "screenshots/shot.png", true, 204},
+		{"POST", session + "timeline", true, 404},
+		{"DELETE", session + "screenshots/shot.png", true, 404},
+		{"GET", session + "target", true, 404},
+		{"GET", session + "screenshots/a/b.png", true, 404},
+		{"GET", session + "timeline/extra", true, 404},
+		{"GET", "/api/v1/computer-use/sessions/Shared/timeline", true, 404},
+		// Windows drops trailing dots, so these name the shared folder too.
+		{"GET", "/api/v1/computer-use/sessions/shared./timeline", true, 404},
+		{"GET", "/api/v1/computer-use/sessions/SHARED../screenshots/shot.png", true, 404},
+		{"GET", "/api/v1/computer-use/sessions/ao.1/timeline", true, 204},
+		{"GET", "/api/v1/computer-use/status", true, 404},
+		{"POST", "/api/v1/computer-use/call", true, 404},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.auth {
+			req.Header.Set("Authorization", "Bearer secret12")
+		}
+		recorder := httptest.NewRecorder()
+		m.handler.ServeHTTP(recorder, req)
+		if recorder.Code != tc.want {
+			t.Errorf("%s %s (paired=%t): got %d, want %d", tc.method, tc.path, tc.auth, recorder.Code, tc.want)
+		}
+	}
+}
+
 func TestLANBlocksAOMCPEndpoint(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

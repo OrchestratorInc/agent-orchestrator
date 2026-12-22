@@ -274,6 +274,7 @@ function Shell() {
 						: { title: "Open a shared session", ...GLASS_HEADER_OPTIONS }}
 				/>
 				<Stack.Screen name="preview/[id]" options={{ title: "Preview", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="computer-use/[id]" options={{ title: "Computer use", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="device/[id]" options={{ title: "Device", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifacts/[sessionId]" options={{ title: "Artifacts", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact/[sessionId]" options={{ title: "Artifact", ...GLASS_HEADER_OPTIONS }} />

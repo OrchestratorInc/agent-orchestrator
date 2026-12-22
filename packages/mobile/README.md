@@ -8,6 +8,14 @@ streaming activity, approvals, provider controls, attachments, voice input, and 
 worktree-shell escape hatch. It is a **thin client**: it talks to the Orchestrator daemon running on your
 computer through the endpoints advertised by the desktop pairing offer. It never runs agents itself.
 
+Once an agent has used the computer, its chat and agent terminal list **⋯ → Computer use**:
+the latest screenshot and the agent’s steps, newest first. Tap a step or the screenshot to zoom.
+After a running turn’s first step, a **Computer use** shortcut appears above the chat composer
+until that turn ends. The app reads the timeline when the chat opens and when a turn starts or
+ends, and polls only in sessions that already have steps, so a session’s very first step shows
+in the menu once its turn ends. The read-only timeline stays available from the menu.
+If the desktop app predates mobile timeline access, update it to view the screenshots.
+
 > **Development builds only — Expo Go is not supported.** The app depends on native modules,
 > so it must be compiled onto the device (`npx expo run:ios|run:android`). Expo Go can't load
 > it; don't file bugs from it.

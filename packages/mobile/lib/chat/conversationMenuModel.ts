@@ -6,10 +6,10 @@ import { ARCHIVE_SESSION_HINT } from "../worker-action-model";
  * What the conversation's actions sheet offers, and nothing more: the
  * worktree's terminal, the preview and the artifacts, pinning the worker and reviewing its
  * PR, compacting the history (its context use drawn as a ring), switching the
- * session to Terminal UI, and archiving it. Artifacts and PR Review show only once there is something to
+ * session to Terminal UI, and archiving it. Computer use, Artifacts and PR Review show only once there is something to
  * open: on an empty session they led to an empty page.
  */
-export type ConversationMenuAction = "shell" | "preview" | "device" | "artifacts" | "pin" | "pull_requests" | "compact" | "account" | "switch_tui" | "delete" | CloudConversationMenuAction;
+export type ConversationMenuAction = "shell" | "preview" | "computer_use" | "device" | "artifacts" | "pin" | "pull_requests" | "compact" | "account" | "switch_tui" | "delete" | CloudConversationMenuAction;
 
 /**
  * What only an Orchestrator Cloud session's sheet offers: its agent's own
@@ -26,11 +26,11 @@ export type ConversationMenuSection = {
 	actions: ConversationMenuAction[];
 };
 
-export function conversationMenuSections({ canPin, canCompact, canDelete, canSwitchToTerminal, artifactCount, hasPullRequest, account, deviceName }: Pick<ConversationMenuState, "canPin" | "canCompact" | "canDelete" | "canSwitchToTerminal" | "artifactCount" | "hasPullRequest" | "account" | "deviceName">): ConversationMenuSection[] {
+export function conversationMenuSections({ canPin, canCompact, canDelete, canSwitchToTerminal, artifactCount, hasPullRequest, account, deviceName, hasComputerUse }: Pick<ConversationMenuState, "canPin" | "canCompact" | "canDelete" | "canSwitchToTerminal" | "artifactCount" | "hasPullRequest" | "account" | "deviceName" | "hasComputerUse">): ConversationMenuSection[] {
 	const worker: ConversationMenuAction[] = [...(canPin ? ["pin" as const] : []), ...(hasPullRequest ? ["pull_requests" as const] : [])];
 	const session: ConversationMenuAction[] = [...(account ? ["account" as const] : []), ...(canSwitchToTerminal ? ["switch_tui" as const] : []), ...(canDelete ? ["delete" as const] : [])];
 	return [
-		{ title: "Open", actions: ["shell", "preview", ...(deviceName ? ["device" as const] : []), ...(artifactCount ? ["artifacts" as const] : [])] },
+		{ title: "Open", actions: ["shell", "preview", ...(hasComputerUse ? ["computer_use" as const] : []), ...(deviceName ? ["device" as const] : []), ...(artifactCount ? ["artifacts" as const] : [])] },
 		// A section only when it has something in it: the sheet never shows an empty group.
 		...(worker.length ? [{ title: "Worker" as const, actions: worker }] : []),
 		...(canCompact ? [{ title: "Context" as const, actions: ["compact" as const] }] : []),
@@ -53,6 +53,8 @@ export type ConversationMenuState = {
 	/** Something the agent produced is ready to preview. */
 	previewReady?: boolean;
 	/** The simulator or emulator this session holds, when it holds one. */
+	/** The session has made a computer-use call, so its steps can be opened. */
+	hasComputerUse?: boolean;
 	deviceName?: string;
 	/** Files in the session's artifact directory, when known. */
 	artifactCount?: number;
@@ -104,6 +106,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 		case "shell": return { action, label: state.openingShell ? "Opening shell…" : "Shell", disabled: state.openingShell, icon: { ios: "chevron.left.forwardslash.chevron.right", android: "code" } };
 		case "browser": return { action, label: "Browser", subtitle: "The agent's browser in the sandbox", icon: { ios: "safari", android: "language" } };
 		case "preview": return { action, label: "Preview", subtitle: state.previewReady ? "Ready to open" : undefined, icon: { ios: "globe", android: "language" } };
+		case "computer_use": return { action, label: "Computer use", icon: { ios: "desktopcomputer", android: "desktop_windows" } };
 		case "device": return { action, label: "Device", subtitle: state.deviceName, icon: { ios: "iphone", android: "smartphone" } };
 		case "artifacts": return { action, label: "Artifacts", subtitle: `${state.artifactCount} ${state.artifactCount === 1 ? "file" : "files"}`, icon: { ios: "doc.text", android: "description" } };
 		case "pin": return { action, label: state.pinned ? "Unpin" : "Pin", icon: state.pinned ? { ios: "pin.slash", android: "keep_off" } : { ios: "pin", android: "keep" } };
