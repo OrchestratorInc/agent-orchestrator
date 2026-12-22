@@ -2524,6 +2524,8 @@ export interface CloudCpPersonalSkillLibrary {
 }
 
 export interface CloudCpChatModelsResponse {
+	/** What Cloud starts a new session on when nobody named a model; absent from a control plane that applies none. */
+	newSessionDefault?: { model: string; reasoningEffort?: string };
 	modes?: string[];
 	unavailableModels?: CloudCpChatModelsResponse["models"];
 	model?: string;
