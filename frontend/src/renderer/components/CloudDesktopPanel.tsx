@@ -544,14 +544,24 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 	}, [connectStream, detectedRunning, ended, probeDesktop, status]);
 
-	const statusRef = useRef(status);
-	statusRef.current = status;
+	// The app seeing the desktop running wakes a failed panel once, after any probe in flight and any Retry-After.
+	const wakeRef = useRef(false);
 	useEffect(() => {
 		if (!detectedRunning) return;
 		retryRef.current.attempt = 0;
-		if (ended || wsRef.current) return;
-		if (statusRef.current === "unavailable" || statusRef.current === "error") void probeDesktop();
-	}, [detectedRunning, ended, probeDesktop]);
+		wakeRef.current = true;
+	}, [detectedRunning]);
+
+	useEffect(() => {
+		if (status === "connected" || status === "idle") wakeRef.current = false;
+		if (!wakeRef.current || ended || !detectedRunning || wsRef.current) return;
+		if (status !== "unavailable" && status !== "error") return;
+		const timer = window.setTimeout(() => {
+			wakeRef.current = false;
+			void probeDesktop();
+		}, Math.max(0, retryRef.current.notBefore - Date.now()));
+		return () => window.clearTimeout(timer);
+	}, [detectedRunning, ended, probeDesktop, status]);
 
 	useEffect(() => {
 		if (ended || !shown || status !== "unavailable" || retryToken === 0) return;
