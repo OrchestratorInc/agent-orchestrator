@@ -2224,6 +2224,17 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Two PRs are in review.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 	});
 
+	it("offers Stop for an active turn in bubble chat", async () => {
+		const interrupt = vi.fn();
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			turns: [{ id: "turn-running", state: "running", requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:01Z" }],
+		};
+		render(<BubbleReplies.Provider value><ChatWorkspace snapshot={snapshot} onInterrupt={interrupt} /></BubbleReplies.Provider>);
+		await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
+		expect(interrupt).toHaveBeenCalledTimes(1);
+	});
+
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";
