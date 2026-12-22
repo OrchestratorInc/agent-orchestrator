@@ -140,6 +140,23 @@ describe("steers AO Cloud records", () => {
 		now.mockRestore();
 	});
 
+	it("returns a saved steer with no known outcome when its time is up, with nothing else changing", async () => {
+		const sessionId = "cloud-steer-unknown-timer";
+		const chat = setup(sessionId);
+		await chat.steer("keep the names");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).steering).toHaveLength(1));
+		vi.useFakeTimers();
+		try {
+			chat.reopen(true);
+			await act(async () => { await vi.advanceTimersByTimeAsync(80_000); });
+			expect(chat.field().textContent).toBe("");
+			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+			expect(chat.field()).toHaveTextContent("keep the names");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("says a refused steer is saved while both places are taken, then returns it", async () => {
 		const sessionId = "cloud-steer-no-place";
 		const chat = setup(sessionId);

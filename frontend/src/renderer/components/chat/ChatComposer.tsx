@@ -2200,6 +2200,7 @@ export const ChatComposer = memo(function ChatComposer({
 		[clearAcceptedDraft, draftScope, draftScopeKey, flushPendingDraftPersist],
 	);
 
+	const [heldSteerChecks, setHeldSteerChecks] = useState(0);
 	const { restoreAttachments } = fileAttachments;
 	const takeBackSteer = useCallback((clientMessageId: string, reason: string) => {
 		if (!draftScope) return false;
@@ -2405,14 +2406,20 @@ export const ChatComposer = memo(function ChatComposer({
 			confirmCanvasComments(taken.flatMap((steer) => steer.canvasCommentIds ?? []));
 			settleSteeringChatComposerDeliveries(draftScope, new Set(taken.map((steer) => steer.clientMessageId)));
 		}
-		const unknown = steerHistoryRead
-			? steering.filter((steer) => !steerOutcomes.has(steer.clientMessageId) && Date.parse(steer.sentAt) + HELD_STEER_UNKNOWN_MS <= Date.now())
-			: [];
-		for (const { clientMessageId } of unknown) takeBackSteer(clientMessageId, "chat.draft.steerUnknown");
+		const unknown = steerHistoryRead ? steering.filter((steer) => !steerOutcomes.has(steer.clientMessageId)) : [];
+		const waits: number[] = [];
+		for (const { clientMessageId, sentAt } of unknown) {
+			const wait = Date.parse(sentAt) + HELD_STEER_UNKNOWN_MS - Date.now();
+			if (wait > 0) waits.push(wait);
+			else takeBackSteer(clientMessageId, "chat.draft.steerUnknown");
+		}
 		for (const { clientMessageId } of [...(delivery && recorded ? [delivery] : []), ...steering]) {
 			const outcome = steerOutcomes.get(clientMessageId);
 			if (outcome?.state === "failed") takeBackSteer(clientMessageId, outcome.reason ?? "chat.draft.steerRefused");
 		}
+		if (waits.length === 0) return;
+		const timer = window.setTimeout(() => setHeldSteerChecks((count) => count + 1), Math.min(...waits) + 250);
+		return () => window.clearTimeout(timer);
 	}, [
 		acceptAndClearDurableDelivery,
 		composerMutation.accepted,
@@ -2421,6 +2428,7 @@ export const ChatComposer = memo(function ChatComposer({
 		draftScope,
 		durableDelivery,
 		hasText,
+		heldSteerChecks,
 		steerHistoryRead,
 		steerOutcomes,
 		submitting,
