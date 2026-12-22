@@ -1796,6 +1796,28 @@ func TestRecoverSharedHostKeepsReplacementDescriptor(t *testing.T) {
 	}
 }
 
+func TestRecoveryLockIsExclusiveAndReleased(t *testing.T) {
+	dataDir := t.TempDir()
+	release, err := acquireRecoveryLock(dataDir, "pool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := acquireRecoveryLock(dataDir, "pool")
+	if err == nil {
+		second()
+		t.Fatal("second recovery lock acquisition succeeded")
+	}
+	if !errors.Is(err, ErrHostExists) {
+		t.Fatalf("second acquisition = %v, want ErrHostExists", err)
+	}
+	release()
+	again, err := acquireRecoveryLock(dataDir, "pool")
+	if err != nil {
+		t.Fatalf("lock was not released: %v", err)
+	}
+	again()
+}
+
 func TestProcessIdentityMatchesDescriptorStart(t *testing.T) {
 	now := time.Now().UTC()
 	if !processIdentityMatches(Descriptor{PID: os.Getpid(), StartedAt: now}) {

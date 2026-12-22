@@ -3,6 +3,7 @@ package persistenthost
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -266,6 +267,8 @@ func hostLockOwner(path string) (int, error) {
 	return pid, nil
 }
 
+// acquireRecoveryLock takes a kernel file lock that the OS releases when the
+// holder exits, so a crashed holder never leaves a lock to reclaim.
 func acquireRecoveryLock(dataDir, sessionID string) (func(), error) {
 	dir, err := hostDir(dataDir, sessionID)
 	if err != nil {
@@ -274,65 +277,25 @@ func acquireRecoveryLock(dataDir, sessionID string) (func(), error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, recoveryLockName)
-	if err := publishRecoveryLock(path); err != nil {
-		if !errors.Is(err, os.ErrExist) {
+	f, err := os.OpenFile(filepath.Join(dir, recoveryLockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	locked, err := tryLockRecoveryFile(f)
+	if err != nil || !locked {
+		_ = f.Close()
+		if err != nil {
 			return nil, err
 		}
-		owner, ownerErr := hostLockOwner(path)
-		if ownerErr != nil || owner <= 0 || processalive.Alive(owner) {
-			// An empty or malformed lock is inconclusive, never reclaimed; one
-			// left by a crash needs manual removal.
-			return nil, ErrHostExists
-		}
-		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return nil, ErrHostExists
-		}
-		if err := publishRecoveryLock(path); err != nil {
-			return nil, ErrHostExists
-		}
+		return nil, ErrHostExists
 	}
+	_ = f.Truncate(0)
+	_, _ = f.Seek(0, io.SeekStart)
+	_, _ = f.WriteString(strconv.Itoa(os.Getpid()))
 	return func() {
-		if owner, ownerErr := hostLockOwner(path); ownerErr == nil && owner == os.Getpid() {
-			_ = os.Remove(path)
-		}
+		unlockRecoveryFile(f)
+		_ = f.Close()
 	}, nil
-}
-
-// publishRecoveryLock writes the pid to a private temp file and hard-links it
-// into place, so the lock is never visible without its owner.
-func publishRecoveryLock(path string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), recoveryLockName+".tmp-")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if _, err := tmp.WriteString(strconv.Itoa(os.Getpid())); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(tmpPath, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return err
-		}
-		// A filesystem without hard links still gets exclusive creation, at
-		// the cost of the short window this function exists to avoid.
-		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if createErr != nil {
-			return createErr
-		}
-		if _, writeErr := f.WriteString(strconv.Itoa(os.Getpid())); writeErr != nil {
-			_ = f.Close()
-			_ = os.Remove(path)
-			return writeErr
-		}
-		return f.Close()
-	}
-	return nil
 }
 
 func processIdentityMatches(d Descriptor) bool {

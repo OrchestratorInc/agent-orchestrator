@@ -2034,6 +2034,19 @@ func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
 	}
 }
 
+type flakyFailedProvisionStore struct {
+	*fakeStore
+	failures int
+}
+
+func (s *flakyFailedProvisionStore) SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error) {
+	if state == domain.SessionProvisionFailed && s.failures > 0 {
+		s.failures--
+		return false, errors.New("provision write unavailable")
+	}
+	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, now)
+}
+
 func TestChatSpawnPreservesWorkspaceWhenHostRecoveryIsInconclusive(t *testing.T) {
 	startErr := fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, ports.ErrChatRecoveryInconclusive)
 	const prompt = "recover the shared host"
@@ -2073,6 +2086,29 @@ func TestChatSpawnPreservesWorkspaceWhenHostRecoveryIsInconclusive(t *testing.T)
 		}
 		if session.Metadata.WorkspacePath != workspace.path {
 			t.Fatalf("workspace path = %q, want %q", session.Metadata.WorkspacePath, workspace.path)
+		}
+	})
+	t.Run("failed state retried after storage error", func(t *testing.T) {
+		launcher := &recordingLauncher{startErr: startErr}
+		mgr, store, _ := newChatManager(t, launcher)
+		workspace := mgr.workspace.(*fakeWorkspace)
+		workspace.path = t.TempDir()
+		mgr.store = &flakyFailedProvisionStore{fakeStore: store, failures: 1}
+
+		if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+			ProjectID:     chatTestProject,
+			Kind:          domain.KindWorker,
+			Harness:       domain.HarnessCodex,
+			Prompt:        prompt,
+			RequestedMode: domain.SessionModeChat,
+		}); !errors.Is(err, ErrChatController) {
+			t.Fatalf("spawn error = %v, want the controller startup error", err)
+		}
+		if workspace.destroyed != 0 {
+			t.Fatalf("destroyed workspaces = %d, want the workspace preserved", workspace.destroyed)
+		}
+		if state := store.sessions["mer-1"].ProvisionState; state != domain.SessionProvisionFailed {
+			t.Fatalf("provision state = %s, want failed after the retry", state)
 		}
 	})
 	t.Run("prompt cannot be retained", func(t *testing.T) {

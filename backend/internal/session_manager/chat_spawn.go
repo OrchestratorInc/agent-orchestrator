@@ -421,8 +421,8 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 					m.recordUncommittedForkConversation(cleanupCtx, id, providerConversationID)
 				}
 				m.preserveFailedSpawnWorkspace(cleanupCtx, id, in.workspace, false)
-				if _, stateErr := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, err.Error(), err); stateErr != nil {
-					m.logger.Warn("spawn: record inconclusive host recovery", "sessionID", id, "error", stateErr)
+				if settleErr := m.settleInconclusiveSpawn(cleanupCtx, id, err); settleErr != nil {
+					err = errors.Join(err, settleErr)
 				}
 			}
 			cancel()
@@ -549,6 +549,21 @@ func mcpServerCommand(executable string) (string, []string) {
 		}
 	}
 	return executable, []string{"mcp"}
+}
+
+// settleInconclusiveSpawn retries the failed-state write: a row left in
+// provisioning refuses every later retry, even after storage recovers.
+func (m *Manager) settleInconclusiveSpawn(ctx context.Context, id domain.SessionID, cause error) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		writeCtx, cancel := spawnRollbackContext(ctx)
+		_, lastErr = m.setProvisionStateCause(writeCtx, id, domain.SessionProvisionFailed, cause.Error(), cause)
+		cancel()
+		if lastErr == nil {
+			return nil
+		}
+	}
+	return errors.Errorf("record failed start: %w", lastErr)
 }
 
 // recordUncommittedForkConversation keeps a fork copy reachable for a retry.
