@@ -246,7 +246,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, shownWakeItems, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, daemonTurnIds, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -9041,7 +9041,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 		// that ended before it answered keeps it until the next turn, since that line is where
 		// the chat says so, and then lets the turn go.
 		const spawnWaiting = waitingSpawns(group.items.flatMap((item) => spawnedWorker(item) ?? []), spawnedSessionIds(group.items), index, endedSpawns).length > 0;
-		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried) : "yours";
+		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried, group.plan) : "yours";
 		const standing = !group.turnId || !queued?.has(group.turnId) ? judged : judged === "background" ? "waiting" : "yours";
 		if (standing !== "background" && standing !== "waiting" && standing !== "failed") {
 			close();
@@ -9990,6 +9990,10 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			continue;
 		}
 		if (turn.state === "running" || turn.state === "queued" || turn.state === "cancelled") continue;
+		const stoppedBeforeStart = turn.state === "interrupted" && !turn.startedAt;
+		if (stoppedBeforeStart && !turn.notRun && !turn.sessionEnded && !turn.stoppedBy && !turn.errorMessage &&
+			group.items.every((item) => item.kind === "message" && item.role === "user" &&
+				item.origin === "automation" && !item.continuation && !isUserQueuePrompt(item))) continue;
 		group.rollbackable = Boolean(turn.providerTurnId);
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
@@ -9999,7 +10003,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.
-			durationMs: turn.notRun || (turn.state === "interrupted" && !turn.startedAt) ? undefined : settledTurnDuration(turn),
+			durationMs: turn.notRun || stoppedBeforeStart ? undefined : settledTurnDuration(turn),
 			error: turn.errorMessage || (turn.state === "failed"
 				? [...group.items].reverse().find(
 					(item): item is ConversationActivity => item.kind === "activity" && item.activityKind === "error",
@@ -10049,39 +10053,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
-}
-
-/**
- * What a turn planned, out of a list the agent keeps across turns.
- *
- * Claude re-sends its whole task list into every turn that touches it, so a new
- * prompt's list opens with the steps the last prompt already finished. Those are
- * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
- * the steps it added, and any it inherited unfinished. A turn that only re-sent
- * finished steps planned nothing of its own.
- *
- * Matched by count, not by text alone: prompts reuse step names ("Print the
- * file"), and each step the earlier turn finished accounts for one copy only, so
- * a later turn's own step of the same name stays. A step the daemon marks worked
- * stays too: this turn reopened and finished it again, which the final copies
- * alone cannot show.
- */
-function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
-	if (!previous) return plan;
-	const finishedBefore = new Map<string, number>();
-	for (const step of previous.steps) {
-		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
-	}
-	if (finishedBefore.size === 0) return plan;
-	const steps = plan.steps.filter((step) => {
-		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
-		if (carried === 0) return true;
-		// The carried copy either way; a reopened one still shows.
-		finishedBefore.set(step.text, carried - 1);
-		return Boolean(step.worked);
-	});
-	if (steps.length === plan.steps.length) return plan;
-	return steps.length ? { ...plan, steps } : undefined;
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */

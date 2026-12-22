@@ -14,9 +14,10 @@ import { openPR } from "./pr-tabs";
  * chat's own session first (its PRs as its Summary card lists them, the SCM
  * summary's included), then any other on the same host, switching to it.
  * Answers false for a PR no local session owns, which the link then opens like
- * any other. A Cloud chat has none.
+ * any other. A Cloud chat has none. A bot's chat has its own right sidebar:
+ * a PR one of `panelSessions` (its workers) owns opens there, without leaving the chat.
  */
-export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: string): ((url: string) => boolean) | undefined {
+export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: string, panelSessions?: readonly WorkspaceSession[]): ((url: string) => boolean) | undefined {
 	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const open = useCallback((url: string) => {
@@ -31,9 +32,10 @@ export function usePullRequestLinkOpen(session: WorkspaceSession, hostId?: strin
 		if (!owner || !pr) return false;
 		// The session's own spelling of the PR, not the link's (which may carry a
 		// #comment or ?tab), so every PR view keyed by URL keeps it.
-		openPR(sessionUiKey(owner.id, hostId), pr.url);
-		if (owner.id !== session.id) navigateToSession(owner.workspaceId, owner.id, hostId);
+		const inOwnPanel = owner.id === session.id || Boolean(panelSessions?.some((candidate) => candidate.id === owner.id));
+		openPR(sessionUiKey(inOwnPanel ? session.id : owner.id, hostId), pr.url);
+		if (!inOwnPanel) navigateToSession(owner.workspaceId, owner.id, hostId);
 		return true;
-	}, [hostId, navigateToSession, queryClient, session]);
+	}, [hostId, navigateToSession, panelSessions, queryClient, session]);
 	return session.cloud ? undefined : open;
 }
