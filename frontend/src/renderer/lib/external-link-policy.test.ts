@@ -92,4 +92,23 @@ describe("external link policy", () => {
 		expect(isPotentialWorkspaceFileLink("file://[")).toBe(false);
 		expect(isPotentialWorkspaceFileLink("../outside/report.html")).toBe(false);
 	});
+
+	it("reads a top-level file with a line suffix as a file, not a scheme", () => {
+		expect(isPotentialWorkspaceFileLink("README.md:5")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("main.go:42:3")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("main.c++:42")).toBe(true);
+		expect(isPotentialWorkspaceFileLink("tel:5551234")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("..\\README.md:5")).toBe(false);
+	});
+
+	it("keeps bare host and port references out of workspace file routing", () => {
+		expect(isPotentialWorkspaceFileLink("127.0.0.1:8080")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("api.example.com:443")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("./api.example.com:443")).toBe(true);
+	});
+
+	it("checks long dotted hrefs in linear time", () => {
+		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}!`)).toBe(false);
+		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}+:5`)).toBe(false);
+	});
 });
