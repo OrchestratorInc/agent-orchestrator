@@ -94,7 +94,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 	// A repo that fails to join says so where it was added, so the list shows only a failed removal.
 	const [removeError, setRemoveError] = useState<unknown>();
 	const addTrigger = (
-		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
+		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-10 gap-3 px-(--settings-row-inset) focus-visible:ring-inset" : "min-h-10 gap-2.5 px-3")}>
 			<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
 			{t("bots.repos.add")}
 		</Button>
@@ -103,7 +103,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 		<Section id="bot-panel-repos" title={t("bots.repos.title")} hideTitle={hideTitle}>
 			<ul className={grouped ? "settings-grouped-rows flex flex-col" : cn(CARD, "divide-y divide-border")}>
 				{shown.map((repo) => (
-					<li key={repo.id} className={cn("group flex min-w-0 items-center px-3", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
+					<li key={repo.id} className={cn("group flex min-w-0 items-center", grouped ? "min-h-10 gap-3 px-(--settings-row-inset)" : "min-h-10 gap-2.5 px-3")}>
 						<WorkspaceEntryIcon kind="dir" name={repo.name} />
 						<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
 						<Button
