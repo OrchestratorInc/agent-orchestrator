@@ -1,5 +1,5 @@
 import { sameJson } from "../keepUnchanged";
-import { reuseUnchangedRows, type ConversationPage } from "./snapshot";
+import { reuseUnchangedRows, withLivePage, type ConversationPage } from "./snapshot";
 import type { ConversationItem, ConversationTurn } from "./types";
 import { toSnapshot, type WireSnapshot, type WireTurn } from "./wire";
 
@@ -21,6 +21,8 @@ export type ConversationRowsFrame = {
 	mode: "sync" | "rows" | "page" | "error";
 	/** The floor: the frame speaks for every row above it. */
 	from?: number;
+	/** The oldest sequence on the page a sync was read from. */
+	oldest?: number;
 	/** Changed page fields, spelled as the conversation page spells them. */
 	set?: Record<string, unknown>;
 	unset?: string[];
@@ -38,6 +40,9 @@ export type ConversationRowsFrame = {
 export type ConversationRowsEnvelope = Record<string, unknown>;
 
 /** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
+/** Page frames that only add rows; older loaded pages still hold the history. */
+const PAGE_KEEPS_OLDER_PAGES = new Set(["plan", "too_large"]);
+
 const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSequence", "hasMoreBefore", "afterSequence"]);
 
 let utf8: TextEncoder | undefined;
@@ -79,16 +84,22 @@ export function conversationRowsDigest(pages: readonly ConversationPage[], from:
  */
 export function conversationRowsFloor(page: ConversationPage): number {
 	if (page.items.length === 0) return 0;
-	const live = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
-	let newest: string | undefined;
-	for (let index = page.items.length - 1; index >= 0 && !newest; index -= 1) newest = page.items[index]!.turnId || undefined;
-	if (newest) live.add(newest);
+	const live = liveConversationTurns(page);
 	let floor = page.latestSequence;
 	for (const item of page.items) {
 		const unsettled = item.kind === "activity" && (item.status === "running" || item.status === "pending");
 		if (unsettled || (item.turnId && live.has(item.turnId))) floor = Math.min(floor, item.sequence - 1);
 	}
 	return floor;
+}
+
+/** The open turns and the newest turn: the ones a sync always names. */
+function liveConversationTurns(page: ConversationPage): Set<string> {
+	const live = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
+	let newest: string | undefined;
+	for (let index = page.items.length - 1; index >= 0 && !newest; index -= 1) newest = page.items[index]!.turnId || undefined;
+	if (newest) live.add(newest);
+	return live;
 }
 
 /**
@@ -134,6 +145,10 @@ export function applyConversationRows(
 	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) return { reread: true };
 	if (frame.mode === "page") {
 		if (!live) return { reread: false };
+		if (PAGE_KEEPS_OLDER_PAGES.has(frame.reason ?? "")) {
+			const kept = withLivePage([...pages], toSnapshot(frame.page!));
+			return { pages: kept.length === pages.length && kept.every((page, index) => page === pages[index]) ? undefined : kept, reread: false };
+		}
 		// The whole live page, in place of everything held: the rows below it may
 		// belong to another history. Rows that did not change keep their objects.
 		const page = reuseUnchangedRows([...pages], toSnapshot(frame.page!));
@@ -153,8 +168,11 @@ export function applyConversationRows(
 		// The rows held below the floor belong to another history.
 		return { reread: true };
 	}
-	// Rows between the held floor and the frame's may have changed unseen.
-	const stale = frame.mode === "sync" && conversationRowsFloor(live) < from;
+	// A sync names every open turn and the newest one; a held one it leaves out was removed or changed unseen.
+	if (frame.mode === "sync" && [...liveConversationTurns(live)].some((turnId) => !incoming.turns.some((turn) => turn.id === turnId))) return { reread: true };
+	// Rows between the held floor and the frame's may have changed unseen, unless
+	// they are older than the page the sync was read from, which a read would not cover either.
+	const stale = frame.mode === "sync" && conversationRowsFloor(live) < from && !(frame.oldest !== undefined && from < frame.oldest);
 	const rows = new Map(incoming.items.map((item) => [itemKey(item), item]));
 	const turns = new Map(incoming.turns.map((turn) => [turn.id, turn]));
 	const removedRows = new Set([

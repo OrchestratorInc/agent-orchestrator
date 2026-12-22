@@ -218,4 +218,28 @@ describe("chat rows", () => {
 		expect(applyConversationRows([], frame({ mode: "error" }), undefined).reread).toBe(true);
 		expect(applyConversationRows(held, frame({ mode: "page" }), undefined).reread).toBe(true);
 	});
+
+	it("reads the chat when a sync leaves out a turn it holds as open", () => {
+		const queued = snapshot({ ...livePage, turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4), wireTurn("t3", "queued", 5)], messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial")], activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15, "running")] });
+		expect(applyConversationRows([queued, olderPage], sync(), undefined)).toEqual({ reread: true });
+	});
+
+	it("keeps the older pages for a page that only adds rows", () => {
+		const page = { ...envelope, latestSequence: 17, oldestSequence: 11, hasMoreBefore: true,
+			turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4)],
+			messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial"), wireMessage("p2", "t2", 17, "plan")],
+			activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15, "running")] };
+		const { pages, reread } = applyAll(held, frame({ mode: "page", reason: "plan", page: page as never }));
+		expect(reread).toBe(false);
+		expect(pages).toHaveLength(2);
+		expect(pages[1]).toBe(olderPage);
+		expect(ids(pages[0]!).at(-1)).toBe("p2");
+	});
+
+	it("accepts a sync whose floor is above the held one only below the page it was read from", () => {
+		const settledBelow = snapshot({ ...livePage, turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4)], messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial")], activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15)] });
+		const longTurn = sync({ from: 15, messages: [wireMessage("r2", "t2", 16, "partial")] as never, activities: [] as never, rowsDigest: referenceDigest([["r2", 16, 1]]) });
+		expect(applyAll([settledBelow, olderPage], longTurn).reread).toBe(true);
+		expect(applyAll([settledBelow, olderPage], { ...longTurn, oldest: 16 }).reread).toBe(false);
+	});
 });
