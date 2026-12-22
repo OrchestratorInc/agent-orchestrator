@@ -28,8 +28,27 @@ func TestObjectiveTemplateDefaults(t *testing.T) {
 	if brief := cfg.Routines[0].Instruction; !strings.Contains(brief, "every open PR") || !strings.Contains(brief, "total count") {
 		t.Errorf("PR Reviewer brief = %q, want its own", brief)
 	}
+	for template, done := range map[string]string{"qa-engineer": "tested", "security-engineer": "scanned"} {
+		own, ok := OrchestratorObjectiveTemplateRules(template)
+		if !ok || !OrchestratorObjectiveTemplateNeedsPRWatch(template) || len(own) > MaxOrchestratorObjectiveRules {
+			t.Fatalf("%s rules = %q", template, own)
+		}
+		for _, want := range []string{"gh search prs --author=@me", "--limit 1000", "never a first page", "latest commit", "5 or fewer PRs wait, start", "more than 5 wait, tell the user how many", "start none until they answer", `"new_commits"`, "set the watch again", "At your watch limit"} {
+			if !strings.Contains(own, want) {
+				t.Errorf("%s rules are missing %q", template, want)
+			}
+		}
+		set := ProjectConfig{Identity: &OrchestratorIdentity{SetUp: true, Objective: "Check my PRs"}}
+		set.SeedObjectiveRoutines(template, time.Now())
+		if err := ValidateRoutines(set.Routines); err != nil {
+			t.Fatal(err)
+		}
+		if len(set.Routines) != 1 || set.Routines[0].Name != MorningBriefRoutineName || !set.Routines[0].DeliversDigest || !strings.Contains(set.Routines[0].Instruction, "wait to be "+done) {
+			t.Errorf("%s routines = %+v", template, set.Routines)
+		}
+	}
 	// The other ready objectives are not set up yet: they start like one the user wrote, with a daily check.
-	for _, template := range []string{"qa-engineer", "security-engineer", "cost-cutter", "ios-engineer", "android-engineer", "latency-optimizer", "metric-optimizer", "migration-engineer"} {
+	for _, template := range []string{"cost-cutter", "ios-engineer", "android-engineer", "latency-optimizer", "metric-optimizer", "migration-engineer"} {
 		if _, ok := OrchestratorObjectiveTemplateRules(template); ok || OrchestratorObjectiveTemplateNeedsPRWatch(template) {
 			t.Errorf("%s comes set up", template)
 		}

@@ -125,6 +125,21 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	}
 }
 
+func TestOrchestratorGreetingSaysItWatchesPRsOnlyForQAAndSecurity(t *testing.T) {
+	const line = "I will keep a watch on your PRs and let you know of any updates."
+	for template, want := range map[string]bool{"qa-engineer": true, "security-engineer": true, "pr-reviewer": false, "latency-optimizer": false, "": false} {
+		project := domain.ProjectRecord{}
+		project.Config.Identity = &domain.OrchestratorIdentity{Objective: "Check my PRs", ObjectiveTemplate: template, ObjectiveRules: "- check", PRWatch: true, SetUp: true}
+		if got := strings.Contains(orchestratorGreetingPrompt(project), line); got != want {
+			t.Errorf("%q: line present = %v, want %v", template, got, want)
+		}
+		project.Config.Identity.PRWatch = false
+		if strings.Contains(orchestratorGreetingPrompt(project), line) {
+			t.Errorf("%q says it watches PRs without PR watch", template)
+		}
+	}
+}
+
 func TestOnlyTheUsersResumeGreets(t *testing.T) {
 	st := newFakeStore()
 	project := domain.ProjectRecord{ID: "qa"}

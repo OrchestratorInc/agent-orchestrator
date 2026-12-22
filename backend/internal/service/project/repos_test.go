@@ -671,7 +671,7 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 		t.Fatalf("own objective config = %+v", own)
 	}
 	// The other ready objectives, and unknown ones, start like one the user wrote: no template, rules or PR watch.
-	for _, id := range []string{"qa-engineer", "cost-cutter", "nope"} {
+	for _, id := range []string{"latency-optimizer", "cost-cutter", "nope"} {
 		cfg, err := add(id, domain.OrchestratorIdentity{SetUp: true, Objective: "x", ObjectiveTemplate: id})
 		if err != nil || cfg.Identity.ObjectiveTemplate != "" || cfg.Identity.ObjectiveRules != "" || cfg.Identity.PRWatch || len(cfg.Routines) != 1 || cfg.Routines[0].Schedule != "0 9 * * *" {
 			t.Fatalf("%s config = %+v, %v; want it set up like a written objective", id, cfg, err)
