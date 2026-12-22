@@ -25,7 +25,7 @@
 //             {type:"output",data:<base64>,sequence}
 
 import { base64ToBytes, type MuxConnectionState, type TerminalMux } from "./terminal-mux";
-import { isSeatRefusal, PLAN_REFUSAL_CODES } from "./cloud-cp/client";
+import { PLAN_REFUSAL_CODES } from "./cloud-cp/client";
 import { publishCloudNotificationHint } from "./cloud-notification-hints";
 import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
@@ -112,18 +112,14 @@ export function createCloudTerminalMux(options: CloudTerminalMuxOptions): Termin
 	};
 
 	// The org's plan does not allow waking this session (a usage limit, no
-	// plan), or the person is a guest who needs a seat. That holds for hours or
-	// days, so it is reported once as a pane error rather than polled like a
-	// worker that is still starting; the client already raised the plan prompt
-	// for a plan refusal.
+	// plan). That holds for hours or days, so it is reported once as a pane
+	// error rather than polled like a worker that is still starting; the client
+	// already raised the plan prompt for this refusal.
 	const planRefusal = (error: unknown): string | undefined => {
 		if (typeof error !== "object" || error === null) return undefined;
 		const { code, message } = error as { code?: unknown; message?: unknown };
-		if (typeof code !== "string" || !(PLAN_REFUSAL_CODES.has(code) || isSeatRefusal(error))) return undefined;
-		if (typeof message === "string" && message !== "") return message;
-		return isSeatRefusal(error)
-			? "You need a seat from this session's workspace, or a plan of your own, to work in it."
-			: "Your plan does not allow this session to run right now.";
+		if (typeof code !== "string" || !PLAN_REFUSAL_CODES.has(code)) return undefined;
+		return typeof message === "string" && message !== "" ? message : "Your plan does not allow this session to run right now.";
 	};
 
 	const sendJSON = (message: unknown): boolean => {

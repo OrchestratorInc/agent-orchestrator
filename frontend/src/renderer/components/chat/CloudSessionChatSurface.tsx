@@ -86,7 +86,6 @@ import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
-import { SeatRequiredNotice } from "./SeatRequiredNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
 import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, parseEventMentions, type ComposerMention } from "../../lib/cloud-mentions";
@@ -4060,20 +4059,14 @@ export function CloudSessionChatSurface({
 									type="button"
 									variant="link"
 									className="mt-1"
-									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled || live?.youSeatRequired === true}
+									disabled={retryStart.isPending || startRequestInFlight || newWorkDisabled}
 									onClick={() => { if (!retryStart.isPending && !newWorkDisabled) retryStart.mutate({ orgId: cloud?.orgId ?? "", sessionId: session.id, failureKey }); }}
 								>
 									{appI18n.t(retryStart.isPending || startRequestInFlight ? "chat.startup.retrying" : "chat.controller.retry")}
 								</Button>
 							)}
 						/>
-						{live?.youSeatRequired && cloud ? <SeatRequiredNotice orgId={cloud.orgId} /> : null}
 						{live && sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
-						</>
-					) : live?.youSeatRequired && cloud ? (
-						<>
-							<SeatRequiredNotice orgId={cloud.orgId} />
-							{sharedComposerNoticeShows(live, lease, me) && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
@@ -4095,8 +4088,6 @@ export function CloudSessionChatSurface({
 				? appI18n.t("chat.shared.archived")
 				: session.isTerminated === true && restoreInFlight
 				? appI18n.t("shell.restoringSession")
-				: readOnly && live?.youSeatRequired
-				? appI18n.t("chat.seat.placeholder")
 				: readOnly
 				? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : "chat.shared.checkingAccess")
 				// The attached notice already names the writer and the place in line.
