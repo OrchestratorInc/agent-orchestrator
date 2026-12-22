@@ -5,6 +5,8 @@ import { Suspense, useLayoutEffect, useSyncExternalStore, type ComponentType, ty
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppShortcutEvent, KeybindingOverrides } from "../../shared/shortcuts";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { sessionUiKey } from "../lib/hosts";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useUiStore } from "../stores/ui-store";
@@ -12,6 +14,7 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspa
 
 const shellMocks = vi.hoisted(() => {
 	const state = {
+		orchestratorMode: "v1" as "v1" | "v2",
 		newSessionListener: undefined as (() => void) | undefined,
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
@@ -293,7 +296,7 @@ vi.mock("../lib/cloud-session", () => ({
 		};
 	},
 }));
-vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "", cloudEnabled: shellMocks.state.cloudEnabled } }), useSettingsPolling: () => undefined }));
+vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "", cloudEnabled: shellMocks.state.cloudEnabled, orchestratorMode: shellMocks.state.orchestratorMode } }), useSettingsPolling: () => undefined }));
 vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useSyncPersonalSkillsToCloud", () => ({ useSyncPersonalSkillsToCloud: () => undefined }));
 
@@ -458,6 +461,7 @@ vi.mock("../components/GlobalToast", async () => {
 	};
 });
 
+vi.mock("../components/SidebarV2", () => ({ SidebarV2: () => null }));
 vi.mock("../components/Sidebar", async () => {
 	const { useUiStore: useStore } = await vi.importActual<typeof import("../stores/ui-store")>("../stores/ui-store");
 	return {
@@ -604,6 +608,8 @@ beforeEach(() => {
 	shellMocks.state.routeParams = {};
 	shellMocks.state.routeSearch = {};
 	shellMocks.state.matchRouteTarget = null;
+	shellMocks.state.orchestratorMode = "v1";
+	useSidebarViewStore.setState(useSidebarViewStore.getInitialState());
 	shellMocks.state.workspaces = workspaces;
 	shellMocks.state.remoteWorkspaces = [];
 	shellMocks.state.remoteFailedHostIds = [];
@@ -1626,6 +1632,52 @@ describe("shell application shortcut subscriptions", () => {
 		shellMocks.navigate.mockClear();
 		emitAppShortcut({ id: "jump-to-session", index: 8 });
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("follows V2 bot activity and drag order without falling back to session positions", async () => {
+		shellMocks.state.orchestratorMode = "v2";
+		setWorkspaces(workspaces.map((workspace) => ({
+			...workspace,
+			identity: { name: workspace.name, color: "blue", setUp: true, nameSet: true },
+		})));
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: ["missing", "proj-1", "proj-2"],
+			orchestratorSort: "recent",
+			orchestratorActivityAt: { "proj-2": 100 },
+		});
+		await renderShell();
+		const first = (id: string) => {
+			emitAppShortcut({ id: "jump-to-session", index: 0 });
+			expect(shellMocks.navigate).toHaveBeenLastCalledWith({
+				to: "/orchestrators/$orchestratorId", params: { orchestratorId: id }, search: {},
+			});
+		};
+		first("proj-2");
+		useSidebarViewStore.getState().touchOrchestrator("proj-1", 200);
+		first("proj-1");
+		useSidebarViewStore.getState().setOrchestratorOrder(["proj-2", "proj-1"]);
+		first("proj-2");
+
+		shellMocks.navigate.mockClear();
+		emitAppShortcut({ id: "jump-to-session", index: 2 });
+		emitAppShortcut({ id: "jump-to-session", index: 8 });
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("numbers only listed V2 bots by bot name and opens the right host for duplicate project IDs", async () => {
+		shellMocks.state.orchestratorMode = "v2";
+		const bot = (name: string) => ({ name, color: "blue", setUp: true, nameSet: true });
+		setWorkspaces([{ ...workspaces[0], identity: bot("Atlas") }, { ...workspaces[1], identity: bot("Beta") }]);
+		shellMocks.state.remoteWorkspaces = [{ ...workspaces[0], hostId: "box", identity: bot("Scout") }];
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: [sessionUiKey("proj-1", "box"), "proj-1"],
+			orchestratorSort: "name",
+		});
+		await renderShell();
+		emitAppShortcut({ id: "jump-to-session", index: 1 });
+		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
+			to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: { host: "box" },
+		});
 	});
 
 	it("leaves the digits to the command palette while it is open", async () => {

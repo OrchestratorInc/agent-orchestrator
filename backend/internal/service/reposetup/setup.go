@@ -337,20 +337,6 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	}, nil
 }
 
-// Gaps says what a folder still lacks before it can be added: nil when it is
-// ready.
-func Gaps(ctx context.Context, path string) ([]RepoGapID, error) {
-	check, _, err := folderGit{}.checkRepo(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	gaps := make([]RepoGapID, 0, len(check.Gaps))
-	for _, gap := range check.Gaps {
-		gaps = append(gaps, gap.ID)
-	}
-	return gaps, nil
-}
-
 func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, FolderFacts, error) {
 	facts, err := g.inspectFolder(ctx, path)
 	if err != nil {

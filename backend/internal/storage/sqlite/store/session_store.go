@@ -364,6 +364,10 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		Effort:              rec.Metadata.Effort,
 		SessionPermissions:  string(rec.Metadata.Permissions),
 		RequestedOutput:     string(rec.RequestedOutput),
+		ArtifactDir:         rec.Metadata.ArtifactDir,
+		SessionOutputType:   string(normalizeSessionOutputType(rec.OutputType)),
+		Prompt:              rec.Metadata.Prompt,
+		BranchNaming:        rec.BranchNaming,
 		CreatedAt:           rec.CreatedAt,
 		UpdatedAt:           rec.UpdatedAt,
 		AutoInjectReview:    rec.AutoInjectReview,
@@ -1337,6 +1341,20 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 		return nil, errors.Errorf("list all sessions: %w", err)
 	}
 	return mapListAllSessionsRows(rows), nil
+}
+
+// HasClaimingSession reports whether any non-preparation session claims the install's first-session slot.
+func (s *Store) HasClaimingSession(ctx context.Context) (bool, error) {
+	var exists int
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE is_task_preparation = 0 AND COALESCE(requested_output, '') NOT IN (?, ?))`,
+		string(domain.RequestedOutputLegacyOnboarding),
+		string(domain.RequestedOutputRoutine),
+	).Scan(&exists)
+	if err != nil {
+		return false, errors.Errorf("has claiming session: %w", err)
+	}
+	return exists != 0, nil
 }
 
 // ListPreviewSessions avoids allocating full session records four times a second.
