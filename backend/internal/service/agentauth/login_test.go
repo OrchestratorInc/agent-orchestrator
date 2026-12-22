@@ -99,6 +99,17 @@ func TestEveryCommandPlanHasAnInlineLoginMethod(t *testing.T) {
 	}
 }
 
+func TestMemcodeLoginMethodsOmitNativeDetour(t *testing.T) {
+	got := loginMethods("memcode")
+	want := []LoginMethod{
+		{ID: "env_OPENAI_API_KEY", Label: "OpenAI API key", Secret: true},
+		{ID: "env_ANTHROPIC_API_KEY", Label: "Anthropic API key", Secret: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("loginMethods(memcode) = %+v, want %+v", got, want)
+	}
+}
+
 func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testing.T) {
 	pty := &guidedTerminalFake{closeErr: errors.New("child still running")}
 	svc := New(foundExecutable("opencode"), pty)

@@ -12,6 +12,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { useImportedAgentBlock } from "../../lib/session-import";
 import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
+import { sideMainSettings } from "./sideConversation";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
@@ -24,7 +25,7 @@ import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds } from "./background-turns";
@@ -42,6 +43,7 @@ import {
 	clearConversationProviderCatalogs,
 	conversationQueryKey,
 	invalidateConversationProviderCatalogs,
+	isSeededConversationSnapshot,
 	ProviderSwitchFailed,
 	useConversation,
 	useConversationCommands,
@@ -84,6 +86,7 @@ import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../Session
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
+import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
 import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
@@ -558,7 +561,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
 		for (const echo of localEchos) {
-			if (echo.opening && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
+			if (echo.opening && !isSeededConversationSnapshot(snapshot) && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
@@ -698,6 +701,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => useUiStore.getState().setInspectorOpen(uiSessionId, false),
 		sideCreationEnabled,
 		updateAttachmentLeases,
+		undefined,
+		undefined,
+		sideMainSettings(snapshot?.settings, providerOptions),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
@@ -993,6 +999,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		],
 	);
 
+	// The screens below draw no chat, so nothing else would clear a new orchestrator's loader over them.
+	const reportSetUp = useContext(ReportChatSetUp);
+	const noChat = !isLoading && session.provisionState !== "provisioning" && !renderShellFallback && !optimisticArrival &&
+		Boolean(unavailable || error || !renderSnapshot);
+	useEffect(() => {
+		if (!reportSetUp || !noChat) return;
+		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [reportSetUp, noChat]);
+
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
 			<Centered>
@@ -1143,7 +1159,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						return SENT_OUTSIDE_TRANSCRIPT;
 					}
 					if (isOrchestratorSession(session)) {
-						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId));
+						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, hostId), Date.now(), { ensureListed: orchestratorMode === "v2" });
 					}
 					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
 					const message = {

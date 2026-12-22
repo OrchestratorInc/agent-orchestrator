@@ -796,7 +796,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
+	it("shows only the avatar in the footer row, and the first name in the account menu, which opens the profile", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -810,9 +810,14 @@ describe("Sidebar", () => {
 
 		await user.click(account);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada Park")).toBeVisible();
-		expect(within(menu).getByText("ada@example.com")).toBeVisible();
-		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
+		expect(within(menu).getByText("Ada")).toBeVisible();
+		expect(menu).not.toHaveTextContent("Ada Park");
+		expect(menu).not.toHaveTextContent("ada@example.com");
+		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
+
+		await user.click(account);
+		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
@@ -4102,7 +4107,7 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current).toMatchObject({ sidebar: { url: sidebarPR().url }, open: [] });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -4124,7 +4129,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
