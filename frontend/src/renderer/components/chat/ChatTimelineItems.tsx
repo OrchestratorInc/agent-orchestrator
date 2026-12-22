@@ -147,7 +147,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 };
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
-import { getApiBaseUrl } from "../../lib/api-client";
+import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
 import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
@@ -1584,6 +1584,13 @@ export const TurnActionsCopyOnly = createContext(false);
  * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
  */
 export const BubbleReplies = createContext(false);
+
+/** AO Cloud: how a queued message is deleted while it is being steered. */
+export const PendingSteerDelete = createContext<{
+	canDelete: (turnId: string) => boolean;
+	onDelete: (turnId: string) => Promise<unknown>;
+	deletingTurnId?: string;
+} | undefined>(undefined);
 
 /** On in a project orchestrator's bubbles chat: the subagents it starts show only in the Subagents panel. */
 export const HideSubagentLaunches = createContext(false);
@@ -5162,6 +5169,12 @@ export function SteerMessage({
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 }) {
+	const { t } = useTranslation();
+	const steerDelete = useContext(PendingSteerDelete);
+	const [deleteError, setDeleteError] = useState<string>();
+	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
+	const deletableTurnId = queuedTurnId && steerDelete?.canDelete(queuedTurnId) ? queuedTurnId : undefined;
+	const deleting = Boolean(deletableTurnId && steerDelete?.deletingTurnId === deletableTurnId);
 	// A bubbles chat sends every message straight in, so "Steered" marks nothing there.
 	const bubbleChat = useContext(BubbleReplies);
 	const annotations = steerAnnotations(activity.detail?.content);
@@ -5297,14 +5310,35 @@ export function SteerMessage({
 					) : null}
 				</>
 			)}
-			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? null : (
+			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
+				activity.detail?.pending ? <span className="sr-only">{t("chat.steer.pending")}</span> : null
+			) : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
-					: "Steered"}
+					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
+				{deletableTurnId ? (
+					<Button
+						type="button"
+						variant="destructive-ghost"
+						size="icon-xs"
+						// The row keeps its height when the agent takes the steer.
+						className="-my-1"
+						disabled={deleting}
+						onClick={() => {
+							setDeleteError(undefined);
+							steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, "That action failed.")));
+						}}
+						aria-label="Delete queued message"
+						title="Delete"
+					>
+						<Trash2 aria-hidden="true" className="size-icon-xs" />
+					</Button>
+				) : null}
 			</span>
 			)}
+			{deletableTurnId && deleteError ? <p role="alert" className="text-xs text-destructive">{deleteError}</p> : null}
 		</div>
 	);
 }

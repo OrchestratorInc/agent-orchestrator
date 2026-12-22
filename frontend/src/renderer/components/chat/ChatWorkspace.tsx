@@ -18,7 +18,7 @@ import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudAttachmentReference, splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
+import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
@@ -266,6 +266,7 @@ import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
+import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
@@ -463,7 +464,7 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 		const next = snapshot.turns.flatMap((queuedTurn) => {
 			if (queuedTurn.state !== "queued" || queuedTurn.id === excludeTurnId) return [];
 			const message = messagesByTurn.get(queuedTurn.id);
-			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
+			return message ? [{ turnId: queuedTurn.id, message, ...(queuedTurn.id.startsWith(LOCAL_TURN_PREFIX) ? { pending: true } : {}), ...(queuedTurn.resetContext ? { resetContext: true } : {}) }] : [];
 		});
 		const current = previous.current;
 		if (
@@ -854,12 +855,15 @@ export interface ChatWorkspaceProps {
 	 */
 	queuedSteerErrors?: Readonly<Record<string, string>>;
 	/**
-	 * Queued messages the host's durable record shows being steered (a Cloud chat's events).
-	 * With it, a message being steered stays in the queue, in its place, marked steering and
-	 * still deletable, until the agent takes it; without it (a local chat) it leaves the queue
-	 * for the running turn at once.
+	 * Queued messages the host's record shows being steered (a Cloud chat's events). With it the
+	 * snapshot already holds a steer from the moment it is sent: a person's in the running turn,
+	 * any other in the queue, marked steering. Without it (a local chat) this chat draws both.
 	 */
 	steeringQueuedTurnIds?: ReadonlySet<string>;
+	steerOutcomes?: CloudSteerOutcomes;
+	/** The ids this device sent messages and steers under, which the snapshot holds from the keypress. */
+	sentMessageIds?: ReadonlySet<string>;
+	onPrepareSend?: (clientMessageId: string, preview: PreparedSend) => (() => void) | undefined;
 	onEditQueuedTurn?: (turnId: string, text: string, options?: QueuedMessageEditOptions) => Promise<unknown>;
 	/** Which queued human messages onEditQueuedTurn can edit; every one when absent. */
 	canEditQueuedMessage?: (message: ConversationMessage) => boolean;
@@ -1188,6 +1192,9 @@ function ChatWorkspaceContent({
 	onPromoteQueuedTurn,
 	queuedSteerErrors,
 	steeringQueuedTurnIds,
+	steerOutcomes,
+	sentMessageIds,
+	onPrepareSend,
 	onEditQueuedTurn,
 	canEditQueuedMessage,
 	onCancelQueuedTurn,
@@ -1533,8 +1540,8 @@ function ChatWorkspaceContent({
 	const [steerRefusalSent, setSteerRefusalSent] = useState(false);
 	// Counts the reader's sends from this chat's composer that the main
 	// transcript took (a message, one that queues, a steer), so the transcript
-	// brings them to it wherever they had scrolled. A Cloud chat shows no local
-	// echo of a send to key that off. A send that was refused, or that went to a
+	// brings them to it wherever they had scrolled. A Cloud chat tells its sends
+	// itself, from the keypress (sentMessageIds). A send that was refused, or that went to a
 	// side chat (SENT_OUTSIDE_TRANSCRIPT), leaves the reader where they were.
 	const [composerSends, setComposerSends] = useState(0);
 	const backgroundWakeQueuedTurnIds = useMemo(
@@ -1575,7 +1582,6 @@ function ChatWorkspaceContent({
 			})),
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
-	// A host that records steers keeps a message being steered in the queue (see steeringQueuedTurnIds).
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
 	const visibleQueuedMessages = useMemo(
 		() => [
@@ -1585,10 +1591,6 @@ function ChatWorkspaceContent({
 			...pendingQueuedMessages,
 		],
 		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerInQueue, steerStartedAt],
-	);
-	const steeringTurnIds = useMemo(
-		() => (steerInQueue ? new Set([...steeringQueuedTurnIds, ...steerStartedAt.keys()]) : undefined),
-		[steerInQueue, steeringQueuedTurnIds, steerStartedAt],
 	);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
@@ -1732,7 +1734,7 @@ function ChatWorkspaceContent({
 		const read = loadChatSessionDraft(draftScope);
 		if (!read.ok) return undefined;
 		const kept = read.draft;
-		return new Set([kept.composer.delivery?.clientMessageId, kept.unsent?.clientMessageId].filter((id): id is string => Boolean(id)));
+		return new Set([kept.composer.delivery?.clientMessageId, kept.unsent?.clientMessageId, ...(kept.steering ?? []).map((steer) => steer.clientMessageId)].filter((id): id is string => Boolean(id)));
 	}, [draftPersistenceAvailable, draftScope]);
 	// The messages the chat shows arrived, as of this render: pruning settles their notes.
 	const arrivedMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
@@ -1938,7 +1940,7 @@ function ChatWorkspaceContent({
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
 			// A /btw question goes to a side chat; the bot's question stays open for it.
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
-				setComposerSends((count) => count + 1);
+				if (!sentMessageIds) setComposerSends((count) => count + 1);
 				await cancelOpenQuestion(openQuestion);
 			}
 			return sent;
@@ -2018,7 +2020,6 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
-	const takesCloudFiles = Boolean(cloudAttachments);
 	const steer = useCallback(
 		async (
 			text: string,
@@ -2036,8 +2037,7 @@ function ChatWorkspaceContent({
 			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
 			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
 			const steerText = carried ? carried.text : text;
-			// A Cloud steer with files goes through the queue, which shows it.
-			const target = recoverOnly || (takesCloudFiles && splitCloudAttachmentReferences(text).attachmentIds.length) ? undefined : steerEchoTarget();
+			const target = recoverOnly || steerInQueue ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
@@ -2063,7 +2063,9 @@ function ChatWorkspaceContent({
 					steeredId = retryId;
 					outcome = await stableSteer(steerText, attachments, retryId, false, mentions);
 				}
-				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
+				// One the host only recorded settles its notes with the agent's answer, below.
+				const pending = outcome?.status === "accepted" && outcome.pending;
+				if (carried && !pending) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
 				if (outcome?.status === "not-accepted") {
 					dropEcho();
@@ -2102,19 +2104,20 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId, takesCloudFiles],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerInQueue, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
 			new Set(
 				snapshot.items.flatMap((item) => {
-					// A sent message's own row proves it arrived, as a steer's activity does.
+					// A sent message's own row proves it arrived, as a steer's activity does; one still on its way proves nothing.
 					if (item.kind === "message") {
-						return item.role === "user" && item.origin === "human" && item.clientMessageId ? [item.clientMessageId] : [];
+						return !item.turnId?.startsWith(LOCAL_TURN_PREFIX) && item.role === "user" && item.origin === "human" && item.clientMessageId ? [item.clientMessageId] : [];
 					}
 					if (
 						item.kind !== "activity" ||
 						item.detail?.event !== "steer" ||
+						item.detail.pending ||
 						!item.detail.clientMessageId
 					) return [];
 					return [item.detail.clientMessageId];
@@ -2124,6 +2127,13 @@ function ChatWorkspaceContent({
 	);
 	const acceptedClientMessageIds = useStableSet(acceptedClientMessageIdsNow);
 	arrivedMessageIdsRef.current = acceptedClientMessageIds;
+	useEffect(() => {
+		if (!notesHere || !steerOutcomes) return;
+		const saved = readCarriedByMessage();
+		for (const [id, entry] of Object.entries(saved)) {
+			if (steerOutcomes.get(id)?.state === "failed") settleCarried(id, entry.carried, "refused");
+		}
+	}, [notesHere, settleCarried, steerOutcomes]);
 	// A message the chat shows arrived, though its send had no answer: its notes are sent.
 	useEffect(() => {
 		if (!notesHere) return;
@@ -2626,7 +2636,7 @@ function ChatWorkspaceContent({
 					promotePendingTurnId={promoteQueuedTurnPendingTurnId}
 					cancelPendingTurnId={cancelQueuedTurnPendingTurnId}
 					steerErrors={queuedSteerFailures}
-					steeringTurnIds={steeringTurnIds}
+					steeringTurnIds={steeringQueuedTurnIds}
 				/>
 			) : null,
 		[
@@ -2649,7 +2659,7 @@ function ChatWorkspaceContent({
 			queueEdit?.turnId,
 			queuedAttachmentSource,
 			queuedSteerFailures,
-			steeringTurnIds,
+			steeringQueuedTurnIds,
 			visibleQueuedMessages,
 		],
 	);
@@ -3233,6 +3243,7 @@ function ChatWorkspaceContent({
 									rollbackDisabled={Boolean(durableTurn || rollbackPending || newWorkDisabled)}
 									localEchos={localEchos}
 									composerSends={composerSends}
+									sentMessageIds={sentMessageIds}
 									startup={
 										sessionRole === "orchestrator" || !startup
 											? undefined
@@ -3482,6 +3493,8 @@ function ChatWorkspaceContent({
 										remoteHost={Boolean(activeRemoteHostId)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
+										steerOutcomes={steerOutcomes}
+										onPrepareSend={newWorkDisabled ? undefined : onPrepareSend}
 									/>}
 								</div>
 								{conversationEmpty && composerTray ? <div className="chat-composer-tray flex items-center">{composerTray}</div> : null}
@@ -4502,6 +4515,7 @@ export function Timeline({
 	rollbackDisabled = false,
 	localEchos = [],
 	composerSends = 0,
+	sentMessageIds,
 	startup,
 	arriving = false,
 	workerUpdates = false,
@@ -4577,6 +4591,7 @@ export function Timeline({
 	localEchos?: ConversationLocalEcho[];
 	/** Goes up with each send from the chat's composer that the main transcript took; see ChatWorkspace's composerSends. */
 	composerSends?: number;
+	sentMessageIds?: ReadonlySet<string>;
 	/** A session that is starting, or failed to start, and its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { openingTurnId?: string; label?: string };
 	/** An interface switch is bringing this conversation in; only then does the transcript fade in. */
@@ -5756,9 +5771,16 @@ export function Timeline({
 	}, [timelineItems, snapshot.latestSequence, openingStartedAt, snapshot.turns, followsBubbles]);
 	const previousEchoIds = useRef<ReadonlySet<string>>(new Set(localEchos.map((echo) => echo.clientMessageId)));
 	const previousComposerSends = useRef(composerSends);
+	const previousSends = useRef({ sessionId: snapshot.sessionId, ids: sentMessageIds });
+	useLayoutEffect(() => {
+		const earlier = previousSends.current;
+		previousSends.current = { sessionId: snapshot.sessionId, ids: sentMessageIds };
+		if (earlier.sessionId !== snapshot.sessionId || !sentMessageIds) return;
+		if ([...sentMessageIds].some((id) => !earlier.ids?.has(id))) requestGlideToEnd();
+	}, [requestGlideToEnd, sentMessageIds, snapshot.sessionId]);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
-		// A send shows as a new local echo or as a send the main transcript took; a Cloud chat's has no echo.
+		// A send shows as a new local echo or as a send the main transcript took.
 		const sent = [...ids].some((id) => !previousEchoIds.current.has(id)) || composerSends !== previousComposerSends.current;
 		previousEchoIds.current = ids;
 		previousComposerSends.current = composerSends;

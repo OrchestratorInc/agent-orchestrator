@@ -81,7 +81,7 @@ export type FileAttachmentOptions = {
 };
 
 /** A file still being read or staged. Its type is known from the start, so its placeholder can take the shape its tile will. */
-type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType">;
+type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType" | "file">;
 
 type SharedAttachmentUpdate = {
 	pending: number;
@@ -602,7 +602,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		if (batch.length === 0) return Promise.resolve([]);
 		const sharedKey = initialKey;
 		const generation = generationRef.current;
-		const pending = batch.map((file) => ({ id: ids?.get(file) ?? crypto.randomUUID(), name: file.name, mimeType: file.type }));
+		const pending = batch.map((file) => ({ id: ids?.get(file) ?? crypto.randomUUID(), name: file.name, mimeType: file.type, file }));
 		for (const file of pending) pendingFileControllers.set(file.id, new AbortController());
 		const entries = batch.map((file, index) => ({ file, id: pending[index]!.id }));
 		const sharedWork = sharedKey ? beginSharedAttachmentWork(sharedKey, pending) : undefined;
