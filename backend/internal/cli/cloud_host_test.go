@@ -1072,6 +1072,10 @@ func TestCloudSubagents(t *testing.T) {
 	if out, err = f.run(t, "subagent", "wait", "sa1"); err != nil || out != "No bugs.\n" {
 		t.Fatalf("wait: %v %q", err, out)
 	}
+	subagents["sa2"]["state"] = "paused"
+	if out, _ = f.run(t, "subagent", "wait", "sa2", "--timeout", "2s", "--json"); !strings.Contains(out, `"state": "failed"`) {
+		t.Fatalf("a state the CLI does not know: %q, want failed", out)
+	}
 	if out, err = f.run(t, "session", "history", "sa1"); err != nil || !strings.Contains(out, "Review auth") || !strings.Contains(out, "No bugs.") {
 		t.Fatalf("history: %v %q", err, out)
 	}

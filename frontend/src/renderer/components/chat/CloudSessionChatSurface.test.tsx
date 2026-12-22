@@ -4011,6 +4011,23 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.listSubagents).toHaveBeenCalledWith("org-1", session.id);
 	});
 
+	it("drops the Subagents list when the session no longer lets this person run them", async () => {
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });
+		cloudMocks.listSubagents.mockResolvedValue({ subagents: [{
+			id: "sub-1", sessionId: session.id, name: "Audit", agent: "codex", state: "working", startedByAgent: true,
+			createdAt: session.updatedAt, updatedAt: session.updatedAt,
+		}] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = (shared: boolean) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1", shared } }}
+			subagentContainer={document.createElement("div")} onRevealSubagents={vi.fn()} onSubagentsAvailableChange={vi.fn()} /></QueryClientProvider>;
+		const { rerender } = render(view(false));
+		const listed = () => cloudMocks.chatProps.mock.lastCall?.[0].subagentPanel?.sessions.has("sub-1");
+		await waitFor(() => expect(listed()).toBe(true));
+		rerender(view(true));
+		await waitFor(() => expect(listed()).toBe(false));
+	});
+
 	it("keeps the newer subagent list when an older read finishes last", async () => {
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, hasOlder: false, nextAfter: 0 });

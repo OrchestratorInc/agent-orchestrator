@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 type cloudSubagentWire struct {
@@ -38,7 +39,7 @@ func (s cloudSubagentWire) dto() sessionDTO {
 		DisplayName: s.Name, Activity: sessionActivity{State: "idle", LastActivityAt: s.UpdatedAt}, IsTerminated: s.Ended,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Branch: s.WorktreeBranch, Mode: "chat", ProvisionState: "ready",
 	}
-	switch s.State {
+	switch s.state() {
 	case "working":
 		dto.Activity.State = "active"
 	case "needs_input":
@@ -49,6 +50,14 @@ func (s cloudSubagentWire) dto() sessionDTO {
 		dto.LastTurnError = cmp.Or(s.Result, "unknown error")
 	}
 	return dto
+}
+
+func (s cloudSubagentWire) state() string {
+	switch s.State {
+	case "working", "needs_input", "done", "stopped":
+		return s.State
+	}
+	return "failed"
 }
 
 func cloudNotFound(err error) bool {
@@ -114,7 +123,7 @@ func (c *commandContext) cloudSubagentResult(ctx context.Context, id string) (an
 		return nil, err
 	}
 	return subagentResult{SessionID: subagent.ID, ParentSessionID: cmp.Or(subagent.ParentID, subagent.SessionID), Name: subagent.Name,
-		Agent: subagent.Agent, State: subagent.State, Result: subagent.Result}, nil
+		Agent: subagent.Agent, State: subagent.state(), Result: subagent.Result}, nil
 }
 
 func (c *commandContext) cloudSend(ctx context.Context, id, text string) error {
@@ -187,14 +196,24 @@ func (c *commandContext) cloudSubagents(ctx context.Context, query url.Values) (
 			sessionIDs = append(sessionIDs, session.ID)
 		}
 	}
-	for _, sessionID := range sessionIDs {
-		var res struct {
-			Subagents []cloudSubagentWire `json:"subagents"`
-		}
-		if err := c.cloudCall(ctx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID)+"/subagents", nil, "", &res); err != nil {
-			return out, err
-		}
-		for _, subagent := range res.Subagents {
+	lists := make([][]cloudSubagentWire, len(sessionIDs))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for i, sessionID := range sessionIDs {
+		group.Go(func() error {
+			var res struct {
+				Subagents []cloudSubagentWire `json:"subagents"`
+			}
+			err := c.cloudCall(groupCtx, http.MethodGet, "/sessions/"+url.PathEscape(sessionID)+"/subagents", nil, "", &res)
+			lists[i] = res.Subagents
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return out, err
+	}
+	for _, list := range lists {
+		for _, subagent := range list {
 			dto := subagent.dto()
 			if parent != "" && dto.ParentSessionID != parent || query.Get("active") == "true" && dto.IsTerminated {
 				continue

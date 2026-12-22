@@ -3361,7 +3361,6 @@ export function CloudSessionChatSurface({
 	} : undefined, [client, cloud?.orgId, toSideMessage]);
 	const sideBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend(sideBackendOptions), [sideBackendOptions]);
 	const [subagentInventory, setSubagentInventory] = useState<ReadonlyMap<string, CloudCpSubagent[]>>(() => new Map());
-	const cloudSubagents = subagentInventory.get(`${cloud?.orgId}/${session.id}`);
 	const subagentReads = useRef({ requests: 0, newest: new Map<string, { request: number; subagents: CloudCpSubagent[] }>() });
 	const subagentBackend = useMemo(() => sideBackendOptions && cloudSideChatBackend({
 		...sideBackendOptions,
@@ -3413,6 +3412,7 @@ export function CloudSessionChatSurface({
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const subagentsHosted = Boolean(cloud && ready && !readOnly && subagentBackend && subagentContainer !== undefined && onRevealSubagents && onSubagentsAvailableChange);
+	const cloudSubagents = subagentsHosted ? subagentInventory.get(`${cloud?.orgId}/${session.id}`) : undefined;
 	const [openSubagentId, setOpenSubagentId] = useState<string>();
 	const openSubagentAgent = cloudSubagents?.find((subagent) => subagent.id === openSubagentId)?.agent;
 	const otherAgent = openSubagentAgent && openSubagentAgent !== session.provider ? openSubagentAgent : undefined;
