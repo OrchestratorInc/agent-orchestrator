@@ -3071,6 +3071,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 	}, nil
 }
 
+// SetQueuedComposerSwitch updates waiting human messages without changing explicit context resets.
 func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -3079,6 +3080,7 @@ func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pic
 	})
 }
 
+// ReleaseQueuedComposerSwitch releases messages sharing the completed switch.
 func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID, pick string) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
