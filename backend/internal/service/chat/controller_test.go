@@ -5156,13 +5156,13 @@ func TestInterruptKeepingQueue(t *testing.T) {
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.State == domain.TurnStateQueued })
 			})
-			got := provider.sentTexts()
 			if !tc.sendsQueue {
-				if len(got) != 1 {
+				if got := provider.sentTexts(); len(got) != 1 {
 					t.Fatalf("sent %q, want the queue cancelled", got)
 				}
 				return
 			}
+			got := awaitSentTexts(provider.fakeConversation, 2)
 			if len(got) != 2 || !regexp.MustCompile(`"first".*"second"`).MatchString(got[1]) || strings.Count(got[1], `"first"`)+strings.Count(got[1], `"second"`) != 2 {
 				t.Fatalf("sent %q, want each queued message once and in order", got)
 			}
@@ -5418,6 +5418,9 @@ func TestInterruptKeepingQueueDecidesTheQueueWhenTheTurnEnds(t *testing.T) {
 				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 					return s.Turns[0].State == domain.TurnStateInterrupted && s.Turns[1].State == want
 				})
+				if tc.sent {
+					awaitSentTexts(provider, before+1)
+				}
 				time.Sleep(20 * time.Millisecond)
 				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Turns[1].State == want })
 				if got := provider.sentTexts(); tc.sent != (len(got) == before+1) {
