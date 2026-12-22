@@ -1328,9 +1328,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
+	const effortCatalogUnavailable = !effortModel || effortModel.efforts === undefined;
 	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
 		? "launch-unavailable"
-		: !effortModel || effortModel.efforts === undefined
+		: effortCatalogUnavailable
 			? "unknown"
 			: effortOptions.length > 0
 				? "supported"
@@ -1484,7 +1485,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;
 			const rememberedEffort = rememberedConfigForSelectedAgent?.effort;
-			const keptEffort = requestedEffort ?? (effortBlockedForLaunch && rememberedEffort && effortOptions.includes(rememberedEffort) ? rememberedEffort : undefined);
+			// Keep the old effort for an unchanged model while its catalog cannot
+			// verify it: the blocked launch sends no effort, and dropping it here
+			// would erase the user's choice before the next Chat launch can use it.
+			const effortStillValid = rememberedEffort !== undefined && (
+				effortOptions.includes(rememberedEffort) ||
+				(effortCatalogUnavailable && !modelTouched)
+			);
+			const keptEffort = requestedEffort ?? (effortBlockedForLaunch && effortStillValid ? rememberedEffort : undefined);
 			return {
 				model: selectedModel && keepModel ? requestedModel ?? "" : "",
 				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
@@ -1815,7 +1823,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 			default: Boolean(item.isDefault),
 			efforts: effortBlockedForLaunch ? undefined : item.efforts,
-			defaultEffort: item.defaultEffort,
+			defaultEffort: effortBlockedForLaunch ? undefined : item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
 			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
