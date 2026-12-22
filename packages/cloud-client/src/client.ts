@@ -63,8 +63,13 @@ import type {
   AutomationSubscription,
   CreateAutomationInput,
   UpdateAutomationInput,
+  AccountDeletion,
+  AccountDeletionPreview,
   DataRetention,
   DataRetentionChange,
+  DeleteAccountInput,
+  Profile,
+  UpdateProfileInput,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
   PutDefaultInterfaceInput,
@@ -195,6 +200,49 @@ export class CloudClient {
   putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
     return this.request("/api/cloud/v1/me/data-retention", {
       method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /** The signed-in user's profile: display name, picture and email. */
+  getProfile(options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile", options);
+  }
+
+  /** Changes the display name; null follows the sign-in provider's name again. */
+  updateProfile(input: UpdateProfileInput, options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile", {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  /** Uploads or replaces the profile picture: a PNG, JPEG or WebP image. */
+  async putProfileAvatar(image: Blob, options: RequestOptions = {}): Promise<Profile> {
+    const response = await this.authorizedFetch("/api/cloud/v1/me/profile/avatar", {
+      method: "PUT",
+      headers: new Headers({ Accept: "application/json", "Content-Type": image.type || "application/octet-stream" }),
+      body: image,
+      signal: options.signal,
+    });
+    await this.throwIfError(response);
+    return (await response.json()) as Profile;
+  }
+
+  /** Removes the profile picture, the sign-in provider's included. */
+  deleteProfileAvatar(options: RequestOptions = {}): Promise<Profile> {
+    return this.request("/api/cloud/v1/me/profile/avatar", {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** What deleting the account would do, changing nothing. */
+  getAccountDeletion(options: RequestOptions = {}): Promise<AccountDeletionPreview> {
+    return this.request("/api/cloud/v1/me/deletion", options);
+  }
+
+  /** Deletes the account for good; confirmation is the account's email. */
+  deleteAccount(input: DeleteAccountInput, options: RequestOptions = {}): Promise<AccountDeletion> {
+    return this.request("/api/cloud/v1/me/deletion", {
+      method: "POST", body: input, signal: options.signal,
     });
   }
 
