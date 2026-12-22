@@ -339,6 +339,19 @@ describe("ProfilePage", () => {
 		expect(mocks.deleteAccount).toHaveBeenCalledTimes(1);
 	});
 
+	it("tells no other account signed in meanwhile that it was deleted", async () => {
+		useUiStore.setState({ globalToasts: [] });
+		renderPage();
+		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete your account?" });
+		await userEvent.type(await within(dialog).findByLabelText("Type ada@example.com to confirm"), "ada@example.com");
+		mocks.deleteAccount.mockResolvedValue({ status: "deleted", deletedAt: "2026-12-18T10:00:00Z" });
+		mocks.signOut.mockResolvedValueOnce(false);
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		await waitFor(() => expect(mocks.signOut).toHaveBeenCalledWith("user-1"));
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
+
 	it("shows another account signed in meanwhile its own deletion, not the deleted one's", async () => {
 		const { queryClient } = renderPage();
 		await userEvent.click(await screen.findByRole("button", { name: "Delete account" }));

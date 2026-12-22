@@ -144,9 +144,9 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 	// in since. A failure says so and Sign out tries again.
 	const signOutDeleted = async (account: string, finishing: boolean) => {
 		try {
-			await signOutAccount(account);
+			const signedOut = await signOutAccount(account);
 			leave();
-			useUiStore.getState().showGlobalToast(t(finishing ? "profile.delete.deletedFinishing" : "profile.delete.deleted"), undefined, { tone: "success", dedupeKey: "account-deleted" });
+			if (signedOut) useUiStore.getState().showGlobalToast(t(finishing ? "profile.delete.deletedFinishing" : "profile.delete.deleted"), undefined, { tone: "success", dedupeKey: "account-deleted" });
 		} catch {
 			setError(t("profile.delete.signOutFailed"));
 		}
