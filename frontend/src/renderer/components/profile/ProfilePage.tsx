@@ -62,7 +62,7 @@ export function ProfilePage() {
 function ProfileBody() {
 	const { t } = useTranslation();
 	const { cloudEnabled } = useCloudGate();
-	const { configured, status, signIn } = useCloudSession();
+	const { configured, status, signIn, session } = useCloudSession();
 	const profile = useCloudProfile();
 
 	if (!cloudEnabled || !configured || status === "unauthenticated") {
@@ -89,7 +89,17 @@ function ProfileBody() {
 				</SettingsRow>
 			);
 		}
-		account = <SettingsSection title={t("profile.account")} sectionId="profile" grouped>{row}</SettingsSection>;
+		const email = session?.user.email;
+		account = (
+			<SettingsSection title={t("profile.account")} sectionId="profile" grouped>
+				{email ? (
+					<SettingsRow label={t("profile.email")}>
+						<span className="settings-row-value" data-testid="profile-email">{email}</span>
+					</SettingsRow>
+				) : null}
+				{row}
+			</SettingsSection>
+		);
 	}
 	// Retention is its own setting, there on a control plane without profiles too.
 	return (

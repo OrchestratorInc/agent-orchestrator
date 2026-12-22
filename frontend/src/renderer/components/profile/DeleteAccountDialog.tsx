@@ -7,6 +7,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { CloudCpError, type CloudCpAccountDeletionOrganization, type CloudCpAccountDeletionPreview } from "../../lib/cloud-cp";
 import { deleteCloudAccount, getAccountDeletionPreview } from "../../lib/cloud-profile";
 import { useCloudSession } from "../../lib/cloud-session";
+import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -17,7 +18,7 @@ function names(orgs: CloudCpAccountDeletionOrganization[]): string {
 }
 
 function deletionError(error: unknown, t: TFunction): string {
-	if (!(error instanceof CloudCpError) || error.status === 0) return t("profile.offline");
+	if (!(error instanceof CloudCpError) || error.status === 0) return t("profile.delete.unconfirmed");
 	switch (error.code) {
 		case "confirmation_mismatch":
 			return t("profile.delete.mismatch");
@@ -54,6 +55,8 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 				<li>{t("profile.delete.itemSessions", { count: preview.sessions })}</li>
 				<li>{t("profile.delete.itemSkills", { count: preview.personalSkills })}</li>
 				<li>{t("profile.delete.itemSecrets")}</li>
+				<li>{t("profile.delete.itemName")}</li>
+				<li>{t("profile.delete.itemOther")}</li>
 				{preview.organizationsDeleted.length > 0 ? (
 					<li>
 						{t("profile.delete.itemOrgsDeleted", { names: names(preview.organizationsDeleted) })}
@@ -67,6 +70,7 @@ function DeletionSummary({ preview }: { preview: CloudCpAccountDeletionPreview }
 					</li>
 				) : null}
 			</ul>
+			<p>{t("profile.delete.kept")}</p>
 		</div>
 	);
 }
@@ -138,10 +142,11 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 
 	// Signs this app out of the deleted account; main keeps an account signed
 	// in since. A failure says so and Sign out tries again.
-	const signOutDeleted = async (account: string) => {
+	const signOutDeleted = async (account: string, finishing: boolean) => {
 		try {
 			await signOutAccount(account);
 			leave();
+			useUiStore.getState().showGlobalToast(t(finishing ? "profile.delete.deletedFinishing" : "profile.delete.deleted"), undefined, { tone: "success", dedupeKey: "account-deleted" });
 		} catch {
 			setError(t("profile.delete.signOutFailed"));
 		}
@@ -152,7 +157,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 		setError(null);
 		try {
 			if (deleted) {
-				await signOutDeleted(deleted);
+				await signOutDeleted(deleted, deletedAccount?.finishing === true);
 				return;
 			}
 			if (!data || !matches || blocked || needsSignIn) return;
@@ -164,7 +169,7 @@ export function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onO
 				if (!(failure instanceof CloudCpError && failure.code === "account_deleted")) throw failure;
 			}
 			setDeletedAccount({ account, finishing });
-			await signOutDeleted(account);
+			await signOutDeleted(account, finishing);
 		} catch (failure) {
 			if (failure instanceof CloudCpError && failure.code === "account_deletion_blocked") void preview.refetch();
 			if (failure instanceof CloudCpError && failure.code === "reauthentication_required") {

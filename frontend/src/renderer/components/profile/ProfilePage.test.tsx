@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError, type CloudCpAccountDeletionPreview, type CloudCpProfile } from "../../lib/cloud-cp";
+import { useUiStore } from "../../stores/ui-store";
 import { ProfilePage } from "./ProfilePage";
 
 const mocks = vi.hoisted(() => ({
@@ -122,8 +123,8 @@ describe("ProfilePage", () => {
 
 	it("shows the email read-only, the plan and data retention, and renames", async () => {
 		renderPage();
-		expect(await screen.findByTestId("profile-email")).toHaveTextContent("ada@example.com");
-		expect(screen.getByText("Pro")).toBeVisible();
+		expect(await screen.findByText("Pro")).toBeVisible();
+		expect(screen.getByTestId("profile-email")).toHaveTextContent("ada@example.com");
 		expect(screen.getByText("Data retention")).toBeVisible();
 
 		mocks.rename.mockResolvedValue({ ...profile, displayName: "Ada", displayNameCustom: true });
@@ -167,6 +168,8 @@ describe("ProfilePage", () => {
 		expect(summary).toHaveTextContent("Ada's workspace");
 		expect(summary).toHaveTextContent("The paid subscriptions of Ada's workspace are canceled");
 		expect(summary).toHaveTextContent("Analytical Engines");
+		expect(summary).toHaveTextContent("Deleted user");
+		expect(dialog).toHaveTextContent("We keep only what we must");
 
 		const confirm = within(dialog).getByRole("button", { name: "Delete account" });
 		expect(confirm).toBeDisabled();
@@ -181,6 +184,7 @@ describe("ProfilePage", () => {
 		await waitFor(() => expect(mocks.signOut).toHaveBeenCalledWith("user-1"));
 		expect(mocks.deleteAccount).toHaveBeenCalledWith("https://cloud.example.test", "ADA@example.com", { account: "user-1" });
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/" });
+		expect(useUiStore.getState().globalToasts.at(-1)).toMatchObject({ title: "Your account is deleted.", tone: "success" });
 	});
 
 	it("reads what deletion removes for the signed-in account, and names only the paid subscriptions it cancels", async () => {
@@ -278,6 +282,11 @@ describe("ProfilePage", () => {
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't confirm whether your account was deleted");
 		expect(within(dialog).getByRole("alert")).not.toHaveTextContent("nothing was deleted");
 
+		mocks.deleteAccount.mockRejectedValue(new CloudCpError("connection lost", { status: 0, code: "network" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Delete account" }));
+		await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't confirm whether your account was deleted"));
+		expect(within(dialog).getByRole("alert")).not.toHaveTextContent("Couldn't reach");
+
 		mocks.deleteAccount.mockRejectedValue(new CloudCpError("You are the only owner of Shared Co.", {
 			status: 409, code: "account_deletion_blocked",
 			details: { organizations: [{ id: "o3", displayName: "Shared Co", kind: "team", role: "owner", otherMembers: 2 }] },
@@ -292,6 +301,7 @@ describe("ProfilePage", () => {
 		mocks.client.getProfile.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
 		renderPage();
 		expect(await screen.findByText("Profiles aren't available")).toBeVisible();
+		expect(screen.getByTestId("profile-email")).toHaveTextContent("ada@example.com");
 		expect(screen.getByText("Data retention")).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
 	});
@@ -301,6 +311,7 @@ describe("ProfilePage", () => {
 		renderPage();
 		const retry = await screen.findByRole("button", { name: "Retry" });
 		expect(screen.getByText("Data retention")).toBeVisible();
+		expect(screen.getByTestId("profile-email")).toHaveTextContent("ada@example.com");
 		expect(screen.queryByRole("button", { name: "Delete account" })).toBeNull();
 		await userEvent.click(retry);
 		expect(await screen.findByTestId("profile-email")).toHaveTextContent("ada@example.com");

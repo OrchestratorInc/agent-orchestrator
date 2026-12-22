@@ -60,20 +60,24 @@ export function useOpenProfile() {
 }
 
 /**
- * The account menu's header: picture, first name and plan. It is the menu's
- * way to the Profile page, where the whole name and the email are.
+ * The account menu's header: picture, first name, plan and the signed-in
+ * email. It is the menu's way to the Profile page.
  */
 export function CloudAccountMenuHeader() {
 	const { t } = useTranslation();
 	const user = useCloudAccountUser();
 	const plan = useCloudPlanBadge();
 	const openProfile = useOpenProfile();
+	const email = useCloudSession().session?.user.email;
 	return (
 		<DropdownMenuItem data-telemetry-id="sidebar.profile" aria-label={t("profile.open")} onSelect={openProfile}>
 			<AccountAvatar size="lg" user={user} />
-			<span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground">
-				<span className="truncate">{firstName(accountName(user))}</span>
-				{plan ? <PlanBadge plan={plan} /> : null}
+			<span className="flex min-w-0 flex-1 flex-col leading-tight">
+				<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+					<span className="truncate">{firstName(accountName(user))}</span>
+					{plan ? <PlanBadge plan={plan} /> : null}
+				</span>
+				{email ? <span className="truncate text-caption text-muted-foreground" data-testid="account-menu-email">{email}</span> : null}
 			</span>
 		</DropdownMenuItem>
 	);
