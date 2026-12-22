@@ -70,6 +70,27 @@ export function spawnEffortToSend(choices: readonly EffortChoice[], picked: stri
 }
 
 /**
+ * A new task's effort: the levels it offers and the one it sends. The level is
+ * the one picked, else the project's, else the one Cloud starts the model at
+ * (`cloudStart`), else the model's own. With the model left to Cloud
+ * (`leftToCloud`) only a picked or project level is sent; Cloud adds its own.
+ */
+export function spawnTaskEffort(input: {
+	model: { efforts?: readonly string[]; defaultEffort?: string } | undefined;
+	picked?: string;
+	projectEffort?: string;
+	cloudStart?: { effort?: string };
+	leftToCloud: boolean;
+	standIn: boolean;
+	cloud: boolean;
+}): { choices: EffortChoice[]; send: string | undefined } {
+	const named = [input.picked, input.projectEffort].find((level) => level !== undefined && input.model?.efforts?.includes(level));
+	const choices = spawnEffortChoices(input.model, named ?? input.cloudStart?.effort);
+	const send = input.leftToCloud && !named ? undefined : spawnEffortToSend(choices, input.picked, input.model, input.standIn, input.cloud);
+	return { choices, send };
+}
+
+/**
  * The level to show when nothing names one, neither a pick nor the model's
  * default: Medium where the model has it, else the middle level, the lower of
  * the two middles for an even count.

@@ -175,11 +175,16 @@ describe("spawn effort", () => {
 		expect(spawn).toContain("if (!runningModel && effortModel) {");
 	});
 
+	it("starts a project's own Cloud model at its own effort, not the one Cloud's default starts at", () => {
+		expect(spawn).toContain("const cloudStart = modelTouched || !displayedModel ? runningModel?.cloudStart : undefined;");
+	});
+
 	// With no model sent, the stand-in's fallback level is not sent either: the
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);");
+		expect(spawn).toContain("const chosenEffort = variantModel ? undefined : effortToSend;");
+		expect(spawn).toContain("leftToCloud: cloudStartsDefault, standIn: usingStandIn, cloud: cloudSelected }");
 	});
 });
 

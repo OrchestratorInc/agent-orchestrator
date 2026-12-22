@@ -32,7 +32,7 @@ import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-c
 import { errorAfterEdit, spawnHostState, spawnNotices, START_DROPPED_NOTICE } from "../lib/spawnNotices";
 import { createAgentModelCache, nextConnectionEpoch, provenSpawnConfig, type ConnectionEpoch } from "../lib/spawnLoads";
 import { loadSpawnSkills } from "../lib/spawnSkills";
-import { spawnEffortChoices, spawnEffortToSend } from "../lib/modelEffort";
+import { spawnTaskEffort } from "../lib/modelEffort";
 import { useApp } from "../lib/store";
 import { viewMachine } from "../lib/viewMachine";
 import { useChatSettingsTemplate } from "../lib/chat/chatSettingsTemplate";
@@ -585,7 +585,7 @@ function SpawnPage() {
 	// the same Cloud catalog (always models, never modes), so that is sent.
 	const defaultRowCatalog = modelCatalog?.agentId === harness
 		? modelCatalog
-		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness], cloudAppliesDefault: false } : undefined;
+		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness] } : undefined;
 	// The project's pin is known once its details have loaded for this project;
 	// until then, or when that load failed, no default is sent and the server
 	// applies whatever the project pins. A paired machine's catalog is the
@@ -606,14 +606,19 @@ function SpawnPage() {
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
 	const cloudProjectEffort = cloudSelected && !modelTouched && harness === projectWorkerAgent ? projectDetail?.config?.worker?.agentConfig?.effort : undefined;
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort ?? cloudProjectEffort), [cloudProjectEffort, effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
+	const cloudStartsDefault = !displayedModel && Boolean(defaultRowCatalog?.models.find((item) => item.isDefault)?.cloudStart);
+	// The project's own model keeps its own level, as on desktop.
+	const cloudStart = modelTouched || !displayedModel ? runningModel?.cloudStart : undefined;
+	const { choices: effortChoices, send: effortToSend } = useMemo(() => spawnTaskEffort(variantModel
+		? { model: variantModel, leftToCloud: false, standIn: false, cloud: cloudSelected }
+		: { model: effortModel, picked: effort, projectEffort: cloudProjectEffort, cloudStart, leftToCloud: cloudStartsDefault, standIn: usingStandIn, cloud: cloudSelected }),
+	[cloudProjectEffort, cloudSelected, cloudStart, cloudStartsDefault, effort, effortModel, usingStandIn, variantModel]);
 	// A variant's level is in its model id, so none is sent, as on desktop.
-	const cloudStartsDefault = !displayedModel && Boolean(defaultRowCatalog?.cloudAppliesDefault);
-	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);
+	const chosenEffort = variantModel ? undefined : effortToSend;
 	// The level the person picked, of the one sent: what a Start's identity compares.
 	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Fast mode on a machine's own task (a Cloud worker has none). A model with

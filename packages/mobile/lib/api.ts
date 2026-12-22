@@ -1310,6 +1310,8 @@ export type AgentCatalog = {
 };
 
 export type AgentModelInfo = {
+	/** The model Cloud starts a session on when none is sent, and the effort it starts it at. */
+	cloudStart?: { effort?: string };
 	unavailableReason?: string;
 	id: string;
 	label: string;
@@ -1333,8 +1335,6 @@ export type AgentModelCatalog = {
 	refreshRecommended?: boolean;
 	refreshState?: "idle" | "queued" | "refreshing" | "error";
 	warning?: string;
-	/** Cloud starts a session on the default row itself when none is sent. */
-	cloudAppliesDefault?: boolean;
 };
 
 export type AOSettings = {
