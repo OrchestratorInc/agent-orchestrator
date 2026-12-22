@@ -7,7 +7,6 @@ package gen
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -181,29 +180,6 @@ func (q *Queries) SelectBotMentionTurn(ctx context.Context, arg SelectBotMention
 	var id string
 	err := row.Scan(&id)
 	return id, err
-}
-
-const selectBotMentionTurnOutcome = `-- name: SelectBotMentionTurnOutcome :one
-SELECT id, state, error_message, promoted_to_turn_id FROM conversation_turns WHERE id = ?
-`
-
-type SelectBotMentionTurnOutcomeRow struct {
-	ID               string
-	State            domain.TurnState
-	ErrorMessage     string
-	PromotedToTurnID sql.NullString
-}
-
-func (q *Queries) SelectBotMentionTurnOutcome(ctx context.Context, id string) (SelectBotMentionTurnOutcomeRow, error) {
-	row := q.db.QueryRowContext(ctx, selectBotMentionTurnOutcome, id)
-	var i SelectBotMentionTurnOutcomeRow
-	err := row.Scan(
-		&i.ID,
-		&i.State,
-		&i.ErrorMessage,
-		&i.PromotedToTurnID,
-	)
-	return i, err
 }
 
 const settleBotMention = `-- name: SettleBotMention :exec
