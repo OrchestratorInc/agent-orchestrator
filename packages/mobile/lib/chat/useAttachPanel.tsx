@@ -160,12 +160,13 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	}, [from, morph, to]);
 
 	/**
-	 * Closes the panel, shrinking it into the plus (or fading it, with no plus
-	 * to go to or under reduced motion), then settles the request.
+	 * Shrinks the panel into the plus (or fades it, with no plus to go to or
+	 * under reduced motion), then settles the request. For a caller that has
+	 * already marked the panel as closing: a shared value set here can't be read
+	 * back until the UI thread has it, so clearing `closing` for `finish` to
+	 * check would leave the panel up.
 	 */
-	const finish = useCallback(async (settle: () => void) => {
-		if (closing.value) return;
-		closing.value = true;
+	const leave = useCallback(async (settle: () => void) => {
 		const done = () => scheduleOnRN(settle);
 		const button = origin && !reduceMotion ? await origin.measureButton() : null;
 		if (!button) {
@@ -182,7 +183,14 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
 		// The last of it fades into the plus, which is drawn under it.
 		alpha.value = withDelay(PANEL_CLOSE_MS * 0.7, withTiming(0, { duration: PANEL_CLOSE_MS * 0.3 }));
-	}, [alpha, closing, content, fromColor, morph, origin, reduceMotion, retarget, scale, tint, toColor]);
+	}, [alpha, content, fromColor, morph, origin, reduceMotion, retarget, scale, tint, toColor]);
+
+	/** Closes the panel, unless it is already closing or held on a photo. */
+	const finish = useCallback(async (settle: () => void) => {
+		if (closing.value) return;
+		closing.value = true;
+		await leave(settle);
+	}, [closing, leave]);
 
 	const close = useCallback(() => void finish(() => request.resolve(null)), [finish, request]);
 
@@ -196,8 +204,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		closing.value = true;
 		const menu = origin ? await origin.backToMenu().catch(() => null) : null;
 		if (!menu) {
-			closing.value = false;
-			close();
+			void leave(() => request.resolve(null));
 			return;
 		}
 		// The card opens under the panel, which stays a frame or two longer: drawn
@@ -219,7 +226,7 @@ export function useAttachPanel(request: AttachPanelRequest) {
 		content.value = withTiming(0, { duration: CONTENT_OUT_MS, easing: STANDARD });
 		tint.value = withDelay(CONTENT_OUT_MS / 2, withTiming(1, { duration: TINT_MS, easing: STANDARD }));
 		morph.value = withTiming(1, { duration: PANEL_CLOSE_MS, easing: STANDARD }, done);
-	}, [alpha, close, closing, content, fromColor, morph, origin, reduceMotion, request, retarget, tint, toColor]);
+	}, [alpha, closing, content, fromColor, leave, morph, origin, reduceMotion, request, retarget, tint, toColor]);
 
 	// Android's back goes back a step, to the menu, as the panel's own Back does.
 	useEffect(() => {
@@ -237,7 +244,8 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	 * the photo can be cropped to its tile's shape the way the tile crops it.
 	 */
 	const hold = useCallback((uri: string, size?: PhotoSize) => {
-		if (closing.value) return false;
+		// `held` as well: a second tap can come before `closing` reads back as set.
+		if (closing.value || held.current) return false;
 		closing.value = true;
 		held.current = true;
 		controlsAlpha.value = withTiming(0, { duration: PHOTO_FREEZE_MS });
@@ -264,9 +272,8 @@ export function useAttachPanel(request: AttachPanelRequest) {
 	/** After a hold that came to nothing (the photo couldn't be read): closes, settling as given. */
 	const letGo = useCallback((settle: () => void) => {
 		held.current = false;
-		closing.value = false;
-		void finish(settle);
-	}, [closing, finish]);
+		void leave(settle);
+	}, [leave]);
 
 	/**
 	 * Carries the photo to the composer: the composer is handed the photo and

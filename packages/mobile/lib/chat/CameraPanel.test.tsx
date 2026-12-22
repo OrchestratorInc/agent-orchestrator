@@ -51,7 +51,14 @@ vi.mock("react-native-reanimated", async () => {
 		default: { View: ({ children, ...props }: { children?: ReactNode }) => React.createElement("AnimatedView", props, children) },
 		Easing: { bezier: () => (value: number) => value, out: (easing: unknown) => easing, quad: null },
 		interpolateColor: (value: number, _input: number[], output: string[]) => (value < 1 ? output[0] : output[1]),
-		useSharedValue: (value: unknown) => React.useRef({ value }).current,
+		// As on a device, a value just set reads as it was until the UI thread has it.
+		useSharedValue: (initial: unknown) => React.useState(() => {
+			let current = initial;
+			return {
+				get value() { return current; },
+				set value(next: unknown) { queueMicrotask(() => { current = next; }); },
+			};
+		})[0],
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withDelay: (_ms: number, value: unknown) => value,
 		withSequence: (...values: unknown[]) => values.at(-1),
@@ -442,10 +449,10 @@ describe("AttachPanelHost with the camera", () => {
 	it("never moves up or across, and stays open when dragged that way", async () => {
 		mountHost();
 		await openPanel();
-		act(() => fixtures.pan.onUpdate({ translationX: 40, translationY: -300 }));
+		await act(async () => fixtures.pan.onUpdate({ translationX: 40, translationY: -300 }));
 		rerender();
 		expect(panelMove()).toMatchObject({ translateX: 0, translateY: 0 });
-		act(() => fixtures.pan.onUpdate({ translationX: -200, translationY: 60 }));
+		await act(async () => fixtures.pan.onUpdate({ translationX: -200, translationY: 60 }));
 		rerender();
 		expect(panelMove()).toMatchObject({ translateX: -60, translateY: 60 });
 		for (const [x, y] of [[0, -300], [300, 0], [-300, -300]]) {

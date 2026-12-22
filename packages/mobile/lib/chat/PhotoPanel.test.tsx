@@ -10,6 +10,7 @@ const fixtures = vi.hoisted(() => ({
 	back: [] as (() => boolean)[],
 	pan: {} as Record<string, (event: Record<string, number>, success?: boolean) => void>,
 	detected: [] as unknown[],
+	reduceMotion: false,
 }));
 vi.mock("react-native", async () => {
 	const { createElement, Fragment } = await import("react");
@@ -49,7 +50,14 @@ vi.mock("react-native-reanimated", async () => {
 		},
 		Easing: { bezier: () => (value: number) => value, out: (easing: unknown) => easing, quad: null },
 		interpolateColor: (value: number, _input: number[], output: string[]) => (value < 1 ? output[0] : output[1]),
-		useSharedValue: (value: unknown) => React.useRef({ value }).current,
+		// As on a device, a value just set reads as it was until the UI thread has it.
+		useSharedValue: (initial: unknown) => React.useState(() => {
+			let current = initial;
+			return {
+				get value() { return current; },
+				set value(next: unknown) { queueMicrotask(() => { current = next; }); },
+			};
+		})[0],
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withDelay: (_ms: number, value: unknown) => value,
 		withSequence: (...values: unknown[]) => values.at(-1),
@@ -94,7 +102,7 @@ vi.mock("../WindowOverlay", async () => {
 });
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../haptics", () => ({ haptics: { tap: fixtures.tap, select: fixtures.select } }));
-vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
+vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 vi.mock("./CameraPanel", () => ({ CameraPanel: "CameraPanel" }));
 vi.mock("./photoLibrary", () => ({ recentPhotos: fixtures.recentPhotos, readLibraryPhoto: fixtures.readLibraryPhoto }));
 
@@ -123,6 +131,7 @@ beforeEach(() => {
 	fixtures.back = [];
 	fixtures.pan = {};
 	fixtures.detected = [];
+	fixtures.reduceMotion = false;
 	fixtures.recentPhotos.mockReset().mockImplementation(async (after?: string | null) => (after ? { photos: library(3, 6), next: null } : { photos: library(6), next: "asset-5" }));
 	fixtures.readLibraryPhoto.mockReset().mockResolvedValue(read);
 	const error = console.error;
@@ -253,6 +262,15 @@ describe("PhotoPanel", () => {
 		await openPanel(false);
 		await act(async () => { cells()[2].props.onPress(); });
 		expect(fixtures.readLibraryPhoto).toHaveBeenCalledWith(library(3)[2], { base64: false });
+	});
+
+	it("closes and attaches the photo with Reduce Motion on, where nothing flies", async () => {
+		fixtures.reduceMotion = true;
+		const { chosen } = await openPanel();
+		await act(async () => { cells()[0].props.onPress(); });
+		await settled();
+		await expect(chosen).resolves.toEqual(read);
+		expect(shown()).toBe(false);
 	});
 
 	it("closes and says why when the photo can't be read", async () => {
