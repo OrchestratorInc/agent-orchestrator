@@ -77,6 +77,7 @@ type fakeStore struct {
 	promotedRows                       []domain.SessionRecord
 	pr                                 map[domain.SessionID]domain.PRFacts
 	projects                           map[string]domain.ProjectRecord
+	renames                            []domain.RepositoryRename
 	conversations                      map[domain.SessionID]domain.ConversationRecord
 	workspaceRepo                      map[string][]domain.WorkspaceRepoRecord
 	workspaceRepoErr                   error
@@ -427,6 +428,10 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	return true, nil
 }
 
+func (f *fakeStore) ListRepositoryRenames(context.Context) ([]domain.RepositoryRename, error) {
+	return f.renames, nil
+}
+
 func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID) (bool, error) {
 	if f.deletePrepErr != nil {
 		return false, f.deletePrepErr
@@ -438,6 +443,14 @@ func (f *fakeStore) DeleteTaskPreparation(_ context.Context, id domain.SessionID
 	delete(f.sessions, id)
 	delete(f.worktrees, id)
 	return true, nil
+}
+
+func (f *fakeStore) ClearTaskPreparationChat(_ context.Context, id domain.SessionID) error {
+	if rec, ok := f.sessions[id]; ok && rec.IsTaskPreparation {
+		rec.Metadata.ProviderConversationID, rec.Metadata.ControllerGeneration = "", ""
+		f.sessions[id] = rec
+	}
+	return nil
 }
 
 func (f *fakeStore) UpdateBrowserCapabilityVerifier(_ context.Context, id domain.SessionID, expected domain.SessionControllerOwner, verifier string) (bool, error) {
@@ -1806,6 +1819,7 @@ func newManager() (*Manager, *fakeStore, *fakeRuntime, *fakeWorkspace) {
 	// returns argv ["launch"] which is not a real binary on PATH.
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
+	m.taskNamingDelay = 0
 	return m, st, rt, ws
 }
 func testRoleAgents() domain.ProjectConfig {
@@ -2214,12 +2228,16 @@ func TestSpawn_OrchestratorPermissionCeilingUsesParentSessionWithoutChat(t *test
 		ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator,
 		Metadata: domain.SessionMetadata{Permissions: domain.PermissionModeDefault},
 	}
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+	traceCtx, trace := WithSpawnTrace(ctx)
+	_, _, _, err := m.Spawn(traceCtx, ports.SpawnConfig{
 		ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
 		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeBypassPermissions},
 	})
 	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
 		t.Fatalf("spawn error = %v, want parent permission ceiling refusal", err)
+	}
+	if got, want := trace.Facts().Harness, effectiveHarness("", domain.KindWorker, st.projects["mer"].Config); got == "" || got != want {
+		t.Fatalf("refused spawn traced harness %q, want the resolved %q", got, want)
 	}
 	if rt.created != 0 {
 		t.Fatal("runtime was created for an over-permissive worker")
@@ -3865,7 +3883,7 @@ func TestRestoreMemcodeModelFollowsNativeEndpointConfiguration(t *testing.T) {
 
 func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 	for _, source := range []string{"project environment", "daemon environment", "global settings", "workspace settings", "no endpoint", "malformed settings"} {
-		for _, modelSource := range []string{"project default", "role default", "explicit override"} {
+		for _, modelSource := range []string{"project default", "role default", "explicit override", "settings default"} {
 			t.Run(source+"/"+modelSource, func(t *testing.T) {
 				configHome := t.TempDir()
 				t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -3874,7 +3892,12 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				config := testRoleAgents()
 				config.Worker.Harness = domain.HarnessMemcode
 				spawn := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}
+				var defaults SessionModeDefaults
 				switch modelSource {
+				case "settings default":
+					defaults = savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+						domain.HarnessMemcode: {DefaultModel: "opus"},
+					}}
 				case "project default":
 					config.AgentConfig.Model = "opus"
 				case "role default":
@@ -3913,7 +3936,7 @@ func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
 				agent := &modelCheckingMemcodeAgent{}
 				rt := &fakeRuntime{}
 				m := New(Deps{DataDir: t.TempDir(), Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
-					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }, Defaults: defaults})
 				rec, _, _, err := m.Spawn(ctx, spawn)
 				if source == "malformed settings" || (source != "no endpoint" && modelSource == "explicit override") {
 					if err == nil || rt.created != 0 || agent.launchCalls != 0 {

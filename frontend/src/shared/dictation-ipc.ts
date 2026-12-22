@@ -4,7 +4,7 @@ import type { DictationMessage } from "./dictation";
 /** A surface's line to main's dictation helper (see main/dictation). */
 export type DictationTransport = {
 	/** Starts a run; main tags its events with `run`. Resolves to whether main started it. */
-	start(run: number, options?: { onDeviceOnly?: boolean }): Promise<boolean>;
+	start(run: number, options?: { onDeviceOnly?: boolean; language?: string }): Promise<boolean>;
 	/** Ends the audio; the final wording follows as "end". */
 	stop(): Promise<void>;
 	/** Ends the run at once. */

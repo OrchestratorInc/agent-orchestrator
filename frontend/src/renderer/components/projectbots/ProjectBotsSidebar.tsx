@@ -1,8 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useSyncExternalStore } from "react";
-import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
+import { type OrchestratorMode, useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { sessionUiKey } from "../../lib/hosts";
+import { applyOrder } from "../../lib/sidebar-order";
+import { orchestratorActivityTime, recentOrchestratorProjectIds, type useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { isSessionRowWorking } from "../../lib/session-presentation";
 import { useUiStore } from "../../stores/ui-store";
@@ -16,13 +19,31 @@ import { isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary 
  * as they are.
  */
 export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent && !workspace.shared;
+	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
+		&& (!workspace.shared || isGuestOrchestrator(workspace));
+}
+
+/**
+ * A whole Cloud project shared from another organization that its creator
+ * switched to V2: the guest sees that orchestrator and talks to it, but can't
+ * start or change it. Single shared sessions stay in their project's list.
+ */
+export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
+	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
+}
+
+/**
+ * Whether a project shows as Orchestrator V2. A Cloud project its creator
+ * switched to V2 does for everyone in it, whatever this desktop's own mode.
+ */
+export function showsInV2(workspace: Pick<WorkspaceSummary, "cloudOrchestratorMode">, mode: OrchestratorMode): boolean {
+	return mode === "v2" || workspace.cloudOrchestratorMode === "v2";
 }
 
 /** The orchestrator a project shows as in V2, or undefined in V1 and for projects V2 leaves as they are. */
 export function useProjectOrchestratorBot(workspace: WorkspaceSummary): WorkspaceSummary["identity"] | undefined {
 	const mode = useOrchestratorMode();
-	return mode === "v2" && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+	return showsInV2(workspace, mode) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
 }
 
 /** Whether the orchestrator view of this project is the page showing. */
@@ -38,10 +59,37 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 	});
 }
 
+export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceSummary["identity"]> };
+
+export function sidebarOrchestrators(
+	projects: readonly WorkspaceSummary[],
+	remoteProjects: readonly WorkspaceSummary[],
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }: Pick<
+		ReturnType<typeof useSidebarViewStore.getState>,
+		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
+	>,
+) {
+	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
+	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
+	const byId = new Map(bots.map((project) => [key(project), project]));
+	const pinned = new Set(pinnedOrchestratorIds);
+	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
+	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
+	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
+	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
+	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
+	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
+}
+
+export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {
+	return { to: "/orchestrators/$orchestratorId" as const, params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} };
+}
+
 /** Opens a project's orchestrator view, on its host when it has one. */
 export function useOpenProjectBotView(workspace: Pick<WorkspaceSummary, "id" | "hostId">): () => void {
 	const navigate = useNavigate();
-	return () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
+	return () => void navigate(projectBotTarget(workspace));
 }
 
 export type ProjectOrchestratorFace = { id: string; name: string; color: string };
@@ -59,11 +107,11 @@ export function ProjectOrchestratorsRail(props: OrchestratorsRailProps) {
 
 type OrchestratorsRailProps = {
 	workspaces: readonly WorkspaceSummary[];
-	remoteWorkspaces: readonly WorkspaceSummary[];
+	remoteWorkspaces?: readonly WorkspaceSummary[];
 	renderOrchestrator: (props: { orchestrator: ProjectOrchestratorFace; active: boolean; working: boolean; open: () => void }) => ReactNode;
 };
 
-function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces }: OrchestratorsRailProps) {
+function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces = [] }: OrchestratorsRailProps) {
 	const navigate = useNavigate();
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	// The orchestrator whose view is showing, keyed "host:id" (the host empty on this machine).
@@ -85,7 +133,7 @@ function OrchestratorFaces({ renderOrchestrator, workspaces, remoteWorkspaces }:
 					working: !!session && isSessionRowWorking(session),
 					orchestrator: { id: key, name: [workspace.identity?.name ?? workspace.name, hostLabel].filter(Boolean).join(" · "), color: workspace.identity?.color ?? "" },
 					active: key === showing,
-					open: () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} }),
+					open: () => void navigate(projectBotTarget(workspace)),
 				});
 			})}
 		</>

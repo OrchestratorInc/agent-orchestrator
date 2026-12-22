@@ -129,7 +129,7 @@ type Service struct {
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
 	wakeRuns           map[domain.SessionID]*wakeRun
-	backgroundWakes    map[domain.SessionID]bool
+	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
 	autoResumeRetryAt  map[string]time.Time
 	autoResumeInFlight map[string]bool
@@ -164,6 +164,9 @@ type Service struct {
 	controllers      map[domain.SessionID]*Controller
 	taskMu           sync.Mutex
 	taskSubscribers  map[chan domain.SessionID]struct{}
+	deltaMu          sync.Mutex
+	deltaSubscribers map[chan domain.ChatDeltaEvent]struct{}
+	onUrgentWrite    func()
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	// handoffInterrupted is the provider turn each session's pending handoff
@@ -179,10 +182,13 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	targetEnv          TargetEnvPreparer
+	agentReadiness     ports.AgentReadinessProvider
 	mcpOrigins         MCPServerOrigins
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
 	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+	aoMCPMu            sync.Mutex
+	aoMCP              func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
 }
 
 // MCPServerOrigins resolves configured remote MCP server origins by server name.
@@ -458,7 +464,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
-		backgroundWakes:        make(map[domain.SessionID]bool),
+		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
@@ -635,18 +641,28 @@ func cloneStartConfig(cfg StartConfig) StartConfig {
 	cloned.AdditionalDirectories = append([]string(nil), cfg.AdditionalDirectories...)
 	cloned.MCPServers = make([]ports.ChatMCPServerConfig, len(cfg.MCPServers))
 	for index, server := range cfg.MCPServers {
-		server.Args = append([]string(nil), server.Args...)
-		server.Env = make(map[string]string, len(cfg.MCPServers[index].Env))
-		for key, value := range cfg.MCPServers[index].Env {
-			server.Env[key] = value
-		}
-		server.Headers = make(map[string]string, len(cfg.MCPServers[index].Headers))
-		for key, value := range cfg.MCPServers[index].Headers {
-			server.Headers[key] = value
-		}
-		cloned.MCPServers[index] = server
+		cloned.MCPServers[index] = cloneMCPServerConfig(server)
 	}
 	return cloned
+}
+
+func cloneMCPServerConfig(server ports.ChatMCPServerConfig) ports.ChatMCPServerConfig {
+	server.Args = append([]string(nil), server.Args...)
+	env := make(map[string]string, len(server.Env))
+	for key, value := range server.Env {
+		env[key] = value
+	}
+	server.Env = env
+	headers := make(map[string]string, len(server.Headers))
+	for key, value := range server.Headers {
+		headers[key] = value
+	}
+	server.Headers = headers
+	if server.Relay != nil {
+		relay := cloneMCPServerConfig(*server.Relay)
+		server.Relay = &relay
+	}
+	return server
 }
 
 // strandedActivitySettler is implemented by stores that can settle running rows
@@ -745,9 +761,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if permissionsFixed {
 		cfg.Permissions = fixedPermissions
 	}
-	// A V2 orchestrator and its subagents coordinate workers; the code and its
-	// edits are theirs. They write only their artifacts and run only ao and
-	// read-only shell commands.
+	// A V2 orchestrator coordinates workers; the code and its edits are theirs.
+	// It writes only its artifacts and runs only ao and read-only shell commands.
 	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -755,12 +770,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if writesOnlyArtifacts {
 		cfg.NoFileEdits = true
 	}
-	// The mode V2 gave this session; the user's own returns once V2 no longer does.
-	v2Mode := permissionsFixed || (writesOnlyArtifacts && cfg.Kind == domain.KindSubagent)
-	if writesOnlyArtifacts && cfg.Kind == domain.KindSubagent && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
-		if chosenPermissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
+	if cfg.Kind == domain.KindSubagent && s.sessions != nil && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
+		if cfg.Permissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
 			return nil, err
 		}
+		chosenPermissions = cfg.Permissions
 	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
@@ -1055,6 +1069,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	queuedBeforeFirstController := false
 	preserveUndispatchedQueue := false
 	waking := s.isWaking(cfg.SessionID)
+	if s.stoppedForLaunchChange(cfg.SessionID) {
+		waking = true
+	}
 	// A session whose move to a new harness release failed kept its queued
 	// messages for this start, the way a wake does (see versionSwitchFailed).
 	if sessionFound && sessionRecord.StaleBinary != nil && sessionRecord.StaleBinary.SwitchFailedAt != nil {
@@ -1181,7 +1198,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
 	if cfg.ProviderConversationID != "" {
-		modeChanged := !v2Mode && restoreReplacedMode(&conversation)
+		modeChanged := !permissionsFixed && restoreReplacedMode(&conversation)
 		applyConversationSettings(&cfg, conversation.Settings)
 		// A V2 orchestrator's saved mode gives way to the fixed one, and is saved
 		// so every reader agrees. The user's own returns once nothing fixes it.
@@ -1505,12 +1522,16 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
+		controller.canRefreshEndpoint = s.canRefreshEndpoint
+		controller.endpointRefresh = s.requestEndpointRefresh
 		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
 		controller.freshEmptyArtifacts = cfg.ProviderConversationID == "" && !cfg.ForkFirstStart && cfg.ForkHandoffNote == ""
+		controller.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(controller, delta) }
+		controller.onUrgentWrite = s.notifyUrgentWrite
 	}
 	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
@@ -1750,6 +1771,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if owner.Kind == domain.ConversationOwnerSession {
 		// A live reconnect can bring back tasks that kept running.
 		s.publishBackgroundTasksChanged(cfg.SessionID)
+		if liveReconnect && !controller.busy() && controller.needsEndpointRefresh() {
+			controller.tryTriggerEndpointRefresh()
+		}
 	}
 
 	// Drop the registry entry when the provider stream ends, so a later command
@@ -1945,7 +1969,7 @@ func (s *Service) Send(
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
 		// new message cannot overtake the opening prompt during handoff.
-		turn, err = s.queueWithoutController(ctx, record, msg, behindAccountMove)
+		turn, err = s.queueWithoutController(ctx, record, msg, behindAccountMove, false)
 		if errors.Is(err, ErrNotProvisioning) {
 			// Startup may have become ready after the first read. The store
 			// refused a stale queue append; hand the message to its controller.
@@ -2301,6 +2325,11 @@ func (s *Service) Interrupt(ctx context.Context, id domain.SessionID) error {
 // InterruptTurn cancels a session's in-flight turn only while it is still the
 // turn the user pressed Stop on. See Controller.InterruptTurn.
 func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	return s.InterruptTurnWithCleanup(ctx, id, turnID, nil)
+}
+
+// InterruptTurnWithCleanup defers queued switches until the stopped turn's subagent cleanup returns.
+func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.SessionID, turnID string, cleanup func() error) error {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return err
 	}
@@ -2308,7 +2337,28 @@ func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID
 	if err != nil {
 		return err
 	}
-	return controller.InterruptTurn(ctx, turnID)
+	if cleanup == nil {
+		return controller.InterruptTurn(ctx, turnID)
+	}
+	controller.mu.Lock()
+	controller.stopCleanups++
+	controller.mu.Unlock()
+	defer func() {
+		controller.mu.Lock()
+		controller.stopCleanups--
+		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
+		if release {
+			controller.queuedSwitchDeferred = false
+		}
+		controller.mu.Unlock()
+		if release {
+			controller.triggerDrain()
+		}
+	}()
+	if err := controller.InterruptTurn(ctx, turnID); err != nil {
+		return err
+	}
+	return cleanup()
 }
 
 // InterruptForOwner cancels the in-flight turn for an owner-specific controller.
@@ -3079,9 +3129,10 @@ func capabilityAdmissionError(
 		return nil
 	}
 	var allowed []ports.PermissionMode
-	if ports.NormalizePermissionMode(permissions) != ports.PermissionModeBypassPermissions &&
-		len(ports.MissingCapabilitiesForPermissions(caps, ports.PermissionModeBypassPermissions)) == 0 {
-		allowed = []ports.PermissionMode{ports.PermissionModeBypassPermissions}
+	for _, mode := range ports.PermissionModesStrictestFirst {
+		if mode != ports.NormalizePermissionMode(permissions) && len(ports.MissingCapabilitiesForPermissions(caps, mode)) == 0 {
+			allowed = append(allowed, mode)
+		}
 	}
 	return &ports.ChatCapabilityError{
 		Harness:                harness,
@@ -3649,8 +3700,9 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
 }
 
-// subagentModeOutsideV2 is the mode a V2 orchestrator's subagent would start in
-// had V2 not bypassed its orchestrator: no looser than the mode V2 replaced.
+// subagentModeOutsideV2 is the mode a subagent starts in: no looser than the
+// mode V2 replaced for the orchestrator it works for. That orchestrator's bypass
+// is safe only behind its shell allow-list, which the subagent does not have.
 func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (ports.PermissionMode, error) {
 	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
 	for !seen[id] {
@@ -3676,7 +3728,7 @@ func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (p
 		if conversation.ReplacedApprovalMode == nil {
 			return cfg.Permissions, nil
 		}
-		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto))
+		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto))
 		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
 	}
 	return cfg.Permissions, nil
@@ -3726,9 +3778,6 @@ func (s *Service) releasedSettings(ctx context.Context, source *Controller) doma
 
 // heldByV2 reports whether V2 still sets this session's mode.
 func (s *Service) heldByV2(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness) (bool, error) {
-	if record.Kind == domain.KindSubagent {
-		return s.orchestratorWritesOnlyArtifacts(ctx, StartConfig{SessionID: record.ID, Kind: record.Kind, Harness: harness})
-	}
 	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, harness)
 	return fixed, err
 }
@@ -3762,46 +3811,17 @@ func (s *Service) saveStartSettings(ctx context.Context, conversation *domain.Co
 }
 
 // orchestratorWritesOnlyArtifacts reports an Orchestrator V2 orchestrator's own
-// chat, or a subagent working for one, which may not edit files outside its
-// artifacts folder. A subagent whose parents cannot be read does not start.
+// chat, which may not edit files outside its artifacts folder. Its subagents
+// keep the access a V1 orchestrator's subagents have.
 func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg StartConfig) (bool, error) {
-	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil ||
-		(cfg.Kind != domain.KindOrchestrator && cfg.Kind != domain.KindSubagent) {
+	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil || cfg.Kind != domain.KindOrchestrator {
 		return false, nil
 	}
 	v2, err := s.orchestratorsBypass(ctx)
 	if err != nil {
 		return false, errors.Errorf("read orchestrator mode for edit access: %w", err)
 	}
-	if !v2 {
-		return false, nil
-	}
-	switch cfg.Kind {
-	case domain.KindOrchestrator:
-		return true, nil
-	case domain.KindSubagent:
-	default:
-		return false, nil
-	}
-	if s.sessions == nil {
-		return false, nil
-	}
-	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
-	for !seen[id] {
-		seen[id] = true
-		record, ok, err := s.sessions.GetSession(ctx, id)
-		if err != nil {
-			return false, errors.Errorf("read session %s for its edit access: %w", id, err)
-		}
-		if !ok {
-			return false, nil
-		}
-		if record.Kind != domain.KindSubagent || record.ParentSessionID == "" {
-			return record.Kind == domain.KindOrchestrator, nil
-		}
-		id = record.ParentSessionID
-	}
-	return false, nil
+	return v2, nil
 }
 
 // sessionPermissionsFixed reports whether the controller's session is a V2
@@ -4012,7 +4032,7 @@ func (s *Service) relayChatTurn(
 			continue
 		}
 		if record.HibernatedAt != nil {
-			turn, err := s.queueWithoutController(ctx, record, msg, false)
+			turn, err := s.queueWithoutController(ctx, record, msg, false, false)
 			if err == nil {
 				if turn.ID == "" {
 					return s.retriedTurnID(ctx, id, msg), nil
