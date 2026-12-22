@@ -142,9 +142,9 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					value={character}
 					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
-					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
+					className="flex h-16 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-6 w-7" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-10 w-11" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -304,7 +304,7 @@ export function NewOrchestratorOnboarding() {
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center" />
+				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
 			</OnboardingDialog>
 		);
 	}
