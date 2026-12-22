@@ -589,11 +589,11 @@ func (m *Manager) recordUncommittedForkConversation(ctx context.Context, id doma
 			continue
 		}
 		rec.Metadata.ProviderConversationID = providerConversationID
-		if err := m.store.UpdateSession(ctx, rec); err == nil {
-			return nil
-		} else {
+		if err := m.store.UpdateSession(ctx, rec); err != nil {
 			lastErr = err
+			continue
 		}
+		return nil
 	}
 	return errors.Errorf("record fork conversation: %w", lastErr)
 }
