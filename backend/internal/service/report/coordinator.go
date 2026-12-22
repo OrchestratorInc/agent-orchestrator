@@ -635,15 +635,14 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			if acquireErr != nil {
 				return c.release(ctx, batch, acquireErr)
 			}
-			interrupted = interrupted || acquired
-			if !acquired && (nextInterrupt.IsZero() || next.Before(nextInterrupt)) {
+			// Once for all of them: a second interrupt could stop the queued message the first let through.
+			if acquired && !interrupted {
+				interrupted = true
+				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
+					return c.release(ctx, batch, interruptErr)
+				}
+			} else if !acquired && (nextInterrupt.IsZero() || next.Before(nextInterrupt)) {
 				nextInterrupt = next
-			}
-		}
-		// Once for all of them: a second interrupt could stop the queued message the first let through.
-		if interrupted {
-			if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-				return c.release(ctx, batch, interruptErr)
 			}
 		}
 		if !interrupted && !batch.hasState(domain.ReportNeedsInput) {
