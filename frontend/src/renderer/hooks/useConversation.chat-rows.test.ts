@@ -401,3 +401,48 @@ describe("applyConversationRows on a local chat streaming live deltas", () => {
 		expect(conversationRowsHave(client, "s1")).toBe(`s1~13~${referenceDigest([["m2", 14, 1], ["a2", 15, 1], ["r2", 16, 2]])}`);
 	});
 });
+
+describe("applyConversationRows against a held history", () => {
+	let client: QueryClient;
+	const key = conversationQueryKey("s1", "box");
+	const pages = () => client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages;
+	const fellBack = () => getMock.mock.calls.length > 0;
+
+	beforeEach(() => {
+		getMock.mockReset().mockReturnValue(new Promise(() => undefined));
+		baseUrlMock.mockReset().mockReturnValue("http://host");
+		client = new QueryClient();
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [livePage, olderPage], pageParams: [undefined, 11] });
+	});
+	afterEach(() => client.clear());
+
+	it("reads the chat when a sync leaves out a turn it holds as open", () => {
+		const queued = snapshot({ ...livePage, turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4), wireTurn("t3", "queued", 5)], messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial")], activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15, "running")] });
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [queued, olderPage], pageParams: [undefined, 11] });
+		applyConversationRows(client, "box", sync());
+		expect(fellBack()).toBe(true);
+	});
+
+	it("keeps the older pages for a page that only adds rows", () => {
+		const page = { ...envelope, latestSequence: 17, oldestSequence: 11, hasMoreBefore: true,
+			turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4)],
+			messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial"), wireMessage("p2", "t2", 17, "plan")],
+			activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15, "running")] };
+		applyConversationRows(client, "box", frame({ mode: "page", reason: "plan", page: page as never }));
+		expect(pages()).toHaveLength(2);
+		expect(pages()[1]).toBe(olderPage);
+		expect(pages()[0].items.at(-1)?.id).toBe("p2");
+	});
+
+	it("accepts a sync whose floor is above the held one only below the page it was read from", () => {
+		const settledBelow = snapshot({ ...livePage, turns: [wireTurn("t1", "completed", 2), wireTurn("t2", "running", 4)], messages: [wireMessage("m1", "t1", 11), wireMessage("r1", "t1", 13), wireMessage("m2", "t2", 14), wireMessage("r2", "t2", 16, "partial")], activities: [wireTool("a1", "t1", 12), wireTool("a2", "t2", 15)] });
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [settledBelow, olderPage], pageParams: [undefined, 11] });
+		const longTurn = sync({ from: 15, messages: [wireMessage("r2", "t2", 16, "partial")] as never, activities: [] as never, rowsDigest: referenceDigest([["r2", 16, 1]]) });
+		applyConversationRows(client, "box", longTurn);
+		expect(fellBack()).toBe(true);
+		getMock.mockClear();
+		applyConversationRows(client, "box", { ...longTurn, oldest: 16 });
+		expect(fellBack()).toBe(false);
+		expect(conversationRowsHave(client, "s1", "box")).toBe(`s1~15~${referenceDigest([["r2", 16, 1]])}`);
+	});
+});

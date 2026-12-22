@@ -1966,6 +1966,8 @@ export type ConversationRowsFrame = {
 	mode: "sync" | "rows" | "page" | "error";
 	/** The floor: the frame speaks for every row above it. */
 	from?: number;
+	/** The oldest sequence on the page a sync was read from. */
+	oldest?: number;
 	/** Changed page fields, spelled as the conversation page spells them. */
 	set?: Record<string, unknown>;
 	unset?: string[];
@@ -1997,6 +1999,9 @@ export type ConversationRowPatch = {
 type WireRow = WireMessage | WireActivity;
 
 /** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
+/** Page frames that only add rows; older loaded pages still hold the history. */
+const PAGE_KEEPS_OLDER_PAGES = new Set(["plan", "too_large"]);
+
 const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSequence", "hasMoreBefore", "afterSequence"]);
 
 /** The last page fields each followed chat's frames described, as the wire spells them. */
@@ -2033,7 +2038,7 @@ export function conversationRowsHave(queryClient: QueryClient, sessionId: string
 	const held = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages;
 	if (!held?.length) return undefined;
 	const pages = hostId ? held : storedConversationPages(held);
-	const floor = remoteConversationFloor(pages[0]!);
+	const floor = heldConversationFloor(pages[0]!);
 	return floor >= 1 ? `${sessionId}~${floor}~${conversationRowsDigest(pages, floor)}` : undefined;
 }
 
@@ -2231,7 +2236,14 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 			const before = held.get(`${item.kind}:${item.id}`);
 			return before && sameConversationItem(before, item) ? before : item;
 		});
-		writeConversationRows(queryClient, key, sessionId, hostId, { pages: [{ ...latest, items }], pageParams: [undefined] });
+		const page = { ...latest, items };
+		if (PAGE_KEEPS_OLDER_PAGES.has(frame.reason ?? "")) {
+			const overlaid = hostId ? page : applyLiveDeltaOverlayToPage(queryClient, sessionId, page);
+			if (overlaid !== page) liveDeltaOrigin.set(overlaid, page);
+			applyLiveConversationPage(queryClient, key, overlaid);
+		} else {
+			writeConversationRows(queryClient, key, sessionId, hostId, { pages: [page], pageParams: [undefined] });
+		}
 		afterConversationRowsApplied(queryClient, key, sessionId, hostId, live.controller.state, latest.controller.state, latest.oldestSequence, reread);
 		return;
 	}
@@ -2258,7 +2270,13 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	}
 	// Rows between the held floor and the frame's may have changed unseen, and
 	// patching would raise the held floor past them, so the read starts from it.
-	if (frame.mode === "sync" && remoteConversationFloor(live) < from) {
+	// Rows older than the page the sync was read from are not covered by a read either.
+	if (frame.mode === "sync" && heldConversationFloor(live) < from && !(frame.oldest !== undefined && from < frame.oldest)) {
+		reread();
+		return;
+	}
+	// A sync names every open turn and the newest one; a held one it leaves out was removed or changed unseen.
+	if (frame.mode === "sync" && liveConversationTurns(live).some((turnId) => !incoming.turns.some((turn) => turn.id === turnId))) {
 		reread();
 		return;
 	}
@@ -2303,7 +2321,7 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	// A local settings pick still being written stays on screen, as a tail read keeps it.
 	if (!hostId && settingsPickPending(queryClient, sessionId)) next.settings = live.settings;
 	pages[0] = next;
-	writeConversationRows(queryClient, key, sessionId, hostId, { ...current, pages });
+	writeConversationRows(queryClient, key, sessionId, hostId, { ...current, pages }, frame.from);
 	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
 		if (!rowsDigestMismatchWarned) {
 			rowsDigestMismatchWarned = true;
@@ -2326,18 +2344,38 @@ function storedConversationPages(pages: ConversationSnapshot[]): ConversationSna
  * change (a tail read in flight reads again) and puts live delta text still
  * newer than the stored rows back over the live page, remembering what it was.
  */
-function writeConversationRows(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, data: InfiniteData<ConversationSnapshot>): void {
+function writeConversationRows(queryClient: QueryClient, key: QueryKey, sessionId: string, hostId: string | undefined, data: InfiniteData<ConversationSnapshot>, from?: number): void {
+	const stored = data.pages[0]!;
+	if (from !== undefined) streamConversationFloors.set(stored, from);
 	if (hostId) {
-		queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, data);
+		const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, data)?.pages[0];
+		if (written && from !== undefined) streamConversationFloors.set(written, from);
 		return;
 	}
 	bumpConversationNonDeltaEpoch(queryClient, sessionId);
-	const stored = data.pages[0]!;
 	const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, stored);
 	const written = queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...data, pages: [overlaid, ...data.pages.slice(1)] });
 	if (!written?.pages[0]) return;
 	if (overlaid !== stored) liveDeltaOrigin.set(written.pages[0], stored);
-	else liveDeltaOrigin.delete(written.pages[0]);
+	else {
+		liveDeltaOrigin.delete(written.pages[0]);
+		if (from !== undefined) streamConversationFloors.set(written.pages[0], from);
+	}
+}
+
+const streamConversationFloors = new WeakMap<ConversationSnapshot, number>();
+
+/** The live page's floor, or the floor the stream last named for it when that is higher. */
+function heldConversationFloor(page: ConversationSnapshot): number {
+	return Math.max(remoteConversationFloor(page), streamConversationFloors.get(page) ?? 0);
+}
+
+/** The open turns and the newest turn: the ones a sync always names. */
+function liveConversationTurns(page: ConversationSnapshot): string[] {
+	const ids = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
+	const newest = page.items.findLast((item) => item.turnId)?.turnId;
+	if (newest) ids.add(newest);
+	return [...ids];
 }
 
 /** What a merged tail read does after it lands, for a frame that was applied. */
