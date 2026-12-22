@@ -10,6 +10,8 @@ import { useOrchestratorMode } from "./useOrchestratorMode";
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
 /** Enough of the chat's tail that hidden reports rarely push every shown message out. */
 const BOT_LAST_MESSAGE_TAIL = 20;
+/** How far back, in messages, a tail of only hidden wakes looks for the last reply the chat shows. */
+const HIDDEN_WAKE_LOOKBACK = 100;
 /** The daemon's smallest command-output cap: the preview reads messages, never tool output. */
 const BOT_LAST_MESSAGE_OUTPUT_LIMIT = 64;
 /** A Cloud chat's tail, in events: a message is several, and tool calls are among them. */
@@ -20,26 +22,36 @@ const CLOUD_PROMPT_TAIL = 50;
 export const botLastMessageQueryKey = (homeSessionId: string, hostId?: string, cloudOrgId?: string) =>
 	["bots", "last-message", cloudOrgId ? `cloud:${cloudOrgId}` : hostId ?? "local", homeSessionId] as const;
 
+async function conversationPage(homeSessionId: string, hostId: string | undefined, query: { limit: number; beforeSequence?: number }, signal?: AbortSignal) {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
+		params: { path: { sessionId: homeSessionId }, query: { ...query, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
+		signal,
+	});
+	if (error) throw error;
+	return toSnapshot(data as Parameters<typeof toSnapshot>[0]);
+}
+
 /**
  * The daemon's last message (this machine's or a host's), read from what the
  * chat shows: in Orchestrator V2 (`hideWakes`) not the replies of turns AO opened.
  */
 async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, signal?: AbortSignal): Promise<BotMessagePreview | null> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
-		params: { path: { sessionId: homeSessionId }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
-		signal,
-	});
-	if (error) throw error;
-	const snapshot = data ? toSnapshot(data as Parameters<typeof toSnapshot>[0]) : undefined;
-	const messages = snapshot ? shownChatMessages(snapshot, hideWakes) : [];
-	const preview = latestBotMessagePreview(messages);
-	// A whole chat of only wakes the chat hides has nothing unread; a longer one keeps the session's own unread mark.
-	if (!preview) return hideWakes && snapshot?.items.some((item) => item.kind === "message") ? { text: "", at: "", fromUser: false, ...(data?.hasMoreBefore ? {} : { assistantMessageTimes: [] }) } : null;
-	return {
-		...preview,
-		assistantMessageTimes: assistantMessageTimes(messages),
-		truncated: Boolean(data?.hasMoreBefore),
-	};
+	let page = await conversationPage(homeSessionId, hostId, { limit: BOT_LAST_MESSAGE_TAIL }, signal);
+	let messages = shownChatMessages(page, hideWakes);
+	let preview = latestBotMessagePreview(messages);
+	if (!preview && hideWakes && page.hasMoreBefore) {
+		// Hidden wakes filled the tail: the last reply the chat shows is further back.
+		const older = await conversationPage(homeSessionId, hostId, { limit: HIDDEN_WAKE_LOOKBACK, beforeSequence: page.oldestSequence }, signal);
+		page = { ...older, items: [...older.items, ...page.items], turns: [...older.turns, ...page.turns] };
+		messages = shownChatMessages(page, hideWakes);
+		preview = latestBotMessagePreview(messages);
+	}
+	if (!preview) {
+		// Still nothing the chat shows: none is unread, unless older history may hold one.
+		if (!hideWakes || !page.items.some((item) => item.kind === "message")) return null;
+		return { text: "", at: "", fromUser: false, ...(page.hasMoreBefore ? {} : { assistantMessageTimes: [] }) };
+	}
+	return { ...preview, assistantMessageTimes: assistantMessageTimes(messages), truncated: page.hasMoreBefore };
 }
 
 /**
