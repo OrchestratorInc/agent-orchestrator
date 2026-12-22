@@ -214,7 +214,9 @@ jobs:
         run: |
           command -v clang++-15
           echo "CXX=clang++-15" >> "$GITHUB_ENV"
+      # Older refs rebuilt for repair releases have no engine code to bundle.
       - name: Install private browser engine
+        if: hashFiles('frontend/scripts/resolve-browser-engine.mjs') != ''
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}

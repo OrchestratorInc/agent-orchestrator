@@ -260,6 +260,9 @@ run: |
     expect(contents).toContain('echo "AO_REQUIRE_PRIVATE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"');
     // Post-make verification step asserts hoisted runtime and non-stub worker.
     expect(contents).toContain("name: Verify private browser engine bundle");
+    // A renamed script would silently skip the engine in official builds.
+    expect(contents).toContain("if: hashFiles('frontend/scripts/resolve-browser-engine.mjs') != ''");
+    await expect(stat(path.join(repositoryRoot, "frontend/scripts/resolve-browser-engine.mjs"))).resolves.toBeTruthy();
     expect(contents).toContain("if: env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE == '1'");
     expect(contents).toContain("node_modules/quickjs-emscripten");
     expect(contents).toContain(
