@@ -40,8 +40,30 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
 
-const isTell = (item: ConversationItem) =>
-	item.kind === "activity" && item.detail?.event === "orchestrator_message" && item.detail.orchestratorMessage?.kind === "tell";
+const tellOf = (item: ConversationItem) =>
+	item.kind === "activity" && item.detail?.event === "orchestrator_message" && item.detail.orchestratorMessage?.kind === "tell" ? item.detail.orchestratorMessage : undefined;
+
+const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * A whole turn without what it would say twice: a tell that only repeats a
+ * reply goes, and a tell that says more (a routine's results) stays in place
+ * of that reply. A tell no reply of the turn matches stays as it is.
+ */
+function withoutRepeatedTells(items: readonly ConversationItem[]): readonly ConversationItem[] {
+	const repeated = new Set<ConversationItem>();
+	for (const item of items) {
+		const tell = tellOf(item);
+		const opening = squeezed(tell?.text.replace(/…$/, "") ?? "");
+		if (!tell || !opening) continue;
+		const reply = items.findLast((other) => other.kind === "message" && other.role === "assistant" && squeezed(other.text).includes(opening));
+		if (reply?.kind !== "message") continue;
+		const said = squeezed(reply.text);
+		const saysMore = (tell.detail ?? "").split(/\n{2,}/).some((part) => !said.includes(squeezed(part)));
+		repeated.add(saysMore ? reply : item);
+	}
+	return repeated.size ? items.filter((item) => !repeated.has(item)) : items;
+}
 
 /** A message AO wrote to open a turn for the orchestrator: a wake, a report batch or a worker's message. */
 export function isDaemonLead(lead: ConversationItem | undefined): boolean {
@@ -75,12 +97,11 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
  * turn AO opened only the tell or digest its outcome sent the user. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
- * the user's account still shows whole, without the tell that would repeat its
- * reply.
+ * the user's account still shows whole, with its reply said once.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return items;
 	if (!items.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	return items.some(isTell) ? items.filter((item) => !isTell(item)) : items;
+	return withoutRepeatedTells(items);
 }

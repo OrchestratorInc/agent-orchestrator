@@ -1745,6 +1745,27 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.getByText("C started on the API")).toBeInTheDocument();
 	});
 
+	it("keeps a tell that says more than the reply of a whole wake turn, and one no reply matches", () => {
+		const approval = (turnId: string, minute: number): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-approval`, turnId, sequence: minute * 10 + 1, revision: 0, activityKind: "approval", status: "completed", summary: "Run ao spawn", createdAt: at(minute),
+		});
+		const told = (turnId: string, minute: number, message: OrchestratorMessageDetail): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-told`, turnId, sequence: minute * 10 + 3, revision: 0, activityKind: "system", status: "completed", summary: message.text,
+			detail: { event: "orchestrator_message", orchestratorMessage: message }, createdAt: at(minute),
+		});
+		renderInMode("v2", [
+			...items,
+			automation("t4", 4, "Why you woke: Routine 'brief' is due.\nWake key: wk_1"), approval("t4", 4), reply("t4", 4, "The brief is ready."),
+			told("t4", 4, { kind: "tell", text: "The brief is ready.", detail: "Three pull requests merged overnight.", wakeKey: "wk_1" }),
+			automation("t5", 5, "Why you woke: Deploy finished.\nWake key: wk_2"), approval("t5", 5), reply("t5", 5, "Checking the deploy."),
+			told("t5", 5, { kind: "tell", text: "The audit from the earlier chat is merged.", wakeKey: "wk_0" }),
+		]);
+		expect(screen.getAllByText("The brief is ready.")).toHaveLength(1);
+		expect(screen.getByText("Three pull requests merged overnight.")).toBeInTheDocument();
+		expect(screen.getByText("Checking the deploy.")).toBeInTheDocument();
+		expect(screen.getByText("The audit from the earlier chat is merged.")).toBeInTheDocument();
+	});
+
 	it.each([false, true])("hides the reply of a wake turn that started a worker and ended in a digest (bubbles %s)", (bubbles) => {
 		const turn = "t9";
 		renderInMode("v2", [
