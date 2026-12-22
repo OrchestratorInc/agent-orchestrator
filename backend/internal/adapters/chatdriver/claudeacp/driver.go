@@ -25,6 +25,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
@@ -154,8 +155,13 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
+			walled := box.Root(cfg.WorkspacePath) != ""
+			probeDir := cfg.WorkspacePath
+			if walled {
+				probeDir = os.TempDir()
+			}
 			authStarted := time.Now()
-			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
+			if err := validateClaudeLaunchAuth(ctx, plugin, probeDir, cfg.Env, log); err != nil {
 				return acpdriver.Launch{}, err
 			}
 			authDuration := time.Since(authStarted)
@@ -165,10 +171,10 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
+				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, probeDir, cfg.Env)
 				cancel()
 				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
-					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					models = claudeConfiguredModels(ctx, probeDir, cfg.Env)
 					configuredOnly = len(models) > 0
 				}
 				if modelErr != nil && len(models) == 0 && log != nil {
@@ -188,14 +194,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
-			share := runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
+			share := !walled && runtimeLaunch.sharedEntry != "" && sharesClaudeHost(cfg, env)
 			if share {
 				runtimeLaunch.args = []string{runtimeLaunch.sharedEntry}
 			}
+			argv, err := box.Wrap(ctx, cfg.WorkspacePath, append([]string{runtimeLaunch.command}, runtimeLaunch.args...))
+			if err != nil {
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			}
 			return acpdriver.Launch{
 				ShareClaude: share,
-				Command:     runtimeLaunch.command,
-				Args:        runtimeLaunch.args,
+				Command:     argv[0],
+				Args:        argv[1:],
 				Env:         env,
 			}, nil
 		},
@@ -690,6 +700,7 @@ func claudeSessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOp
 }
 
 type runtimeLaunch struct {
+	dir         string
 	sharedEntry string
 	command     string
 	args        []string
@@ -737,12 +748,28 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if err != nil {
 		return runtimeLaunch{}, err
 	}
-	launch := runtimeLaunch{command: node, args: []string{entry}}
+	launch := runtimeLaunch{dir: runtimeDir, command: node, args: []string{entry}}
 	shared := filepath.Join(runtimeDir, "claude-host.mjs")
 	if info, err := os.Stat(shared); err == nil && info.Mode().IsRegular() {
 		launch.sharedEntry = shared
 	}
 	return launch, nil
+}
+
+// SandboxLauncher returns the command that starts a walled session's sandbox.
+func SandboxLauncher(ctx context.Context) ([]string, error) {
+	launch, err := resolveRuntime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if launch.dir == "" {
+		return nil, errors.New("walled sessions need the packaged Orchestrator runtime")
+	}
+	script := filepath.Join(launch.dir, "sandbox-launcher.mjs")
+	if err := requireFile(script, "sandbox launcher"); err != nil {
+		return nil, err
+	}
+	return []string{launch.command, script}, nil
 }
 
 func runtimeDirectoryBesideExecutable() string {

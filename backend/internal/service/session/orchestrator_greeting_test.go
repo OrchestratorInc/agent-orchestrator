@@ -125,6 +125,19 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 	}
 }
 
+func TestOrchestratorGreetingSaysItWatchesPRsOnlyForReadyObjectivesWithPRWatch(t *testing.T) {
+	for _, tc := range []struct {
+		template        string
+		prWatch, expect bool
+	}{{"pr-reviewer", true, true}, {"cost-cutter", true, true}, {"cost-cutter", false, false}, {"", true, false}} {
+		project := domain.ProjectRecord{}
+		project.Config.Identity = &domain.OrchestratorIdentity{Objective: "Check my PRs", ObjectiveTemplate: tc.template, ObjectiveRules: "- check", PRWatch: tc.prWatch, SetUp: true}
+		if got := strings.Contains(orchestratorGreetingPrompt(project), domain.OrchestratorPRWatchGreeting); got != tc.expect {
+			t.Errorf("%q with PR watch %v: line present = %v", tc.template, tc.prWatch, got)
+		}
+	}
+}
+
 func TestOnlyTheUsersResumeGreets(t *testing.T) {
 	st := newFakeStore()
 	project := domain.ProjectRecord{ID: "qa"}

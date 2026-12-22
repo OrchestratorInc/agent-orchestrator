@@ -42,6 +42,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
  * running turn (steerQueuedMessage), with the outcome recorded on the queued turn's events.
  */
 export const QUEUED_STEER_FEATURE = "queued-steer";
+/** Offering feature the control plane sends when a queued message steered into the running turn brings its files. */
+export const QUEUED_STEER_ATTACHMENTS_FEATURE = "queued-steer-attachments";
 /** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
 export const TURN_CONTINUE_FEATURE = "turn-continue";
 export const TURN_RETRY_FEATURE = "turn-retry";
@@ -52,6 +54,8 @@ export const AUTOMATIONS_FEATURE = "automations";
 export const AUTOMATION_CALLS_FEATURE = "automations.call";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
 export const SERVICE_KEYS_FEATURE = "service-keys";
+/** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
+export const SECRETS_FEATURE = "secrets";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a
@@ -72,6 +76,12 @@ export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
  * mention and thread notifications. Without it none of them show.
  */
 export const MENTIONS_FEATURE = "mentions";
+/**
+ * Offering feature the control plane sends while Cloud Desktop is on for its
+ * deployment (AO_CLOUD_DESKTOP): each Cloud session's virtual Linux desktop.
+ * Without it the Desktop tab doesn't show and nothing polls the desktop.
+ */
+export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
 /**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the

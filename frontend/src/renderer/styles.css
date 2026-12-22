@@ -5010,10 +5010,42 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 :root:root [data-bot-bubbles] [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message:not([data-queued]),
 /* A message sent while the bot worked is drawn by its own bubble. */
 :root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
+	--color-chat-user-bubble-foreground: #fff;
 	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
-	color: #fff;
+	color: var(--color-chat-user-bubble-foreground);
 	box-shadow: none;
 	border-color: transparent;
+
+	& .text-markdown-link {
+		color: inherit;
+		text-decoration-color: currentColor;
+	}
+
+	& .text-markdown-link:hover {
+		text-decoration-thickness: 2px;
+	}
+
+	& blockquote {
+		border-color: currentColor;
+	}
+
+	& blockquote,
+	& del,
+	& li::marker,
+	& [data-pr-chip] > span.text-muted-foreground,
+	& .bg-chat-file > code {
+		color: inherit;
+	}
+
+	& :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
+		color: var(--color-chat-user-bubble-foreground);
+	}
+
+	& .group:hover > .bg-chat-file,
+	& a:is([data-pr-chip], [data-message-token]):hover {
+		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
+	}
 }
 
 /* A question card is a big round box, so at the 2px a line of bubbles sits
@@ -7654,8 +7686,60 @@ html[data-shell-linux] body > .files-popout-overlay {
 }
 
 .browser-panel__body {
+	position: relative;
 	padding: 4px;
 	background: var(--bg);
+}
+
+/* Sits in the 4px padding band above .browser-panel__viewport so it stays
+   outside the native WebContentsView bounds and never shifts layout height. */
+@keyframes browser-loading-bar-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes browser-loading-bar-sweep {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(260%);
+	}
+}
+
+.browser-panel__loading-bar {
+	position: absolute;
+	top: 1px;
+	right: 4px;
+	left: 4px;
+	z-index: 2;
+	height: 2px;
+	overflow: hidden;
+	border-radius: var(--radius-full);
+	background: color-mix(in srgb, var(--color-status-working) 18%, transparent);
+	pointer-events: none;
+	animation: browser-loading-bar-in 120ms var(--ease-out) both;
+}
+
+.browser-panel__loading-bar-indicator {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 42%;
+	border-radius: var(--radius-full);
+	background: linear-gradient(
+		90deg,
+		transparent,
+		var(--color-status-working) 30%,
+		var(--color-status-working) 70%,
+		transparent
+	);
+	animation: browser-loading-bar-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .browser-panel__viewport {
@@ -7838,6 +7922,17 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	.browser-panel__toolbar > :not(.browser-panel__url-wrap),
 	.browser-panel__url-input {
 		transition: none;
+	}
+
+	.browser-panel__loading-bar {
+		animation: none;
+	}
+
+	.browser-panel__loading-bar-indicator {
+		width: 100%;
+		opacity: 0.55;
+		background: var(--color-status-working);
+		animation: none;
 	}
 }
 
@@ -10801,6 +10896,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 }
 
 .media-viewer-stage {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -10831,28 +10927,21 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	box-shadow: var(--shadow-settings-dialog);
 }
 
+[data-has-minimap] {
+	--media-viewer-max-width: calc(100vw - 14rem);
+}
+
 [data-has-minimap] .media-viewer-image {
-	max-width: calc(100vw - 18rem);
+	max-width: var(--media-viewer-max-width);
 }
 
 [data-has-minimap] .media-viewer-video {
-	width: min(64rem, calc(100vw - 18rem));
+	width: min(64rem, var(--media-viewer-max-width));
 }
 
-.media-viewer-nav-prev {
-	position: fixed;
-	left: 1.25rem;
-	top: 50%;
-	transform: translateY(-50%);
-	z-index: 10;
-}
-
-.media-viewer-nav-next {
-	position: fixed;
-	right: 6.25rem;
-	top: 50%;
-	transform: translateY(-50%);
-	z-index: 10;
+[data-has-minimap] .media-viewer-fallback {
+	min-width: min(24rem, var(--media-viewer-max-width));
+	max-width: min(32rem, var(--media-viewer-max-width));
 }
 
 .media-viewer-fallback {
@@ -10876,12 +10965,12 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 }
 
 [data-has-minimap] .media-viewer-caption {
-	max-width: calc(100vw - 18rem);
+	max-width: var(--media-viewer-max-width);
 }
 
 .media-viewer-minimap {
-	position: fixed;
-	right: 1.25rem;
+	position: absolute;
+	left: calc(100% + 1.125rem);
 	top: 50%;
 	transform: translateY(-50%);
 	z-index: 10;

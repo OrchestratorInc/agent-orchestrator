@@ -9,6 +9,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -58,6 +59,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
+	case box.Root(parent.Metadata.WorkspacePath) != "":
+		return fail(ports.ErrWalledUnsupported)
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
 		return fail(err)

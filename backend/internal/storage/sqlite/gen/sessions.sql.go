@@ -267,7 +267,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
 FROM sessions WHERE id = ?
 `
 
@@ -363,6 +363,7 @@ type GetSessionRow struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -460,6 +461,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.IdentityRevisionTold,
 		&i.EngagedAt,
 		&i.StartedByUser,
+		&i.CloudOrigin,
 	)
 	return i, err
 }
@@ -484,7 +486,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -580,6 +582,7 @@ type GetSessionByAutomationRunIDRow struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -677,6 +680,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.IdentityRevisionTold,
 		&i.EngagedAt,
 		&i.StartedByUser,
+		&i.CloudOrigin,
 	)
 	return i, err
 }
@@ -709,7 +713,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    parent_session_id, workspace_layout, started_by_user
+    parent_session_id, workspace_layout, started_by_user, cloud_origin
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -717,7 +721,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -791,6 +795,7 @@ type InsertSessionParams struct {
 	ParentSessionID                  *domain.SessionID
 	WorkspaceLayout                  string
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -864,6 +869,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.ParentSessionID,
 		arg.WorkspaceLayout,
 		arg.StartedByUser,
+		arg.CloudOrigin,
 	)
 	return err
 }
@@ -888,7 +894,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
 FROM sessions ORDER BY project_id, num
 `
 
@@ -984,6 +990,7 @@ type ListAllSessionsRow struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1087,6 +1094,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.IdentityRevisionTold,
 			&i.EngagedAt,
 			&i.StartedByUser,
+			&i.CloudOrigin,
 		); err != nil {
 			return nil, err
 		}
@@ -1296,7 +1304,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1392,6 +1400,7 @@ type ListSessionsByProjectRow struct {
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
+	CloudOrigin                      string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1495,6 +1504,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.IdentityRevisionTold,
 			&i.EngagedAt,
 			&i.StartedByUser,
+			&i.CloudOrigin,
 		); err != nil {
 			return nil, err
 		}

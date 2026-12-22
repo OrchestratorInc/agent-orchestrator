@@ -5,11 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 )
 
 // Command creates a non-interactive child process. On Windows it suppresses
 // transient console windows for CLI tools launched by the desktop daemon.
 func Command(name string, args ...string) *exec.Cmd {
+	name, args = box.Git(name, args)
 	cmd := exec.Command(name, args...)
 	configureHidden(cmd)
 	return cmd
@@ -17,6 +20,7 @@ func Command(name string, args ...string) *exec.Cmd {
 
 // CommandContext is Command with cancellation support.
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	name, args = box.Git(name, args)
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // Callers intentionally select argv; project hooks execute user-authored shell commands.
 	configureHidden(cmd)
 	return cmd

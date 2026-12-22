@@ -32,6 +32,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
@@ -49,6 +50,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/attention"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/autoreview"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserstream"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
@@ -1755,6 +1757,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		SessionSteps:       lcStack.LCM,
 		LatestMessages:     store,
 		SessionReads:       store,
+		Notify:             notificationWriter.Notify,
 		Telemetry:          telemetrySink,
 		TelemetryIdentity:  telemetryIdentity,
 		LifetimeSessions:   store.LifetimeSessions,
@@ -1859,6 +1862,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		lan.SetDaemonPort(tcp.Port)
 	}
 	bs.LAN = lan
+	box.Use(box.Config{Launcher: claudeacp.SandboxLauncher})
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left
 	// enabled, re-arm the listener on its last port with the same password

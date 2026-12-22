@@ -226,6 +226,12 @@ func TestSubagentRefusedInPlanModeOrWithoutARunningParent(t *testing.T) {
 	if _, _, _, err := m.Spawn(context.Background(), awaited); err != nil {
 		t.Fatalf("terminal that waits for the result itself: err = %v", err)
 	}
+	walled := parent
+	walled.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/" + string(parent.ID)
+	st.sessions[parent.ID] = walled
+	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ports.ErrWalledUnsupported) {
+		t.Fatalf("walled parent: err = %v", err)
+	}
 	parent.IsTerminated = true
 	st.sessions[parent.ID] = parent
 	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {

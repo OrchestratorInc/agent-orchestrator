@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/browser"
@@ -421,6 +422,36 @@ func TestDeleteSessionRemovesPersistedBackgroundTasks(t *testing.T) {
 	}
 	if _, err := os.Stat(taskFile); !os.IsNotExist(err) {
 		t.Fatalf("background task start times survived the session delete: %v", err)
+	}
+}
+
+func TestDeleteWalledSessionRemovesItsHomeAndKeepsItsRepository(t *testing.T) {
+	m, st, _, _ := newManager()
+	root := filepath.Join(t.TempDir(), box.Dir, "mer", "mer-1")
+	readOnly := filepath.Join(box.State(root), "home", "go", "pkg", "mod", "example.com")
+	if err := os.MkdirAll(readOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(readOnly, "go.mod"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(box.Repo(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", IsTerminated: true, Metadata: domain.SessionMetadata{WorkspacePath: root}}
+	st.cleanupFacts = map[domain.SessionID]domain.SessionCleanupRecord{"mer-1": {SessionID: "mer-1", WorkspaceDisposition: domain.DispositionRemoved}}
+
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(box.State(root), "home")); !os.IsNotExist(err) {
+		t.Fatalf("private home survived the delete: %v", err)
+	}
+	if _, err := os.Stat(box.Repo(root)); err != nil {
+		t.Fatalf("repository with the session's branch was removed: %v", err)
 	}
 }
 

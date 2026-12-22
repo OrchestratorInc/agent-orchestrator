@@ -5,8 +5,10 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
@@ -51,6 +53,44 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 	}
 	if got := m.sessionMCPServers(context.Background(), domain.HarnessCodex, "p1", "/work", nil); len(got) != 1 {
 		t.Fatalf("a session with no ID got connectors: %+v", got)
+	}
+}
+
+func TestSessionMCPServersGivesAWalledSessionNone(t *testing.T) {
+	st := newFakeStore()
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	m.SetSessionConnectors(func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig {
+		t.Error("a walled session asked for connectors")
+		return nil
+	})
+	workspace := filepath.Join("/work", box.Dir, "p1", "mer-1")
+	if got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, "p1", workspace, map[string]string{EnvSessionID: "mer-1"}); got != nil {
+		t.Fatalf("walled session got tool servers: %+v", got)
+	}
+}
+
+func TestWalledSessionGetsAPromptThatFitsTheWall(t *testing.T) {
+	m, st, _, _ := newManager()
+	project := st.projects["mer"]
+	project.Config.AgentRules = "Keep changes small."
+	st.projects["mer"] = project
+	prompt := func(walled bool) string {
+		st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, CloudOrigin: &domain.CloudOrigin{SessionID: "c1", Walled: walled}}
+		text, err := m.buildSystemPrompt(context.Background(), domain.KindWorker, "mer", "mer-1", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if got := prompt(true); !strings.Contains(got, "walled off") || !strings.Contains(got, "Keep changes small.") || strings.Contains(got, "`ao ") || strings.Contains(got, worktreeRule) {
+		t.Fatalf("walled prompt = %s", got)
+	}
+	if got := prompt(false); strings.Contains(got, "walled off") || !strings.Contains(got, "Keep changes small.") || !strings.Contains(got, "`ao ") || !strings.Contains(got, worktreeRule) {
+		t.Fatalf("Full access prompt = %s", got)
 	}
 }
 

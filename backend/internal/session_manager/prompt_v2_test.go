@@ -197,3 +197,15 @@ func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryOrchestratorKeepsItsSetupToItself(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury"}
+	for _, v2 := range []bool{false, true} {
+		for role, want := range map[sessionPromptRole]bool{sessionPromptRoleOrchestrator: true, sessionPromptRoleWorker: false} {
+			prompt := buildSystemPromptText(systemPromptConfig{Role: role, V2: v2, Project: project})
+			if strings.Contains(prompt, orchestratorSetupGuard) != want {
+				t.Errorf("v2=%v %s: setup guard present = %v, want %v", v2, role, !want, want)
+			}
+		}
+	}
+}

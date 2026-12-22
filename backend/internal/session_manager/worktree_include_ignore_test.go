@@ -10,6 +10,7 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	workspacerouter "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/workspace/router"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
@@ -109,5 +110,26 @@ func TestWorktreeIncludeRoutesExclusionToProject(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(workspace, ".env")); err != nil || string(got) != "private configuration" {
 		t.Fatalf("project file was not copied: %q, %v", got, err)
+	}
+}
+
+func TestWalledWorkspaceGetsNoProjectSecrets(t *testing.T) {
+	project := newManagerGitRepo(t)
+	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env*\n")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n")
+	writeTestFile(t, filepath.Join(project, ".env"), "private")
+	writeTestFile(t, filepath.Join(project, ".env.local"), "private")
+	workspace := filepath.Join(t.TempDir(), box.Dir, "project", "project-1")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := domain.ProjectRecord{Path: project, Config: domain.ProjectConfig{Symlinks: []string{".env.local"}}}
+	if err := (&Manager{}).provisionWorkspace(context.Background(), record, "", workspace); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", ".env.local"} {
+		if _, err := os.Lstat(filepath.Join(workspace, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s reached the walled folder: %v", name, err)
+		}
 	}
 }

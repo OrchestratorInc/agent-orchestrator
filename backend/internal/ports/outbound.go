@@ -585,6 +585,10 @@ var (
 	// ErrWorkspaceBranchInvalid reports the requested branch name is not a valid
 	// git ref (rejected by `git check-ref-format`).
 	ErrWorkspaceBranchInvalid = errors.New("workspace: invalid branch name")
+	// ErrWalledHarness refuses a walled session for an agent other than Claude.
+	ErrWalledHarness = errors.New("walled sessions run only Claude")
+	// ErrWalledUnsupported refuses what would run a walled session outside the wall.
+	ErrWalledUnsupported = errors.New("a session a Cloud agent started walled off runs only as a Claude worker in Chat, in a single-repository project")
 	// ErrWorkspaceDirty reports Destroy refused to remove a workspace because
 	// it holds uncommitted changes or untracked files. Teardown is never
 	// forced; callers treat the workspace as intentionally preserved.
@@ -743,6 +747,8 @@ type WorkspaceConfig struct {
 	// StartPoint creates a fresh branch at this commit instead of the base
 	// branch. Session forks use it to start at the source's HEAD.
 	StartPoint string
+	// Walled places the worktree in the sandbox's folder.
+	Walled bool
 }
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.

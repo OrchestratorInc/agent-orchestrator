@@ -102,6 +102,7 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 	h := guardedRouter(domain.OrchestratorModeV2, true)
 	for _, path := range []string{
 		"/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/ao-1/fork",

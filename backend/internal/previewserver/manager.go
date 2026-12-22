@@ -25,7 +25,9 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/box"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 const (
@@ -233,6 +235,9 @@ func (m *Manager) Start(
 		}
 	}()
 
+	if box.Root(workspacePath) != "" {
+		return stoppedStatus(sessionID), Error{Code: "PREVIEW_WALLED", Message: ports.ErrWalledUnsupported.Error()}
+	}
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {
 		return stoppedStatus(sessionID), err
