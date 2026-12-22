@@ -25,6 +25,8 @@ export interface ComposerMention {
 	name: string;
 	/** A bot's avatar look. */
 	look?: string;
+	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
+	at?: number;
 }
 
 /** A mention drawn in the timeline: as the event recorded it. */
@@ -71,7 +73,7 @@ export function mentionText(mention: Pick<ComposerMention, "name">): string {
  * still draws every repeat. One splitter carries that order across the lines
  * of one text.
  */
-export function mentionSplitter<T extends { name: string; kind?: string }>(mentions: readonly T[]): (text: string) => Array<string | T> {
+export function mentionSplitter<T extends { name: string; kind?: string; at?: number }>(mentions: readonly T[]): (text: string) => Array<string | T> {
 	const queues = new Map<string, T[]>();
 	for (const mention of mentions) {
 		if (mention.name === "") continue;
@@ -81,8 +83,13 @@ export function mentionSplitter<T extends { name: string; kind?: string }>(menti
 	}
 	const names = [...queues.keys()].sort((a, b) => b.length - a.length);
 	const last = new Map<string, T>();
-	// A bot is only ever where it was picked, so it is not repeated onto text that was typed.
+	const seen = new Map<string, number>();
+	// A bot is only ever where it was picked, so it is not moved or repeated onto text that was typed.
 	const take = (name: string): T | undefined => {
+		const occurrence = seen.get(name) ?? 0;
+		seen.set(name, occurrence + 1);
+		const at = queues.get(name)![0]?.at;
+		if (at !== undefined && at !== occurrence) return undefined;
 		const next = queues.get(name)!.shift();
 		if (next) {
 			last.set(name, next);
@@ -117,6 +124,12 @@ export function mentionSplitter<T extends { name: string; kind?: string }>(menti
 	};
 }
 
+/** How many `@name`s text holds, read the way the splitter reads them beside the other names. */
+export function countMentionText(text: string, names: readonly string[], name: string): number {
+	return splitByMentions(text, [...new Set(names)].map((each) => ({ name: each })))
+		.filter((part) => typeof part !== "string" && part.name === name).length;
+}
+
 /** Whether the character at index (a whole code point, so a letter outside the BMP counts) carries a name on. */
 export function continuesMentionName(text: string, index: number): boolean {
 	const point = text.codePointAt(index);
@@ -124,7 +137,7 @@ export function continuesMentionName(text: string, index: number): boolean {
 }
 
 /** Text with each mention's `@Name` picked out (mentionSplitter), for one piece of text. */
-export function splitByMentions<T extends { name: string; kind?: string }>(text: string, mentions: readonly T[]): Array<string | T> {
+export function splitByMentions<T extends { name: string; kind?: string; at?: number }>(text: string, mentions: readonly T[]): Array<string | T> {
 	return mentionSplitter(mentions)(text);
 }
 

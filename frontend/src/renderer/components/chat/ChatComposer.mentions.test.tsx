@@ -493,7 +493,7 @@ describe("mentioning another orchestrator", () => {
 		await typeInLexicalEditor(field, "and quote \"@Dee\" too ");
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
-		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 0 }]);
 	});
 
 	it("saves a picked bot when picking it leaves the text as it was", async () => {
@@ -506,7 +506,7 @@ describe("mentioning another orchestrator", () => {
 		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
 		expect(lexicalEditorText(field)).toBe("@Bo ");
 		view.unmount();
-		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue" }]);
+		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 0 }]);
 	});
 
 	it("never turns a typed name into a second bot chip when a draft is restored", () => {
@@ -516,6 +516,22 @@ describe("mentioning another orchestrator", () => {
 		const { field } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-restore" });
 		expect(field.querySelectorAll('[data-composer-token="bot"]')).toHaveLength(1);
 		expect(lexicalEditorText(field)).toBe("quote @Bo and ask @Bo ");
+	});
+
+	it("restores a picked bot onto the name it was picked at, not a typed one before it", async () => {
+		const scope = chatDraftScopeKey({ sessionId: "session-bot-position", incarnation: "session-bot-position" });
+		const first = renderComposer({ bots: BOTS, draftSessionId: "session-bot-position" });
+		await typeInLexicalEditor(first.field, "quote @Bo and ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(first.field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		first.view.unmount();
+		expect(readDraftMentions(scope)).toEqual([{ kind: "bot", id: "web", name: "Bo", look: "blue", at: 1 }]);
+		const { field } = renderComposer({ bots: BOTS, draftSessionId: "session-bot-position" });
+		const chip = field.querySelector('[data-composer-token="bot"]')!;
+		const before = document.createRange();
+		before.setStart(field, 0);
+		before.setEndBefore(chip);
+		expect(before.toString()).toContain("ask");
 	});
 
 	it("returns a message a bot refused to the box instead of holding it for retry", async () => {

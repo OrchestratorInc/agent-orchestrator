@@ -64,7 +64,7 @@ import {
 } from "react";
 import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
@@ -485,17 +485,27 @@ function $unchip(node: ComposerTokenNode): void {
  * $chipStandsAlone) is not one: what is sent mentions only what readers see.
  */
 function $mentionChips(): ComposerMention[] {
-	const found: ComposerMention[] = [];
+	const found: Array<{ mention: ComposerMention; before: string }> = [];
+	let text = "";
 	const visit = (node: LexicalNode) => {
-		if (node instanceof ComposerTokenNode) {
-			const mention = readMention(node);
-			if (mention && $chipStandsAlone(node)) found.push(mention);
+		if ($isElementNode(node)) {
+			for (const child of node.getChildren()) visit(child);
 			return;
 		}
-		if ($isElementNode(node)) for (const child of node.getChildren()) visit(child);
+		if (node instanceof ComposerTokenNode) {
+			const mention = readMention(node);
+			if (mention && $chipStandsAlone(node)) found.push({ mention, before: text });
+		}
+		text += node.getTextContent();
 	};
-	visit($getRoot());
-	return found;
+	for (const paragraph of $getRoot().getChildren()) {
+		visit(paragraph);
+		text += "\n";
+	}
+	const names = found.map(({ mention }) => mention.name);
+	return found.map(({ mention, before }) => mention.kind === "bot"
+		? { ...mention, at: countMentionText(before, names, mention.name) }
+		: mention);
 }
 
 function $insertComposerReference(path: string, display: string, wire: string): void {

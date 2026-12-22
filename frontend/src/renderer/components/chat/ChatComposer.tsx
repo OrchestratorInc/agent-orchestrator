@@ -2648,7 +2648,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [draftScope]);
 	const onEditorChange = useCallback((snapshot: ComposerEditorSnapshot) => {
 		const chips = snapshot.mentionChips ?? snapshot.mentions ?? EMPTY_MENTIONS;
-		const chipKey = chips.map((chip) => `${chip.kind}:${chip.id}`).join();
+		const chipKey = chips.map((chip) => `${chip.kind}:${chip.id}:${chip.at ?? ""}`).join();
 		// Picking a mention can turn typed text into a chip without changing the text.
 		const chipsChanged = chipKey !== draftChipsRef.current;
 		draftChipsRef.current = chipKey;
