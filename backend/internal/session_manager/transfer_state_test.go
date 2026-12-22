@@ -480,7 +480,7 @@ func TestTransferCleanupRetriesFailedPreRemoveBeforeRemoval(t *testing.T) {
 		t.Fatalf("expected cleanup failure after termination, got %v", err)
 	}
 
-	m.retryTransferCleanup(ctx)
+	retryTransferCleanupAndWait(t, m)
 	destroy := "ForceDestroy:" + string(rec.ID)
 	dir, err := m.transferDir(transferID)
 	if err != nil {
@@ -492,7 +492,7 @@ func TestTransferCleanupRetriesFailedPreRemoveBeforeRemoval(t *testing.T) {
 
 	project.Config.PreRemove = []string{"echo ready > ready"}
 	store.projects[string(rec.ProjectID)] = project
-	m.retryTransferCleanup(ctx)
+	retryTransferCleanupAndWait(t, m)
 	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "ready")); err != nil || !slices.Contains(ws.calls, destroy) || transferLeft(t, m, transferID) {
 		t.Fatalf("cleanup did not finish after repair: %v, %v", err, ws.calls)
 	}
@@ -539,6 +539,93 @@ func TestTransferCleanupRefreshesDeadlineAfterPreRemove(t *testing.T) {
 	}
 }
 
+// An ended source's Cleanup steps have no time limit. A stuck step must not
+// keep startup recovery, and so every other session, waiting.
+func TestTransferCleanupReplayDoesNotHoldUpStartupRecovery(t *testing.T) {
+	m, store, ws, rt := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Metadata.WorkspacePath = filepath.Join(m.dataDir, "worktrees", "source")
+	if err := os.MkdirAll(rec.Metadata.WorkspacePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store.sessions[rec.ID] = rec
+	other := pastStartupGate(domain.SessionRecord{
+		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-2", Branch: "ao/mer-2", RuntimeHandleID: "tmux-mer-2", RuntimeLaunchID: "launch-2"},
+	})
+	store.sessions[other.ID] = other
+	rt.aliveByHandle[other.Metadata.RuntimeHandleID] = true
+	project := store.projects[string(rec.ProjectID)]
+	project.Path = t.TempDir()
+	project.Config.PreRemove = []string{"exit 7"}
+	store.projects[string(rec.ProjectID)] = project
+
+	const transferID = "trstartup"
+	if _, err := m.PrepareTransfer(ctx, rec.ID, transferID, toB, false); err != nil {
+		t.Fatal(err)
+	}
+	done := toB
+	done.SessionID = "2"
+	if _, err := m.CommitTransfer(ctx, rec.ID, transferID, done); !errors.Is(err, ErrCleanupScript) {
+		t.Fatalf("expected cleanup failure after termination, got %v", err)
+	}
+	dir, err := m.transferDir(transferID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "cleanup.json")
+
+	project.Config.PreRemove = []string{waitingCleanupCommand()}
+	store.projects[string(rec.ProjectID)] = project
+	release := filepath.Join(rec.Metadata.WorkspacePath, "cleanup-release")
+	var replays []func()
+	m.runBackground = func(work func()) { replays = append(replays, work) }
+	finished := make(chan error, 1)
+	go func() { finished <- m.ReconcileBackground(ctx) }()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		_ = os.WriteFile(release, nil, 0o600)
+		<-finished
+		t.Fatal("startup recovery waited for the moved session's cleanup steps")
+	}
+	destroy := "ForceDestroy:" + string(rec.ID)
+	if got := m.SessionStatusReadiness(store.sessions[other.ID]); got != "ready" || len(replays) != 1 || slices.Contains(ws.calls, destroy) {
+		t.Fatalf("after startup recovery: other session %s, %d background replays, calls %v", got, len(replays), ws.calls)
+	}
+
+	go replays[0]()
+	waitForCleanupStart(t, rec.Metadata.WorkspacePath)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("marker removed while the cleanup step was running: %v", err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := m.WaitBackgroundWorkers(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(ws.calls, destroy) || transferLeft(t, m, transferID) {
+		t.Fatalf("cleanup did not finish after the step returned: %v", ws.calls)
+	}
+}
+
+// retryTransferCleanupAndWait replays startup cleanup, including the part it
+// hands to the background for an ended source session.
+func retryTransferCleanupAndWait(t *testing.T, m *Manager) {
+	t.Helper()
+	m.retryTransferCleanup(ctx)
+	if err := m.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTransferCleanupWaitsForShellAndRetriesOnStartup(t *testing.T) {
 	m, store, ws, _ := newMoveManager(t)
 	rec := store.sessions["mer-1"]
@@ -555,7 +642,7 @@ func TestTransferCleanupWaitsForShellAndRetriesOnStartup(t *testing.T) {
 		t.Fatalf("cleanup with a live shell: %v, %v", err, ws.calls)
 	}
 	closer.err = nil
-	m.retryTransferCleanup(ctx)
+	retryTransferCleanupAndWait(t, m)
 	if len(ws.released) != 1 || transferLeft(t, m, "trblocked") || !slices.Contains(ws.calls, "ForceDestroy:mer-1") {
 		t.Fatalf("cleanup retry: %v, released %v", ws.calls, ws.released)
 	}

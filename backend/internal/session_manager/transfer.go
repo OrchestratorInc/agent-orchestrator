@@ -1106,6 +1106,12 @@ type transferCleanup struct {
 }
 
 // A restart can interrupt cleanup after the destination has been recorded.
+//
+// An ended source's Cleanup steps run without a time limit, so its replay runs
+// in the background: one stuck step must not hold up startup recovery of every
+// other session. CommitTransfer still serializes it with other moves of the
+// session, shutdown stops it, and the marker stays until cleanup succeeds. A
+// source that is still running is ended here, before the live pass checks it.
 func (m *Manager) retryTransferCleanup(ctx context.Context) {
 	if m.dataDir == "" {
 		return
@@ -1125,9 +1131,17 @@ func (m *Manager) retryTransferCleanup(ctx context.Context) {
 		if err != nil || !ok || moved.TransferID != entry.Name() {
 			continue
 		}
-		if _, err := m.CommitTransfer(ctx, cleanup.Source, entry.Name(), cleanup.Destination); err != nil {
-			m.logger.Warn("transfer: cleanup remains pending", "sessionID", cleanup.Source, "error", err)
+		transferID := entry.Name()
+		replay := func(ctx context.Context) {
+			if _, err := m.CommitTransfer(ctx, cleanup.Source, transferID, cleanup.Destination); err != nil {
+				m.logger.Warn("transfer: cleanup remains pending", "sessionID", cleanup.Source, "error", err)
+			}
 		}
+		if rec, err := m.getRecord(ctx, cleanup.Source); err == nil && rec.IsTerminated {
+			m.runInBackground(func() { replay(m.backgroundContext) })
+			continue
+		}
+		replay(ctx)
 	}
 }
 
