@@ -40,7 +40,7 @@ import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
-import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
@@ -75,6 +75,7 @@ import type {
 	TurnSettings,
 	TurnState,
 } from "../types/conversation";
+import { sessionIsActive, type WorkspaceSummary } from "../types/workspace";
 
 type WireSnapshot = components["schemas"]["ConversationSnapshotResponse"];
 type WireMessage = components["schemas"]["ConversationMessageResponse"];
@@ -574,6 +575,15 @@ interface ConversationLruEntry {
 
 const conversationLruByClient = new WeakMap<QueryClient, Map<string, ConversationLruEntry>>();
 
+/** An orchestrator's chat stays cached and caught up while closed, so it reopens current at once. */
+export function keepsConversationCached(queryClient: QueryClient, sessionId: string): boolean {
+	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []) {
+		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
+		if (session) return session.kind === "orchestrator" && session.mode === "chat" && sessionIsActive(session);
+	}
+	return false;
+}
+
 function hasActiveTurnOrDispatch(
 	queryClient: QueryClient,
 	entryUiKey: string,
@@ -614,6 +624,7 @@ function touchConversationLru(queryClient: QueryClient, sessionId: string, hostI
 		if (!entry.hostId && localConversationRefreshes.get(queryClient)?.has(entry.sessionId)) continue;
 		const data = query.state.data as InfiniteData<ConversationSnapshot> | undefined;
 		if (hasActiveTurnOrDispatch(queryClient, entryUiKey, data)) continue;
+		if (!entry.hostId && keepsConversationCached(queryClient, entry.sessionId)) continue;
 		if (rankFromNewest > MAX_CACHED_CONVERSATIONS) {
 			queryClient.removeQueries({ queryKey: entry.queryKey, exact: true });
 			if (!entry.hostId) clearLiveChatDeltas(queryClient, entry.sessionId);
@@ -1913,6 +1924,13 @@ function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, the
 	return true;
 }
 
+const KEPT_CONVERSATION_CATCH_UP_MS = 150;
+
+function catchUpClosedConversation(queryClient: QueryClient, sessionId: string): void {
+	const query = queryClient.getQueryCache().find({ queryKey: conversationQueryKey(sessionId), exact: true });
+	if (query?.state.isInvalidated && query.getObserversCount() === 0) refreshLocalConversationOnce(queryClient, sessionId);
+}
+
 /**
  * Brings a local chat that changed while it was closed up to date as it opens.
  * Events only mark a closed chat stale, and refetching it as an infinite query
@@ -2014,7 +2032,10 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				applyLiveConversationPage(queryClient, key, overlaid);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
-			if (missed) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+			if (missed) {
+				void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+				if (keepsConversationCached(queryClient, sessionId)) window.setTimeout(() => catchUpClosedConversation(queryClient, sessionId), KEPT_CONVERSATION_CATCH_UP_MS);
+			}
 		} catch {
 			// The query's own read retries and reports what keeps failing.
 			void queryClient.invalidateQueries({ queryKey: key });
@@ -2308,8 +2329,10 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 		queryFn: async (): Promise<ConversationSnapshot | null> => null,
 		enabled: false,
 	}).data;
+	const keptCached = useMemo(() => !hostId && Boolean(sessionId) && keepsConversationCached(queryClient, sessionId ?? ""), [hostId, queryClient, sessionId]);
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
+		...(keptCached ? { gcTime: Number.POSITIVE_INFINITY } : {}),
 		enabled: Boolean(sessionId),
 	});
 	// The query already shares unchanged rows across updates. Flatten after
@@ -2792,8 +2815,12 @@ export function useConversationCommands(
 			invalidate();
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
-		onError: () => {
+		onError: async (error) => {
 			invalidate();
+			if (sessionId && apiErrorCode(error) === "SESSION_TERMINATED") {
+				await markSessionArchived(queryClient, sessionId, hostId);
+				return;
+			}
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
