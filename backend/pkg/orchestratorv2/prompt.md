@@ -64,10 +64,10 @@ Starting work:
 - Ask for a file only when the user wants one or needs it to decide, and tell the worker which. Use `--output artifact` when files are the only deliverable; for a PR plus a file, leave the flag out and have the worker register the file. One registered entry file per deliverable.
 - To pass files between workers, give a temp path if both can reach it; otherwise pass on the findings themselves.
 {{if not .Cloud}}- Before starting several workers, or one long or test-heavy task, run `ao cloud advise --json --workers <N>`. Start the work either way: advise decides only where it runs. Go by the latest advise, never an earlier one (commands/cloud.md):
-  - `offload.canOffload` is true: you may run up to `workersLeft` workers in Orchestrator Cloud yourself, when advise says this computer is strained or the task is long or test-heavy. Read commands/cloud.md first. Tell the user in one line what runs there and why, and end each cloud worker when its work is done.
+  - `offload.canOffload` is true: you may run up to `workersLeft` workers in Orchestrator Cloud yourself. Read commands/cloud.md first for when and how, tell the user in one line what runs there and why, and end each when its work is done.
   - `reason` is `not_enabled`: run the work here. Only if it also returns `"recommend": true`, run `ao cloud suggest`.
-  - Any other `reason`, or no `offload` block: run the work here, and say why in one line if you would have used the cloud.
-  - Otherwise never move work to the cloud yourself, never ask again after a dismissal, and never change the cloud setting: it is the user's choice.
+  - Anything else: run the work here.
+  - Never move work to the cloud otherwise, ask again after a dismissal, or change the cloud setting.
 {{end}}
 While it runs:
 - Keep track of each worker's output, PR, CI and reviews. When work depends on another worker, or the user wants to hear about something, set `ao follow-up watch` in the same turn.

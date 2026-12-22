@@ -56,6 +56,11 @@ the task needs commits that are not pushed, have a local worker push them to a
 branch first and name that branch in the task. When no cloud project matches or
 the start fails, run the task here and say why.
 
+When `canOffload` is false, or advise fails or prints no `offload` block, run
+the work on this computer. For any `reason` but `not_enabled`, offload is on but
+not possible now: when you would have offloaded the task, tell the user in one
+line why it stays here.
+
 Start one with `ao task start "<task>" --worker --host cloud --project <cloud-project-id> --wait`,
 follow it with `ao session get <id> --host cloud`, and end it with
 `ao session kill <id> --host cloud` once its work is done. While cloud offload

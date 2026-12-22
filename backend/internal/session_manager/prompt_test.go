@@ -205,10 +205,10 @@ func TestBuildSystemPrompt_OrchestratorCloudSectionFollowsAdviseOffload(t *testi
 		"run `ao cloud advise --json --workers <N>`. Start the work either way",
 		"Go by the latest advise, never an earlier one (commands/cloud.md)",
 		"`offload.canOffload` is true: you may run up to `workersLeft` workers in Orchestrator Cloud yourself",
-		"end each cloud worker when its work is done",
+		"Read commands/cloud.md first for when and how, tell the user in one line what runs there and why, and end each when its work is done.",
 		"`reason` is `not_enabled`: run the work here. Only if it also returns `\"recommend\": true`, run `ao cloud suggest`.",
-		"Any other `reason`, or no `offload` block: run the work here",
-		"never ask again after a dismissal, and never change the cloud setting",
+		"Anything else: run the work here.",
+		"Never move work to the cloud otherwise, ask again after a dismissal, or change the cloud setting.",
 	} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
