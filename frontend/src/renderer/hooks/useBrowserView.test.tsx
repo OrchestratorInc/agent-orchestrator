@@ -3373,4 +3373,89 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		expect(bridge.navigate).not.toHaveBeenCalled();
 		expect(bridge.openTab).not.toHaveBeenCalled();
 	});
+
+	it("cancels a deferred openLink when the user explicitly selects another tab", async () => {
+		const bridge = setupBridge();
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+
+		let resolveTabs!: (value: BrowserTabsState) => void;
+		bridge.getTabs.mockImplementationOnce(
+			() => new Promise<BrowserTabsState>((resolve) => { resolveTabs = resolve; }),
+		);
+
+		let opening!: Promise<void>;
+		act(() => {
+			opening = result.current.openLink("https://slow.example.test/page");
+		});
+		expect(result.current.navState.isLoading).toBe(true);
+
+		await act(async () => {
+			await result.current.selectTab("t2");
+		});
+		expect(result.current.navState.isLoading).toBe(false);
+
+		await act(async () => {
+			resolveTabs({
+				viewId: "42:sess-1",
+				activeTabId: "t1",
+				tabs: [
+					{ id: "t1", url: "", title: "", active: true },
+					{ id: "t2", url: "https://keep.example.test/", title: "Keep", active: false },
+				],
+			});
+			await opening;
+		});
+
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+	});
+
+	it("cancels a deferred openLink when the session view is replaced while awaiting getTabs", async () => {
+		const bridge = setupBridge();
+		vi.spyOn(aoBridge.remotes, "agentBrowserUrl").mockResolvedValue("");
+		bridge.getProfile.mockResolvedValue({
+			viewId: "42:remote:box-a:ao-1",
+			profileId: null,
+			temporary: true,
+		});
+		const origin = { hostId: "box-a", sessionId: "ao-1", proxyBase: "http://127.0.0.1:4000/token" };
+		const { result, rerender } = renderHook(
+			({ sessionEnded }) =>
+				useBrowserView({
+					sessionId: "remote:box-a:ao-1",
+					origin,
+					active: true,
+					poppedOut: false,
+					sessionEnded,
+				}),
+			{ initialProps: { sessionEnded: false } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:remote:box-a:ao-1"));
+
+		let resolveTabs!: (value: BrowserTabsState) => void;
+		bridge.getTabs.mockImplementationOnce(
+			() => new Promise<BrowserTabsState>((resolve) => { resolveTabs = resolve; }),
+		);
+
+		let opening!: Promise<void>;
+		act(() => {
+			opening = result.current.openLink("https://slow.example.test/after-end");
+		});
+
+		rerender({ sessionEnded: true });
+		await waitFor(() => expect(bridge.destroy).toHaveBeenCalledWith("42:remote:box-a:ao-1"));
+
+		await act(async () => {
+			resolveTabs({
+				viewId: "42:remote:box-a:ao-1",
+				activeTabId: "t1",
+				tabs: [{ id: "t1", url: "", title: "", active: true }],
+			});
+			await opening;
+		});
+
+		expect(bridge.navigate).not.toHaveBeenCalled();
+		expect(bridge.openTab).not.toHaveBeenCalled();
+	});
 });

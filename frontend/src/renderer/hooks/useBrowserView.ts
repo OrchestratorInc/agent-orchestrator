@@ -675,6 +675,9 @@ export function useBrowserView({
 				if (initialProfile?.temporary) {
 					sendHiddenBounds(state.viewId);
 					window.ao?.browser.destroy(state.viewId);
+					openingLinkTokenRef.current += 1;
+					openLinkCancelGenerationRef.current += 1;
+					setOpeningLink(null);
 					pendingTemporaryCleanupSessions.delete(sessionId);
 					consumedPreviewTriggers.delete(sessionId);
 					previewTriggerRef.current = null;
@@ -805,6 +808,9 @@ export function useBrowserView({
 			if (isRemoteOrCloudRef.current && initialProfile?.temporary) {
 				sendHiddenBounds(state.viewId);
 				window.ao?.browser.destroy(state.viewId);
+				openingLinkTokenRef.current += 1;
+				openLinkCancelGenerationRef.current += 1;
+				setOpeningLink(null);
 				pendingTemporaryCleanupSessions.delete(sessionId);
 				consumedPreviewTriggers.delete(sessionId);
 				previewTriggerRef.current = null;
@@ -1228,25 +1234,36 @@ export function useBrowserView({
 		[hasNativeBrowser],
 	);
 
-	const selectTab = useCallback(
-		async (tabId: string) => {
+	const selectTabInternal = useCallback(
+		async (tabId: string, cancelPendingOpenLinks: boolean) => {
 			const viewId = viewIdRef.current;
 			if (!viewId || !hasNativeBrowser) return;
-			openingLinkTokenRef.current += 1;
-			setOpeningLink(null);
+			if (cancelPendingOpenLinks) {
+				openingLinkTokenRef.current += 1;
+				openLinkCancelGenerationRef.current += 1;
+				setOpeningLink(null);
+			}
 			try {
 				const state = await window.ao!.browser.selectTab({ viewId, tabId });
-				if (viewIdRef.current === state.viewId) setTabsState(state);
+				if (viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			} catch {
 				// The native view may already have switched before automation
 				// synchronization fails. Read the actual selection back instead of
 				// showing a misleading switch-failure notice in the toolbar.
 				const state = await window.ao!.browser.getTabs(viewId).catch(() => undefined);
-				if (state && viewIdRef.current === state.viewId) setTabsState(state);
+				if (state && viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			}
 		},
 		[hasNativeBrowser],
 	);
+
+	const selectTab = useCallback((tabId: string) => selectTabInternal(tabId, true), [selectTabInternal]);
 
 	const closeTab = useCallback(
 		async (tabId: string) => {
@@ -1357,26 +1374,32 @@ export function useBrowserView({
 					setNavState(ensured);
 				}
 				let tabs = tabsStateRef.current.tabs;
+				let refreshedTabs: BrowserTabsState | undefined;
 				// The native tab host is authoritative. The renderer cache can lag after
 				// navigation/title updates, so refresh it before deciding whether this URL
 				// already has a tab and should be selected instead of duplicated.
 				try {
-					const next = await window.ao!.browser.getTabs(id);
-					tabs = next.tabs;
-					if (viewIdRef.current === id) setTabsState(next);
+					refreshedTabs = await window.ao!.browser.getTabs(id);
+					tabs = refreshedTabs.tabs;
 				} catch {
 					// Keep the last known tabs as a fallback if the native host is briefly
 					// unavailable; opening the link remains better than dropping the click.
 				}
-				if (isCancelled()) return;
+				if (isCancelled() || viewIdRef.current !== id) return;
+				if (refreshedTabs) setTabsState(refreshedTabs);
 				// A link is the person's: it never selects or loads into an agent tab.
 				const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
 				if (existingTab) {
-					await selectTab(existingTab.id);
+					await selectTabInternal(existingTab.id, false);
 					return;
 				}
 				const activeTab = tabs.find((tab) => tab.active);
-				if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url)) {
+				if (
+					activeTab &&
+					!activeTab.remote &&
+					isBlankTabUrl(activeTab.url) &&
+					(!tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === activeTab.id)
+				) {
 					const state = await window.ao!.browser.navigate({ viewId: id, url });
 					if (viewIdRef.current === state.viewId) setNavState(state);
 					return;
@@ -1386,7 +1409,7 @@ export function useBrowserView({
 				setOpeningLink((current) => (current?.token === token ? null : current));
 			}
 		},
-		[hasNativeBrowser, openTab, selectTab, sessionId],
+		[hasNativeBrowser, openTab, selectTabInternal, sessionId],
 	);
 
 	const reopenClosedTab = useCallback(
