@@ -59,6 +59,7 @@ export type DiffFile = {
 export type TurnDiff = { files: DiffFile[]; truncated?: boolean };
 
 export type ConversationTurn = {
+	failureCode?: string;
 	id: string;
 	state: TurnState;
 	providerTurnId?: string;
@@ -110,6 +111,7 @@ export type ConversationContentSummary = { type: string; text?: string; sourceMe
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
 export type MessageFile = { id: string; name: string; mimeType: string; size: number };
 export type ConversationMessage = {
+	card?: boolean;
 	kind: "message";
 	id: string;
 	turnId?: string;
@@ -123,6 +125,8 @@ export type ConversationMessage = {
 	files?: MessageFile[];
 	streaming: boolean;
 	delivery?: DeliveryState;
+	continuation?: boolean;
+	authoredByUser?: boolean;
 	senderLabel?: string;
 	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
 	authorName?: string;
@@ -165,6 +169,8 @@ export type InputProperty = {
  * are meaningful without making the phone infer protocol-specific structures.
  */
 export type ActivityDetail = {
+	orchestratorMessage?: { kind: "tell" | "digest"; text: string; detail?: string; items?: string[] };
+	authoredByUser?: boolean;
 	text?: string;
 	textTruncated?: boolean;
 	command?: string;

@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { useOrchestratorV2 } from "./useOrchestratorV2";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -886,6 +887,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// is rebuilt only when one of these changes, not on every event.
 	const menuSnapshot = conversation.snapshot;
 	const isOrchestrator = "projectName" in session;
+	const orchestratorV2 = useOrchestratorV2(config, isOrchestrator, menuSnapshot?.turns.length ?? 0);
 	const menuReady = Boolean(menuSnapshot);
 	// The daemon refuses to rename the project orchestrator.
 	const menuCanCompact = Boolean(menuSnapshot && can(menuSnapshot, "compaction")) && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
@@ -1343,6 +1345,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				<TurnRecoveryContext.Provider value={turnRecovery}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
+					orchestrator={isOrchestrator}
+					orchestratorV2={orchestratorV2}
 					liveReplies={conversation.liveReplies}
 					loadingOlder={conversation.loadingOlder}
 					olderError={conversation.olderError}

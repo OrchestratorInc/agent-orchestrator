@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationItem, ConversationTurn } from "../types/conversation";
-import { assistantMessageTimes, countUnreadAssistantMessages, latestBotMessagePreview, messagePreviewText, shownChatMessages, type PreviewableMessage } from "./bot-message-preview";
+import { assistantMessageTimes, countUnreadAssistantMessages, latestBotMessagePreview, messagePreviewText, shownChatMessages, withSteeredTurns, type PreviewableMessage } from "./bot-message-preview";
 
 function message(overrides: Partial<PreviewableMessage> & Pick<PreviewableMessage, "sequence">): PreviewableMessage {
 	return { role: "assistant", origin: "provider", text: "reply", createdAt: `2026-12-01T10:00:0${overrides.sequence}Z`, ...overrides };
@@ -43,8 +43,27 @@ describe("latestBotMessagePreview", () => {
 
 	it("previews the reply as plain text", () => {
 		expect(latestBotMessagePreview([
-			message({ sequence: 1, text: "[digest] [Worker 533](ao://sessions/proj/proj-533) opened PR #12. CI is running." }),
+			message({ sequence: 1, text: "[Worker 533](ao://sessions/proj/proj-533) opened PR #12. CI is running." }),
 		])?.text).toBe("Worker 533 opened PR #12.");
+	});
+
+	it("leaves out a reply meant for the summary unless it asks or answers the user", () => {
+		expect(latestBotMessagePreview([
+			message({ sequence: 1, turnId: "t1", text: "Ready to merge." }),
+			message({ sequence: 2, turnId: "t2", text: "[digest] CI is green." }),
+		])?.text).toBe("Ready to merge.");
+		expect(latestBotMessagePreview([message({ sequence: 1, turnId: "t1", text: "[digest] Merge it?" })])?.text).toBe("Merge it?");
+		expect(latestBotMessagePreview([
+			message({ sequence: 1, turnId: "t1", role: "user", origin: "human", text: "Status" }),
+			message({ sequence: 2, turnId: "t1", text: "[digest] All green." }),
+		])?.text).toBe("All green.");
+		expect(latestBotMessagePreview(withSteeredTurns(
+			[message({ sequence: 1, turnId: "t1", text: "[digest] Label fixed." })],
+			[{ turnId: "t1", detail: { event: "steer", origin: "human" } }],
+		))?.text).toBe("Label fixed.");
+		expect(latestBotMessagePreview(withSteeredTurns(
+			[message({ sequence: 1, turnId: "t2", text: "[digest] Long job done." })], [], [{ id: "t2", hasHumanPrompt: true }],
+		))?.text).toBe("Long job done.");
 	});
 
 	it("labels a message with attachments and no words", () => {

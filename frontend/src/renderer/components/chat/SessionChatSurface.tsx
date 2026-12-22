@@ -779,7 +779,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return items === renderSnapshot.items ? renderSnapshot : { ...renderSnapshot, items };
 	}, [itemFilter, renderSnapshot]);
 	// A filtered view can drop the messages that open AO's turns, so they are read before it.
-	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items) : undefined), [itemFilter, renderSnapshot]);
+	const wakeTurnIds = useMemo(() => (itemFilter && renderSnapshot ? daemonTurnIds(renderSnapshot.items, renderSnapshot) : undefined), [itemFilter, renderSnapshot]);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = async (input: Parameters<typeof commands.send>[0]) => {
 		const selection = queueSelection.current;

@@ -72,6 +72,7 @@ const host = vi.hoisted(() => async (name: string) => {
 vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("react-native", async () => ({
 	Alert: { alert: vi.fn() },
+	AppState: { addEventListener: () => ({ remove: () => {} }) },
 	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
 	Platform: { OS: "ios", Version: "18.0", select: (options: Record<string, unknown>) => options.ios ?? options.default },
 	StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
@@ -86,7 +87,7 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()), getSettings: vi.fn(() => new Promise(() => {})) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));

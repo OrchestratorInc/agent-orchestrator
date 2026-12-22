@@ -97,6 +97,21 @@ describe("cloud conversation projection", () => {
 		})]);
 	});
 
+	it("loads what a V2 orchestrator told the user, with or without a turn", () => {
+		sequence = 0;
+		const row = (id: string, turnId: string | undefined, orchestratorMessage: Record<string, unknown>) =>
+			event("chat.activity", { turnId, activity: { id, kind: "system", status: "completed", detail: { event: "orchestrator_message", orchestratorMessage } } });
+		const snapshot = cloudConversationSnapshot(session({ kind: "orchestrator" }), [
+			row("a", undefined, { kind: "digest", text: "While you were away", items: ["CI is green."] }),
+			row("b", "t1", { kind: "tell", text: "Preview is ready." }),
+			row("c", "t1", { kind: "other", text: "no" }),
+		]);
+		expect(snapshot.items.map((item) => item.kind === "activity" && [item.turnId, item.detail?.orchestratorMessage])).toEqual([
+			[undefined, { kind: "digest", text: "While you were away", items: ["CI is green."] }],
+			["t1", { kind: "tell", text: "Preview is ready." }],
+		]);
+	});
+
 	it("keeps a message queued until a worker takes it, as the control plane records", () => {
 		sequence = 0;
 		const sent = [event("chat.user_message", { turnId: "t1", text: "Go" })];

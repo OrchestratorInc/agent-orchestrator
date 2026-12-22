@@ -101,6 +101,15 @@ const ENDED = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.tur
 // Provider payloads are not renderer types: drop display fields that are not strings.
 const STRING_FIELDS = ["text", "command", "rawCommand", "cwd", "reason", "providerToolName", "providerTitle", "server", "toolName", "namespace", "error", "progress", "explanation", "message", "url"];
 
+function orchestratorCard(raw: unknown): ActivityDetail["orchestratorMessage"] {
+	const { event, orchestratorMessage } = (raw ?? {}) as Payload;
+	if (event !== "orchestrator_message" || !orchestratorMessage || typeof orchestratorMessage !== "object") return undefined;
+	const { kind, text, detail, items } = orchestratorMessage as Payload;
+	if ((kind !== "tell" && kind !== "digest") || typeof text !== "string" || !text) return undefined;
+	const lines = kind === "digest" && Array.isArray(items) ? items.filter((item): item is string => typeof item === "string" && item !== "") : [];
+	return { kind, text, ...(typeof detail === "string" && detail ? { detail } : {}), ...(lines.length > 0 ? { items: lines } : {}) };
+}
+
 function safeDetail(raw: Payload): ActivityDetail {
 	const detail: ActivityDetail = { ...raw };
 	for (const key of STRING_FIELDS) if (detail[key] !== undefined && typeof detail[key] !== "string") delete detail[key];
@@ -390,6 +399,22 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				activity.detail = { ...activity.detail, decision: str(payload.decision) };
 			}
 			continue;
+		}
+		if (event.type === "chat.activity") {
+			const value = (payload.activity ?? {}) as Payload;
+			const told = value.kind === "system" ? orchestratorCard(value.detail) : undefined;
+			const id = str(value.id);
+			if (told && id) {
+				const key = `${turn?.id ?? "session"}:${id}`;
+				if (activities.has(key)) continue;
+				const card: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, ...(turn ? { turnId: turn.id } : {}), sequence: event.sequence, revision: 1,
+					activityKind: "system", status: "completed", summary: told.text, detail: { event: "orchestrator_message", orchestratorMessage: told }, createdAt: event.createdAt,
+				};
+				activities.set(key, card);
+				items.push(card);
+				continue;
+			}
 		}
 		if (turn && event.type === "chat.activity") {
 			const raw = payload.activity;

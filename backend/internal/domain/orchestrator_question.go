@@ -18,6 +18,7 @@ var (
 	listIntro    = regexp.MustCompile(`[:：][*_]*$`)
 	lineStart    = regexp.MustCompile("^(?:#{1,6}\\s|[-*+>]\\s|\\d+[.)]\\s|\\||```)")
 	anyQuestion  = regexp.MustCompile(`？|\?` + askClosers + `(?:[”’」』）】》〉»›]|\s|$)`)
+	digestLead   = regexp.MustCompile(`(?i)^\s*\[digest\]`)
 	sentenceEnd  = regexp.MustCompile(`[.!?](?:[*_)\]"'”’]*)\s+`)
 )
 
@@ -29,7 +30,7 @@ func MentionsQuestion(reply string) bool {
 // NotificationLine is the last paragraph or list item of what an orchestrator said, where its question is, as plain
 // text on one line. A list item keeps the line that introduces its list. A long one keeps its last sentences.
 func NotificationLine(reply string) string {
-	lines := strings.Split(strings.TrimSpace(reply), "\n")
+	lines := strings.Split(strings.TrimSpace(digestLead.ReplaceAllString(reply, "")), "\n")
 	first := len(lines) - 1
 	for first > 0 && !lineStart.MatchString(strings.TrimSpace(lines[first])) {
 		before := strings.TrimSpace(lines[first-1])

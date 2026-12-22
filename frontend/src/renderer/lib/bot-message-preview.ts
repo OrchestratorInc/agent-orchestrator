@@ -10,6 +10,7 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { isUsersPrompt, isUsersSteer, shownReplyText, withoutDigestMarker } from "../../../../packages/shared/chat/digest-reply";
 import { daemonTurnIds, isOrchestratorMessage, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
@@ -20,6 +21,8 @@ export type PreviewableMessage = {
 	origin: "human" | "automation" | "daemon" | "provider";
 	authoredByUser?: boolean;
 	text: string;
+	turnId?: string;
+	inSteeredTurn?: boolean;
 	/** Attachments the user sent with the message; the daemon leaves its text parts out. */
 	content?: readonly unknown[];
 	createdAt: string;
@@ -61,29 +64,36 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 			messages.push({ role: "assistant", origin: "provider", text: orchestratorMessageText(item.detail.orchestratorMessage), createdAt: item.createdAt, sequence: item.sequence });
 		}
 	}
-	return messages;
+	return withSteeredTurns(messages, snapshot.items.filter((item) => item.kind === "activity"), snapshot.turns);
 }
 
-function shownInBotChat(message: PreviewableMessage): boolean {
-	if (message.role === "assistant") return true;
-	return message.origin === "human" || (message.origin === "automation" && message.authoredByUser === true);
+const isFromUser = (message: PreviewableMessage) =>
+	message.role === "user" && (message.origin === "human" || (message.origin === "automation" && message.authoredByUser === true));
+
+type PreviewableActivity = { turnId?: string; detail?: { event?: string; origin?: string; authoredByUser?: boolean; senderSessionId?: string; text?: string } };
+
+export function withSteeredTurns(
+	messages: readonly PreviewableMessage[],
+	activities: readonly PreviewableActivity[],
+	turns: readonly { id: string; hasHumanPrompt?: boolean }[] = [],
+): PreviewableMessage[] {
+	const steered = new Set([
+		...activities.flatMap(({ turnId, detail }) => (turnId && detail?.event === "steer" && isUsersSteer(detail) ? [turnId] : [])),
+		...turns.flatMap((turn) => (turn.hasHumanPrompt ? [turn.id] : [])),
+	]);
+	return messages.map((message) => (message.turnId && steered.has(message.turnId) ? { ...message, inSteeredTurn: true } : message));
+}
+
+function shownInBotChat(messages: readonly PreviewableMessage[]): PreviewableMessage[] {
+	const yours = new Set(messages.filter((message) => message.role === "user" && isUsersPrompt(message)).map((message) => message.turnId));
+	return messages.filter((message) => message.role === "assistant"
+		? shownReplyText(message.text, { yours: message.inSteeredTurn === true || (message.turnId !== undefined && yours.has(message.turnId)) }) !== undefined
+		: isFromUser(message));
 }
 
 /** One line of text: runs of whitespace (newlines included) become one space. */
 function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
-}
-
-/**
- * The orchestrator starts a reply with this to send it to the user's digest
- * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
- */
-const DIGEST_MARKER = "[digest]";
-
-/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
-function withoutDigestMarker(text: string): string {
-	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
 }
 
 /**
@@ -157,8 +167,8 @@ function authoredText(message: PreviewableMessage): { text: string; attachments:
 
 export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
 	let latest: PreviewableMessage | undefined;
-	for (const message of messages) {
-		if (!shownInBotChat(message) || (oneLine(message.text) === "" && !message.content?.length)) continue;
+	for (const message of shownInBotChat(messages)) {
+		if ((oneLine(message.text) === "" && !message.content?.length)) continue;
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
@@ -174,7 +184,7 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[])
 
 export function assistantMessageTimes(messages: readonly PreviewableMessage[]): number[] {
 	const times: number[] = [];
-	for (const message of messages) {
+	for (const message of shownInBotChat(messages)) {
 		if (message.role !== "assistant" || oneLine(message.text) === "") continue;
 		const at = Date.parse(message.createdAt);
 		if (Number.isFinite(at)) times.push(at);

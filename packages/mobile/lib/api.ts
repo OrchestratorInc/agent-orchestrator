@@ -1340,6 +1340,7 @@ export type AgentModelCatalog = {
 export type AOSettings = {
 	defaultSessionMode: SessionMode;
 	chatHarnesses: string[];
+	orchestratorMode?: "v2";
 };
 
 export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
@@ -1348,6 +1349,7 @@ export async function getSettings(cfg: ServerConfig): Promise<AOSettings> {
 	return {
 		defaultSessionMode: data?.defaultSessionMode === "tui" ? "tui" : "chat",
 		chatHarnesses: Array.isArray(data?.chatHarnesses) ? data.chatHarnesses.filter((value: unknown): value is string => typeof value === "string") : [],
+		...(data?.orchestratorMode === "v2" ? { orchestratorMode: "v2" as const } : {}),
 	};
 }
 

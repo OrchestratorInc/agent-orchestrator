@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { useShownReplyText } from "./orchestratorReplies";
 import type { ConversationMessage } from "./types";
 
 /**
@@ -53,11 +54,11 @@ export function createLiveReplies(): LiveReplies {
 export const LiveRepliesContext = createContext<LiveReplies | null>(null);
 
 /** A reply's text: the newest of what the conversation holds and what was published for it since. */
-export function useLiveReplyText(message: Pick<ConversationMessage, "id" | "text" | "revision">): string {
+export function useLiveReplyText(message: Pick<ConversationMessage, "id" | "text" | "revision" | "turnId" | "streaming">): string {
 	const replies = useContext(LiveRepliesContext);
 	const { id } = message;
 	const subscribe = useCallback((listener: () => void) => replies?.subscribe(id, listener) ?? (() => {}), [id, replies]);
 	const get = useCallback(() => replies?.get(id), [id, replies]);
 	const live = useSyncExternalStore(subscribe, get, get);
-	return live && live.revision > message.revision ? live.text : message.text;
+	return useShownReplyText(message, live && live.revision > message.revision ? live.text : message.text);
 }

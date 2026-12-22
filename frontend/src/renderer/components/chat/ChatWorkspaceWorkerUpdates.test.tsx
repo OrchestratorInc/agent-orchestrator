@@ -1873,6 +1873,78 @@ describe("Orchestrator V2 chat", () => {
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
 	});
 
+	const ciPassed = (turnId: string, minute: number): ConversationMessage => ({
+		...automation(turnId, minute, "CI passed on o/r#28 (head abc123). If this completes your task, finish it now."), senderLabel: "GitHub",
+	});
+
+	it("shows no raw digest marker after the CI passed turn AO Cloud opens", () => {
+		renderInMode("v2", [
+			...items,
+			ciPassed("t10", 10), reply("t10", 10, "[digest] Nothing else to do for #28."),
+			ciPassed("t11", 11), reply("t11", 11, "[digest] #28 is green. Should I merge it?"),
+			ciPassed("t12", 12), reply("t12", 12, "#28 is ready to merge."),
+			human("t13", 13, "What does your summary line look like?"), reply("t13", 13, "[digest] Like this one."),
+		]);
+		expect(screen.queryByText(/\[digest\]/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Nothing else to do/)).not.toBeInTheDocument();
+		for (const shown of ["#28 is green. Should I merge it?", "#28 is ready to merge.", "Like this one."]) {
+			expect(screen.getByText(shown)).toBeInTheDocument();
+		}
+		expect(screen.getAllByText(/GitHub/).length).toBeGreaterThan(0);
+	});
+
+	it("keeps a wake hidden when AO steers a report into it, and drops a digest reply whose prompt is not loaded", () => {
+		renderInMode("v2", [
+			...items,
+			automation("t14", 14, "Why you woke: B needs input.\nWake key: wk_14"),
+			{ kind: "activity", id: "t14-steer", turnId: "t14", sequence: 141, revision: 0, activityKind: "system", status: "completed", summary: "Steered: stuck", detail: { event: "steer", text: "Why you woke: C is stuck.", origin: "automation", senderLabel: "Worker · C" }, createdAt: at(14) },
+			reply("t14", 14, "Looking into C."),
+			reply("t15", 15, "[digest] C is moving again."),
+		]);
+		expect(screen.queryByText("Looking into C.")).not.toBeInTheDocument();
+		expect(screen.queryByText(/C is moving again/)).not.toBeInTheDocument();
+	});
+
+	const sources: [string, (turn: string) => ConversationItem[]][] = [
+		["a worker report", (turn) => [automation(turn, 20, "Why you woke: B reported done.")]],
+		["a follow-up", (turn) => [automation(turn, 20, "Why you woke: your follow-up fu_1 is due.")]],
+		["a routine", (turn) => [automation(turn, 20, "Why you woke: the morning brief routine.")]],
+		["a silent worker", (turn) => [automation(turn, 20, "Why you woke: C has been silent for an hour.")]],
+		["a steered report", (turn) => [
+			automation(turn, 20, "Why you woke: B needs input."),
+			{ kind: "activity", id: `${turn}-steer`, turnId: turn, sequence: 201, revision: 0, activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", text: "Why you woke: C is stuck.", origin: "automation", senderLabel: "Worker · C" }, createdAt: at(20) },
+		]],
+		["a partly loaded turn", () => []],
+		["pull request feedback", (turn) => [ciPassed(turn, 20)]],
+	];
+	const cases = sources.flatMap(([source, lead]) => (["off", "on"] as const).flatMap((toggle) => (["marked", "unmarked", "question"] as const).map((said) => ({ source, lead, toggle, said }))));
+
+	it.each(cases)("shows the right thing after $source, toggle $toggle, $said", ({ source, lead, toggle, said }) => {
+		const line = said === "question" ? "Should I merge #28?" : "#28 is green.";
+		const marked = said !== "unmarked";
+		const wake = source !== "pull request feedback";
+		const card: "digest" | "tell" | undefined = said === "marked" ? (toggle === "on" ? "digest" : undefined) : wake ? "tell" : undefined;
+		const items: ConversationItem[] = [
+			...lead("t20"),
+			reply("t20", 20, `${marked ? "[digest] " : ""}${line}`),
+			...(card ? [{
+				kind: "activity" as const, id: "t20-card", turnId: "t20", sequence: 209, revision: 0, activityKind: "system" as const, status: "completed" as const, summary: line,
+				detail: { event: "orchestrator_message" as const, orchestratorMessage: card === "digest" ? { kind: card, text: "While you were away", items: [line] } : { kind: card, text: line } }, createdAt: at(20),
+			}] : []),
+		];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatWorkspace snapshot={{ ...snapshot(items), hasMoreBefore: source === "a partly loaded turn" }} sessionRole="orchestrator" orchestratorV2 />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByText(/\[digest\]/)).not.toBeInTheDocument();
+		expect(screen.queryAllByText(line)).toHaveLength(said === "marked" && toggle === "off" ? 0 : 1);
+	});
+
 	it("keeps today's view in V1", async () => {
 		const user = userEvent.setup();
 		renderInMode("v1");

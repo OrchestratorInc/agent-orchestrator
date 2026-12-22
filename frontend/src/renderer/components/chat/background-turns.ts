@@ -1,5 +1,6 @@
 import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
-import { automationOf } from "./AutomationMessage";
+import { isUnloadedAOTurn, isUsersSteer } from "../../../../../packages/shared/chat/digest-reply";
+import { automationOf, readAutomation } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
 
@@ -17,9 +18,27 @@ export const accountFailure = ({ state, usageLimit, failureCode }: Outcome) => s
 export const turnUpdates = (items: readonly ConversationItem[], carried: ReadonlyMap<string, readonly WorkerUpdate[]>) =>
 	items.flatMap((item) => [...workerUpdatesOf(item), ...(carried.get(item.id) ?? [])]);
 
+const isSteerActivity = (item: ConversationItem): item is ConversationActivity => item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId;
+
+const isUsersWords = (item: ConversationItem) =>
+	isUserQueuePrompt(item) || relayedVia(item) !== null || (item.kind === "activity" && isSteer(item) && isUsersSteer(item.detail ?? {}));
+
+function isFeedbackSteer(item: ConversationItem): boolean {
+	if (!isSteerActivity(item)) return false;
+	if (item.detail?.senderLabel === CLOUD_PULL_REQUEST_SENDER || item.detail?.pullRequestEvent) return true;
+	const automation = readAutomation(item.detail?.text ?? "");
+	return automation !== null && "pr" in automation;
+}
+
 const isYours = (item: ConversationItem) =>
-	isUserQueuePrompt(item) || relayedVia(item) !== null ||
-	(item.kind === "activity" && ((isSteer(item) && !item.detail?.senderSessionId) || item.activityKind === "approval" || item.activityKind === "user_input"));
+	isUsersWords(item) || isFeedbackSteer(item) ||
+	(item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input"));
+
+export const userTurnIds = (items: readonly ConversationItem[], turns: readonly { id: string; hasHumanPrompt?: boolean }[] = []): ReadonlySet<string> =>
+	new Set([
+		...items.flatMap((item) => (item.turnId && isUsersWords(item) ? [item.turnId] : [])),
+		...turns.flatMap((turn) => (turn.hasHumanPrompt ? [turn.id] : [])),
+	]);
 
 /**
  * Whether a turn the orchestrator settled stays in view or folds into the
@@ -90,13 +109,15 @@ export function isDaemonLead(lead: ConversationItem | undefined): boolean {
  * opening message: a bot chat hides AO's prompts, which would otherwise make a
  * wake turn read as the user's.
  */
-export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<string> {
+export function daemonTurnIds(items: readonly ConversationItem[], loaded?: Pick<ConversationSnapshot, "turns" | "hasMoreBefore">): ReadonlySet<string> {
+	const prompted = new Set(items.flatMap((item) => (item.kind === "message" && item.role === "user" ? [item.turnId] : [])));
+	const turns = new Map(loaded?.turns.map((turn) => [turn.id, turn]));
 	const seen = new Set<string>();
 	const daemon = new Set<string>();
 	for (const item of items) {
 		if (!item.turnId || seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
-		if (isDaemonLead(item)) daemon.add(item.turnId);
+		if (isDaemonLead(item) || (loaded && !prompted.has(item.turnId) && isUnloadedAOTurn(turns.get(item.turnId), loaded.hasMoreBefore))) daemon.add(item.turnId);
 	}
 	return daemon;
 }

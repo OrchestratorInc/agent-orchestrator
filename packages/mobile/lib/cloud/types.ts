@@ -80,6 +80,7 @@ export type CloudProject = {
 	standalone?: boolean;
 	/** A standalone agent's own project: its owner's one worker, with no orchestrator. Only its owner lists it. */
 	standaloneAgent?: boolean;
+	orchestratorMode?: "v1" | "v2";
 	config: CloudProjectConfig;
 	createdAt: string;
 	updatedAt: string;

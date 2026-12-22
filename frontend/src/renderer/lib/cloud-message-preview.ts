@@ -4,7 +4,7 @@ import type { PreviewableMessage } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
 
 /** The events a Cloud chat's preview is read from. */
-export const CLOUD_PREVIEW_EVENT_TYPES = ["chat.user_message", "chat.assistant_delta", "chat.activity", "chat.turn_interrupted"];
+export const CLOUD_PREVIEW_EVENT_TYPES = ["chat.user_message", "chat.assistant_delta", "chat.activity", "chat.turn_interrupted", "chat.turn_steered"];
 /** The events that say what started a turn, and whether it was taken back. */
 export const CLOUD_PROMPT_EVENT_TYPES = ["chat.user_message", "chat.turn_interrupted"];
 
@@ -48,11 +48,13 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 	const replies = new Map<string, PreviewableMessage>();
 	const lead = new Map<string, boolean>();
 	const deleted = new Set<string>();
+	const steered = new Set<string>();
 	for (const event of events) {
 		const payload = payloadOf(event);
 		const turnId = str(payload.turnId);
 		if (event.type === "chat.user_message" && !lead.has(turnId)) lead.set(turnId, opensWake(event));
 		if (event.type === "chat.turn_interrupted" && payload.reason === "deleted" && turnId) deleted.add(turnId);
+		if (event.type === "chat.turn_steered" && payload.origin !== "automation" && turnId) steered.add(turnId);
 	}
 	for (const event of events) {
 		const payload = payloadOf(event);
@@ -61,19 +63,22 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 		const at = { createdAt: event.createdAt, sequence: event.sequence };
 		if (event.type === "chat.user_message") {
 			const origin = payload.origin === "automation" ? "automation" : "human";
-			messages.push({ role: "user", origin, text: str(payload.displayText) || str(payload.text), ...at });
+			messages.push({ role: "user", origin, text: str(payload.displayText) || str(payload.text), turnId, ...at });
+		} else if (event.type === "chat.turn_steered") {
+			for (const key of replies.keys()) if (key.startsWith(`${turnId}:`)) replies.delete(key);
 		} else if (event.type === "chat.activity") {
 			const detail = ((payload.activity as Record<string, unknown> | undefined)?.detail ?? {}) as Record<string, unknown>;
 			const told = detail.event === "orchestrator_message" ? detail.orchestratorMessage as Record<string, unknown> | undefined : undefined;
-			if (told) messages.push({ role: "assistant", origin: "provider", text: str(told.text), ...at });
-		} else if (event.type === "chat.assistant_delta" && !(hideWakes && lead.get(turnId) !== false)) {
+			const lines = told?.kind === "digest" && Array.isArray(told.items) ? told.items.map(str).filter(Boolean).join("\n\n") : "";
+			if (told) messages.push({ role: "assistant", origin: "provider", text: lines || str(told.text), ...at });
+		} else if (event.type === "chat.assistant_delta" && !(hideWakes && lead.get(turnId) !== false && !steered.has(turnId))) {
 			const key = `${turnId || event.sequence}:${str(payload.itemId)}`;
 			const reply = replies.get(key);
 			if (reply) {
 				reply.text += str(payload.text);
 				continue;
 			}
-			const started: PreviewableMessage = { role: "assistant", origin: "provider", text: str(payload.text), ...at };
+			const started: PreviewableMessage = { role: "assistant", origin: "provider", text: str(payload.text), turnId, ...(steered.has(turnId) ? { inSteeredTurn: true } : {}), ...at };
 			replies.set(key, started);
 			messages.push(started);
 		}
