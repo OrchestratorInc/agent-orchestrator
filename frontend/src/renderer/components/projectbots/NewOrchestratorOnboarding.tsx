@@ -146,7 +146,7 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
 					className="flex h-16 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-10 w-11" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-10 w-11 max-w-full" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
