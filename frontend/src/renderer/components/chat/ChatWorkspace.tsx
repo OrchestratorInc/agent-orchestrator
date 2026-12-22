@@ -18,14 +18,14 @@ import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudAttachmentReference } from "../../lib/cloud-attachments";
+import { cloudAttachmentReference, splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
-import { useSubagentSessions } from "../../hooks/useSubagentSessions";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { useTabListTabStop } from "../../hooks/useTabListTabStop";
 /**
@@ -246,7 +246,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, shownWakeItems, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, daemonTurnIds, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -2004,6 +2004,7 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	const takesCloudFiles = Boolean(cloudAttachments);
 	const steer = useCallback(
 		async (
 			text: string,
@@ -2021,7 +2022,8 @@ function ChatWorkspaceContent({
 			const carried = recoverOnly ? readCarriedByMessage()[id]?.carried ?? null : carryComments(sessionId, text, id);
 			// A recovery sends what its first attempt did: the daemon ignores it, and Cloud sends it again.
 			const steerText = carried ? carried.text : text;
-			const target = recoverOnly ? undefined : steerEchoTarget();
+			// A Cloud steer with files goes through the queue, which shows it.
+			const target = recoverOnly || (takesCloudFiles && splitCloudAttachmentReferences(text).attachmentIds.length) ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
 					...current.filter((echo) => echo.clientMessageId !== id),
@@ -2076,6 +2078,7 @@ function ChatWorkspaceContent({
 						echo.clientMessageId === steeredId && echo.acceptedAfterSequence === undefined ? { ...echo, acceptedAfterSequence } : echo));
 					// The turn took the steer: bring the reader to it.
 					if (target) setComposerSends((count) => count + 1);
+					if (outcome?.status === "accepted" && outcome.queuedTurnId) void promoteQueuedTurn(outcome.queuedTurnId);
 					await cancelOpenQuestion(openQuestion);
 				}
 				return outcome;
@@ -2085,7 +2088,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerSessionId, takesCloudFiles],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -2570,7 +2573,7 @@ function ChatWorkspaceContent({
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const canSteerQueuedMessage =
-		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
+		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running" && !stoppingTurn;
 	// A failure the host recorded shows until the person retries; one this view saw first
 	// (a refused request) shows over it.
 	const queuedSteerFailures = useMemo(
@@ -9038,7 +9041,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 		// that ended before it answered keeps it until the next turn, since that line is where
 		// the chat says so, and then lets the turn go.
 		const spawnWaiting = waitingSpawns(group.items.flatMap((item) => spawnedWorker(item) ?? []), spawnedSessionIds(group.items), index, endedSpawns).length > 0;
-		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried) : "yours";
+		const judged = outcome && !teamWorking && !spawnWaiting ? turnStanding(group.items, outcome, index, carried, group.plan) : "yours";
 		const standing = !group.turnId || !queued?.has(group.turnId) ? judged : judged === "background" ? "waiting" : "yours";
 		if (standing !== "background" && standing !== "waiting" && standing !== "failed") {
 			close();
@@ -9342,7 +9345,7 @@ const NO_REPORTS: ReadonlyMap<string, SessionReport> = new Map();
 
 /** Reads the chat's subagent sessions. Mounted only for a chat that has some, or history that may. */
 function SubagentSessionsSource({ sessionId, onSessions }: { sessionId: string; onSessions: (sessions: ReadonlyMap<string, SubagentSession>) => void }) {
-	const sessions = useSubagentSessions(sessionId, useContext(ChatHostId));
+	const sessions = useContext(SubagentSourceContext).useSessions(sessionId, useContext(ChatHostId));
 	useEffect(() => onSessions(sessions), [onSessions, sessions]);
 	return null;
 }
@@ -9987,6 +9990,10 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			continue;
 		}
 		if (turn.state === "running" || turn.state === "queued" || turn.state === "cancelled") continue;
+		const stoppedBeforeStart = turn.state === "interrupted" && !turn.startedAt;
+		if (stoppedBeforeStart && !turn.notRun && !turn.sessionEnded && !turn.stoppedBy && !turn.errorMessage &&
+			group.items.every((item) => item.kind === "message" && item.role === "user" &&
+				item.origin === "automation" && !item.continuation && !isUserQueuePrompt(item))) continue;
 		group.rollbackable = Boolean(turn.providerTurnId);
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
@@ -9996,7 +10003,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.
-			durationMs: turn.notRun || (turn.state === "interrupted" && !turn.startedAt) ? undefined : settledTurnDuration(turn),
+			durationMs: turn.notRun || stoppedBeforeStart ? undefined : settledTurnDuration(turn),
 			error: turn.errorMessage || (turn.state === "failed"
 				? [...group.items].reverse().find(
 					(item): item is ConversationActivity => item.kind === "activity" && item.activityKind === "error",
@@ -10046,39 +10053,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
-}
-
-/**
- * What a turn planned, out of a list the agent keeps across turns.
- *
- * Claude re-sends its whole task list into every turn that touches it, so a new
- * prompt's list opens with the steps the last prompt already finished. Those are
- * the earlier turn's work, and its own plan shows them. Each turn keeps the rest:
- * the steps it added, and any it inherited unfinished. A turn that only re-sent
- * finished steps planned nothing of its own.
- *
- * Matched by count, not by text alone: prompts reuse step names ("Print the
- * file"), and each step the earlier turn finished accounts for one copy only, so
- * a later turn's own step of the same name stays. A step the daemon marks worked
- * stays too: this turn reopened and finished it again, which the final copies
- * alone cannot show.
- */
-function turnOwnPlan(plan: ConversationPlan, previous: ConversationPlan | undefined): ConversationPlan | undefined {
-	if (!previous) return plan;
-	const finishedBefore = new Map<string, number>();
-	for (const step of previous.steps) {
-		if (step.status === "completed") finishedBefore.set(step.text, (finishedBefore.get(step.text) ?? 0) + 1);
-	}
-	if (finishedBefore.size === 0) return plan;
-	const steps = plan.steps.filter((step) => {
-		const carried = step.status === "completed" ? finishedBefore.get(step.text) ?? 0 : 0;
-		if (carried === 0) return true;
-		// The carried copy either way; a reopened one still shows.
-		finishedBefore.set(step.text, carried - 1);
-		return Boolean(step.worked);
-	});
-	if (steps.length === plan.steps.length) return plan;
-	return steps.length ? { ...plan, steps } : undefined;
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */
