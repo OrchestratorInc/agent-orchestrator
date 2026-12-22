@@ -7775,6 +7775,7 @@
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
 	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
+	"dictation.engineChanged": "받아쓰기 엔진이 변경되었습니다. 다시 시도하세요.",
 	"settings.harness.autoUpdate": "에이전트 자동 업데이트",
 	"settings.harness.autoUpdateShort": "자동 업데이트",
 	"settings.harness.autoUpdateHelp": "새 버전이 나오는 대로 이 컴퓨터에 설치합니다. 열린 세션이 있는 에이전트는 해당 세션이 끝나면 업데이트됩니다. 진행 상황은 사이드바에 표시됩니다.",

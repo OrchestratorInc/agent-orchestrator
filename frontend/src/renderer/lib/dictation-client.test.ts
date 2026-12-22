@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
+import { appI18n } from "../i18n";
 import { dictationClient } from "./dictation-client";
 
 const mocks = vi.hoisted(() => ({
@@ -116,6 +117,7 @@ it("leaves a saved language out when the selected engine detects it automaticall
 	});
 	await dictationClient.start();
 	expect(Socket.instances[0].url).not.toContain("language=");
+	expect(Socket.instances[0].url).toContain("model=phonon-2.5");
 	await dictationClient.cancel();
 });
 it("does not open a stream when the engine changes while the microphone is checked", async () => {
@@ -127,7 +129,7 @@ it("does not open a stream when the engine changes while the microphone is check
 		.mockResolvedValueOnce({
 			data: { selected: "phonon-2.5", models: [{ id: "phonon-2.5", installed: true, languageControl: false }] },
 		});
-	await expect(dictationClient.start()).rejects.toThrow("The dictation engine changed");
+	await expect(dictationClient.start()).rejects.toThrow(appI18n.t("dictation.engineChanged"));
 	expect(Socket.instances).toHaveLength(0);
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {

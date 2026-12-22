@@ -8031,6 +8031,7 @@
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",
 	"dictation.stopAfterSilenceNative": "macOS dictation decides when to stop; silence stopping applies to downloaded models.",
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
+	"dictation.engineChanged": "Le moteur de dictée a changé. Réessayez.",
 	"settings.harness.autoUpdate": "Mettre à jour les agents automatiquement",
 	"settings.harness.autoUpdateShort": "Mise à jour auto",
 	"settings.harness.autoUpdateHelp": "Installe les nouvelles versions sur cet ordinateur dès leur sortie. Les agents qui ont des sessions ouvertes se mettent à jour une fois celles-ci terminées. La progression s’affiche dans la barre latérale.",

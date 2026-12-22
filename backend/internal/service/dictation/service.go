@@ -551,8 +551,9 @@ func startCommand(language string) string {
 }
 
 // Open reserves the selected worker for one streaming recording. An empty
-// language leaves the engine's own detection in place.
-func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
+// language leaves the engine's own detection in place. A non-empty model must
+// still be the selected one, so a caller cannot start an engine it did not check.
+func (s *Service) Open(ctx context.Context, language, model string) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -574,6 +575,9 @@ func (s *Service) Open(ctx context.Context, language string) (*Session, error) {
 	m, ok := findModel(s.selected)
 	if s.closed || s.recording || s.installing != "" || s.deleting != "" {
 		return nil, ConflictError("dictation is busy")
+	}
+	if model != "" && model != s.selected {
+		return nil, ConflictError("the selected dictation model changed")
 	}
 	if !ok || !s.installed(m) {
 		return nil, errors.New("select an installed local model in Settings → Dictation")

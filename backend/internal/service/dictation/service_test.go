@@ -78,7 +78,7 @@ func TestModelsSelectionAndDeletion(t *testing.T) {
 	if err := s.Install(context.Background(), "phonon-2.5"); err == nil {
 		t.Fatal("installed during recording")
 	}
-	if _, err := s.Open(context.Background(), ""); err == nil {
+	if _, err := s.Open(context.Background(), "", ""); err == nil {
 		t.Fatal("opened second recording")
 	}
 }
@@ -285,11 +285,23 @@ func TestOpenRefusesAForcedLanguagePhononCannotHonor(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
 	installedModel(t, s, "phonon-2.5")
-	if _, err := s.Open(context.Background(), "de"); err == nil || !strings.Contains(err.Error(), "cannot be forced") {
+	if _, err := s.Open(context.Background(), "de", ""); err == nil || !strings.Contains(err.Error(), "cannot be forced") {
 		t.Fatalf("got %v", err)
 	}
 	if s.worker != nil {
 		t.Fatal("started a worker for a refused language")
+	}
+}
+
+func TestOpenRejectsAModelThatIsNoLongerSelected(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	installedModel(t, s, "phonon-2.5")
+	if _, err := s.Open(context.Background(), "", "handy-computer/whisper-small-gguf"); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("got %v", err)
+	}
+	if s.worker != nil {
+		t.Fatal("started a worker for a stale model")
 	}
 }
 
@@ -438,7 +450,7 @@ done
 	}
 	var prepared *worker
 	for attempt := range 4 {
-		session, err := s.Open(context.Background(), "")
+		session, err := s.Open(context.Background(), "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +479,7 @@ func TestOpenCanCancelWhileWorkerResets(t *testing.T) {
 	s.worker = &worker{resetting: make(chan struct{}), cancel: func() {}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := s.Open(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.Open(ctx, "", ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Open returned %v", err)
 	}
 }

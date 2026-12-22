@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
@@ -81,11 +82,12 @@ export const dictationClient = {
 		const latest = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (!latest.data || latest.data.selected !== data.selected)
-			throw new AoError("DICTATION_ENGINE_CHANGED", "The dictation engine changed. Try again.");
+			throw new AoError("DICTATION_ENGINE_CHANGED", appI18n.t("dictation.engineChanged"));
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
+		base.searchParams.set("model", data.selected);
 		// The daemon passes this to the worker's decoder; absent leaves detection automatic.
 		// An engine that detects its language refuses a forced one, so its saved choice stays out.
 		const language =
