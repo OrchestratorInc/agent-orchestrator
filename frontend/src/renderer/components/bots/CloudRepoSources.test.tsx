@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../../lib/cloud-cp";
-import { useCloudRepoSources } from "./CloudRepoSources";
+import { CloudRepoAddRow, useCloudRepoSources } from "./CloudRepoSources";
+import type { BotView } from "./bot-ops";
 
 const createGitHubRepository = vi.fn();
 const connect = vi.fn();
 const cancelConnect = vi.fn();
 let connectError: string | undefined;
 let connecting = false;
+let authorizationRequired = false;
+let repositories: { fullName: string; isPrivate: boolean }[] = [];
 
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { createGitHubRepository } }) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { chooseDirectory: async () => "/code/test" } } }));
@@ -19,7 +22,7 @@ vi.mock("../../lib/cloud-folder-upload", async (importOriginal) => ({
 	pushFolderToCreatedRepository: vi.fn(),
 }));
 vi.mock("../CloudProjectSetup", () => ({
-	useCloudGitHubAppConnection: () => ({ repositories: { data: [], refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: connecting, connect, cancelConnect, error: connectError }),
+	useCloudGitHubAppConnection: () => ({ repositories: { data: repositories, refetch: vi.fn() }, activeInstallations: [{ accountLogin: "acme" }], appConnected: true, busy: connecting, connect, cancelConnect, error: connectError, authorizationRequired }),
 	CloudGitHubConnectCard: ({ connection }: { connection: { connect: () => void } }) => <button type="button" onClick={connection.connect}>Connect repository</button>,
 	CloudGitHubConnectionStatus: ({ connection }: { connection: { error?: string; busy: boolean; cancelConnect: () => void } }) => (
 		<>
@@ -34,6 +37,7 @@ function Sources() {
 	return (
 		<>
 			<button type="button" onClick={sources.openFolder}>Open folder</button>
+			{sources.authorization}
 			{sources.element}
 		</>
 	);
@@ -50,6 +54,8 @@ describe("useCloudRepoSources", () => {
 		vi.clearAllMocks();
 		connectError = undefined;
 		connecting = false;
+		authorizationRequired = false;
+		repositories = [];
 	});
 
 	it("offers to change the GitHub App's access when it cannot create the folder's repository, as V1 Cloud does", async () => {
@@ -100,5 +106,47 @@ describe("useCloudRepoSources", () => {
 		await uploadFolder();
 		expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
 		expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+	});
+});
+
+describe("a connection whose GitHub authorization ended", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		connectError = undefined;
+		connecting = false;
+		authorizationRequired = true;
+		repositories = [{ fullName: "personal/notes", isPrivate: true }];
+	});
+
+	it("asks to authorize GitHub again even while another account's repositories are listed", async () => {
+		render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+		expect(connect).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows why authorizing failed and lets it be cancelled", async () => {
+		connectError = "GitHub did not finish connecting. Try again.";
+		connecting = true;
+		render(<Sources />);
+		expect(screen.getByText(connectError)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel connecting" }));
+		expect(cancelConnect).toHaveBeenCalledTimes(1);
+	});
+
+	it("asks for nothing while every authorization holds", () => {
+		authorizationRequired = false;
+		render(<Sources />);
+		expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+	});
+
+	it("asks in the picker that adds repositories to an orchestrator that exists", async () => {
+		const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } as unknown as BotView;
+		render(<CloudRepoAddRow bot={bot} saveRepos={vi.fn()} cloudOrgId="org-1" trigger={<button type="button">Repo</button>} />);
+		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "From GitHub" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByText("personal/notes")).toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Connect repository" }));
+		expect(connect).toHaveBeenCalledTimes(1);
 	});
 });

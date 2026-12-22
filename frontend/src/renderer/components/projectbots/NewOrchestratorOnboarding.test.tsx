@@ -15,6 +15,7 @@ const { state, navigate, create, createCloud, addRepos, startChat, prepare, upgr
 		signIn: vi.fn(),
 		granted: [] as { url: string; fullName: string; owner: string; isPrivate: boolean }[],
 		connected: true,
+		authorizationRequired: false,
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
 		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
 	},
@@ -72,6 +73,7 @@ vi.mock("../bots/CloudRepoSources", () => ({
 		busy: false,
 		progress: undefined,
 		asking: false,
+		authorization: state.authorizationRequired ? <button type="button">Authorize GitHub</button> : null,
 		element: null,
 	}),
 }));
@@ -102,6 +104,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.session = "authenticated";
 		state.granted = [];
 		state.connected = true;
+		state.authorizationRequired = false;
 		state.remote = [];
 		publishSavedRemoteHosts([]);
 		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
@@ -324,6 +327,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api"]);
 		expect(startChat).not.toHaveBeenCalled();
 		expect(create).not.toHaveBeenCalled();
+	});
+
+	it("asks to authorize GitHub again beside the repository search, only for Cloud", async () => {
+		state.features = ["orchestrators"];
+		state.authorizationRequired = true;
+		await start();
+		await next();
+		await next();
+		expect(screen.queryByRole("button", { name: "Authorize GitHub" })).toBeNull();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		expect(screen.getByRole("button", { name: "Search repositories" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Authorize GitHub" })).toBeInTheDocument();
 	});
 
 	const toReposOn = async (label: string) => {

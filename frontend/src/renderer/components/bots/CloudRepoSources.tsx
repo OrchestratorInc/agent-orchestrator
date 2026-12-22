@@ -267,9 +267,20 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 		<p role="alert" className="text-sm text-error" title={error.detail}>{error.message}</p>
 	) : null;
 
+	// A connection whose GitHub authorization ended lists none of its repositories, while the organization still
+	// counts as connected and another account's repositories may still be listed: say so, with the way back.
+	const authorization = github.authorizationRequired ? (
+		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
+			<CloudGitHubConnectCard connection={github} disabled={false} />
+			<CloudGitHubConnectionStatus connection={github} cardShown />
+		</div>
+	) : null;
+
 	return {
 		granted,
 		account,
+		/** Asks to authorize GitHub again, while a connected account's authorization has ended. */
+		authorization,
 		connected: github.appConnected,
 		connecting: github.busy,
 		connect: () => void github.connect(),
@@ -287,12 +298,13 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
  * has one, only that account's can join (every repo of an orchestrator comes
  * through one GitHub App installation).
  */
-export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, onAdd, onGiveAccess }: {
+export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, authorization, onAdd, onGiveAccess }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	granted: readonly CloudRepoChoice[];
 	existing: readonly string[];
 	account?: string;
+	authorization?: ReactNode;
 	onAdd: (urls: string[]) => Promise<unknown>;
 	onGiveAccess: () => void;
 }) {
@@ -332,6 +344,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 					<DialogTitle>{t("projectBots.cloudRepos.pickTitle")}</DialogTitle>
 					<DialogDescription>{t("projectBots.cloudRepos.pickHint")}</DialogDescription>
 				</DialogHeader>
+				{authorization}
 				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-icon-sm -translate-y-1/2 text-muted-foreground" />
 					<Input className="pl-8" value={query} placeholder={t("projectBots.cloudRepos.search")} aria-label={t("projectBots.cloudRepos.search")} onChange={(event) => setQuery(event.target.value)} />
@@ -426,6 +439,7 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				granted={sources.granted}
 				existing={existing}
 				account={sources.account}
+				authorization={sources.authorization}
 				onAdd={(urls) => saveRepos([...existing, ...urls])}
 				onGiveAccess={sources.connect}
 			/>

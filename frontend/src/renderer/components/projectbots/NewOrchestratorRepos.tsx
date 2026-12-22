@@ -694,6 +694,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							{adds}
 						</div>
 					</div>
+					{cloud && sources.authorization && !busy ? <div className="mt-2">{sources.authorization}</div> : null}
 					{cloud && sources.element && !busy ? <div className="mt-2">{sources.element}</div> : null}
 				</>
 			)}

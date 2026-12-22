@@ -102,6 +102,13 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(card()).toBeInTheDocument();
 	});
 
+	it("asks to authorize GitHub again under the question, beside the repositories still listed", () => {
+		sources.current = connected({ authorization: <button type="button">Authorize GitHub</button> });
+		render(<Harness />);
+		expect(within(card()).getByRole("combobox", { name: "Select a repository" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Authorize GitHub" }).parentElement).toHaveClass("max-w-[35rem]");
+	});
+
 	it("keeps an error under the question, at its width", () => {
 		sources.current = connected({ element: <p role="alert">That folder can't be read.</p> });
 		render(<Harness />);

@@ -723,6 +723,7 @@ function BotSetupBody({ bot, record, onRecord, sources, addRepoRef }: {
 					footerEnd={footerEnd}
 				/>
 			) : null}
+			{sources && !sources.asking && sources.authorization ? <div className="mt-2 w-full max-w-[35rem]">{sources.authorization}</div> : null}
 			{sources && !sources.asking && sources.element ? <div className="mt-2 w-full max-w-[35rem]">{sources.element}</div> : null}
 			</div>
 			{cloning.status}
