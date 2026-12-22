@@ -2032,34 +2032,60 @@ func TestChatSpawnRollsBackWhenControllerFailsToStart(t *testing.T) {
 
 func TestChatSpawnPreservesWorkspaceWhenHostRecoveryIsInconclusive(t *testing.T) {
 	startErr := fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, ports.ErrChatRecoveryInconclusive)
-	launcher := &recordingLauncher{startErr: startErr}
-	mgr, store, _ := newChatManager(t, launcher)
-	workspace := mgr.workspace.(*fakeWorkspace)
-	workspace.path = t.TempDir()
+	const prompt = "recover the shared host"
+	t.Run("prompt retained", func(t *testing.T) {
+		launcher := &recordingLauncher{startErr: startErr}
+		mgr, store, _ := newChatManager(t, launcher)
+		workspace := mgr.workspace.(*fakeWorkspace)
+		workspace.path = t.TempDir()
 
-	result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCodex,
-		Prompt:        "recover the shared host",
-		RequestedMode: domain.SessionModeChat,
+		result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+			ProjectID:     chatTestProject,
+			Kind:          domain.KindWorker,
+			Harness:       domain.HarnessCodex,
+			Prompt:        prompt,
+			RequestedMode: domain.SessionModeChat,
+		})
+		if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
+			t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
+		}
+		if workspace.destroyed != 0 {
+			t.Fatalf("destroyed workspaces = %d, want the workspace preserved", workspace.destroyed)
+		}
+		if len(launcher.queued) != 1 || launcher.queued[0] != prompt {
+			t.Fatalf("queued prompts = %q, want the opening prompt retained for retry", launcher.queued)
+		}
+		session, ok := store.sessions["mer-1"]
+		if !ok || session.IsTerminated {
+			t.Fatalf("session = %+v, present=%t; want a retryable preserved row", session, ok)
+		}
+		if session.ProvisionState != domain.SessionProvisionFailed {
+			t.Fatalf("provision state = %s, want failed", session.ProvisionState)
+		}
+		if session.Metadata.WorkspacePath != workspace.path {
+			t.Fatalf("workspace path = %q, want %q", session.Metadata.WorkspacePath, workspace.path)
+		}
 	})
-	if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || result.ID != "" {
-		t.Fatalf("spawn returned session %q and error %v, want the controller startup error only", result.ID, err)
-	}
-	if workspace.destroyed != 0 {
-		t.Fatalf("destroyed workspaces = %d, want the workspace preserved", workspace.destroyed)
-	}
-	session, ok := store.sessions["mer-1"]
-	if !ok || session.IsTerminated {
-		t.Fatalf("session = %+v, present=%t; want a retryable preserved row", session, ok)
-	}
-	if session.ProvisionState != domain.SessionProvisionFailed {
-		t.Fatalf("provision state = %s, want failed", session.ProvisionState)
-	}
-	if session.Metadata.WorkspacePath != workspace.path {
-		t.Fatalf("workspace path = %q, want %q", session.Metadata.WorkspacePath, workspace.path)
-	}
+	t.Run("prompt cannot be retained", func(t *testing.T) {
+		launcher := &recordingLauncher{startErr: startErr, queueErr: errors.New("queue unavailable")}
+		mgr, _, _ := newChatManager(t, launcher)
+		workspace := mgr.workspace.(*fakeWorkspace)
+		workspace.path = t.TempDir()
+
+		_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+			ProjectID:     chatTestProject,
+			Kind:          domain.KindWorker,
+			Harness:       domain.HarnessCodex,
+			Prompt:        prompt,
+			RequestedMode: domain.SessionModeChat,
+		})
+		if !errors.Is(err, ErrChatController) || !errors.Is(err, startErr) || !strings.Contains(err.Error(), "queue unavailable") {
+			t.Fatalf("spawn error = %v, want the start and queue failures", err)
+		}
+		if workspace.destroyed != 1 {
+			t.Fatalf("destroyed workspaces = %d, want the ordinary rollback when retry cannot keep the prompt", workspace.destroyed)
+		}
+	})
 }
 
 // Kill must close the controller, not tear down a runtime the session never had.

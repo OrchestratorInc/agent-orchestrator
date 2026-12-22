@@ -10,6 +10,10 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
+// processIdentitySkew absorbs ps' whole-second etime rounding and the command
+// latency before a recycled pid can be rejected.
+const processIdentitySkew = 3 * time.Second
+
 // processStartedAt derives pid's creation time from ps' elapsed time. Rounded
 // to the second, it is only used to reject a recycled pid whose creation is
 // later than the descriptor, so the rounding is harmless.

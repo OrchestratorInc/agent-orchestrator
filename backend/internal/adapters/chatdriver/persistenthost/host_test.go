@@ -1309,7 +1309,7 @@ func newShutdownTestPool(ctx context.Context, t *testing.T, protocol Protocol, s
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	owner := &host{ctx: ctx, listener: listener, stdin: stdin, shutdown: make(chan struct{})}
-	owner.pool = newProviderPool(owner, t.TempDir(), Descriptor{Address: listener.Addr().String(), PID: os.Getpid(), Protocol: protocol})
+	owner.pool = newProviderPool(owner, t.TempDir(), Descriptor{SessionID: "pool", Address: listener.Addr().String(), PID: os.Getpid(), Protocol: protocol})
 	t.Cleanup(owner.pool.close)
 	go func() { _ = owner.accept() }()
 	for _, id := range []string{"other", "blocked"} {

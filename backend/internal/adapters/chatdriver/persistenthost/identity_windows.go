@@ -8,6 +8,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// processIdentitySkew covers only the gap between process creation and the
+// descriptor write. GetProcessTimes is exact, so a recycled pid is rejected
+// almost immediately.
+const processIdentitySkew = time.Second
+
 // processStartedAt returns when pid was created. A handle to the process is
 // opened once; a failed open is an unverifiable identity, never a match.
 func processStartedAt(pid int) (time.Time, bool) {

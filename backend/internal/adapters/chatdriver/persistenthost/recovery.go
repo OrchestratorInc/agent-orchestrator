@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	recoveryLockName    = "host.recovery.lock"
-	hostExitTimeout     = 5 * time.Second
-	processIdentitySkew = 5 * time.Second
+	recoveryLockName = "host.recovery.lock"
+	hostExitTimeout  = 5 * time.Second
 )
 
 var (
@@ -40,6 +39,9 @@ func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActiv
 	}
 	if err := probeHostResponsive(ctx, d); err == nil {
 		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	current, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 	if err != nil || current.Token != d.Token || current.PID != d.PID {
@@ -79,6 +81,9 @@ func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActiv
 	}
 	if len(owners) > 0 {
 		return false, hostInUseError(cfg.SessionID, owners)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	if err := terminateChatHost(d.PID); err != nil && processalive.Alive(d.PID) {
 		return false, errors.Errorf("%w: stop unresponsive chat host %s: %w", ErrOwnershipInconclusive, cfg.SessionID, err)
@@ -218,13 +223,20 @@ func sharedHostOwners(dataDir string, d Descriptor) ([]string, error) {
 		}
 		id := entry.Name()
 		dir := filepath.Join(root, id)
-		lockOwner := hostLockOwner(filepath.Join(dir, "host.lock"))
+		lockOwner, lockErr := hostLockOwner(filepath.Join(dir, "host.lock"))
+		if lockErr != nil {
+			return nil, lockErr
+		}
 		desc, descErr := readDescriptorOnce(dataDir, id)
 		switch {
 		case descErr == nil && (desc.Address == d.Address || desc.PID == d.PID):
 			owners = append(owners, id)
 		case lockOwner == d.PID:
 			owners = append(owners, id)
+		case descErr != nil && !errors.Is(descErr, os.ErrNotExist):
+			// Descriptors are published by atomic rename, so an unreadable one
+			// is not a partial write: fail closed instead of assuming no owner.
+			return nil, descErr
 		}
 	}
 	slices.Sort(owners)
@@ -236,16 +248,22 @@ func hostInUseError(sessionID string, owners []string) error {
 		ErrHostInUse, sessionID, strings.Join(owners, ", "))
 }
 
-func hostLockOwner(path string) int {
+// hostLockOwner reads a lock's recorded pid. A missing file or a malformed
+// value is no owner (a crash can leave an empty lock); any other read error is
+// returned so callers fail closed.
+func hostLockOwner(path string) (int, error) {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || pid <= 0 {
-		return 0
+		return 0, nil
 	}
-	return pid
+	return pid, nil
 }
 
 func acquireRecoveryLock(dataDir, sessionID string) (func(), error) {
@@ -260,7 +278,8 @@ func acquireRecoveryLock(dataDir, sessionID string) (func(), error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
-			if owner := hostLockOwner(path); owner > 0 && processalive.Alive(owner) {
+			owner, ownerErr := hostLockOwner(path)
+			if ownerErr != nil || owner <= 0 || processalive.Alive(owner) {
 				return nil, ErrHostExists
 			}
 			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -281,7 +300,7 @@ func acquireRecoveryLock(dataDir, sessionID string) (func(), error) {
 			return nil, err
 		}
 		return func() {
-			if hostLockOwner(path) == os.Getpid() {
+			if owner, ownerErr := hostLockOwner(path); ownerErr == nil && owner == os.Getpid() {
 				_ = os.Remove(path)
 			}
 		}, nil

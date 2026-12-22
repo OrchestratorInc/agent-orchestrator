@@ -138,6 +138,15 @@ type pooledSession struct {
 	drained chan struct{}
 }
 
+// poolDataDir is where this pool's own host descriptor lives, matching the
+// directory ConnectOrStart is given for the pool.
+func (p *providerPool) poolDataDir() string {
+	if p.desc.Protocol == protocolClaudePool {
+		return filepath.Join(p.dir, "claude-servers")
+	}
+	return filepath.Join(p.dir, "codex-servers")
+}
+
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
 	p := &providerPool{
 		owner: owner, dir: dir, desc: d,
@@ -183,6 +192,13 @@ func (p *providerPool) session(req hello) (*host, error) {
 	if p.claude != nil && req.NewSession.Fingerprint == "" {
 		return nil, ErrIncompatible
 	}
+	// The same lock recovery takes before its final owner scan: either this
+	// session publishes ownership first, or recovery decides first.
+	releaseRecovery, err := acquireRecoveryLock(p.poolDataDir(), p.desc.SessionID)
+	if err != nil {
+		return nil, ErrOwnershipInconclusive
+	}
+	defer releaseRecovery()
 	unlock, err := acquireHostLock(p.dir, id)
 	if err != nil {
 		return nil, err
