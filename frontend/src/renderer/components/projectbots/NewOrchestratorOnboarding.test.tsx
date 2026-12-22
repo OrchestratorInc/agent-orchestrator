@@ -367,8 +367,9 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
-		expect(await screen.findByText("It holds other repos.")).toBeInTheDocument();
-		expect(await screen.findByText("It holds more repos.")).toBeInTheDocument();
+		expect(await screen.findByRole("img", { name: "It holds other repos." })).toBeInTheDocument();
+		expect(await screen.findByRole("img", { name: "It holds more repos." })).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
 		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "web-app"]);
 		// Cancelling the folder dialog changes nothing.
 		chooseDirectories.mockResolvedValue([]);
