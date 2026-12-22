@@ -6062,6 +6062,7 @@ type DevicePlatformStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	Phones    bool   `json:"phones,omitempty" description:"Set when only connected phones can be used: adb is installed but the emulator tools are not."`
+	CanCreate bool   `json:"canCreate,omitempty" description:"Set when opening with own can make a new simulator or emulator of this platform."`
 }
 
 // DeviceSummary is one iOS Simulator, Android Emulator or connected phone.

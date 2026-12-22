@@ -86,6 +86,9 @@ type DevicePlatformAvailability struct {
 	// the emulator tools are not, so a named phone opens while no emulator
 	// boots (Reason says what is missing for those).
 	Phones bool
+	// CanCreate is set by the device service when it can also make a new
+	// simulator or emulator of the platform for a session.
+	CanCreate bool
 }
 
 // DeviceHubEndpoint is where the stream server that fronts a provider's

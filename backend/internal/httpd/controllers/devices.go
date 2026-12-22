@@ -568,7 +568,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 		Leases:    make([]DeviceLease, 0, len(s.Leases)),
 	}
 	for _, p := range s.Platforms {
-		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones})
+		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones, CanCreate: p.CanCreate})
 	}
 	for _, d := range s.Devices {
 		out.Devices = append(out.Devices, deviceSummaryView(d))

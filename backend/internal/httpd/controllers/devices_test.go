@@ -225,6 +225,37 @@ func TestDevicesAPI_OpenRefusesADeviceAndOneOfItsOwn(t *testing.T) {
 	}
 }
 
+type makingProvider struct {
+	hubOnlyProvider
+	ports.DeviceMaker
+}
+
+func TestDevicesAPI_StatusSaysWhetherADeviceCanBeMade(t *testing.T) {
+	for _, tt := range []struct {
+		provider ports.DeviceProvider
+		want     bool
+	}{
+		{makingProvider{hubOnlyProvider: hubOnlyProvider{hub: "http://127.0.0.1:1"}}, true},
+		{hubOnlyProvider{hub: "http://127.0.0.1:1"}, false},
+	} {
+		svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: tt.provider})
+		t.Cleanup(func() { _ = svc.Shutdown() })
+		svc.SetAvailable(true)
+		srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+			httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
+		t.Cleanup(srv.Close)
+		res, err := http.Get(srv.URL + "/api/v1/devices")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if got := strings.Contains(string(body), `"canCreate":true`); got != tt.want {
+			t.Errorf("%T: canCreate = %v, want %v in %s", tt.provider, got, tt.want, body)
+		}
+	}
+}
+
 func TestDevicesAPI_OpenNeedsOptIn(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
 	svc.SetAvailable(true)

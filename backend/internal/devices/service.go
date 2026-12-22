@@ -978,7 +978,11 @@ func (s *Service) Status(ctx context.Context) Status {
 	s.mu.Lock()
 	out := Status{Available: s.Available(), Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
 	s.mu.Unlock()
-	out.Platforms = s.cfg.Provider.Platforms(ctx)
+	_, makes := s.cfg.Provider.(ports.DeviceMaker)
+	out.Platforms = slices.Clone(s.cfg.Provider.Platforms(ctx))
+	for i := range out.Platforms {
+		out.Platforms[i].CanCreate = makes && out.Platforms[i].Available
+	}
 	if out.State == SetupReady {
 		if devices, err := s.cfg.Provider.List(ctx); err == nil {
 			out.Devices = onePerPhone(devices, out.Leases)

@@ -689,3 +689,22 @@ func TestReopenWaitsForItsDeviceToSwitchOff(t *testing.T) {
 	}
 	<-ended
 }
+
+func TestStatusSaysWhichPlatformsCanMakeADevice(t *testing.T) {
+	lab := newMadeLab(t)
+	lab.p.platforms[1].Available = false
+	lab.p.platforms[1].Phones = true
+	for _, p := range lab.svc.Status(context.Background()).Platforms {
+		if want := p.Platform == ports.DevicePlatformIOS; p.CanCreate != want {
+			t.Errorf("%s CanCreate = %v, want %v", p.Platform, p.CanCreate, want)
+		}
+	}
+
+	listsOnly := newAvailable(Config{DataDir: t.TempDir(), Provider: lab.p.fakeProvider})
+	t.Cleanup(func() { _ = listsOnly.Shutdown() })
+	for _, p := range listsOnly.Status(context.Background()).Platforms {
+		if p.CanCreate {
+			t.Errorf("%s CanCreate is set for a provider that makes none", p.Platform)
+		}
+	}
+}
