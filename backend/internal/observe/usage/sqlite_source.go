@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -177,7 +178,11 @@ func (i *Ingestor) ingestSQLite(
 		if done, err := i.applyParsedChunk(ctx, source, &parsed, nil, &result, now); err != nil || done {
 			return result, err
 		}
-		if learnedModel && i.requestRepair != nil {
+		mayRehome := source.Source.Kind == domain.UsageSourceAgyConversation && source.Source.Generation > 0 &&
+			slices.ContainsFunc(parsed.Events, func(event domain.ModelUsageEvent) bool {
+				return event.BillingProviderID != ""
+			})
+		if (learnedModel || mayRehome) && i.requestRepair != nil {
 			if open, err := i.store.HasOpenUsageAttribution(ctx, source.Source.ID); err != nil || open {
 				i.requestRepair()
 			}

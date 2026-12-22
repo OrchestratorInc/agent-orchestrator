@@ -443,3 +443,37 @@ FROM model_usage_events`, source.ID, replacement.ID).Scan(&total, &preserved, &l
 		t.Fatalf("changed thinkingOutput did not stop replay: %+v", persisted.Source)
 	}
 }
+
+func TestAgyRepairsPlaceholdersRehomedAfterTheFirstReplacementChunk(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, insert := agyFixtureDB(t)
+	store, _, source := seedAgySource(t, dir, path, agyTestStepAt)
+	insert(0, agyGeneration(4242, 100, 10, 20, 0, "first", ""))
+	insert(1, agyGeneration(4242, 100, 10, 20, 0, "second", ""))
+	_, err := NewIngestor(store, IngestorConfig{}).Ingest(ctx, source.ID)
+	mustNoError(t, err)
+
+	replacementPath, replay := agyFixtureDB(t)
+	replay(0, agyGeneration(4242, 100, 10, 20, 0, "first", "gpt-test-high"))
+	replay(1, agyGeneration(4242, 100, 10, 20, 0, "second", ""))
+	replacement := replaceAgySource(t, store, source, replacementPath)
+	manager := pricing.NewManager(testPricingSnapshot(t, "0.000001"))
+	repairer := NewLegacyRepairer(store, manager, LegacyRepairerConfig{OnError: func(err error) { t.Error(err) }})
+	ingestor := NewIngestor(store, IngestorConfig{
+		Pricing: manager, SQLiteChunkRows: 1,
+		RequestAttributionRepair: func() { mustNoError(t, repairer.Run(ctx)) },
+	})
+	raw := openUsageRawDB(t, dir)
+	for chunk := 1; chunk <= 2; chunk++ {
+		_, err = ingestor.Ingest(ctx, replacement.ID)
+		mustNoError(t, err)
+		var total, priced int
+		mustNoError(t, raw.QueryRow(`SELECT count(*), count(*) FILTER (WHERE usage_source_id = ?
+    AND model_id = 'gpt-test' AND billing_provider_id = 'openai' AND estimated_cost_nanos = 122000)
+FROM model_usage_events`, replacement.ID).Scan(&total, &priced))
+		if total != 2 || priced != chunk {
+			t.Fatalf("after chunk %d got %d events, %d priced, want 2 events, %d priced", chunk, total, priced, chunk)
+		}
+	}
+}
