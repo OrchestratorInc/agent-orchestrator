@@ -181,7 +181,7 @@ export function useConnectorRequests({
 
 	const need = useCallback(() => {
 		const cfg = configRef.current;
-		if (!cfg) throw new AoError("MACHINE_NOT_CONNECTED", "This phone is not connected to the machine.");
+		if (!cfg) throw new AoError("CONNECTOR_REQUEST_HOST_UNCONNECTED", "This phone is not connected to the machine.");
 		return cfg;
 	}, []);
 
