@@ -778,6 +778,28 @@ func subagentPrompt(isolated bool) string {
 		folder + " Start subagents of your own only when the task says to."
 }
 
+func walledSystemPrompt(rules, timeZone string) string {
+	sections := []string{`## Your Task
+
+A Cloud agent started this session on its owner's computer to do one task. Do the task yourself, stay in this repository, and verify your work. The owner reads your final message in this chat, so make it complete. The Cloud agent sees this session's status and branch, not your messages.`, `## What Works Here
+
+This session is walled off from the rest of the computer.
+
+- Available: this worktree, ` + "`$TMPDIR`" + `, git for this repository, and downloads from the npm and Go registries.
+- Not available, so do not try them: the ` + "`ao`" + ` command, ` + "`gh`" + `, a browser, the screen, servers on localhost, other websites, and other files on this computer.
+
+If the task needs something that is not available, say so in your final message. Do not work around it.`, `## Git
+
+Commit your work. Push your own branch only when the task asks for it. You cannot open a pull request from here.`}
+	if rules = strings.TrimSpace(rules); rules != "" {
+		sections = append(sections, "## Project Rules\n"+rules)
+	}
+	if zone := timeZonePrompt(timeZone); zone != "" {
+		sections = append(sections, zone)
+	}
+	return strings.Join(sections, "\n\n")
+}
+
 // objectivePrompt states a V1 orchestrator's objective. Only the user edits it; the
 // file holds the current text, so an edit reaches a running session.
 func objectivePrompt(objective, file string) string {
