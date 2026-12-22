@@ -26,6 +26,8 @@ type shareDaemonFake struct {
 	records  map[string]json.RawMessage
 	requests []cloudFakeRequest
 	uploaded map[string]bool
+
+	sessionGone bool
 }
 
 func newShareDaemon(t *testing.T) *shareDaemonFake {
@@ -59,7 +61,9 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.path == "access/check":
 		write(map[string]any{"action": "session.get", "level": "read", "allowed": true})
-	case r.Method == http.MethodGet && req.path == "sessions/w1":
+	case r.Method == http.MethodDelete && req.path == "sessions/w1":
+		write(map[string]any{"ok": true, "sessionId": "w1"})
+	case r.Method == http.MethodGet && req.path == "sessions/w1" && !d.sessionGone:
 		write(map[string]any{"session": map[string]any{"id": "w1", "projectId": "p1", "artifactFiles": []map[string]any{
 			{"id": "a1", "path": "proof/index.html", "name": "index.html", "kind": "html"},
 			{"id": "a2", "path": "proof/shot.png", "name": "shot.png", "kind": "file"},

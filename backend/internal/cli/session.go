@@ -170,7 +170,9 @@ func (c *commandContext) sessionURL(ctx context.Context, id string) string {
 }
 
 type deleteSessionResponse struct {
-	SessionID string `json:"sessionId"`
+	SessionID   string        `json:"sessionId"`
+	ClosedLinks []deletedLink `json:"closedLinks,omitempty"`
+	LiveLinks   []deletedLink `json:"liveLinks,omitempty"`
 }
 
 // killSessionRequest names the AO session running the command, so the session
@@ -1072,8 +1074,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 			return err
 		}
 	}
+	var links []linkToClose
+	if opts.deleteArtifacts && !c.onCloud() {
+		var err error
+		if links, err = c.linksToClose(ctx, id); err != nil {
+			return err
+		}
+	}
 	out := cmd.OutOrStdout()
 	if !opts.yes {
+		if len(links) > 0 {
+			if _, err := fmt.Fprintf(out, "Its published links stop opening too:%s\n", listLinks(links)); err != nil {
+				return err
+			}
+		}
 		what := " and its history"
 		if opts.deleteArtifacts {
 			what = ", its history and its artifact files"
@@ -1100,11 +1114,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	if err := c.deleteJSON(ctx, apiPath("sessions/"+url.PathEscape(id), params), &res); err != nil {
 		return err
 	}
+	closed, live, liveErr := c.closeLinks(ctx, id, links)
+	res.ClosedLinks, res.LiveLinks = deletedLinks(closed), deletedLinks(live)
 	if opts.json {
-		return writeJSON(out, res)
+		return cmp.Or(writeJSON(out, res), liveErr)
 	}
-	_, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID)
-	return err
+	if _, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID); err != nil {
+		return err
+	}
+	if len(closed) > 0 {
+		if _, err := fmt.Fprintf(out, "Unpublished its links:%s\n", listLinks(closed)); err != nil {
+			return err
+		}
+	}
+	return liveErr
 }
 
 // restorePicks are the model and effort a restore relaunches on in place of

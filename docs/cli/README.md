@@ -380,6 +380,10 @@ prints the action's JSON answer, or `{"action", "done"}` when it has none.
 - `ao session delete`, `ao session cleanup`, `ao project rm` and
   `ao automation delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `ao session delete --delete-artifacts` also unpublishes the files' links. It
+  exits `5` and deletes nothing when it can't: signed out, Orchestrator Cloud out
+  of reach, or a link from another account. `--json` adds `closedLinks`, and
+  `liveLinks` with exit `1` for links that failed to close after the delete.
 - `--dry-run --json` prints the verdict as one object:
   `{action, level, grant, target, allowed, message}`.
 

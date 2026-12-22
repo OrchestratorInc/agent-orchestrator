@@ -126,7 +126,11 @@ ao artifact share proof/index.html
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
-- `unshare` unpublishes the link: it stops opening at once.
+- `unshare` unpublishes the link: it stops opening at once. It takes the link's
+  `shareId` in place of the path, also once the session is deleted.
+- `ao session delete <id> --delete-artifacts` unpublishes the session's links
+  too. It exits 5 and deletes nothing when it can't close one: tell the user to
+  sign in as the account that published it, or delete without the flag.
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.
 
