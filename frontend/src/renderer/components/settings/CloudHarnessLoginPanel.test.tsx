@@ -258,6 +258,16 @@ describe("CloudHarnessLoginPanel", () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
+	it("saves Grok's in-session sign-in without asking for a secret, after saying where the login stays", async () => {
+		cloudMocks.putUserAgentConnection.mockResolvedValue({ providerConnection: { validationState: "valid" } });
+		const { onClose } = renderPanel("grok");
+		if (!screen.queryByRole("button", { name: "Use this" })) await userEvent.click(screen.getByRole("button", { name: "Sign in in each session" }));
+		expect(screen.getByText(/stays on that session's machine/)).toBeTruthy();
+		await userEvent.click(screen.getByRole("button", { name: "Use this" }));
+		await waitFor(() => expect(onClose).toHaveBeenCalled());
+		expect(cloudMocks.putUserAgentConnection).toHaveBeenCalledWith("grok", { credentialType: "vm_login", secret: "vm-login" });
+	});
+
 	it("saves a login as another account, leaving the local login to the main process", async () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
