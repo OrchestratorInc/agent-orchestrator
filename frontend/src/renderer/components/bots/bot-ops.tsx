@@ -6,6 +6,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepositories";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { cloudPoll } from "../../lib/cloud-poll";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
@@ -170,7 +171,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			// Routines Orchestrator set up for the objective are how the orchestrator works; the user sees what they bring, not them.
 			return (data.routines ?? []).filter((routine) => !routine.objectiveManaged);
 		},
-		refetchInterval: PROJECT_ROUTINES_REFRESH_MS,
+		refetchInterval: (query) => cloudOrgId ? cloudPoll(query, PROJECT_ROUTINES_REFRESH_MS) : PROJECT_ROUTINES_REFRESH_MS,
 		retry: false,
 		// A guest can't read them, and only a V2 orchestrator has any in Cloud.
 		enabled: readRoutines && (!cloudOrgId || (!readOnly && workspace.cloudOrchestratorMode === "v2")),

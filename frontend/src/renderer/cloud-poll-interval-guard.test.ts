@@ -37,6 +37,8 @@ const ALLOWED: Record<string, string> = {
 	"hooks/useCloudArtifacts.ts#cloudArtifactAccessQueryKey": "Lease: renews artifact access shortly before it expires, about once per access lifetime.",
 	"hooks/useCloudBilling.ts#cloudBillingQueryKey": "Every 5 s only until a Checkout or Portal visit the person started completes.",
 	"hooks/useCloudReviewerConversation.ts#queryKey": "Every second only while a reviewer conversation is open: the poll stands in for a push it does not have yet.",
+	"hooks/useCloudSubagents.ts#eventsKey": "Every second only while a subagent someone is reading works or waits for an answer: the poll stands in for a push it does not have yet; 30 s otherwise.",
+	"hooks/useCloudSubagents.ts#cloudSubagentsQueryKey": "Every 2 s only while a subagent of the open chat works or waits for an answer: the poll stands in for a push it does not have yet; 30 s otherwise.",
 	"hooks/useCompute.ts#computeConnectionsQueryKey": "Every 3 s only while a compute connection an admin started is being prepared.",
 	"hooks/useProjectBot.ts#ensure-chat": "Every 2 s only while the person waits for a project chat to become ready.",
 	"hooks/useSessionInterfaceTransition.ts#sessionInterfaceTransitionQueryKey": "Budgeted backoff only while a session switches interface at the person's request.",
@@ -46,7 +48,9 @@ const ALLOWED: Record<string, string> = {
 /** `<file>#<queryKey head>` -> why a path of it reads the local daemon or a remote host, not the control plane. */
 const DAEMON_PATHS: Record<string, string> = {
 	"components/cloud-suggestions/CloudSuggestionsHost.tsx#agentRequestsQueryKey": "Reads the local daemon's agent requests; its key only names the Cloud suggestions feature.",
-	"hooks/useBotLastMessage.ts#botLastMessageQueryKey": "One query for local and Cloud bots: a local bot's chat is read from its daemon; a Cloud one goes through cloudPoll.",
+	"components/bots/bot-ops.tsx#routinesKey": "One query for local and Cloud projects: a local project's routines are read from its daemon; a Cloud one goes through cloudPoll.",
+	"hooks/useBotLastMessage.ts#queryKey": "One query for local and Cloud bots: a local bot's chat is read from its daemon; a Cloud one goes through cloudPoll.",
+	"hooks/useSessionScmSummary.ts#queryKey": "One query for local and Cloud sessions: a local session's pull requests are read from its daemon; a Cloud one goes through cloudPoll.",
 	"hooks/useSessionInterfaceTransition.ts#sessionInterfaceTransitionQueryKey": "One query for local and Cloud sessions: a local switch is read from the daemon; a Cloud one goes through cloudPoll.",
 };
 
