@@ -24,6 +24,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	devin: { light: { asset: "devin-light", source: "devin-light.svg", hash: "79f958de1f79c7b6" }, dark: { asset: "devin-dark", source: "devin-dark.svg", hash: "459b6d329bcce745" } },
 	"docker-agent": { light: { asset: "docker-agent-light", source: "docker-agent-light.svg", hash: "0fd7f9164de13672" }, dark: { asset: "docker-agent-dark", source: "docker-agent-dark.svg", hash: "67abdc0a4b48f9ad" } },
 	droid: { light: { asset: "droid-light", source: "droid-light.svg", hash: "361dcafe5144e246" }, dark: { asset: "droid-dark", source: "droid-dark.svg", hash: "c2e5adb3de41e260" } },
+	freebuff: { light: { asset: "freebuff", source: "freebuff.png", hash: "f298ad59b302337a" } },
 	fx: { light: { asset: "fx-light", source: "fx-light.svg", hash: "d0d0707fb4c19532" }, dark: { asset: "fx-dark", source: "fx-dark.svg", hash: "4f5d9af3a3ad4bd4" } },
 	gemini: { light: { asset: "gemini", source: "gemini.svg", hash: "64c14a11755e38c5" } },
 	goose: { light: { asset: "goose-light", source: "goose-light.svg", hash: "4d0758345671e7dc" }, dark: { asset: "goose-dark", source: "goose-dark.svg", hash: "e18718c45bb7598a" } },

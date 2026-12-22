@@ -27,6 +27,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	devin: { light: require("../assets/agents/devin-light.png"), dark: require("../assets/agents/devin-dark.png") },
 	"docker-agent": { light: require("../assets/agents/docker-agent-light.png"), dark: require("../assets/agents/docker-agent-dark.png") },
 	droid: { light: require("../assets/agents/droid-light.png"), dark: require("../assets/agents/droid-dark.png") },
+	freebuff: { light: require("../assets/agents/freebuff.png") },
 	fx: { light: require("../assets/agents/fx-light.png"), dark: require("../assets/agents/fx-dark.png") },
 	gemini: { light: require("../assets/agents/gemini.png") },
 	goose: { light: require("../assets/agents/goose-light.png"), dark: require("../assets/agents/goose-dark.png") },
