@@ -1180,7 +1180,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 
 	const content = (
 		<>
-				<div className={revamp ? "flex min-h-9 shrink-0 items-center justify-between gap-3 pl-3.5 pr-1 pt-1" : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
+				<div className={revamp ? cn("flex min-h-9 shrink-0 items-center justify-between gap-3 pt-1", dock ? "pl-1.5" : "pl-3.5 pr-1") : "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3"}>
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
 						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
@@ -1195,7 +1195,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 							loading={clearingAll} loadingLabel={t("settings.harness.working")}
 							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
-							size="sm"
+							size={dock ? "xs" : "sm"}
 							type="button"
 							variant="quiet"
 						>
@@ -1278,7 +1278,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
 						ref={attachList}
-						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade p-1 [--edge-fade-size:var(--space-4)]")}
+						className={cn("board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain", dock ? "flex-1" : "max-h-notification-max-height", revamp && "edge-fade [--edge-fade-size:var(--space-4)]", revamp && (dock ? "sidebar-notifications-list py-1" : "p-1"))}
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>
@@ -1469,7 +1469,7 @@ function NotificationEmpty({ icon: Icon, message }: { icon: typeof Bell; message
 }
 
 const NOTIFICATION_ROW_CLASS =
-	"group/session-row group/nav-row relative flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring";
+	"notification-row group/session-row group/nav-row relative flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring";
 
 function NotificationTitle({ children, title, highlighted, details }: {
 	children: ReactNode;

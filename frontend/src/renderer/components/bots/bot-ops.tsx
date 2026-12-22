@@ -8,6 +8,7 @@ import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQue
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
+import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 
 /**
@@ -213,6 +214,9 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 	});
 	const save = useMutation({
 		mutationFn: async (paths: string[]) => {
+			// Every new repo is tried, so one that fails leaves the others in. Nothing is removed unless they all joined.
+			const failures: RepoAddFailure[] = [];
+			let tried = 0;
 			if (cloudOrgId) {
 				const current = repos.data ?? [];
 				const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.repo;
@@ -223,15 +227,21 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 					let grants = granted.data ?? (await granted.refetch()).data ?? [];
 					for (const url of paths) {
 						if (current.some((repo) => sameRepository(sourceOf(repo), url))) continue;
-						let grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-						if (!grant) {
-							// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
-							grants = (await granted.refetch()).data ?? [];
-							grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+						tried += 1;
+						try {
+							let grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+							if (!grant) {
+								// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
+								grants = (await granted.refetch()).data ?? [];
+								grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
+							}
+							if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+							await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+						} catch (error) {
+							failures.push({ repo: url, error });
 						}
-						if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
-						await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
 					}
+					throwRepoFailures(failures, tried);
 					for (const repo of current) {
 						if (paths.some((url) => sameRepository(sourceOf(repo), url))) continue;
 						await cloudClient.removeProjectRepository(cloudOrgId, projectId, repo.name);
@@ -246,16 +256,24 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 			}
 			const client = clientForSessionHost(hostId);
 			const current = repos.data ?? [];
+			// Repos the daemon matched to a wanted folder under another spelling of its path: they stay.
+			const kept = new Set<string>();
 			const sourceOf = (repo: ProjectRepo) => repo.sourcePath || repo.relativePath;
 			try {
 				for (const path of paths) {
 					if (current.some((repo) => sourceOf(repo) === path)) continue;
-					const { error } = await client.POST("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } }, body: { path } });
-					if (error) throw error;
+					tried += 1;
+					try {
+						const { added, name } = await addProjectFolder(projectId, path, hostId);
+						if (!added && name) kept.add(name);
+					} catch (error) {
+						failures.push({ repo: path, error });
+					}
 				}
+				throwRepoFailures(failures, tried);
 				// Only repos added to the project can leave it; a scanned one is its folder's own.
 				for (const repo of current) {
-					if (paths.includes(sourceOf(repo)) || repo.origin !== "added") continue;
+					if (paths.includes(sourceOf(repo)) || kept.has(repo.name) || repo.origin !== "added") continue;
 					const { error } = await client.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name: repo.name } } });
 					if (error) throw error;
 				}

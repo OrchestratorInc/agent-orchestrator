@@ -26,7 +26,11 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
+import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
+import { spawnAttachmentPaths, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import {
+	type AgentReadiness,
+	agentReadinessQueryKeyForHost,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
@@ -377,7 +381,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		addFiles,
 		remove: removeAttachment,
 		clear: clearAttachments,
+		getAttachments,
 		toSettledPayload,
+		hasPendingWork,
 	} = useFileAttachments();
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
@@ -534,6 +540,30 @@ export function useTaskLaunch({ projectId, hostId }: {
 		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
 	);
 
+	const seedCreatedChatConversation = useCallback(
+		(sessionId: string, session: components["schemas"]["ControllersSessionView"] | undefined, input: CreateTaskInput) => {
+			if (session?.mode !== "chat") return;
+			const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+			const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+			seedDelegatedConversation(queryClient, sessionId, {
+				hostId,
+				harness: session.harness || input.agent || "",
+				text: seededText,
+				clientMessageId: input.clientRequestId,
+				createdAt: new Date().toISOString(),
+				settings: {
+					model: input.model || undefined,
+					reasoningEffort: input.effort || undefined,
+					approvalMode: input.approvalMode || undefined,
+					fastMode: input.fastMode || undefined,
+					autoCompactWindow: input.autoCompactWindow || undefined,
+				},
+			});
+			if (!hostId) refreshLocalConversationOnce(queryClient, sessionId);
+		},
+		[hostId, queryClient],
+	);
+
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -560,7 +590,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
-				await publishCreatedSession(queryClient, data.workerId, hostId);
+				seedCreatedChatConversation(data.workerId, data.session, input);
+				await publishCreatedSession(queryClient, data.workerId, hostId, data.session);
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -579,7 +610,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createStandaloneTask = useCallback(
@@ -611,6 +642,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			seedCreatedChatConversation(data.session.id, data.session, input);
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
@@ -618,7 +650,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createTask = useCallback(
@@ -1482,7 +1514,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchingPreparationRef.current = heldPreparation;
 		let submittedPreparation = heldPreparation;
 		try {
-			if (!isCloudProject && selectedAgent) {
+			const readinessCatalog = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKeyForHost(hostId)) ?? agentCatalog;
+			const cachedAgent = readinessCatalog?.agents.find((candidate) => candidate.id === selectedAgent);
+			const cachedReady = cachedAgent?.effectiveReadiness === "ready"
+				&& cachedAgent.installation.freshness !== "stale"
+				&& cachedAgent.authentication.freshness !== "stale";
+			if (!isCloudProject && selectedAgent && !cachedReady) {
 				// This check lacks the selected project's cwd and environment, so it
 				// is advisory: the project-aware launch path remains authoritative.
 				// It refreshes the readiness snapshot in the background rather than
@@ -1492,7 +1529,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					.then((readiness) => cacheAgentReadiness(queryClient, readiness, hostId))
 					.catch(() => {});
 			}
-			const attachmentPayloads = files ?? await toSettledPayload();
+			const attachmentPayloads = files ?? (getAttachments().length > 0 || hasPendingWork() ? await toSettledPayload() : []);
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
@@ -1561,14 +1598,25 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
-			// DELETE is intentionally idempotent after a successful claim. It also
-			// reclaims a preparation that resolved after this submission captured its
-			// token, instead of leaving that unused worktree until TTL expiry.
-			cancelTaskPreparation(submittedPreparation, hostId);
-			cancelTaskPreparation(preparationAfterSubmit, hostId);
+			if (submittedPreparation && sessionId !== submittedPreparation) {
+				cancelTaskPreparation(submittedPreparation, hostId);
+			}
+			if (preparationAfterSubmit && preparationAfterSubmit !== submittedPreparation && preparationAfterSubmit !== sessionId) {
+				cancelTaskPreparation(preparationAfterSubmit, hostId);
+			}
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+				setAgentDrafts((current) => {
+					const prev = current[selectedAgent];
+					if (
+						prev &&
+						prev.model === preference.model &&
+						prev.mode === preference.mode &&
+						prev.effort === preference.effort &&
+						prev.effortChosen === preference.effortChosen
+					) return current;
+					return { ...current, [selectedAgent]: preference };
+				});
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;

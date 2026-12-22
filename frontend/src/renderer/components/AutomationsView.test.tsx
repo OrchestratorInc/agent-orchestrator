@@ -80,7 +80,8 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 	labelForHost: (hostId: string) => hostId === "https://nuc.example" ? "NUC" : undefined,
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces }), useCloudProjectsQuery: () => ({ data: mocks.cloudProjects ?? (mocks.cloudProjectsLoaded ? [] : undefined) }) }));
-vi.mock("../hooks/useAgentModelsQuery", () => ({
+vi.mock("../hooks/useAgentModelsQuery", async (importOriginal) => ({
+	...await importOriginal<typeof import("../hooks/useAgentModelsQuery")>(),
 	agentModelsQueryKey: (agentId: string, projectId: string) => ["agent-models", agentId, projectId],
 	agentModelsQueryOptions: (agentId: string, projectId: string) => (mocks.lookupProjects.push(projectId), {
 		queryKey: ["agent-models", agentId, projectId],

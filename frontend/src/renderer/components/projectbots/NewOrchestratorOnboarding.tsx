@@ -4,7 +4,7 @@ import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useStartNewOrchestratorChat } from "../../hooks/useProjectBot";
+import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
@@ -106,7 +106,7 @@ function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Item value={objective.id} className={cn(ROW_CLASS, "outline-none focus-visible:ring-2 focus-visible:ring-ring/60", rowState(checked))} data-objective={objective.id}>
-			<BotMascot color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
+			<BotMascot animation="choice" color={botLookToken(objective.color, objective.character)} className="h-6 w-7 shrink-0" />
 			<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				<span className="shrink-0 text-control font-medium text-foreground">{t(objective.title)}</span>
 				<span className="truncate text-control text-muted-foreground">{t(objective.subtitle)}</span>
@@ -144,7 +144,7 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
 					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot color={botLookToken(color, character)} className="h-6 w-7" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-6 w-7" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -175,7 +175,6 @@ export function NewOrchestratorOnboarding() {
 	const createLocal = useCreateOrchestratorProject(hostId);
 	const createCloud = useCreateCloudOrchestrator(cloudOrgId);
 	const addRepos = useAddNewOrchestratorRepos(cloudOrgId, hostId);
-	const startChat = useStartNewOrchestratorChat(hostId);
 	const [step, setStep] = useState<OnboardingStep>("objective");
 	// The first step picks a template, Start from scratch to begin with; the next step edits its objective.
 	const [objectiveId, setObjectiveId] = useState<OrchestratorObjectiveId>("own");
@@ -240,11 +239,8 @@ export function NewOrchestratorOnboarding() {
 				page: true,
 				repos: picked.length ? { names: picked.map((repo) => repo.name), paths: picked.map((repo) => repo.path) } : { later: true },
 				done: true,
+				starting: true,
 			});
-			// On this computer or a self-hosted machine the pop-up stays on its last step until the chat is up,
-			// so it opens on the orchestrator, not on an empty chat still starting.
-			// A start that fails still opens it: the chat page says why and offers Retry.
-			if (!cloud) await startChat(projectId).catch(() => undefined);
 			close();
 			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId }, ...(hostId ? { search: { host: hostId } } : {}) });
 		} catch (err) {
@@ -252,7 +248,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, startChat, t]);
+	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
