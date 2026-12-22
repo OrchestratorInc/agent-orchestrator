@@ -310,6 +310,13 @@ func TestOrchestratorDefaultRunIsNotAProjectChoice(t *testing.T) {
 	want("a pick in the chat", "picked-model")
 	save("stale-model")
 	want("a stale Settings save", "picked-model")
+	if _, err := s.UpdateSessionModel(ctx, session.ID, "switched-model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSwitchedConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "switched-model"}, rec.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	want("a terminal switch", "switched-model")
 }
 
 func TestOrchestratorSelectionPreservesUnpinnedTuning(t *testing.T) {

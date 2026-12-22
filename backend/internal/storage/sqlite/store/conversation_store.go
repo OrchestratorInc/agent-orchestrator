@@ -2444,6 +2444,16 @@ func (s *Store) SetConversationSettings(
 	settings domain.ConversationSettings,
 	now time.Time,
 ) error {
+	return s.setConversationSettings(ctx, conversationID, settings, now, false)
+}
+
+// SetSwitchedConversationSettings records settings a switch chose after the
+// session itself moved to them, so the model counts as a pick.
+func (s *Store) SetSwitchedConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error {
+	return s.setConversationSettings(ctx, conversationID, settings, now, true)
+}
+
+func (s *Store) setConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time, switched bool) error {
 	_, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	return s.inTx(ctx, "set conversation settings", func(q *gen.Queries) error {
@@ -2469,7 +2479,7 @@ func (s *Store) SetConversationSettings(
 		if conversation.CurrentSessionID == nil {
 			return nil
 		}
-		return syncOrchestratorDefaults(ctx, q, *conversation.CurrentSessionID, settings.Model, false)
+		return syncOrchestratorDefaults(ctx, q, *conversation.CurrentSessionID, settings.Model, switched)
 	})
 }
 

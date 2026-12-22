@@ -260,7 +260,7 @@ func (m *Manager) clearHandoffNote(ctx context.Context, id domain.SessionID) {
 func (m *Manager) adoptTUISwitchSettings(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) {
 	store, ok := m.store.(interface {
 		ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
-		SetConversationSettings(context.Context, string, domain.ConversationSettings, time.Time) error
+		SetSwitchedConversationSettings(context.Context, string, domain.ConversationSettings, time.Time) error
 	})
 	if !ok {
 		return
@@ -278,7 +278,7 @@ func (m *Manager) adoptTUISwitchSettings(ctx context.Context, id domain.SessionI
 	if request.PermissionMode != "" {
 		settings.ApprovalMode = ports.NormalizePermissionMode(request.PermissionMode)
 	}
-	if err := store.SetConversationSettings(ctx, conversation.ID, settings, m.clock()); err != nil {
+	if err := store.SetSwitchedConversationSettings(ctx, conversation.ID, settings, m.clock()); err != nil {
 		m.logger.Warn("adopt terminal switch settings", "session", id, "error", err)
 	}
 }
