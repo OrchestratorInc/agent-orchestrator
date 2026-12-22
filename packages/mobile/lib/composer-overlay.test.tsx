@@ -88,6 +88,13 @@ describe("composer overlay over the keyboard", () => {
 			expect(attached()).toBe(true);
 		});
 
+		it("waits for the keys too when it mounts already open", () => {
+			act(() => { renderer = create(overlay(true)); });
+			expect(attached()).toBe(false);
+			act(() => { for (const listener of [...fixtures.keysShown]) listener(); });
+			expect(attached()).toBe(true);
+		});
+
 		it("still attaches when no keyboard comes, as with a hardware one", () => {
 			open();
 			act(() => { vi.advanceTimersByTime(1000); });

@@ -164,7 +164,7 @@ export function ComposerOverlay({ bottom, overKeyboard = false, keysOverlap = KE
 	// attaches it, which is the slow one: started there, the reveal had played
 	// half its course before its first frame showed, and read as a pop. Built
 	// already, it is laid out, and the fade starts on the next frame.
-	const [windowUp, setWindowUp] = useState(visible);
+	const [windowUp, setWindowUp] = useState(false);
 	const windowUpRef = useRef(windowUp);
 	windowUpRef.current = windowUp;
 	const visibleRef = useRef(visible);
