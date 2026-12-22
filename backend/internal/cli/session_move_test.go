@@ -112,6 +112,18 @@ func TestSessionMoveHandsThisDaemonTheMachineAndWaits(t *testing.T) {
 	}
 }
 
+func TestSessionMoveFindsTheProjectThereUnderTheRepositorysOldName(t *testing.T) {
+	d := &moveDaemons{there: `{"projects":[{"id":"web-b","repoKey":"github.com/acme/site","currentRepoKey":"github.com/acme/web"}]}`}
+	d.start(t)
+
+	if _, err := d.exec(t, "session", "move", "web-1", "--to", "build box"); err != nil {
+		t.Fatal(err)
+	}
+	if d.started["projectId"] != "web-b" {
+		t.Fatalf("started = %v", d.started)
+	}
+}
+
 func TestSessionMoveNamesWhatStopsIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		d    *moveDaemons

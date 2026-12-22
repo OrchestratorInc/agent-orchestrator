@@ -77,6 +77,15 @@ characters.
   a due routine waits, and comes once in the message sent on unpause.
 - Changes take effect without restarting the orchestrator.
 
+## Briefs that deliver the digest
+
+A routine with `deliversDigest: true` in the project's config, such as a morning
+brief, first sends the user their waiting background updates, then
+runs. It sends nothing extra when the digest is off or empty.
+
+`ao routine add` cannot set `deliversDigest`. Removing such a routine and adding
+it again loses the setting, so tell the user before you change one that way.
+
 ## Example
 
 ```bash

@@ -6,7 +6,9 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { CloudDesktopPanel } from "./CloudDesktopPanel";
+import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
 import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
@@ -130,7 +132,6 @@ import { aoBridge } from "../lib/bridge";
 import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { sidebarDragKey } from "../lib/tab-dock";
 import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
@@ -168,6 +169,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
 	reviews: "inspector_reviews",
 	browser: "inspector_browser",
+	desktop: "inspector_desktop",
 	device: "inspector_device",
 	sideChat: "inspector_side_chat",
 	subagents: "inspector_subagents",
@@ -187,17 +189,18 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
+	{ id: "desktop", labelKey: "inspector.desktop", icon: <Monitor aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
 	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
@@ -256,7 +259,10 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange,
 	standaloneAgent = false,
 	summaryTab,
+	cloudDesktopOffered = false,
 }: {
+	/** The control plane offers Cloud Desktop (offering.features cloud-desktop): the Desktop tab shows, and polls, only then. */
+	cloudDesktopOffered?: boolean;
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
@@ -293,7 +299,6 @@ export const SessionInspector = memo(function SessionInspector({
 	const { t } = useTranslation();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
-	const modularSidebar = useModularSidebarEnabled();
 	const hostId = hostIdProp ?? session?.hostId;
 	const uiSessionId = session ? sessionUiKey(session.id, hostId) : undefined;
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
@@ -356,7 +361,7 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [tasksReading, tasksWatchable, uiKey]);
 	useEffect(() => {
 		setTabMenuOpen(false);
-	}, [modularSidebar, setTabMenuOpen, uiSessionId]);
+	}, [setTabMenuOpen, uiSessionId]);
 	useEffect(() => {
 		if (!isInspectorVisible) setTabMenuOpen(false);
 	}, [isInspectorVisible, setTabMenuOpen]);
@@ -369,7 +374,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	// Panels dragged out to the center pane: they leave this strip, and are
 	// drawn from here into the room the center pane offers (lib/dock-panels).
-	const dockedViews = modularSidebar ? prTabState.open.flatMap((id) => panelTabView(id) ?? []) : NO_DOCKED_VIEWS;
+	const dockedViews = prTabState.open.flatMap((id) => panelTabView(id) ?? []);
 	const dockedKey = dockedViews.join("\n");
 	const dockedSet = new Set(dockedViews);
 	const dockHosts = useDockPanelHosts(uiSessionId ?? "");
@@ -520,7 +525,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = modularSidebar && session !== undefined;
+	const sidebarPRsEnabled = session !== undefined;
 	const sidebarScmSummary = useSessionScmSummary(
 		sidebarPRsEnabled ? session.id : undefined,
 		sidebarPRsEnabled,
@@ -547,7 +552,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherPRView = launcherPR
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
-	const modularBrowserTabs = modularSidebar && browserView !== undefined;
+	const modularBrowserTabs = browserView !== undefined;
 	const browserTabsRef = useRef<BrowserViewModel["tabs"]>(browserView?.tabs ?? NO_BROWSER_TABS);
 	browserTabsRef.current = browserView?.tabs ?? NO_BROWSER_TABS;
 	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string> } | null>(null);
@@ -564,7 +569,9 @@ export const SessionInspector = memo(function SessionInspector({
 		return [...browserView.tabs, { id: PENDING_BROWSER_TAB_ID, title: "", url: "", active: true }];
 	})();
 	const liveBrowserTabById = new Map(liveBrowserTabs.map((tab) => [tab.id, tab]));
-	const realActiveBrowserTabId = browserView?.activeTabId || browserView?.tabs[0]?.id;
+	const realActiveBrowserTabId = browserView?.activeTabId && liveBrowserTabById.has(browserView.activeTabId)
+		? browserView.activeTabId
+		: browserView?.tabs[0]?.id;
 	const activeBrowserTabId = hasOptimisticBrowserTab
 		? PENDING_BROWSER_TAB_ID
 		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);
@@ -595,6 +602,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
 	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
+	const cloudDesktopOn = useCloudDesktopStats(
+		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		cloudDesktopAvailable && session?.isTerminated !== true,
+	).data?.running === true;
 	// A device the session holds is running: the Device tab keeps its dot, so
 	// it shows from any tab (and on + while the tab is closed).
 	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
@@ -605,6 +618,7 @@ export const SessionInspector = memo(function SessionInspector({
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.
 		|| (entry.id === "files" && Boolean(filesView))
+		|| (entry.id === "desktop" && cloudDesktopAvailable)
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -615,6 +629,7 @@ export const SessionInspector = memo(function SessionInspector({
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
+			&& (entry.id !== "desktop" || cloudDesktopAvailable)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
@@ -631,7 +646,7 @@ export const SessionInspector = memo(function SessionInspector({
 		if (browserTabId !== undefined) {
 			return modularBrowserTabs && liveBrowserTabById.has(browserTabId) && availableViewDefs.some((entry) => entry.id === "browser");
 		}
-		return target !== "pr" && (target !== "pullRequests" || modularSidebar) && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
+		return target !== "pr" && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
 	};
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
@@ -811,9 +826,9 @@ export const SessionInspector = memo(function SessionInspector({
 	const closeTabRef = useRef(handleCloseTab);
 	closeTabRef.current = handleCloseTab;
 	useEffect(() => {
-		if (!modularSidebar || !uiSessionId) return undefined;
+		if (!uiSessionId) return undefined;
 		return registerSidebarTabCloser(uiSessionId, (target) => closeTabRef.current(target as InspectorView));
-	}, [modularSidebar, uiSessionId]);
+	}, [uiSessionId]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
@@ -838,8 +853,8 @@ export const SessionInspector = memo(function SessionInspector({
 		return {
 			...entry,
 			icon: iconOf(entry),
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
-			closable: modularSidebar,
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "desktop" && cloudDesktopOn) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			closable: true,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -856,7 +871,17 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state, prAwaitingChecks(pr));
+		const status = prQuickStatus(
+			{
+				state: pr.state,
+				ci: facts?.ci && facts.ci !== "unknown" ? facts.ci : pr.ci?.state,
+				mergeability: facts?.mergeability && facts.mergeability !== "unknown" ? facts.mergeability : pr.mergeability?.state,
+				review: facts?.review && facts.review !== "none" ? facts.review : pr.review?.decision,
+			},
+			pr.ci.checks,
+			pr.ci.state,
+			prAwaitingChecks(pr),
+		);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -869,15 +894,19 @@ export const SessionInspector = memo(function SessionInspector({
 		};
 	};
 	const buildBrowserTab = (id: InspectorView, tab: BrowserViewModel["tabs"][number]): InspectorTab => {
-		const label = browserTabLabel(tab.title, tab.url);
+		const isActiveBrowserTab = tab.id === activeBrowserTabId;
+		const pendingUrl = tab.pendingUrl ?? (isActiveBrowserTab ? browserView?.navState.pendingUrl : undefined);
+		const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+		const label = browserTabLabel(tab.title, tabUrl);
+		const tabLoading = Boolean(tab.isLoading) || (isActiveBrowserTab && Boolean(browserView?.navState.isLoading));
 		const muted = tab.muted === true;
 		const showMute = tab.remote === undefined && (muted || tab.audible === true);
 		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
 		return {
-			badge: browserUnseen && tab.id === activeBrowserTabId,
+			badge: browserUnseen && isActiveBrowserTab,
 			closable: true,
 			displayLabel: label.title,
-			icon: <BrowserTabIcon favicon={tab.favicon} />,
+			icon: <BrowserTabIcon favicon={tab.favicon} isLoading={tabLoading} />,
 			id,
 			label: label.title,
 			trailingAction: showMute ? (
@@ -901,22 +930,20 @@ export const SessionInspector = memo(function SessionInspector({
 			) : undefined,
 		};
 	};
-	const tabs: InspectorTab[] = modularSidebar
-		? openTabIds.flatMap((id) => {
-			const pr = sidebarPRFor(id);
-			if (pr) return [buildPRTab(id, pr)];
-			const browserTabId = browserTabIdFromView(id);
-			if (browserTabId !== undefined) {
-				const browserTab = liveBrowserTabById.get(browserTabId);
-				return browserTab ? [buildBrowserTab(id, browserTab)] : [];
-			}
-			const entry = availableById.get(id as InspectorPanel);
-			return entry ? [buildTab(entry)] : [];
-		})
-		: availableViewDefs.filter((entry) => entry.id !== "pr" && entry.id !== "pullRequests").map(buildTab);
+	const tabs: InspectorTab[] = openTabIds.flatMap((id) => {
+		const pr = sidebarPRFor(id);
+		if (pr) return [buildPRTab(id, pr)];
+		const browserTabId = browserTabIdFromView(id);
+		if (browserTabId !== undefined) {
+			const browserTab = liveBrowserTabById.get(browserTabId);
+			return browserTab ? [buildBrowserTab(id, browserTab)] : [];
+		}
+		const entry = availableById.get(id as InspectorPanel);
+		return entry ? [buildTab(entry)] : [];
+	});
 	// The tab shortcuts act on these tabs while the person works in the sidebar
 	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
-	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const tabShortcutsLive = Boolean(isInspectorVisible) && session !== undefined;
 	const inspectorScoped = useTabShortcutsTargetInspector();
 	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
 	tabShortcuts.current = {
@@ -968,17 +995,13 @@ export const SessionInspector = memo(function SessionInspector({
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
 	}, [inspectorScoped, tabShortcutsLive]);
-	const totalModularTabs = modularSidebar ? tabs.length : 0;
+	const totalModularTabs = tabs.length;
 	const {
 		scrollRef: modularTabScrollRef,
 		scrollToEnd: scrollModularTabsToEnd,
-	} = useTabScrollEdges([totalModularTabs, isInspectorVisible, modularSidebar]);
+	} = useTabScrollEdges([totalModularTabs, isInspectorVisible]);
 	const previousModularTabCountRef = useRef(totalModularTabs);
 	useEffect(() => {
-		if (!modularSidebar) {
-			previousModularTabCountRef.current = 0;
-			return;
-		}
 		if (totalModularTabs > previousModularTabCountRef.current) {
 			scrollModularTabsToEnd();
 		} else {
@@ -987,7 +1010,7 @@ export const SessionInspector = memo(function SessionInspector({
 				?.scrollIntoView({ block: "nearest", inline: "nearest" });
 		}
 		previousModularTabCountRef.current = totalModularTabs;
-	}, [modularSidebar, modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
+	}, [modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
 	const isMac = isMacPlatform();
 	// The person's own binding when they changed it, as the shortcut runs.
 	const keybindingOverrides = useKeybindingsStore((state) => state.overrides);
@@ -1048,18 +1071,6 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		setView(next === "pr" && launcherPRView ? launcherPRView : next);
 	};
-	const classicHeaderActions = (
-		<>
-			{isBrowserInspectorView(view) && !browserPoppedOut ? (
-				<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-			) : view === "files" && filesView ? (
-				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			) : null}
-			<div className="session-inspector__trailing flex shrink-0 items-center">
-				{view === "files" && filesView ? <div className="flex items-center gap-1" ref={setFilesActionsHost} /> : null}
-			</div>
-		</>
-	);
 	const toolbar = isBrowserInspectorView(view) && !browserPoppedOut ? (
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
@@ -1130,6 +1141,19 @@ export const SessionInspector = memo(function SessionInspector({
 				pullRequestsView={session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={(url) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url))} prs={sidebarPRs} session={session} /> : undefined}
 				browserPoppedOut={browserPoppedOut}
 				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
+				desktopView={
+					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
+						<CloudDesktopPanel
+							baseUrl={cloudBaseUrl}
+							detectedRunning={cloudDesktopOn && session.isTerminated !== true}
+							ended={session.isTerminated === true}
+							isActive={isInspectorVisible && view === "desktop"}
+							key={session.id}
+							orgId={session.cloud.orgId}
+							sessionId={session.id}
+						/>
+					) : undefined
+				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible} key={session.id} sessionId={session.id} /> : undefined}
 				computerUseView={dockedSet.has("computerUse") ? undefined : panelNodes.computerUse}
 				browserView={
@@ -1138,7 +1162,7 @@ export const SessionInspector = memo(function SessionInspector({
 							browserPoppedOut={browserPoppedOut}
 							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
-							externalTabs={modularSidebar}
+							externalTabs
 							focusUrlRequest={browserFocusUrlRequest}
 							isActive={isInspectorVisible && !browserPoppedOut && !(hasOptimisticBrowserTab && browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID)}
 							onTogglePopOut={onToggleBrowserPopOut}
@@ -1148,7 +1172,7 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
-				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
+				closeTabLabel={(tabLabel) => t("inspector.closeTab", { tab: tabLabel })}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -1158,13 +1182,12 @@ export const SessionInspector = memo(function SessionInspector({
 						</FilesTopbarHostContext.Provider>
 					) : undefined
 				}
-				headerActions={modularSidebar ? undefined : classicHeaderActions}
 				isVisible={isInspectorVisible}
-				launcherTabs={modularSidebar ? launcherTabs : undefined}
+				launcherTabs={launcherTabs}
 				loadingText={session ? undefined : t("inspector.loadingSession")}
-				addTabLabel={modularSidebar ? t("inspector.launcherAria") : undefined}
-				onCloseTab={modularSidebar ? handleCloseTab : undefined}
-				renderAddTab={modularSidebar ? (button) => (
+				addTabLabel={t("inspector.launcherAria")}
+				onCloseTab={handleCloseTab}
+				renderAddTab={(button) => (
 					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
 						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
 						{/* Marked so the shell is raised above a live Browser page while the menu is open. */}
@@ -1185,9 +1208,9 @@ export const SessionInspector = memo(function SessionInspector({
 							))}
 						</DropdownMenuContent>
 					</DropdownMenu>
-				) : undefined}
-				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
-				onTabDragStart={modularSidebar ? startSidebarTabDrag : undefined}
+				)}
+				onReorderTabs={handleReorderTabs}
+				onTabDragStart={startSidebarTabDrag}
 				onViewChange={setView}
 				prView={
 					session && activePR ? (
@@ -1206,12 +1229,12 @@ export const SessionInspector = memo(function SessionInspector({
 				}
 				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
 				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
-				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
+				tabStripRef={modularTabScrollRef}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
 					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
 				) : undefined}
-				toolbar={modularSidebar ? toolbar : undefined}
+				toolbar={toolbar}
 			/>
 			</InspectorPanelVisibleContext.Provider>
 			{dockedViews.map((docked) => {
@@ -1241,7 +1264,6 @@ export const SessionInspector = memo(function SessionInspector({
 	);
 });
 
-const NO_DOCKED_VIEWS: string[] = [];
 const NO_CANVAS_FRAMES: CanvasFrame[] = [];
 const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
 const BROWSER_TAB_PREFIX = "browser:";
@@ -2727,6 +2749,76 @@ function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, worker
 	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
 }
 
+const AUTO_REVIEW_IDLE_THRESHOLD_MS = 60_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS = 1_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS = 10_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS = 2;
+
+function idleThresholdFollowUpDelayMs(
+	lastActivityAt: string | undefined,
+	evaluatedAt: string | undefined,
+	attempt: number,
+	nowMs: number,
+	evaluatedAtObservedMs?: number,
+): number {
+	if (attempt > 0) return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+	const lastActivityMs = lastActivityAt ? Date.parse(lastActivityAt) : Number.NaN;
+	const evaluatedAtMs = evaluatedAt ? Date.parse(evaluatedAt) : Number.NaN;
+	if (Number.isFinite(lastActivityMs)) {
+		const hasEvaluatedAt = Number.isFinite(evaluatedAtMs);
+		const referenceMs = hasEvaluatedAt ? evaluatedAtMs : nowMs;
+		const elapsedMs = referenceMs - lastActivityMs;
+		if (elapsedMs >= 0 && elapsedMs < AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			const baseDelayMs = AUTO_REVIEW_IDLE_THRESHOLD_MS - elapsedMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+			const clientElapsedMs =
+				hasEvaluatedAt && evaluatedAtObservedMs !== undefined && Number.isFinite(evaluatedAtObservedMs)
+					? Math.max(0, nowMs - evaluatedAtObservedMs)
+					: 0;
+			return Math.max(0, baseDelayMs - clientElapsedMs);
+		}
+		return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+	}
+	if (Number.isFinite(evaluatedAtMs)) {
+		const remainingMs = evaluatedAtMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - nowMs;
+		if (remainingMs > 0 && remainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			return remainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+		}
+	}
+	return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+}
+
+function findMatchingReviewState(
+	pr: SessionPRSummary,
+	reviews: readonly PRReviewState[],
+): PRReviewState | undefined {
+	const byUrl = reviews.find(
+		(review) =>
+			samePRUrl(review.prUrl, pr.url) ||
+			samePRUrl(review.prUrl, pr.htmlUrl) ||
+			samePRUrl(review.prUrl, pr.mergeability?.prUrl),
+	);
+	if (byUrl) return byUrl;
+	const prRepo = prRepositoryFromUrl(pr.htmlUrl || pr.url);
+	const byNumber = reviews.filter((review) => {
+		if (review.prNumber !== pr.number) return false;
+		const reviewRepo = prRepositoryFromUrl(review.prUrl);
+		return !prRepo || !reviewRepo || prRepo.toLowerCase() === reviewRepo.toLowerCase();
+	});
+	return byNumber.length === 1 ? byNumber[0] : undefined;
+}
+
+function reviewsMismatchScmHeads(
+	reviews: readonly PRReviewState[],
+	scmPrs: readonly SessionPRSummary[],
+): boolean {
+	return scmPrs.some((pr) => {
+		if (!pr.headSha) return false;
+		const matched = findMatchingReviewState(pr, reviews);
+		if (matched) return matched.targetSha !== pr.headSha;
+		return pr.state === "open" || pr.state === "draft";
+	});
+}
+
 function ReviewsSection({
 	session,
 	hostId,
@@ -2783,15 +2875,11 @@ function LocalReviewsSection({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
+	const reviewsEnabled = hasPr || session.autoReviewEnabled === true;
 	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
-	const reviewsQuery = useQuery({
-		...sessionReviewsQueryOptions(session, hasPr || session.autoReviewEnabled === true, undefined, hostId),
-		refetchInterval: (query) => {
-			const reviews = query.state.data?.reviews ?? [];
-			if (reviews.some((review) => review.status === "running")) return 2500;
-			return session.autoReviewEnabled === true ? 10_000 : false;
-		},
-	});
+	const reviewsQuery = useQuery(
+		sessionReviewsQueryOptions(session, reviewsEnabled, undefined, hostId),
+	);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
 	const projectConfigQuery = useQuery({
@@ -2944,6 +3032,137 @@ function LocalReviewsSection({
 	const reviewStates = reviewsQuery.data?.reviews ?? [];
 	const autoReviewEnabled = session.autoReviewEnabled === true;
 	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const sessionReviewKey = [
+		session.branchState?.remoteHead ?? "",
+		...sortedPRs(session).map((pr) => `${pr.url}:${pr.state}`),
+		autoReviewEnabled ? (session.activity?.state ?? "") : "",
+	].join("\n");
+	const scmPrHeads = scmSummary.data
+		? scmSummary.data.prs
+				.filter((pr) => pr.headSha)
+				.map((pr) => `${pr.url || pr.htmlUrl || pr.number}@${pr.headSha}`)
+				.sort()
+				.join("\n")
+		: undefined;
+	const reviewRefreshBaseline = useRef({
+		ownerKey: reviewerOwnerKey,
+		enabled: reviewsEnabled,
+		sessionKey: sessionReviewKey,
+		scmPrHeads,
+	});
+	const reconciledReviewHeads = useRef("");
+	const pendingReviewRefresh = useRef(false);
+	const refetchReviews = reviewsQuery.refetch;
+	useEffect(() => {
+		const prev = reviewRefreshBaseline.current;
+		const ownerChanged = prev.ownerKey !== reviewerOwnerKey;
+		const nextScmPrHeads = ownerChanged ? scmPrHeads : (scmPrHeads ?? prev.scmPrHeads);
+		reviewRefreshBaseline.current = {
+			ownerKey: reviewerOwnerKey,
+			enabled: reviewsEnabled,
+			sessionKey: sessionReviewKey,
+			scmPrHeads: nextScmPrHeads,
+		};
+		if (ownerChanged) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+		}
+		if (!reviewsEnabled) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+			return;
+		}
+		const sessionChanged = !ownerChanged && prev.enabled && prev.sessionKey !== sessionReviewKey;
+		const scmHeadsChanged =
+			!ownerChanged &&
+			prev.enabled &&
+			scmPrHeads !== undefined &&
+			prev.scmPrHeads !== undefined &&
+			prev.scmPrHeads !== scmPrHeads;
+		const reconcileKey = scmPrHeads ? `${reviewerOwnerKey}\n${scmPrHeads}` : "";
+		if (sessionChanged || scmHeadsChanged) {
+			pendingReviewRefresh.current = true;
+		}
+		if (reviewsQuery.isFetching) return;
+		if (pendingReviewRefresh.current) {
+			pendingReviewRefresh.current = false;
+			if (reconcileKey) reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+			return;
+		}
+		if (
+			!reconcileKey ||
+			reconciledReviewHeads.current === reconcileKey ||
+			!reviewsQuery.data ||
+			!scmSummary.data
+		) {
+			return;
+		}
+		if (reviewsMismatchScmHeads(reviewsQuery.data.reviews ?? [], scmSummary.data.prs)) {
+			reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+		}
+	}, [
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.data,
+		reviewsQuery.isFetching,
+		scmPrHeads,
+		scmSummary.data,
+		sessionReviewKey,
+	]);
+	const autoReviewDecisionCode = reviewsQuery.data?.autoReviewDecision?.code;
+	const autoReviewDecisionEvaluatedAt = reviewsQuery.data?.autoReviewDecision?.evaluatedAt ?? "";
+	const lastActivityAt = session.activity?.lastActivityAt ?? "";
+	const idleThresholdFollowUp = useRef({ key: "", attempts: 0 });
+	const idleThresholdObserved = useRef<{ key: string; observedAtMs: number | undefined }>({
+		key: "",
+		observedAtMs: undefined,
+	});
+	useEffect(() => {
+		if (!reviewsEnabled || !autoReviewEnabled || autoReviewDecisionCode !== "idle_threshold_not_met") {
+			idleThresholdFollowUp.current = { key: "", attempts: 0 };
+			idleThresholdObserved.current = { key: "", observedAtMs: undefined };
+			return;
+		}
+		if (reviewsQuery.isFetching) return;
+		const nowMs = Date.now();
+		const key = `${reviewerOwnerKey}\n${lastActivityAt}`;
+		if (idleThresholdFollowUp.current.key !== key) {
+			idleThresholdFollowUp.current = { key, attempts: 0 };
+		}
+		const observedKey = autoReviewDecisionEvaluatedAt ? `${reviewerOwnerKey}\n${autoReviewDecisionEvaluatedAt}` : "";
+		if (idleThresholdObserved.current.key !== observedKey) {
+			idleThresholdObserved.current = {
+				key: observedKey,
+				observedAtMs: observedKey ? nowMs : undefined,
+			};
+		}
+		if (idleThresholdFollowUp.current.attempts >= AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS) return;
+		const delayMs = idleThresholdFollowUpDelayMs(
+			lastActivityAt,
+			autoReviewDecisionEvaluatedAt,
+			idleThresholdFollowUp.current.attempts,
+			nowMs,
+			idleThresholdObserved.current.observedAtMs,
+		);
+		const timer = window.setTimeout(() => {
+			idleThresholdFollowUp.current.attempts += 1;
+			void refetchReviews();
+		}, delayMs);
+		return () => window.clearTimeout(timer);
+	}, [
+		autoReviewDecisionCode,
+		autoReviewDecisionEvaluatedAt,
+		autoReviewEnabled,
+		lastActivityAt,
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.dataUpdatedAt,
+		reviewsQuery.isFetching,
+	]);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const openProviderPRs = prSummaries.filter((pr) => pr.state === "open" || pr.state === "draft");
 	// Review now, from the controls or a PR's reviewer list: a commit already

@@ -2,7 +2,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { isAppActive } from "../../lib/appStatePoll";
+import { isAppActive, subscribeAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
 import { type DashboardSession, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
 import { AoError } from "../../../shared/telemetry/ao-error";
@@ -581,7 +581,7 @@ function ReviewDetailContent() {
 		    to merge; otherwise the PR's next step, docked within thumb reach. */}
 		{step.kind === "reply" && replyTarget ? <ReviewReplyDock key={replyTarget.comment.key} target={replyTarget} bottomInset={insets.bottom} connected={Boolean(backend)} onSend={(body) => reply(replyTarget, body)} onClose={() => setReplyTarget(undefined)} />
 		: step.kind === "request" && pr ? merge?.canMerge && backend?.requestMerge ? <View style={[styles.mergeFooter, styles.requestFooter, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-			<RequestMerge backend={backend} sessionId={sessionId} pr={pr} refreshKey={refreshCount} />
+			<RequestMerge key={`${backend.key}:${sessionId}:${pr.url}`} backend={backend} sessionId={sessionId} pr={pr} refreshKey={refreshCount} />
 		</View> : null
 		: pr && merge && step.kind !== "reply" && step.kind !== "request" && step.kind !== "none" ? <PRNextStepDock
 			step={step}
@@ -617,12 +617,49 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 	const [requested, setRequested] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState("");
+	const mountedRef = useRef(true);
+	const issuedSeqRef = useRef(0);
+	const appliedSeqRef = useRef(0);
+	const readRef = useRef<(() => void) | undefined>(undefined);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
 	useEffect(() => {
 		let current = true;
-		const read = () => void backend.mergeRequested?.(sessionId, pr.url).then((pending) => { if (current) setRequested(pending); }, () => undefined);
-		read();
-		const timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
-		return () => { current = false; clearInterval(timer); };
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const read = () => {
+			const request = ++issuedSeqRef.current;
+			void backend.mergeRequested?.(sessionId, pr.url).then(
+				(pending) => {
+					if (!current || request <= appliedSeqRef.current) return;
+					appliedSeqRef.current = request;
+					setRequested(pending);
+				},
+				() => undefined,
+			);
+		};
+		readRef.current = read;
+		const start = () => {
+			read();
+			if (!timer) timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((active) => {
+			if (active) start();
+			else stop();
+		});
+		return () => {
+			current = false;
+			if (readRef.current === read) readRef.current = undefined;
+			stop();
+			unsubscribe();
+		};
 	}, [backend, pr.url, refreshKey, sessionId]);
 	const ask = async () => {
 		if (!backend.requestMerge || busy || requested) return;
@@ -630,12 +667,16 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 		setFailure("");
 		try {
 			await backend.requestMerge(sessionId, pr);
+			if (!mountedRef.current) return;
+			appliedSeqRef.current = ++issuedSeqRef.current;
 			haptics.success();
 			setRequested(true);
+			if (isAppActive()) readRef.current?.();
 		} catch (cause) {
+			if (!mountedRef.current) return;
 			setFailure(userFacingError(cause, `Could not ask to merge PR #${pr.number}.`));
 		} finally {
-			setBusy(false);
+			if (mountedRef.current) setBusy(false);
 		}
 	};
 	return <>

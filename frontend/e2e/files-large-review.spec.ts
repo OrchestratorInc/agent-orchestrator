@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installFakeBridge } from "./support/fake-bridge";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 import { largeReviewFiles as files, largeReviewPatch as patch } from "./support/large-review-fixture";
 
 const sessionId = "demo-working";
@@ -39,7 +39,7 @@ test("@P0 thousands of changed files stay bounded and responsive", async ({ page
 		Object.assign(window, { finishReviewHeartbeat: () => { active = false; return gaps; } });
 	});
 	const started = Date.now();
-	await inspector.getByRole("tab", { name: /Files?$/ }).click();
+	await openInspectorPanel(page, "files");
 	await expect(inspector.getByText("Files 1–96 of 5123")).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(96);
 	const openedMs = Date.now() - started;
@@ -49,6 +49,7 @@ test("@P0 thousands of changed files stay bounded and responsive", async ({ page
 	await inspector.getByRole("button", { name: "Next files", exact: true }).click();
 	await expect(inspector.getByText("Files 97–192 of 5123")).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(192);
+	await inspector.getByRole("button", { name: "Filter files", exact: true }).click();
 	await inspector.getByRole("textbox", { name: "Filter files", exact: true }).fill("file-05122.ts");
 	await expect(inspector.getByRole("button", { name: `Collapse ${files[5122].path}`, exact: true })).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(193);

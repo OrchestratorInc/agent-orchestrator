@@ -111,6 +111,8 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 	const [filters, setFilters] = useState<WorkerFilters>(NO_WORKER_FILTERS);
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const [composeFor, setComposeFor] = useState<string | null>(null);
+	// Polling can move a worker to a different group and remount its row.
+	const [drafts, setDrafts] = useState(() => new Map<string, string>());
 	const [killTarget, setKillTarget] = useState<OrchestratorChildView | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
@@ -193,12 +195,18 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 		searchRef.current?.focus();
 	};
 
-	const sendMessage = (worker: OrchestratorChildView, text: string) => {
+	const sendMessage = (worker: OrchestratorChildView, draft: string) => {
 		actions.sendMessage.mutate(
-			{ worker, text },
+			{ worker, text: draft.trim() },
 			{
 				onSuccess: () => {
-					setComposeFor(null);
+					setDrafts((current) => {
+						if (current.get(worker.id) !== draft) return current;
+						const next = new Map(current);
+						next.delete(worker.id);
+						return next;
+					});
+					setComposeFor((current) => (current === worker.id ? null : current));
 					showGlobalToast(t("inspector.workersMessageSent", { name: worker.title }), undefined, "success");
 				},
 				onError: () => showGlobalToast(t("inspector.workersMessageFailed", { name: worker.title }), undefined, "error"),
@@ -295,13 +303,15 @@ export function OrchestratorChildrenSection({ session }: { session: WorkspaceSes
 											composing={composeFor === worker.child.id}
 											density={options.density}
 											divider={index > 0}
+										draft={drafts.get(worker.child.id) ?? ""}
 											key={worker.child.id}
 											now={now}
 											onCompose={(on) => setComposeFor(on ? worker.child.id : null)}
+										onDraftChange={(draft) => setDrafts((current) => new Map(current).set(worker.child.id, draft))}
 											onFocus={() => setFocusedId(worker.child.id)}
 											onKill={() => setKillTarget(worker.child)}
 											onOpen={() => openWorker(worker.child)}
-											onSend={(text) => sendMessage(worker.child, text)}
+										onSend={(draft) => sendMessage(worker.child, draft)}
 											sending={actions.sendMessage.isPending}
 											showRepository={showRepository}
 											worker={worker}
@@ -584,10 +594,12 @@ function WorkerRow({
 	composing,
 	density,
 	divider,
+	draft,
 	now,
 	sending,
 	showRepository,
 	onCompose,
+	onDraftChange,
 	onFocus,
 	onKill,
 	onOpen,
@@ -598,19 +610,20 @@ function WorkerRow({
 	composing: boolean;
 	density: WorkerListDensity;
 	divider: boolean;
+	draft: string;
 	now: number;
 	sending: boolean;
 	showRepository: boolean;
 	onCompose: (on: boolean) => void;
+	onDraftChange: (draft: string) => void;
 	onFocus: () => void;
 	onKill: () => void;
 	onOpen: () => void;
-	onSend: (text: string) => void;
+	onSend: (draft: string) => void;
 }) {
 	const { t } = useTranslation();
 	const copy = useCopyToClipboard();
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [draft, setDraft] = useState("");
 	const { child, glyph, reason, group, since } = worker;
 	const compact = density === "compact";
 	const state = stateText(worker, t);
@@ -772,7 +785,7 @@ function WorkerRow({
 					className="flex items-center gap-1 px-2.5 pb-2 pl-7"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (draft.trim()) onSend(draft.trim());
+						if (!sending && draft.trim()) onSend(draft);
 					}}
 				>
 					<Input
@@ -781,7 +794,7 @@ function WorkerRow({
 						className="h-control-md min-w-0 flex-1"
 						data-field="compact"
 						disabled={sending}
-						onChange={(event) => setDraft(event.target.value)}
+						onChange={(event) => onDraftChange(event.target.value)}
 						onKeyDown={(event) => {
 							if (event.key === "Escape") {
 								event.preventDefault();
