@@ -8050,7 +8050,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "Celular",
-	"dictation.mobileEngineDescription": "Compartilha esta configuração de idioma e usa o reconhecedor no dispositivo do celular.",
+	"dictation.mobileEngineDescription": "Compartilha esta configura??o de idioma e usa o reconhecimento de voz do sistema do celular.",
 	"dictation.mobileEngineValue": "Reconhecedor do celular",
 	"settings.harness.autoUpdate": "Atualizar agentes automaticamente",
 	"settings.harness.autoUpdateShort": "Autoatualizar",

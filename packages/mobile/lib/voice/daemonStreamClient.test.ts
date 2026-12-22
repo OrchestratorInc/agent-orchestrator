@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
 import { dictationStreamUrl, openDaemonDictationStream } from "./daemonStreamClient";
 
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {} }));
+vi.mock("expo-secure-store", () => ({}));
+
 class FakeWebSocket {
 	static OPEN = 1;
 	static CLOSED = 3;

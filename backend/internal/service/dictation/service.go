@@ -52,11 +52,12 @@ type Model struct {
 
 // Status reports model selection and live installation/recording state.
 type Status struct {
-	Selected   string  `json:"selected"`
-	Language   string  `json:"language"`
-	Models     []Model `json:"models"`
-	Installing string  `json:"installing"`
-	Stage      string  `json:"stage"`
+	Selected           string  `json:"selected"`
+	Language           string  `json:"language"`
+	LanguageConfigured bool    `json:"languageConfigured,omitempty"`
+	Models             []Model `json:"models"`
+	Installing         string  `json:"installing"`
+	Stage              string  `json:"stage"`
 	// ProgressDone runs from 0 to ProgressTotal across the whole installation
 	// (runtime, speech engine and model together) and never goes backwards. It
 	// follows real bytes where they can be measured and eases toward the end of
@@ -176,12 +177,13 @@ type Service struct {
 	mu                                                             sync.Mutex
 	host                                                           hostEnv
 	root, selected, language, installing, deleting, stage, failure string
-	progressDone, progressTotal                          int64
-	stepFrom, stepTo                                     int64
-	cancelInstall                                        context.CancelFunc
-	installDone                                          chan struct{}
-	worker                                               *worker
-	recording, closed                                    bool
+	languageSet                                                    bool
+	progressDone, progressTotal                                    int64
+	stepFrom, stepTo                                               int64
+	cancelInstall                                                  context.CancelFunc
+	installDone                                                    chan struct{}
+	worker                                                         *worker
+	recording, closed                                              bool
 }
 
 func (s *Service) marker(m modelSpec) string {
@@ -203,6 +205,7 @@ func New(dataDir string) *Service {
 	if data, err := os.ReadFile(filepath.Join(s.root, "language")); err == nil {
 		if lang, err := validateLanguagePreference(string(data)); err == nil {
 			s.language = lang
+			s.languageSet = true
 		}
 	}
 	return s
@@ -252,7 +255,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	defer s.mu.Unlock()
 	supported, reason := platformSupport(s.host)
 	result := Status{
-		Selected: s.selected, Language: s.language, Models: []Model{}, Installing: s.installing, Stage: s.stage,
+		Selected: s.selected, Language: s.language, LanguageConfigured: s.languageSet, Models: []Model{}, Installing: s.installing, Stage: s.stage,
 		ProgressDone: s.progressDone, ProgressTotal: s.progressTotal, Error: s.failure, Recording: s.recording,
 		Platform: s.host.goos, Arch: s.host.goarch, Supported: supported, PlatformReason: reason,
 		Compute: computeFor(s.host), Loaded: s.worker != nil,
@@ -338,6 +341,16 @@ func validateLanguagePreference(language string) (string, error) {
 // SetLanguage persists the shared dictation language preference. An empty value
 // or "system" follows the client locale and leaves recognition automatic.
 func (s *Service) SetLanguage(ctx context.Context, language string) error {
+	return s.setLanguage(ctx, language, false)
+}
+
+// SetLanguageIfUnset persists a legacy preference only when no explicit choice
+// (including automatic) has been saved yet.
+func (s *Service) SetLanguageIfUnset(ctx context.Context, language string) error {
+	return s.setLanguage(ctx, language, true)
+}
+
+func (s *Service) setLanguage(ctx context.Context, language string, ifUnset bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -350,26 +363,24 @@ func (s *Service) SetLanguage(ctx context.Context, language string) error {
 	if s.closed {
 		return ConflictError("dictation is shutting down")
 	}
-	if s.language == normalized {
+	if ifUnset && s.languageSet {
+		return nil
+	}
+	if s.languageSet && s.language == normalized {
 		return nil
 	}
 	path := filepath.Join(s.root, "language")
-	if normalized == "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else {
-		if err := os.MkdirAll(s.root, 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path+".tmp", []byte(normalized), 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(path+".tmp", path); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(s.root, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", []byte(normalized), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
 	}
 	s.language = normalized
+	s.languageSet = true
 	return nil
 }
 

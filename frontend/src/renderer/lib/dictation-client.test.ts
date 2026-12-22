@@ -124,7 +124,7 @@ it("migrates legacy localStorage language to the daemon once and honors language
 		},
 	});
 	await dictationClient.start();
-	expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT" } });
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT", ifUnset: true } });
 	expect(Socket.instances[0].url).toContain("language=it-IT");
 	expect(localStorage.getItem("ao.dictation.language")).toBeNull();
 	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");

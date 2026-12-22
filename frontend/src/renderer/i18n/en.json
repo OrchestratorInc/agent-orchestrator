@@ -87,7 +87,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "Mobile",
-	"dictation.mobileEngineDescription": "Shares this language setting and uses the phone's on-device recognizer.",
+	"dictation.mobileEngineDescription": "Shares this language setting and uses the phone?s system speech recognizer.",
 	"dictation.mobileEngineValue": "Phone recognizer",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",

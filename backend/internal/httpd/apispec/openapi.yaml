@@ -31260,6 +31260,8 @@ components:
           - unload
           - language
           type: string
+        ifUnset:
+          type: boolean
         language:
           type: string
         model:
@@ -31279,6 +31281,8 @@ components:
           type: string
         language:
           type: string
+        languageConfigured:
+          type: boolean
         loaded:
           type: boolean
         models:

@@ -1,5 +1,11 @@
 import { vi } from "vitest";
 
+vi.mock("expo-speech-recognition", () => ({
+	ExpoSpeechRecognitionModule: {
+		getSupportedLocales: async () => ({ locales: [], installedLocales: [] }),
+	},
+}));
+
 // expo-symbols cannot load under node: its entry reaches expo-modules-core
 // through expo-font. `AppSymbol` is meant to sit in widely shared chrome, so it
 // is mocked once here rather than in every test that happens to render one.

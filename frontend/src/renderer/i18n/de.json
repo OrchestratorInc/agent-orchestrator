@@ -7793,7 +7793,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "Mobil",
-	"dictation.mobileEngineDescription": "Teilt diese Spracheinstellung und nutzt die lokale Spracherkennung des Telefons.",
+	"dictation.mobileEngineDescription": "Teilt diese Spracheinstellung und nutzt die Systemspracherkennung des Telefons.",
 	"dictation.mobileEngineValue": "Telefon-Erkennung",
 	"settings.harness.autoUpdate": "Agenten automatisch aktualisieren",
 	"settings.harness.autoUpdateShort": "Auto-Update",

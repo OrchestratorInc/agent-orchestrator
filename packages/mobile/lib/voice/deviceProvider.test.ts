@@ -68,7 +68,7 @@ vi.mock("expo-speech-recognition", () => ({
 	},
 }));
 
-const { createDeviceVoiceProvider, resolveRecognitionLocale, setSharedDictationLanguage, voiceLevel } = await import("./deviceProvider");
+const { createDeviceVoiceProvider, loadSupportedRecognitionLocales, resolveRecognitionLocale, setSharedDictationLanguage, voiceLevel } = await import("./deviceProvider");
 
 function harness() {
 	const onReady = vi.fn();
@@ -598,10 +598,14 @@ describe("resolveRecognitionLocale", () => {
 
 	it("passes the updated shared language to ExpoSpeechRecognitionModule.start", async () => {
 		supportedLocales = ["en-US", "it-IT"];
+		await loadSupportedRecognitionLocales();
 		setSharedDictationLanguage("it");
-		const p = createDeviceVoiceProvider();
-		await p.start(harness().cb);
-		expect(started[0]).toMatchObject({ lang: "it-IT" });
-		setSharedDictationLanguage(null);
+		try {
+			const p = createDeviceVoiceProvider();
+			await p.start(harness().cb);
+			expect(started[0]).toMatchObject({ lang: "it-IT" });
+		} finally {
+			setSharedDictationLanguage(null);
+		}
 	});
 });

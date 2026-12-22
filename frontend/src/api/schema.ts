@@ -10749,6 +10749,7 @@ export interface components {
         DictationRequest: {
             /** @enum {string} */
             action: "install" | "select" | "delete" | "cancel" | "unload" | "language";
+            ifUnset?: boolean;
             language?: string;
             model?: string;
         };
@@ -10758,6 +10759,7 @@ export interface components {
             error: string;
             installing: string;
             language: string;
+            languageConfigured?: boolean;
             loaded: boolean;
             models: components["schemas"]["DictationModel"][];
             platform: string;

@@ -5734,6 +5734,7 @@ type DictationRequest struct {
 	Action   string `json:"action" enum:"install,select,delete,cancel,unload,language"`
 	Model    string `json:"model,omitempty"`
 	Language string `json:"language,omitempty"`
+	IfUnset  bool   `json:"ifUnset,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.

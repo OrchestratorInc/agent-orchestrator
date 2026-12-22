@@ -340,8 +340,24 @@ func TestSharedLanguagePreferencePersistenceAndResolution(t *testing.T) {
 	if err := restored.SetLanguage(context.Background(), "system"); err != nil {
 		t.Fatal(err)
 	}
+	cleared := statusForTest(t, restored)
+	if cleared.Language != "" || !cleared.LanguageConfigured {
+		t.Fatalf("cleared status = (%q, %v), want (\"\", true)", cleared.Language, cleared.LanguageConfigured)
+	}
+	if err := restored.SetLanguageIfUnset(context.Background(), "de"); err != nil {
+		t.Fatal(err)
+	}
 	if got := statusForTest(t, restored).Language; got != "" {
-		t.Fatalf("cleared language = %q, want empty", got)
+		t.Fatalf("ifUnset overwrote explicit automatic choice: got %q, want empty", got)
+	}
+	if err := restored.SetLanguage(context.Background(), "fr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.SetLanguageIfUnset(context.Background(), "it"); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusForTest(t, restored).Language; got != "fr" {
+		t.Fatalf("ifUnset overwrote saved language: got %q, want fr", got)
 	}
 	for _, bad := range []string{"../etc/passwd", "en;rm", "-de", "de-", "de--DE", strings.Repeat("a", 33)} {
 		if err := restored.SetLanguage(context.Background(), bad); err == nil {

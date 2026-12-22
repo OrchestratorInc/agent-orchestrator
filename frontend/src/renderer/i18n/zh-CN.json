@@ -7775,7 +7775,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "移动端",
-	"dictation.mobileEngineDescription": "共享此语言设置，并使用手机自带的端侧语音识别器。",
+	"dictation.mobileEngineDescription": "???????????????????????",
 	"dictation.mobileEngineValue": "手机识别器",
 	"settings.harness.autoUpdate": "自动更新智能体",
 	"settings.harness.autoUpdateShort": "自动更新",

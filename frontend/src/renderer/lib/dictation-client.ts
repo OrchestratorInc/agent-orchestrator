@@ -55,11 +55,11 @@ export const dictationClient = {
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
 		const sharedLanguage = await migrateDictationLanguage(data, async (next) => {
-			const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next } });
+			const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next, ifUnset: true } });
 			return saved.error ? undefined : saved.data;
 		});
 		if (started !== generation) return;
-		const selectedModel = data.models.find((model) => model.id === data.selected);
+		const selectedModel = data.models?.find((model) => model.id === data.selected);
 		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())

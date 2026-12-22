@@ -62,11 +62,11 @@ export function dictationLanguagePreference(): string | null {
 	return normalizeStoredLanguage(read(keys.language));
 }
 
-export function syncDictationLanguageFromStatus(status: { language?: string | null } | undefined) {
+export function syncDictationLanguageFromStatus(status: { language?: string | null; languageConfigured?: boolean } | undefined) {
 	if (!status || typeof status.language !== "string") return;
 	const remote = normalizeStoredLanguage(status.language);
 	const migrated = read(keys.languageMigrated) === "1";
-	if (migrated || remote !== null) {
+	if (migrated || remote !== null || status.languageConfigured === true) {
 		write(keys.languageMigrated, "1");
 		write(keys.language, null);
 		syncedLanguage = remote;
@@ -79,8 +79,8 @@ export function syncDictationLanguageFromStatus(status: { language?: string | nu
 }
 
 export async function migrateDictationLanguage(
-	status: { language?: string | null } | undefined,
-	save: (language: string) => Promise<{ language?: string | null } | undefined>,
+	status: { language?: string | null; languageConfigured?: boolean } | undefined,
+	save: (language: string) => Promise<{ language?: string | null; languageConfigured?: boolean } | undefined>,
 ): Promise<string | null> {
 	if (!status || typeof status.language !== "string") {
 		return normalizeStoredLanguage(read(keys.language));
@@ -88,7 +88,7 @@ export async function migrateDictationLanguage(
 	const remote = normalizeStoredLanguage(status.language);
 	const migrated = read(keys.languageMigrated) === "1";
 	const legacy = migrated ? null : normalizeStoredLanguage(read(keys.language));
-	if (migrated || remote !== null || legacy === null) {
+	if (migrated || remote !== null || status.languageConfigured === true || legacy === null) {
 		write(keys.languageMigrated, "1");
 		write(keys.language, null);
 		syncedLanguage = remote;
@@ -101,7 +101,7 @@ export async function migrateDictationLanguage(
 					syncedLanguage = legacy;
 					return legacy;
 				}
-				const saved = normalizeStoredLanguage(updated.language) ?? legacy;
+				const saved = normalizeStoredLanguage(updated.language);
 				write(keys.languageMigrated, "1");
 				write(keys.language, null);
 				syncedLanguage = saved;

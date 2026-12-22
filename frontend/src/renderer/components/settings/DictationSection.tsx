@@ -72,15 +72,16 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/dictation");
 			if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", t("dictation.loadFailed"));
-			const migrated = await migrateDictationLanguage(data, async (next) => {
-				const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next } });
-				return saved.error ? undefined : saved.data;
+			let confirmed = data;
+			await migrateDictationLanguage(data, async (next) => {
+				const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next, ifUnset: true } });
+				if (saved.error || !saved.data) return undefined;
+				confirmed = saved.data;
+				return saved.data;
 			});
-			const next =
-				typeof data.language === "string" && (migrated ?? "") !== data.language ? { ...data, language: migrated ?? "" } : data;
 			// Keeps the composer's mic button in step with a download started here.
-			publishDictationStatus(next);
-			return next;
+			publishDictationStatus(confirmed);
+			return confirmed;
 		},
 		refetchInterval: 1500,
 	});

@@ -65,7 +65,11 @@ func (c *DictationController) change(w http.ResponseWriter, r *http.Request) {
 	case "unload":
 		err = c.Svc.Unload(r.Context())
 	case "language":
-		err = c.Svc.SetLanguage(r.Context(), request.Language)
+		if request.IfUnset {
+			err = c.Svc.SetLanguageIfUnset(r.Context(), request.Language)
+		} else {
+			err = c.Svc.SetLanguage(r.Context(), request.Language)
+		}
 	default:
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DICTATION_ACTION", "Unknown dictation action", nil)
 		return

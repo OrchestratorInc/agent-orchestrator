@@ -7793,7 +7793,7 @@
 	"dictation.languageUnsupported": "This engine recognizes its languages automatically. Choose a Whisper or Parakeet model to force one.",
 	"dictation.languageSummary": "{{first}} +{{count}}",
 	"dictation.mobileEngine": "모바일",
-	"dictation.mobileEngineDescription": "이 언어 설정을 공유하고 휴대전화의 온디바이스 음성 인식을 사용합니다.",
+	"dictation.mobileEngineDescription": "? ?? ??? ???? ????? ??? ?? ??? ?????.",
 	"dictation.mobileEngineValue": "휴대전화 음성 인식",
 	"settings.harness.autoUpdate": "에이전트 자동 업데이트",
 	"settings.harness.autoUpdateShort": "자동 업데이트",

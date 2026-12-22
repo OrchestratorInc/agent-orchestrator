@@ -1,9 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { request } from "../request";
-import { setSharedDictationLanguage } from "./deviceProvider";
+import { getSharedDictationLanguage, setSharedDictationLanguage } from "./deviceProvider";
 
 const LANGUAGE_CACHE_KEY = "ao.dictation.language";
+let syncVersion = 0;
+let activeHost: string | undefined;
+let pendingSave = 0;
 
 export type RemoteDictationModel = {
 	id: string;
@@ -72,9 +76,28 @@ export async function fetchDictationStatus(cfg: ServerConfig | null): Promise<Re
 	}
 }
 
-export async function saveDictationLanguage(cfg: ServerConfig, language: string | null): Promise<RemoteDictationStatus> {
-	const next = normalizePreference(language) ?? "";
-	const status = await request(
+export async function saveDictationLanguage(cfg: ServerConfig | null, language: string | null): Promise<RemoteDictationStatus | null> {
+	const version = ++syncVersion;
+	activeHost = cfg?.hostId || cfg?.host;
+	pendingSave = version;
+	try {
+		const local = normalizePreference(language);
+		setSharedDictationLanguage(local);
+		await saveCachedDictationLanguage(local);
+		if (!cfg?.host || version !== syncVersion) return null;
+		const status = await postDictationLanguage(cfg, local ?? "");
+		if (version !== syncVersion) return null;
+		const synced = typeof status.language === "string" ? normalizePreference(status.language) : local;
+		setSharedDictationLanguage(synced);
+		await saveCachedDictationLanguage(synced);
+		return version === syncVersion ? status : null;
+	} finally {
+		if (pendingSave === version) pendingSave = 0;
+	}
+}
+
+async function postDictationLanguage(cfg: ServerConfig, next: string): Promise<RemoteDictationStatus> {
+	return request(
 		`${httpBase(cfg)}/api/v1/dictation`,
 		{
 			method: "POST",
@@ -87,28 +110,33 @@ export async function saveDictationLanguage(cfg: ServerConfig, language: string 
 		},
 		async (res) => {
 			if (!res.ok) {
-				throw new Error(`Could not save dictation language (${res.status})`);
+				throw new AoError("DICTATION_LANGUAGE_SAVE_FAILED", `Could not save dictation language (${res.status})`);
 			}
 			return (await res.json()) as RemoteDictationStatus;
 		},
 	);
-	const synced = typeof status.language === "string" ? normalizePreference(status.language) : normalizePreference(next);
-	await saveCachedDictationLanguage(synced);
-	setSharedDictationLanguage(synced);
-	return status;
 }
 
 export async function syncSharedDictationLanguage(cfg: ServerConfig | null): Promise<{
 	language: string | null;
 	status: RemoteDictationStatus | null;
 }> {
+	const host = cfg?.hostId || cfg?.host;
+	if (host !== activeHost) {
+		activeHost = host;
+		syncVersion++;
+		pendingSave = 0;
+	}
+	if (pendingSave) return { language: getSharedDictationLanguage(), status: null };
+	const version = ++syncVersion;
 	const cached = await loadCachedDictationLanguage();
 	const status = await fetchDictationStatus(cfg);
+	if (version !== syncVersion) return { language: getSharedDictationLanguage(), status };
 	if (status && typeof status.language === "string") {
 		const remote = normalizePreference(status.language);
-		await saveCachedDictationLanguage(remote);
 		setSharedDictationLanguage(remote);
-		return { language: remote, status };
+		await saveCachedDictationLanguage(remote);
+		return { language: getSharedDictationLanguage(), status };
 	}
 	setSharedDictationLanguage(cached);
 	return { language: cached, status };

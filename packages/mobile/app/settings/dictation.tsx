@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { haptics } from "../../lib/haptics";
 import {
@@ -16,10 +16,8 @@ import {
 	getSharedDictationLanguage,
 	loadSupportedRecognitionLocales,
 	resolveRecognitionLocale,
-	setSharedDictationLanguage,
 } from "../../lib/voice/deviceProvider";
 import {
-	saveCachedDictationLanguage,
 	saveDictationLanguage,
 	syncSharedDictationLanguage,
 	type RemoteDictationStatus,
@@ -45,11 +43,12 @@ function deviceLocale(): string {
 
 export default function DictationSettingsScreen() {
 	const t = useTheme();
-	const { config } = useApp();
+	const { config, paired } = useApp();
 	const [supportedLocales, setSupportedLocales] = useState<string[]>([]);
 	const [sharedLanguage, setSharedLanguage] = useState<string>(() => getSharedDictationLanguage() ?? "system");
 	const [remote, setRemote] = useState<RemoteDictationStatus | null>(null);
 	const [saving, setSaving] = useState(false);
+	const savingRef = useRef(false);
 
 	useFocusEffect(
 		useCallback(() => {
@@ -95,7 +94,7 @@ export default function DictationSettingsScreen() {
 					? `This phone does not support ${sharedLanguage}; falling back to ${resolved.locale}.`
 					: `Following device locale (${resolved.locale}).`;
 
-	const desktopSummary = !config?.host
+	const desktopSummary = paired === false && !config?.host
 		? "Not paired"
 		: !remote
 			? "Unreachable — using last saved preference"
@@ -112,20 +111,19 @@ export default function DictationSettingsScreen() {
 				: "Supports on-device languages on desktop.";
 
 	async function chooseLanguage(next: string) {
-		if (saving || next === sharedLanguage) return;
-		haptics.select();
-		setSharedLanguage(next);
-		const value = next === "system" ? null : next;
-		setSharedDictationLanguage(value);
-		await saveCachedDictationLanguage(value);
-		if (!config?.host) return;
+		if (savingRef.current || next === sharedLanguage) return;
+		savingRef.current = true;
 		setSaving(true);
 		try {
+			haptics.select();
+			setSharedLanguage(next);
+			const value = next === "system" ? null : next;
 			const updated = await saveDictationLanguage(config, value);
-			setRemote(updated);
+			if (updated) setRemote(updated);
 		} catch (error) {
 			Alert.alert("Could not sync language", error instanceof Error ? error.message : "Saved on this phone only.");
 		} finally {
+			savingRef.current = false;
 			setSaving(false);
 		}
 	}

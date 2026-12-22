@@ -244,6 +244,7 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 		settleTimer?: ReturnType<typeof setTimeout>;
 	};
 	let session: Session | null = null;
+	let startGeneration = 0;
 	// Sticky once granted. Permission can only be revoked from Settings, which
 	// restarts the app, so caching it for the process lifetime is safe.
 	let granted = false;
@@ -337,9 +338,11 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 		},
 
 		async start(cb, opts) {
+			const generation = ++startGeneration;
 			if (!resolvedLang) {
 				await resolveLang();
 			}
+			if (generation !== startGeneration) return;
 			const longForm = opts?.mode === "latched";
 			// A previous recording that never settled must not leak its listeners.
 			// When there is no live session the native side is already stopped (every
@@ -524,6 +527,9 @@ export function createDeviceVoiceProvider(): VoiceProvider {
 			}, STOP_GRACE_MS);
 		},
 
-		abort: abortSession,
+		abort() {
+			startGeneration++;
+			abortSession();
+		},
 	};
 }
