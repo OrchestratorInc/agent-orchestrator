@@ -156,7 +156,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		sections = append(sections, words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn)))
 		if orchestratorID != "" {
-			sections = append(sections, words(workerOrchestratorPrompt(orchestratorID, usersOwn)))
+			sections = append(sections, words(orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
@@ -672,20 +672,6 @@ Orchestrator's built-in reviewer, an isolated reviewer agent, reviews implementa
 ` + policy + `
 
 Never spawn, or ask the orchestrator to spawn, a separate worker session to review your PR, and do not review it yourself instead. An Orchestrator approval is not a GitHub approval: it does not satisfy required reviews or branch protection, and it never authorizes merging. Do not try to approve your own PR or work around branch protection; tell the human what is still required.`
-}
-
-func workerOrchestratorPrompt(orchestratorID string, usersOwn bool) string {
-	when := "Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:"
-	if usersOwn {
-		when = "The user started this task themselves, so bring blockers and decisions to them. Message the orchestrator only when the user asks you to:"
-	}
-	return fmt.Sprintf(`## Orchestrator Agent Coordination
-
-An active orchestrator session exists for this project.
-
-`+when+`
-
-`+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
 
 // workerContainerLabelPrompt tells a worker how to make any Docker containers

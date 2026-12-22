@@ -1,5 +1,7 @@
 package orchestratorv2
 
+import "fmt"
+
 // WorkerReports is a V2 worker's "Worker Reports" section: it reports done, blocked or waiting to reportsTo. usersOwn:
 // the user started the task, so it answers them, and its reports reach the orchestrator without waking it.
 func WorkerReports(reportsTo string, usersOwn bool) string {
@@ -18,4 +20,19 @@ func WorkerReports(reportsTo string, usersOwn bool) string {
 - When the orchestrator asked you about something by a follow-up id, add ` + "`" + `--follow-up <id>` + "`" + ` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain ` + "`" + `--done` + "`" + ` report without the id.
 
 There are no progress or milestone reports: keep working until you are done or blocked. Add ` + "`" + `--pr-created <url>` + "`" + ` or ` + "`" + `--pr-reviewed <url>` + "`" + ` for a PR, and ` + "`" + `--artifact <absolute-path>` + "`" + ` for finished files the human asked for or needs to review to make a decision (run ` + "`" + `ao artifact add <path>` + "`" + ` first). The flag takes only files in the session artifact directory. Put issues and other links in the note. Details: the ` + "`" + `commands/report.md` + "`" + ` guide.`
+}
+
+// OrchestratorCoordination tells a worker how to message its orchestrator, orchestratorID.
+func OrchestratorCoordination(orchestratorID string, usersOwn bool) string {
+	when := "Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:"
+	if usersOwn {
+		when = "The user started this task themselves, so bring blockers and decisions to them. Message the orchestrator only when the user asks you to:"
+	}
+	return fmt.Sprintf(`## Orchestrator Agent Coordination
+
+An active orchestrator session exists for this project.
+
+`+when+`
+
+`+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
