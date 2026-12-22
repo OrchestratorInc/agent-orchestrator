@@ -1057,7 +1057,7 @@ func TestCloudSubagents(t *testing.T) {
 	if out, err = f.run(t, "subagent", "start", "Dig deeper", "--session", "sa1", "--json"); err != nil || !strings.Contains(out, `"parentSessionId": "sa1"`) {
 		t.Fatalf("nested start: %v %q", err, out)
 	}
-	if out, err = f.run(t, "subagent", "start", "Isolated", "--session", "s1", "--worktree"); err != nil {
+	if _, err = f.run(t, "subagent", "start", "Isolated", "--session", "s1", "--worktree"); err != nil {
 		t.Fatalf("--worktree: %v", err)
 	}
 	if sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/subagents"); sent[0].body["worktree"] != nil || sent[len(sent)-1].body["worktree"] != true {
