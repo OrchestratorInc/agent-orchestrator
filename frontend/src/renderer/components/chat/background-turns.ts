@@ -1,4 +1,4 @@
-import { isSteer, isUserQueuePrompt, type ConversationItem } from "../../types/conversation";
+import { isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -40,29 +40,32 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator_message";
 
-const tellOf = (item: ConversationItem) =>
-	item.kind === "activity" && item.detail?.event === "orchestrator_message" && item.detail.orchestratorMessage?.kind === "tell" ? item.detail.orchestratorMessage : undefined;
+const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
+const trimmedTells = new WeakMap<ConversationActivity, ConversationActivity>();
 
 /**
- * A whole turn without what it would say twice: a tell that only repeats a
- * reply goes, and a tell that says more (a routine's results) stays in place
- * of that reply. A tell no reply of the turn matches stays as it is.
+ * A tell without what the turn's replies already say, or null when they say all
+ * of it. The daemon splits the reply into the tell's text and detail and puts
+ * routine results after them, so only the parts it opens with can repeat. Only
+ * the tell is trimmed: a held one can come from another turn, and the replies
+ * here may say more than it does.
  */
-function withoutRepeatedTells(items: readonly ConversationItem[]): readonly ConversationItem[] {
-	const repeated = new Set<ConversationItem>();
-	for (const item of items) {
-		const tell = tellOf(item);
-		const opening = squeezed(tell?.text.replace(/…$/, "") ?? "");
-		if (!tell || !opening) continue;
-		const reply = items.findLast((other) => other.kind === "message" && other.role === "assistant" && squeezed(other.text).includes(opening));
-		if (reply?.kind !== "message") continue;
-		const said = squeezed(reply.text);
-		const saysMore = (tell.detail ?? "").split(/\n{2,}/).some((part) => !said.includes(squeezed(part)));
-		repeated.add(saysMore ? reply : item);
-	}
-	return repeated.size ? items.filter((item) => !repeated.has(item)) : items;
+function tellBeyondReplies(item: ConversationItem, replies: readonly string[]): ConversationItem | null {
+	const message = item.kind === "activity" && isOrchestratorMessage(item) ? item.detail?.orchestratorMessage : undefined;
+	if (item.kind !== "activity" || message?.kind !== "tell") return item;
+	const said = (part: string) => replies.some((reply) => reply.includes(oneSpaced(part)));
+	if (!said(message.text.replace(/…$/, ""))) return item;
+	const { detail = "", ...headline } = message;
+	const parts = detail.split("\n\n");
+	const from = parts.findIndex((part) => !said(part));
+	if (from < 0) return null;
+	const text = parts.slice(from).join("\n\n");
+	const cached = trimmedTells.get(item);
+	if (cached?.detail?.orchestratorMessage?.text === text) return cached;
+	const trimmed = { ...item, detail: { ...item.detail, orchestratorMessage: { ...headline, text } } };
+	trimmedTells.set(item, trimmed);
+	return trimmed;
 }
 
 /** A message AO wrote to open a turn for the orchestrator: a wake, a report batch or a worker's message. */
@@ -97,11 +100,13 @@ export function daemonTurnIds(items: readonly ConversationItem[]): ReadonlySet<s
  * turn AO opened only the tell or digest its outcome sent the user. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
- * the user's account still shows whole, with its reply said once.
+ * the user's account still shows whole, less what its tell repeats of its reply.
  */
 export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return items;
 	if (!items.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	return withoutRepeatedTells(items);
+	const replies = items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
+	const shown = items.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
+	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;
 }
