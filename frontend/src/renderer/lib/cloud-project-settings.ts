@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { CloudCpAgentProvider, CloudCpProject, CloudCpProjectAgentConfig, CloudCpProjectSettingsRequest, CloudCpProjectTrackerIntake } from "./cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "./cloud-agents";
 
@@ -75,7 +76,7 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	}
 	if (JSON.stringify(before.reviewer) !== JSON.stringify(after.reviewer)) {
 		const harness = after.reviewer.agent;
-		if (harness === "grok") throw new Error("Grok cannot review Cloud sessions");
+		if (harness === "grok") throw new AoError("CLOUD_REVIEWER_UNSUPPORTED", "Grok cannot review Cloud sessions");
 		config.reviewers = harness === "" ? [] : [{ harness, agentConfig: after.reviewer.agentConfig }];
 	}
 	if (before.autoReview !== after.autoReview) config.autoReview = after.autoReview;
