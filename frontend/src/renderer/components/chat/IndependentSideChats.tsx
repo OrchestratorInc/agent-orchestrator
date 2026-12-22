@@ -1055,12 +1055,18 @@ export function useIndependentSideChats(
 			}
 			if (data?.snapshot) {
 				const next = data.snapshot;
-				const retained = retainedSnapshots.current.get(next.side.id)?.snapshot;
-				const continues = !next.hasMore || next.turns?.some((turn) => retained?.turns?.some((held) => held.id === turn.id));
-				// Too many turns arrived while another tab was open: keeping the old pages would hide the gap.
-				if (retained && !continues && liveSnapshotRef.current?.side.id !== next.side.id) setOlder({ sideId: next.side.id, pages: [] });
+				const shown = liveSnapshotRef.current;
+				const held = shown?.side.id === next.side.id ? shown : retainedSnapshots.current.get(next.side.id)?.snapshot;
+				const continues = !next.hasMore || next.turns?.some((turn) => held?.turns?.some((known) => known.id === turn.id));
+				// More turns arrived than one page holds: keeping the earlier ones would hide the gap.
+				if (held && !continues) {
+					olderGeneration.current++;
+					loadingOlderRef.current = false;
+					setLoadingOlder(false);
+					setOlder({ sideId: next.side.id, pages: [] });
+				}
 				setSnapshot((live) => {
-					const current = live?.side.id === next.side.id ? live : continues ? retained : undefined;
+					const current = !continues ? undefined : live?.side.id === next.side.id ? live : held;
 					if (!current) return next;
 					// The latest page moves forward as turns arrive. Retain its
 					// previously loaded tail so it cannot leave a gap above older pages.

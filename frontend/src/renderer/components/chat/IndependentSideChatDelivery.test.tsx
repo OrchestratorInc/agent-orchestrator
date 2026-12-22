@@ -531,9 +531,10 @@ describe("side panel navigation and recovery", () => {
 	});
 
 	it.each([
-		["keeps", "latest", true],
-		["drops, rather than hide a gap in,", "much-later", false],
-	])("%s history loaded in a tab when it is chosen again", async (_name, newest, kept) => {
+		["keeps loaded history when a tab is chosen again", "latest", true, true],
+		["drops loaded history a returning tab cannot join without a gap", "much-later", true, false],
+		["drops loaded history the open tab cannot join without a gap", "much-later", false, false],
+	])("%s", async (_name, newest, leaves, kept) => {
 		const normalGet = get.getMockImplementation()!;
 		let latest = "latest";
 		const page = (id: string, name: string, second: number, hasMore: boolean) => ({ data: { snapshot: {
@@ -549,17 +550,21 @@ describe("side panel navigation and recovery", () => {
 		await act(async () => { render(<SidePanelHarness />); });
 		await userEvent.click(await screen.findByRole("button", { name: "Load earlier messages" }));
 		await screen.findByText("older answer side");
-		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
-		await screen.findByText("latest answer other");
-		expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+		if (leaves) {
+			await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+			await screen.findByText("latest answer other");
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+		}
 		latest = newest;
 		const reads = get.mock.calls.length;
-		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		if (leaves) await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		else act(() => { document.dispatchEvent(new Event("visibilitychange")); });
 		await waitFor(() => expect(get.mock.calls.slice(reads).some(([path]) => path.endsWith("/{sideId}"))).toBe(true));
 		await screen.findByText(`${newest} answer side`);
 		if (kept) expect(screen.getByText("older answer side")).toBeInTheDocument();
 		else {
 			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 		}
 	});
