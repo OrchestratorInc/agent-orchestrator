@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -71,6 +72,8 @@ type Service struct {
 	log   *slog.Logger
 	now   func() time.Time
 	wake  chan struct{}
+	// settling keeps a mention to one final outcome.
+	settling sync.Mutex
 
 	deliveryTimeout time.Duration
 }
@@ -203,8 +206,7 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		failure := "Your message did not reach " + mention.TargetName + ". Send it again."
 		if err == nil {
 			relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
-			err = s.chat.RelaySharedChatTurn(relay, mention.TargetSessionID, sharedText(mention, plan.mentions, text),
-				deliveryID(mention), mention.OriginName)
+			err = s.relay(relay, mention, sharedText(mention, plan.mentions, text))
 			if errors.Is(relay.Err(), context.DeadlineExceeded) {
 				failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
 			}
@@ -220,6 +222,20 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 	select {
 	case s.wake <- struct{}{}:
 	default:
+	}
+}
+
+// relay returns at the deadline even while the chat's send lock, which ignores ctx, is held.
+func (s *Service) relay(ctx context.Context, mention domain.BotMention, text string) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- s.chat.RelaySharedChatTurn(ctx, mention.TargetSessionID, text, deliveryID(mention), mention.OriginName)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -344,6 +360,17 @@ func (s *Service) fail(ctx context.Context, m domain.BotMention, text string) er
 }
 
 func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.BotMentionState, status domain.BotReplyStatus, text string) error {
+	s.settling.Lock()
+	defer s.settling.Unlock()
+	pending, err := s.store.PendingBotMentions(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(pending, func(p domain.BotMention) bool {
+		return p.OriginSessionID == m.OriginSessionID && p.ClientMessageID == m.ClientMessageID && p.TargetProjectID == m.TargetProjectID
+	}) {
+		return nil
+	}
 	if err := s.tell(ctx, m, status, text); err != nil {
 		return err
 	}

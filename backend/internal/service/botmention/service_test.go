@@ -24,10 +24,15 @@ type fakeChat struct {
 	replies   []domain.BotReply
 	refuse    error
 	silent    bool
+	locked    chan struct{}
 	relayIDs  []string
 }
 
 func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
+	if c.locked != nil {
+		<-c.locked
+		return ctx.Err()
+	}
 	if c.silent {
 		<-ctx.Done()
 		return ctx.Err()
@@ -110,11 +115,15 @@ func newFixture(t *testing.T) *fixture {
 		}
 	}
 	f.chat = &fakeChat{t: t, store: store, now: f.now, delivered: map[domain.SessionID]string{}, turns: map[domain.SessionID]string{}}
-	f.service = botmention.New(botmention.Deps{
-		Store: store, Chat: f.chat, Now: func() time.Time { return f.now }, DeliveryTimeout: 50 * time.Millisecond,
+	f.service = f.newService(0)
+	return f
+}
+
+func (f *fixture) newService(deliveryTimeout time.Duration) *botmention.Service {
+	return botmention.New(botmention.Deps{
+		Store: f.store, Chat: f.chat, Now: func() time.Time { return f.now }, DeliveryTimeout: deliveryTimeout,
 		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
 	})
-	return f
 }
 
 func (f *fixture) share(t *testing.T, id string) {
@@ -180,6 +189,7 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 	t.Run("silent provider", func(t *testing.T) {
 		f := newFixture(t)
 		f.chat.silent = true
+		f.service = f.newService(50 * time.Millisecond)
 		f.share(t, "m1")
 		if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed || !strings.Contains(f.chat.replies[0].Text, "in time") {
 			t.Fatalf("replies = %+v", f.chat.replies)
@@ -246,4 +256,57 @@ func TestUnreachableBotRefusesTheWholeMessage(t *testing.T) {
 	project.Config.Paused = true
 	must(t, f.store.UpsertProject(ctx, project))
 	refused(botmention.Mention{ProjectID: "web"}, "Bo is paused")
+}
+
+func TestDeliveryDeadlineCoversAHeldSendLock(t *testing.T) {
+	f := newFixture(t)
+	f.chat.locked = make(chan struct{})
+	defer close(f.chat.locked)
+	f.service = f.newService(50 * time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.share(t, "m1")
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("delivery waited for the lock past its deadline")
+	}
+	if len(f.chat.replies) != 1 || !strings.Contains(f.chat.replies[0].Text, "did not confirm") {
+		t.Fatalf("replies = %+v", f.chat.replies)
+	}
+}
+
+type stalePoll struct {
+	*sqlitestore.Store
+	snapshot []domain.BotMention
+}
+
+func (s *stalePoll) PendingBotMentions(ctx context.Context) ([]domain.BotMention, error) {
+	if snapshot := s.snapshot; snapshot != nil {
+		s.snapshot = nil
+		return snapshot, nil
+	}
+	return s.Store.PendingBotMentions(ctx)
+}
+
+func TestStalePollKeepsTheFirstOutcome(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	store := &stalePoll{Store: f.store}
+	f.service = botmention.New(botmention.Deps{
+		Store: store, Chat: f.chat, Now: func() time.Time { return f.now.Add(time.Hour) },
+		Mode: func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 },
+	})
+	f.chat.refuse = context.DeadlineExceeded
+	f.share(t, "m1")
+	store.snapshot = []domain.BotMention{{
+		OriginSessionID: f.origin, OriginProjectID: "app", ClientMessageID: "m1",
+		TargetProjectID: "web", TargetSessionID: f.target, TargetName: "Bo", CreatedAt: f.now,
+	}}
+	f.service.RunPending(ctx)
+	if len(f.chat.replies) != 1 {
+		t.Fatalf("a stale poll replaced the outcome: %+v", f.chat.replies)
+	}
 }

@@ -4867,6 +4867,7 @@
 	"chat.draft.editUncertain": "Orchestrator ne peut pas déterminer si ce contenu a déjà été transmis à l’agent. Réessayez avec le même identifiant de livraison, ou abandonnez la récupération pour le modifier. Un nouvel envoi après abandon peut créer un doublon.",
 	"chat.draft.abandon": "Abandonner la récupération",
 	"chat.draft.filesUnavailable": "Les fichiers ne sont pas enregistrés durablement. Rien n’a été envoyé.",
+	"chat.draft.botMentionFiles": "Les fichiers ne peuvent pas encore être partagés avec un autre orchestrateur. Retirez-les ou retirez la mention.",
 	"chat.draftDiscard.title": "Abandonner le brouillon de chat non sécurisé ?",
 	"chat.draftDiscard.leave": "Quitter le chat",
 	"chat.draftDiscard.persistenceFailed": "Ce brouillon n’a pas pu être enregistré localement. Partir maintenant supprimera les modifications non enregistrées. Copiez le brouillon avant de partir.",

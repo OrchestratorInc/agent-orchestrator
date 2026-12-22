@@ -4867,6 +4867,7 @@
 	"chat.draft.editUncertain": "O Orchestrator não consegue determinar se o agente já recebeu este conteúdo. Tente novamente com o mesmo ID de entrega ou abandone a recuperação para editá-lo. Enviar novamente após abandonar pode duplicá-lo.",
 	"chat.draft.abandon": "Abandonar recuperação",
 	"chat.draft.filesUnavailable": "Os arquivos não estão salvos de forma duradoura. Nada foi enviado.",
+	"chat.draft.botMentionFiles": "Ainda não é possível compartilhar arquivos com outro orquestrador. Remova-os ou remova a menção.",
 	"chat.draftDiscard.title": "Descartar o rascunho de chat não salvo?",
 	"chat.draftDiscard.leave": "Sair do chat",
 	"chat.draftDiscard.persistenceFailed": "Não foi possível salvar este rascunho localmente. Sair agora descartará as alterações não salvas. Copie o rascunho antes de sair.",

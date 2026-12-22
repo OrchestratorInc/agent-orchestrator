@@ -4727,6 +4727,7 @@
 	"chat.draft.editUncertain": "この内容がすでにエージェントに届いたかどうかを Orchestrator は判断できません。同じ配信 ID で安全に再試行するか、復元を中止して編集してください。中止後の再送信は重複する可能性があります。",
 	"chat.draft.abandon": "復元を中止",
 	"chat.draft.filesUnavailable": "ファイルはまだ永続的に保存されていません。何も送信されていません。",
+	"chat.draft.botMentionFiles": "ファイルはまだ他のオーケストレーターと共有できません。ファイルを削除するか、メンションを削除してください。",
 	"chat.draftDiscard.title": "安全に保存されていないチャットの下書きを破棄しますか？",
 	"chat.draftDiscard.leave": "チャットを離れる",
 	"chat.draftDiscard.persistenceFailed": "このチャットの下書きをローカルに保存できませんでした。今離れると未保存の変更は失われます。離れる前に下書きをコピーしてください。",

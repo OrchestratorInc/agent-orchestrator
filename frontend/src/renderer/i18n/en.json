@@ -4782,6 +4782,7 @@
 	"chat.draft.editUncertain": "Orchestrator can’t determine whether the earlier edit may already have been delivered. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it.",
 	"chat.draft.abandon": "Abandon recovery",
 	"chat.draft.filesUnavailable": "The files are not durably available. Nothing was sent.",
+	"chat.draft.botMentionFiles": "Files cannot be shared with another orchestrator yet. Remove them, or remove the mention.",
 	"chat.draftDiscard.title": "Discard unsafe Chat draft state?",
 	"chat.draftDiscard.leave": "Leave chat",
 	"chat.draftDiscard.persistenceFailed": "This Chat draft could not be saved locally. Leaving now will discard the unsaved changes. Copy the draft before leaving.",

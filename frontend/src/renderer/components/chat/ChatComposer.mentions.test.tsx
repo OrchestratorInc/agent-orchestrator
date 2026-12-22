@@ -531,6 +531,19 @@ describe("mentioning another orchestrator", () => {
 		expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
 	});
 
+	it("refuses a staged file beside a bot before anything is sent", async () => {
+		const onSend = vi.fn();
+		const { field } = renderComposer({ onSend, bots: BOTS, onStageAttachments: vi.fn().mockResolvedValue([".ao/attachments/notes.txt"]) });
+		await typeInLexicalEditor(field, "ask @Bo");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] } });
+		await screen.findByRole("button", { name: "Remove notes.txt" });
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		expect(await screen.findByText(/Files cannot be shared with another orchestrator/)).toBeTruthy();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it("stops offering to steer once a bot is picked", async () => {
 		useUiStore.setState({ chatFollowUpMode: "steer" });
 		const { field } = renderComposer({ bots: BOTS, onSteer: vi.fn(), willQueue: true, canSteer: true });

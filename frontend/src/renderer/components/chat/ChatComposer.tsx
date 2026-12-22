@@ -3142,6 +3142,11 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
+		// A staged file would reach the bot only as a path in the text, which the daemon cannot refuse.
+		if (hasAttachments && !recoveringDelivery && sendMentions?.some((mention) => mention.kind === "bot")) {
+			setSendError({ message: "chat.draft.botMentionFiles", code: "BOT_MENTION_ATTACHMENTS" });
+			return;
+		}
 		// Files this chat cannot take stay with their reason (attachmentError);
 		// nothing new goes until they are removed. A send already under way
 		// keeps its identity and its files until its outcome is known, so its

@@ -4670,6 +4670,7 @@
 	"chat.draft.editUncertain": "Orchestrator, önceki düzenlemenin iletilip iletilmediğini belirleyemiyor. Aynı teslim kimliğiyle güvenle yeniden deneyin veya metni düzenlemek için kurtarmadan vazgeçin. Vazgeçtikten sonra yeniden göndermek, aynı içeriğin iki kez iletilmesine yol açabilir.",
 	"chat.draft.abandon": "Kurtarmadan vazgeç",
 	"chat.draft.filesUnavailable": "Dosyalar kalıcı olarak kullanılamıyor. Hiçbir şey gönderilmedi.",
+	"chat.draft.botMentionFiles": "Dosyalar henüz başka bir orkestratörle paylaşılamıyor. Dosyaları veya bahsi kaldırın.",
 	"chat.draftDiscard.title": "Güvensiz Sohbet taslak durumu atılsın mı?",
 	"chat.draftDiscard.leave": "Sohbetten ayrıl",
 	"chat.draftDiscard.persistenceFailed": "Bu Sohbet taslağı yerelde kaydedilemedi. Şimdi ayrılmak kaydedilmemiş değişiklikleri atar. Ayrılmadan önce taslağı kopyalayın.",
