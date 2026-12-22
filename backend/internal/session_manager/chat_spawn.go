@@ -406,8 +406,12 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			preserved := true
 			if !in.promptQueued && strings.TrimSpace(in.prompt) != "" {
 				// A retry reuses the durable queue; without this the user's
-				// opening brief would be lost with the failed controller.
-				if _, queueErr := m.chat.QueueChatPrompt(cleanupCtx, id, in.prompt, ""); queueErr != nil {
+				// opening brief would be lost with the failed controller. The
+				// queue accepts turns only while the session is provisioning.
+				if _, stateErr := m.setProvisionState(cleanupCtx, id, domain.SessionProvisionProvisioning, ""); stateErr != nil {
+					preserved = false
+					err = errors.Join(err, stateErr)
+				} else if _, queueErr := m.chat.QueueChatPrompt(cleanupCtx, id, in.prompt, ""); queueErr != nil {
 					preserved = false
 					err = errors.Join(err, queueErr)
 				}

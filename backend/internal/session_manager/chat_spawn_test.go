@@ -108,15 +108,19 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued    []string
+	queueErr  error
+	queueHook func()
+	drainErr  error
+	drained   []domain.SessionID
 }
 
 func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
+	}
+	if l.queueHook != nil {
+		l.queueHook()
 	}
 	l.queued = append(l.queued, text)
 	return "turn-1", nil
@@ -2038,6 +2042,11 @@ func TestChatSpawnPreservesWorkspaceWhenHostRecoveryIsInconclusive(t *testing.T)
 		mgr, store, _ := newChatManager(t, launcher)
 		workspace := mgr.workspace.(*fakeWorkspace)
 		workspace.path = t.TempDir()
+		launcher.queueHook = func() {
+			if state := store.sessions["mer-1"].ProvisionState; !state.IsProvisioning() {
+				t.Errorf("opening prompt queued in provision state %s, want provisioning", state)
+			}
+		}
 
 		result, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 			ProjectID:     chatTestProject,
