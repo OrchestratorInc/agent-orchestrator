@@ -64,20 +64,22 @@ export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceS
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
-	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt }: Pick<
+	{ orchestratorProjectIds, orchestratorOrder, orchestratorSort, orchestratorActivityAt, pinnedOrchestratorIds }: Pick<
 		ReturnType<typeof useSidebarViewStore.getState>,
-		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt"
+		"orchestratorProjectIds" | "orchestratorOrder" | "orchestratorSort" | "orchestratorActivityAt" | "pinnedOrchestratorIds"
 	>,
 ) {
 	const bots = [...projects, ...remoteProjects].filter((project): project is BotWorkspace => isProjectBotWorkspace(project));
 	const key = (project: BotWorkspace) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
+	const pinned = new Set(pinnedOrchestratorIds);
 	const projectIds = orchestratorProjectIds ?? recentOrchestratorProjectIds(bots, orchestratorActivityAt);
-	const listed = projectIds.flatMap((id) => byId.get(id) ?? []);
-	if (orchestratorSort === "manual") return applyOrder(listed, key, orchestratorOrder, "end");
-	if (orchestratorSort === "name") return listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name));
+	const listed = projectIds.flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
+	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);
+	if (orchestratorSort === "manual") return [...pins, ...applyOrder(listed, key, orchestratorOrder, "end")];
+	if (orchestratorSort === "name") return [...pins, ...listed.sort((a, b) => a.identity.name.localeCompare(b.identity.name))];
 	const activity = (project: BotWorkspace) => orchestratorActivityTime(project, orchestratorActivityAt[key(project)]);
-	return listed.sort((a, b) => activity(b) - activity(a));
+	return [...pins, ...listed.sort((a, b) => activity(b) - activity(a))];
 }
 
 export function projectBotTarget(workspace: Pick<WorkspaceSummary, "id" | "hostId">) {

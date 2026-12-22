@@ -1,4 +1,4 @@
-import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Plus, Search } from "@/components/app-icons";
+import { Cloud, CornerDownLeft, FolderOpen, GitFork, Laptop, LoaderCircle, Plus, Search, TriangleAlert } from "@/components/app-icons";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,6 +38,7 @@ import { Label } from "../ui/label";
 import { Pressable } from "../ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { OnboardingBack, OnboardingDialog, PreviewMascot } from "./OnboardingDialog";
 
 /** A repo the orchestrator will coordinate: a folder (or, in Cloud, a GitHub URL) and its name. */
@@ -73,13 +74,14 @@ function remoteAvatar(url: string) {
 
 const REPO_ROW_CLASS = "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-control";
 
-/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. */
-function RepoRow({ tile, name, detail, busy, warning, checked, onToggle }: {
+/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus. */
+function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle }: {
 	tile: ReactNode;
 	name: string;
 	detail: string;
 	busy?: boolean;
 	warning?: string;
+	blocked?: string;
 	checked?: boolean;
 	onToggle?: (checked: boolean) => void;
 }) {
@@ -93,6 +95,16 @@ function RepoRow({ tile, name, detail, busy, warning, checked, onToggle }: {
 					{warning ?? detail}
 				</span>
 			</span>
+			{blocked ? (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span role="img" aria-label={blocked} tabIndex={0} data-repo-blocked="" onClick={(event) => event.preventDefault()} className="flex shrink-0 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+							<TriangleAlert aria-hidden="true" className="size-icon-sm text-error" />
+						</span>
+					</TooltipTrigger>
+					<TooltipContent side="top" className="max-w-80 whitespace-pre-line">{blocked}</TooltipContent>
+				</Tooltip>
+			) : null}
 			{toggleable ? <Checkbox checked={checked} aria-label={name} onCheckedChange={(value) => onToggle?.(value === true)} /> : null}
 		</>
 	);
@@ -407,9 +419,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				if (path && !picked.some((repo) => repo.path === path)) picked.push({ path, name: row.name });
 			}
 			// A folder joins only once it's a Git repo on a remote: those that aren't are set up first.
+			// This check is now each folder's latest: a tick's check still out can't clear what it finds.
+			for (const repo of picked) checkSeq.current[repo.path] = (checkSeq.current[repo.path] ?? 0) + 1;
 			const { checks, failures } = await checkRepos(picked.map((repo) => repo.path), hostId);
 			if (failures.length) {
-				setStepError(repoFailuresText(failures, t("bots.repos.addFailed")));
+				const refused = failures.filter((failure) => isRepoFolderRefusal(apiErrorCode(failure.error)));
+				const other = failures.filter((failure) => !refused.includes(failure));
+				if (refused.length) setBlocked((now) => ({ ...now, ...Object.fromEntries(refused.map((failure) => [failure.repo, apiErrorMessage(failure.error, t("bots.repos.addFailed"))])) }));
+				if (other.length) setStepError(repoFailuresText(other, t("bots.repos.addFailed")));
 				return;
 			}
 			pending = checks.filter((item) => !item.check.ready).map((item) => ({ ...item, hostId }));
@@ -548,7 +565,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							name={row.name}
 							detail={status ?? (row.path ? homeShort(row.path) : row.clone?.url ?? "")}
 							busy={Boolean(status)}
-							warning={row.path ? blocked[row.path] : undefined}
+							blocked={row.path ? blocked[row.path] : undefined}
 							checked={localPicked.includes(row.key)}
 							onToggle={busy ? undefined : (on) => toggleLocal(row.key, on)}
 						/>
@@ -624,7 +641,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		);
 	}
 
-	const shownError = stepError ?? error ?? urlError;
+	const anyError = stepError ?? error ?? urlError;
+	// A reason already on its repo's row is not said again under the list.
+	const shownError = !cloud && localRows.some((row) => row.path && blocked[row.path] === anyError) ? undefined : anyError;
+	// Shown once, on the row; said aloud here, since the row's mark is only read on focus.
+	const blockedSpoken = cloud ? [] : localRows.flatMap((row) => (row.path && blocked[row.path] ? [`${row.name}: ${blocked[row.path]}`] : []));
 	return (
 		<OnboardingDialog
 			step="repos"
@@ -733,6 +754,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				/>
 			) : null}
 			{shownError ? <p role="alert" className="mt-3 whitespace-pre-line text-sm text-error">{shownError}</p> : null}
+			{blockedSpoken.length ? <p role="alert" className="sr-only">{blockedSpoken.join("\n")}</p> : null}
 		</OnboardingDialog>
 	);
 }

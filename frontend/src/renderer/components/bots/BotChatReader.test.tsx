@@ -4,12 +4,13 @@ import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-s
 import type { WorkspaceSession } from "../../types/workspace";
 import type { BotView } from "./bot-ops";
 
-const { surface, connection } = vi.hoisted(() => ({ surface: vi.fn(), connection: { baseUrl: undefined as string | undefined } }));
+const { surface, cloudSurface, connection, workers, started } = vi.hoisted(() => ({ surface: vi.fn(), cloudSurface: vi.fn(), connection: { baseUrl: undefined as string | undefined }, workers: [{ id: "p1-2" }], started: [{ id: "p1-2" }, { id: "p1-1", isTerminated: true }] }));
+vi.mock("../chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: (props: object) => { cloudSurface(props); return null; } }));
 vi.mock("../chat/SessionChatSurface", () => ({ SessionChatSurface: (props: object) => { surface(props); return null; } }));
 vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: (hostId?: string) => (hostId ? connection : {}) }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => null }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => null }));
-vi.mock("./bot-ops", () => ({ useBotOps: () => ({ updating: false, update: vi.fn() }) }));
+vi.mock("./bot-ops", () => ({ useBotOps: () => ({ updating: false, update: vi.fn(), sessions: { data: workers }, prSessions: started }) }));
 
 import { BotChatReader } from "./BotChatReader";
 
@@ -47,4 +48,15 @@ it("marks a later reply read when the preview arrives after the chat opens", () 
 	const replyAt = updated + 1000;
 	rerender(<BotChatReader style="bubbles" bot={bot} home={home} setupActive={false} hideStartup={false} assistantMessageTimes={[replyAt]} />);
 	expect(useSessionReadStore.getState().readAt[key]).toBe(replyAt);
+});
+
+it("opens its workers' PRs in its own right sidebar, an ended worker's too", () => {
+	show();
+	expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ pullRequestPanelSessions: started }));
+});
+
+it("opens a Cloud chat's links in its own Browser tab", () => {
+	const openLink = vi.fn(async () => {});
+	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} onOpenLinkInBrowser={openLink} />);
+	expect(cloudSurface).toHaveBeenLastCalledWith(expect.objectContaining({ onOpenLinkInBrowser: openLink }));
 });

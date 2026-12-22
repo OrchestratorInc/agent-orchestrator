@@ -1,8 +1,11 @@
 import { Clock, Plus, X } from "@/components/app-icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
+import { NO_WORKER_FILTERS, workerRepositories, type WorkerFilters } from "../../lib/worker-groups";
+import { setSessionListDensity, setSessionListSort, useSessionListOptions } from "../../lib/worker-list-options";
+import { WorkerFilterMenu, WorkerViewMenu } from "../WorkerListControls";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -216,10 +219,21 @@ function RoutinesSection() {
  * sessions it started and its repos, each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot, className }: { bot: BotView; className?: string }) {
+export function BotPanel({ bot, className, open = true }: {
+	bot: BotView;
+	className?: string;
+	/** The panel stays mounted while closed; closing it drops the Sessions filter. */
+	open?: boolean;
+}) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const sessions = ops.sessions;
+	const [filters, setFilters] = useState<WorkerFilters>(NO_WORKER_FILTERS);
+	useEffect(() => {
+		if (!open) setFilters(NO_WORKER_FILTERS);
+	}, [open]);
+	const listOptions = useSessionListOptions();
+	const repositories = useMemo(() => workerRepositories((sessions.data ?? []).map((session) => ({ prs: session.prs ?? [] }))), [sessions.data]);
 	return (
 		<div className={cn("flex flex-col gap-6 p-4 pb-6", className)} data-bot-panel="">
 			<div className="flex flex-col items-center gap-1 text-center">
@@ -236,8 +250,19 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 			<RoutinesSection />
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.data?.length || sessions.failed ? (
-				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
-					<BotSessionList />
+				<Section
+					id="bot-panel-sessions"
+					title={t("bots.sessions.title")}
+					action={
+						sessions.data?.length ? (
+							<div className="flex items-center gap-1">
+								<WorkerFilterMenu filters={filters} onFilters={setFilters} repositories={repositories} />
+								<WorkerViewMenu density={listOptions.density} onDensity={setSessionListDensity} onSort={setSessionListSort} sort={listOptions.sort} sortLabel={t("bots.sessions.sortLabel")} />
+							</div>
+						) : undefined
+					}
+				>
+					<BotSessionList filters={filters} onFilters={setFilters} />
 				</Section>
 			) : null}
 			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}

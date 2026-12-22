@@ -10,6 +10,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import type { CardGlide } from "./cardGlide";
+import { ConnectorRequestCard, type ConnectorCardActions, type ConnectorCardModel } from "./ConnectorRequestCard";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
 import { useHeldSettings } from "./useHeldSettings";
@@ -114,6 +115,7 @@ const steer = { ios: "arrow.turn.up.right", android: "turn_right" } as const;
 const queued = { ios: "arrow.turn.down.right", android: "subdirectory_arrow_right" } as const;
 /** Sent once the running turn ends. */
 const approvalGlyph = { ios: "shield", android: "shield" } as const;
+const connectorGlyph = { ios: "powerplug", android: "power" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
@@ -203,6 +205,8 @@ function Composer({
 	onShowRequest,
 	onDismissRequest,
 	onRestoreRequest,
+	connector,
+	connectorRestore,
 	openingTurnId,
 	startingAgentName,
 	idlePlaceholder,
@@ -334,6 +338,9 @@ function Composer({
 	onShowRequest(sequence: number): void;
 	onDismissRequest(): void;
 	onRestoreRequest(): void;
+	// Data, not a render function: StableChatComposer forwards function props, so a new one never redraws.
+	connector?: { model: ConnectorCardModel; actions: ConnectorCardActions; onDismiss(): void };
+	connectorRestore?: { title: string; onRestore(): void };
 	/** A starting session's brief, which the timeline shows as sent. */
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
@@ -389,7 +396,7 @@ function Composer({
 	// A blocking request takes the pill's place (requestCard), and the editor
 	// would sit over it: it closes, its edits already the composer's. So does a
 	// page opened over the chat (a notification's session, say).
-	const requestShown = Boolean(request && !requestDismissed);
+	const requestShown = Boolean((request && !requestDismissed) || connector);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
@@ -431,7 +438,7 @@ function Composer({
 	const quotaChip = quotaChipModel(snapshot.rateLimits);
 	// A blocking question is the next thing to do, so it takes the input's place
 	// rather than pointing at a card somewhere up the timeline.
-	const requestCard = request && !requestDismissed ? (
+	const requestCard = (request && !requestDismissed ? (
 		<RequestCard
 			key={request.sequence}
 			model={request}
@@ -442,7 +449,16 @@ function Composer({
 			onShow={onShowRequest}
 			onDismiss={onDismissRequest}
 		/>
-	) : null;
+	) : null) ?? (connector ? (
+		<ConnectorRequestCard
+			key={connector.model.kind === "request" ? connector.model.view.id : `${connector.model.kind}:${connector.model.key}`}
+			model={connector.model}
+			actions={connector.actions}
+			growth={fieldGrowth}
+			glide={cardGlide}
+			onDismiss={connector.onDismiss}
+		/>
+	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
@@ -1316,6 +1332,21 @@ function Composer({
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{request.title}</Text>
 				<View importantForAccessibility="no-hide-descendants">
 					<Button title="Answer" variant="secondary" onPress={onRestoreRequest} />
+				</View>
+			</View> : null}
+			{!request && !requestCard && connectorRestore ? <View
+				accessible
+				accessibilityRole="button"
+				accessibilityLabel={`${connectorRestore.title}. Answer it`}
+				accessibilityActions={[{ name: "activate", label: "Answer" }]}
+				onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "activate") connectorRestore.onRestore(); }}
+				onAccessibilityTap={connectorRestore.onRestore}
+				style={styles.restore}
+			>
+				<AppSymbol name={connectorGlyph} size={iconSize.xs} color={t.amber} />
+				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{connectorRestore.title}</Text>
+				<View importantForAccessibility="no-hide-descendants">
+					<Button title="Answer" variant="secondary" onPress={connectorRestore.onRestore} />
 				</View>
 			</View> : null}
 			{!requestCard && suggestion && showSuggestions ? <ComposerSuggestionPanel
