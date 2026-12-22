@@ -44,6 +44,8 @@ const SOCKET_RETRY_MAX_MS = 30_000;
 const SCREEN_MASCOT = 112;
 /** How often a device waiting for room on the machine asks again. */
 const ROOM_RETRY_MS = 4_000;
+/** Marks the picker's key of a device to be made, beside those of listed ones. */
+const NEW_KEY = "new:";
 /** Lost stream connections in a row, without a frame, before the screen says so. */
 const STREAM_FAILURES_SHOWN = 3;
 
@@ -65,7 +67,7 @@ function SessionDeviceContent() {
 	const [held, setHeld] = useState<SessionDevices | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const foreground = useForeground();
-	// Bumped by a release: the poll starts over, so a read already on its way
+	// Bumped by a release or an open: the poll starts over, so a read already on its way
 	// cannot bring the released (sleeping) lease back, which the screen would
 	// then wake.
 	const [pollEpoch, setPollEpoch] = useState(0);
@@ -101,7 +103,14 @@ function SessionDeviceContent() {
 			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <ActivityIndicator color={t.accent} />}
 		</View>;
 	}
-	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={(opened) => setHeld((current) => withOpenedLease(current, opened))} />;
+	// Running now: shown from the open's own answer rather than the next read,
+	// and a read already on its way cannot bring back what was there before it
+	// (the sleeping lease, or no device).
+	const onOpened = (opened: SessionDeviceLease) => {
+		setHeld((current) => withOpenedLease(current, opened));
+		setPollEpoch((epoch) => epoch + 1);
+	};
+	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={onOpened} />;
 	return <DeviceLive
 		key={lease.device.platform}
 		config={config}
@@ -117,13 +126,7 @@ function SessionDeviceContent() {
 			});
 			setPollEpoch((epoch) => epoch + 1);
 		}}
-		onOpened={(opened) => {
-			// Running now: shown from the open's own answer rather than the next
-			// read, and a read already on its way cannot bring the sleeping lease
-			// back.
-			setHeld((current) => withOpenedLease(current, opened));
-			setPollEpoch((epoch) => epoch + 1);
-		}}
+		onOpened={onOpened}
 		onShow={(platform) => setPicked({ platform, newestKey })}
 		releases={releases}
 		sessionID={sessionID}
@@ -149,9 +152,9 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	const [opening, setOpening] = useState<string>();
 	const foreground = useForeground();
 
-	// Paused while one opens: a device being made would be listed beside the row
-	// or button that is making it.
-	const paused = !foreground || opening !== undefined;
+	// Paused while one is made: it would be listed beside the row or button that
+	// is making it.
+	const paused = !foreground || opening?.startsWith(NEW_KEY) === true;
 	useEffect(() => {
 		if (paused) return;
 		const controller = new AbortController();
@@ -180,7 +183,7 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	if (!status.enabled || status.state === "off") return <View style={styles.center}><EmptyState icon="smartphone" title="Device support is off" message="Turn it on from a session's Device tab on the desktop." /></View>;
 	if (status.state === "installing") return <View style={styles.center}><EmptyState icon="smartphone" title="Installing device tools…" busy /></View>;
 	if (status.state === "error") return <View style={styles.center}><EmptyState icon="alert-triangle" title="Device support could not start." message={status.error} /></View>;
-	const creatable = creatableDevices(status.platforms).map((device) => ({ ...device, key: `new-${device.platform}` }));
+	const creatable = creatableDevices(status, sessionID).map((device) => ({ ...device, key: `${NEW_KEY}${device.platform}` }));
 	const make = ({ key, platform }: (typeof creatable)[number]) => open(key, { own: true, platform });
 	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
 	if (status.devices.length === 0 && creatable.length > 0) {

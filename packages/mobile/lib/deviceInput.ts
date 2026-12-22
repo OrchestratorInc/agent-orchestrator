@@ -150,11 +150,13 @@ export function missingPlatforms(platforms: readonly { platform: "ios" | "androi
 }
 
 /**
- * The new devices this machine can make. A daemon from before it could says
- * nothing about it, and would answer the request with any free device.
+ * The new devices this machine can make for the session. A daemon from before
+ * it could says nothing about it, and would answer the request with any free
+ * device. One made for the session earlier is in the list, and the daemon would
+ * answer with that one.
  */
-export function creatableDevices(platforms: readonly { platform: "ios" | "android"; canCreate?: boolean }[]): { platform: "ios" | "android"; name: string }[] {
-	return platforms
-		.filter((platform) => platform.canCreate)
+export function creatableDevices(status: { platforms: readonly { platform: "ios" | "android"; canCreate?: boolean }[]; devices: readonly { platform: "ios" | "android"; madeFor?: string }[] }, sessionID: string): { platform: "ios" | "android"; name: string }[] {
+	return status.platforms
+		.filter(({ canCreate, platform }) => canCreate && !status.devices.some((device) => device.platform === platform && device.madeFor === sessionID))
 		.map(({ platform }) => ({ platform, name: platform === "ios" ? "iPhone simulator" : "Android emulator" }));
 }

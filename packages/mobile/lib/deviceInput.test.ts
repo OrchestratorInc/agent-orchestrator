@@ -142,13 +142,19 @@ describe("missingPlatforms", () => {
 });
 
 describe("creatableDevices", () => {
+	const both = [{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }] as const;
+
 	it("offers only what the daemon says it can make", () => {
-		expect(creatableDevices([{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }]).map((device) => device.name)).toEqual(["iPhone simulator", "Android emulator"]);
-		expect(creatableDevices([{ platform: "ios" }, { platform: "android", canCreate: true }]).map((device) => device.platform)).toEqual(["android"]);
+		expect(creatableDevices({ platforms: both, devices: [] }, "s1").map((device) => device.name)).toEqual(["iPhone simulator", "Android emulator"]);
+		expect(creatableDevices({ platforms: [{ platform: "ios" }, both[1]!], devices: [] }, "s1").map((device) => device.platform)).toEqual(["android"]);
 	});
 
 	it("offers nothing on a daemon from before it could, which would open any free device instead", () => {
-		expect(creatableDevices([{ platform: "ios" }, { platform: "android" }])).toEqual([]);
+		expect(creatableDevices({ platforms: [{ platform: "ios" }, { platform: "android" }], devices: [] }, "s1")).toEqual([]);
+	});
+
+	it("offers no second one while the session's own is listed", () => {
+		expect(creatableDevices({ platforms: both, devices: [{ platform: "ios", madeFor: "s1" }, { platform: "android", madeFor: "s2" }, { platform: "android" }] }, "s1").map((device) => device.platform)).toEqual(["android"]);
 	});
 });
 
