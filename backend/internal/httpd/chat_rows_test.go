@@ -594,8 +594,13 @@ func checkChatRowsAgainstFreshReads(t *testing.T, seed, outputLimit int64) {
 	if shape.PageSize != 6 || shape.OutputLimit != outputLimit {
 		t.Fatalf("ready frame %s, want page size 6 and output limit %d", ready.data, outputLimit)
 	}
-	if mode := client.apply(t, nextChatRowsFrame(t, frames).data); mode != "sync" {
+	first := nextChatRowsFrame(t, frames)
+	if mode := client.apply(t, first.data); mode != "sync" {
 		t.Fatalf("first chat frame %q, want sync", mode)
+	}
+	var synced struct{ Oldest int64 }
+	if err := json.Unmarshal([]byte(first.data), &synced); err != nil || synced.Oldest != page.OldestSequence {
+		t.Fatalf("sync oldest = %d (%v), want the page's %d", synced.Oldest, err, page.OldestSequence)
 	}
 	pages := 0
 	for i := 0; i < 120; i++ {
