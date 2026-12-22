@@ -16,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -376,6 +377,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 		return errors.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return errors.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
+	case box.Root(rec.Metadata.WorkspacePath) != "":
+		return errors.Errorf("%w: a session walled off from this computer's files cannot move", ErrTransferUnsupported)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
 		return errors.Errorf("%w: the session has no worktree branch", ErrTransferUnsupported)
 	}
