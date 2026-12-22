@@ -22,7 +22,17 @@ type Entry = {
 	pending?: Promise<void>;
 	/** Which read is out: invalidating keeps it, so its answer still lands. */
 	read?: number;
+	/**
+	 * Running on credits as just changed here, and the last read already out
+	 * then: that read's answer may predate the change, so the change is laid
+	 * over it until a read that started after it lands.
+	 */
+	overflow?: { enabled: boolean; after: number };
 };
+
+function withOverflow(summary: CloudBillingSummary, enabled: boolean): CloudBillingSummary {
+	return summary.credits ? { ...summary, credits: { ...summary.credits, overflowEnabled: enabled } } : summary;
+}
 
 // By organization, so screens on two organizations during a switch never
 // replace each other's read.
@@ -58,7 +68,7 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 	// This read answers any staleness so far; a refusal while it is out marks
 	// the entry stale again, and the screen reads once more after it.
 	const read = ++reads;
-	const next: Entry = { orgId, summary: current?.summary, error: current?.error, fetchedAt: current?.fetchedAt, stale: false, read };
+	const next: Entry = { orgId, summary: current?.summary, error: current?.error, fetchedAt: current?.fetchedAt, stale: false, read, ...(current?.overflow ? { overflow: current.overflow } : {}) };
 	const ownRead = () => {
 		const shown = entries.get(orgId);
 		return shown?.read === read ? shown : undefined;
@@ -67,17 +77,20 @@ export function loadCloudPlan(client: CloudClient, orgId: string, options: { for
 		(summary) => {
 			const shown = ownRead();
 			if (!shown) return;
-			entries.set(orgId, { orgId, summary, fetchedAt: Date.now(), stale: shown.stale });
+			const overflow = shown.overflow && read <= shown.overflow.after ? shown.overflow : undefined;
+			entries.set(orgId, { orgId, summary: overflow ? withOverflow(summary, overflow.enabled) : summary, fetchedAt: Date.now(), stale: shown.stale, ...(overflow ? { overflow } : {}) });
 			emit();
 		},
 		(error: unknown) => {
-			if (!ownRead()) return;
+			const shown = ownRead();
+			if (!shown) return;
 			// A control plane that predates plans has no such route: nothing to show.
 			if (error instanceof CloudError && error.status === 404) entries.set(orgId, { orgId, summary: NO_PLANS, fetchedAt: Date.now(), stale: false });
 			// A failed refresh keeps what was already shown. It is not marked
 			// stale: that would read again at once, and again on every failure;
-			// the screen reads again when it is shown.
-			else entries.set(orgId, { orgId, summary: next.summary, error, fetchedAt: next.fetchedAt, stale: false });
+			// the screen reads again when it is shown. What is shown now, not what
+			// was shown when it started: a credits change made meanwhile stays.
+			else entries.set(orgId, { orgId, summary: shown.summary, error, fetchedAt: shown.fetchedAt, stale: false, ...(shown.overflow ? { overflow: shown.overflow } : {}) });
 			emit();
 		},
 	);
@@ -96,6 +109,23 @@ export function invalidateCloudPlan(): void {
 		changed = true;
 	}
 	if (changed) emit();
+}
+
+/**
+ * Running on credits was just turned on or off for `orgId`: shown at once,
+ * and marked stale so the plan is read again to confirm. A read already out
+ * keeps going, and its answer lands stale, so the plan is read once more.
+ */
+export function setCloudPlanCreditOverflow(orgId: string, enabled: boolean): void {
+	const entry = entries.get(orgId);
+	if (!entry) return;
+	entries.set(orgId, {
+		...entry,
+		...(entry.summary ? { summary: withOverflow(entry.summary, enabled) } : {}),
+		stale: true,
+		overflow: { enabled, after: reads },
+	});
+	emit();
 }
 
 export function clearCloudPlan(): void {

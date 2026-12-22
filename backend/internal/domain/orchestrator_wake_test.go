@@ -12,6 +12,10 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 		{"B is blocked. I recommend Postgres. The schema needs JSON.", "B is blocked. I recommend Postgres.", "The schema needs JSON."},
 		{"Version 1.2 shipped. Next is docs.", "Version 1.2 shipped. Next is docs.", ""},
 		{"First line\nsecond line", "First line", "second line"},
+		{"## Summary\n\nB needs a region. Use eu-west? It is closest.", "B needs a region. Use eu-west?", "## Summary\n\nIt is closest."},
+		{"- A is done\n- B is done\n\nMerge both?", "Merge both?", "- A is done\n- B is done"},
+		{"1. Merge A\n2. Merge B", "Merge A", "2. Merge B"},
+		{"## B needs you", "B needs you", ""},
 	} {
 		tell, rest := SplitTell(tc.in)
 		if tell != tc.tell || rest != tc.rest {
@@ -22,6 +26,32 @@ func TestSplitTellKeepsTwoSentencesUpTo300Characters(t *testing.T) {
 	tell, rest := SplitTell(long)
 	if len([]rune(tell)) > MaxTellCharacters+1 || rest == "" || !strings.HasSuffix(tell, "…") {
 		t.Fatalf("long tell = %q (%d), rest %d", tell, len(tell), len(rest))
+	}
+}
+
+func TestSplitTellNeverCutsALink(t *testing.T) {
+	artifact := "[before and after](ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png)"
+	pr := "[#12322](https://github.com/OrchestratorInc/agent-orchestrator/pull/12322)"
+	// Longer than a tell as written, shorter as shown: the links stay in it.
+	short := "The repo picker changes are ready on " + pr + ", with checks passing and nothing merged: " + artifact + "."
+	if tell, rest := SplitTell(short + "\n\nThe V2 pickers changed."); tell != short || rest != "The V2 pickers changed." {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+	// Too long even as shown: the cut falls before the link, not inside it.
+	long := strings.Repeat("word ", 46) + "see the " + artifact + " for it."
+	tell, rest := SplitTell(long)
+	if !strings.HasSuffix(tell, "…") || strings.Contains(tell, "[") || !strings.HasPrefix(rest, artifact) {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+	// A line break or a sentence end inside a link's text does not end the tell.
+	wrapped := "Done: [before and\nafter v1. final](ao://sessions/p/s/artifacts/a.png) is up."
+	if tell, rest := SplitTell(wrapped); tell != wrapped || rest != "" {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
+	}
+	// A link too long to fit that opens the message is the tell, not an empty one.
+	opening := "[" + strings.Repeat("word ", 50) + "ready](ao://sessions/p/s/artifacts/a.png)"
+	if tell, rest := SplitTell(opening + ". More."); tell != opening+"…" || rest != ". More." {
+		t.Fatalf("tell = %q, rest = %q", tell, rest)
 	}
 }
 
@@ -67,20 +97,5 @@ func TestUserFollowUpValidation(t *testing.T) {
 		if f.Validate() == nil {
 			t.Errorf("accepted %+v", f)
 		}
-	}
-}
-
-func TestTellTooLongCountsVisibleTextOnly(t *testing.T) {
-	short := "Green theme preview is ready: [preview](ao://sessions/grit/grit-3/artifacts/green-accent-preview.html). Build the color picker?"
-	if TellTooLong(short) {
-		t.Errorf("rejected a short tell with a long link: %q", short)
-	}
-	verbose := "The green preview is ready: [green-accent-preview.html](ao://sessions/grit/grit-3/artifacts/green-accent-preview.html) shows 10 screens in the current blue and in emerald green (#0B6E4F) side by side. " +
-		"Most of the blue comes from one shared setting, so letting users pick any color looks straightforward. Should I go ahead and build the custom color feature?"
-	if !TellTooLong(verbose) {
-		t.Error("accepted the verbose green-preview tell")
-	}
-	if !TellTooLong("A is done. B is done. C is done.") {
-		t.Error("accepted three sentences")
 	}
 }
