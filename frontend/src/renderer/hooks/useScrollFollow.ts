@@ -184,8 +184,13 @@ export function useScrollFollow(
 			write(node, node.scrollHeight);
 			return;
 		}
-		smoothTo(node, endOf(node), true);
-	}, [getNode]);
+		const end = endOf(node);
+		if (instantGrowth) {
+			if (flying() && flight.current!.deliberate && Math.abs(flight.current!.to - end) <= SETTLE_PX) return;
+			if (!flight.current && Math.abs(node.scrollTop - end) <= SETTLE_PX) return;
+		}
+		smoothTo(node, end, true);
+	}, [getNode, instantGrowth]);
 
 	/**
 	 * Re-issue the smooth scroll in flight at the current end. Call after an instant

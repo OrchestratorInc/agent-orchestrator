@@ -5031,6 +5031,20 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
+@keyframes chat-bot-row-in {
+	from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.chat-bot-row-enter {
+		animation: chat-bot-row-in var(--duration-moderate) var(--ease-out) both;
+	}
+
+	[data-turn-live-row] .chat-bot-row-enter {
+		animation-delay: var(--duration-quick);
+	}
+}
+
 /* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
    will sit, from the corner nearest its sender: the bot's top left, the
    user's top right. It does not rise: the view's own glide to the end (shared
