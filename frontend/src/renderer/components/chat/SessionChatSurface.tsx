@@ -13,6 +13,7 @@ import { useImportedAgentBlock } from "../../lib/session-import";
 import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
+import { sideChatModels } from "./sideChatModels";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
@@ -692,8 +693,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		ui.setInspectorView(uiSessionId, "sideChat");
 		ui.setInspectorOpen(uiSessionId, true);
 	};
+	const sideHarness = snapshot?.harness;
+	const sideModels = useMemo(() => sideChatModels(models, sideHarness, offeredConfigOptions), [models, offeredConfigOptions, sideHarness]);
+	const hasSideModels = sideModels.length > 0;
+	const sideComposerOptions = useMemo(() => sideHarness && hasSideModels ? {
+		harness: sideHarness,
+		agentSwitch: {
+			projectId: session.workspaceId,
+			hostId,
+			agents: [{ id: sideHarness, label: agentLabel(sideHarness) }],
+			onPendingChange: () => undefined,
+			disabled: true,
+		},
+	} : undefined, [hasSideModels, hostId, session.workspaceId, sideHarness]);
 	const sideChats = useIndependentSideChats(
-		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
+		session.id, sideModels, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
 			onSelectChat?.();
 			navigateToAnnotation({ ...annotation, id: crypto.randomUUID() });
@@ -702,7 +716,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		sideCreationEnabled,
 		updateAttachmentLeases,
 		undefined,
-		undefined,
+		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);

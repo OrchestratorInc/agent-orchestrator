@@ -26,6 +26,8 @@ import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import { withSavedEffort } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { Button } from "../ui/button";
@@ -65,8 +67,8 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
-/** What a side composer offers beyond the local one: `@` file completion and pasting files. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean };
+/** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
@@ -95,6 +97,8 @@ export function SideComposer({
 	filePaths,
 	onFileQuery,
 	pasteAsFiles = false,
+	harness,
+	agentSwitch,
 }: {
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
@@ -123,8 +127,11 @@ export function SideComposer({
 	onFileQuery?: (query: string | undefined) => void;
 	/** Pasted files, and long pasted text, attach as files, as in the main chat. */
 	pasteAsFiles?: boolean;
+	harness?: string;
+	agentSwitch?: AgentSwitchProps;
 }) {
 	const { t } = useTranslation();
+	const pickerModels = useMemo(() => agentSwitch ? withSavedEffort(models, side.model, side.effort) : models, [agentSwitch, models, side.model, side.effort]);
 	const editor = useRef<ComposerEditorHandle>(null);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	const dictationEnabled = useUiStore((state) => state.dictation);
@@ -417,7 +424,9 @@ export function SideComposer({
 								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
-								models={models}
+								models={pickerModels}
+								harness={harness}
+								agentSwitch={agentSwitch}
 								settings={{ model: side.model, reasoningEffort: side.effort }}
 								onChange={(next) => onSettings(next.model ?? "", next.reasoningEffort ?? "")}
 								showApprovalMode={false}

@@ -73,6 +73,7 @@ import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useAttachSelectionToSide } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
+import { sideChatModels } from "./sideChatModels";
 import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 import { cloudAttachmentIdOf, cloudSideChatBackend } from "../../lib/cloud-side-chats";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -3651,9 +3652,19 @@ export function CloudSessionChatSurface({
 		filePaths: filesQuery.data?.paths,
 		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
 		pasteAsFiles: true,
-	}), [filesQuery.data?.paths]);
+		harness: session.provider,
+		agentSwitch: {
+			projectId: session.workspaceId,
+			cloudOrgId: cloud?.orgId,
+			agents: [{ id: session.provider, label: agentLabel(session.provider) }],
+			onPendingChange: () => undefined,
+			disabled: true,
+			harnessView: "cloud" as const,
+		},
+	}), [cloud?.orgId, filesQuery.data?.paths, session.provider, session.workspaceId]);
+	const sideModels = useMemo(() => sideChatModels(models), [models]);
 	const sideChats = useIndependentSideChats(
-		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		session.id, sideModels, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
