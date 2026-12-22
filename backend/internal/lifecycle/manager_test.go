@@ -4150,6 +4150,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 		use   func(*domain.SessionRecord)
 		holds bool
 	}{
+		"manual desktop merge":     {use: func(r *domain.SessionRecord) { r.Metadata.EngagedAt = mergedAt }},
 		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
 		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
 		"waiting for an answer": {use: func(r *domain.SessionRecord) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 type fakeActionStore struct {
@@ -70,6 +71,13 @@ type fakeActionWriter struct {
 	mergedURL        string
 	mergeCommitSHA   string
 	mergedAt         time.Time
+	engagedSession   domain.SessionID
+	engagedAt        time.Time
+}
+
+func (f *fakeActionWriter) RecordSessionEngaged(_ context.Context, id domain.SessionID, at time.Time) error {
+	f.engagedSession, f.engagedAt = id, at
+	return nil
 }
 
 func (f *fakeActionWriter) MarkPRMerged(_ context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error {
@@ -207,9 +215,13 @@ func TestActionServiceMerge_PersistsMergedStateImmediately(t *testing.T) {
 		Clock:       func() time.Time { return mergedAt },
 	})
 
-	result, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
+	ctx := telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceDesktop)
+	result, err := svc.Merge(ctx, MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if writer.engagedSession != pr.SessionID || !writer.engagedAt.Equal(mergedAt) {
+		t.Fatalf("desktop merge engagement = %q at %v", writer.engagedSession, writer.engagedAt)
 	}
 	if err := svc.Close(context.Background()); err != nil {
 		t.Fatal(err)

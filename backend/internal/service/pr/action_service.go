@@ -50,6 +50,7 @@ type actionLifecycle interface {
 }
 
 type mergeStateWriter interface {
+	RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error
 	MarkPRMerged(ctx context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error
 }
 
@@ -362,7 +363,14 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		}
 	}
 	mergedAt := s.clock().UTC()
-	s.recordMerge(context.WithoutCancel(ctx), tracked, fresh, out.MergeCommitSHA, mergedAt)
+	persistCtx := context.WithoutCancel(ctx)
+	surface, known := telemetrymeta.SurfaceFromContext(ctx)
+	if known && surface == domain.RequestSurfaceDesktop && s.mergeWriter != nil && tracked.SessionID != "" {
+		if err := s.mergeWriter.RecordSessionEngaged(persistCtx, tracked.SessionID, mergedAt); err != nil {
+			s.logger.Warn("record manual merge engagement", "session", tracked.SessionID, "err", err)
+		}
+	}
+	s.recordMerge(persistCtx, tracked, fresh, out.MergeCommitSHA, mergedAt)
 	return MergeResult{
 		PRNumber:       tracked.Number,
 		Method:         string(method),

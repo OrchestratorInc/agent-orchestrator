@@ -334,6 +334,10 @@ func (b *layerBook) RecordWorkerPRMergedVia(ctx context.Context, prURL, mergedVi
 	return nil
 }
 
+func (b *layerBook) RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error {
+	return nil
+}
+
 func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
