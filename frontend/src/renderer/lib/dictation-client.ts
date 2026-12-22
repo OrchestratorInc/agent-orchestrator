@@ -42,13 +42,15 @@ export const dictationClient = {
 		active = undefined;
 		const started = ++generation;
 		finishRequested = false;
-		const language = dictationForcedLanguage();
+		const savedLanguage = dictationForcedLanguage();
 		const base = new URL(getApiBaseUrl() || window.location.origin);
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))
 			throw new AoError("DICTATION_LOCAL_DAEMON_REQUIRED", "Dictation requires the local desktop daemon.");
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
+		// An engine that detects its language refuses a forced one, so its saved choice stays out of the request.
+		const language = data.models.find((model) => model.id === data.selected)?.languageControl === false ? undefined : savedLanguage;
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");

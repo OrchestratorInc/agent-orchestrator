@@ -135,6 +135,8 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const selectedModel = (status.data?.models ?? []).find((model) => model.id === selected);
 	// Phonon recognizes its languages on its own; the daemon refuses forcing one there.
 	const canForceLanguage = selectedModel?.languageControl !== false;
+	// The saved language stays for an engine that can use it, but an automatic engine shows the effective choice.
+	const effectiveLanguage = canForceLanguage ? language : "system";
 	const startTest = async () => {
 		if (checkingMic.current) return;
 		checkingMic.current = true;
@@ -196,7 +198,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				description={canForceLanguage ? t("dictation.languageDescription") : t("dictation.languageUnsupported")}
 			>
 				<Select
-					value={language}
+					value={effectiveLanguage}
 					onValueChange={(code) => {
 						setLanguage(code);
 						setDictationLanguage(code === "system" ? null : code);

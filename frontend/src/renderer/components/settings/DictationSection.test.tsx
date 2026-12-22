@@ -44,6 +44,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	resetDictationInstall();
 });
 async function show() {
@@ -138,6 +139,22 @@ it("says when the selected engine cannot be forced to a language", async () => {
 	});
 	await show();
 	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
+});
+
+it("shows the automatic language for an automatic engine and keeps the saved one", async () => {
+	localStorage.setItem("ao.dictation.language", "de-DE");
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			selected: "phonon-2.5",
+			models: initial.models.map((model) =>
+				model.id === "phonon-2.5" ? { ...model, installed: true, languageControl: false } : model,
+			),
+		},
+	});
+	await show();
+	expect(await screen.findByRole("combobox", { name: "Language" })).toHaveTextContent("Same as the app");
+	expect(localStorage.getItem("ao.dictation.language")).toBe("de-DE");
 });
 
 it("explains a platform limit and unloads the loaded model", async () => {
