@@ -19,6 +19,7 @@ var SessionVars = []string{
 	"AO_ISSUE_ID",
 	"AO_RUNTIME_LAUNCH_ID",
 	"AO_DATA_DIR",
+	"AO_ARTIFACT_DIR",
 	"AO_PERMISSION_MODE",
 	"AO_RUN_FILE",
 	"AO_PORT",
