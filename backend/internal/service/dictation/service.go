@@ -32,6 +32,9 @@ var ggufWorkerScript string
 //go:embed gguf-catalog.json
 var ggufCatalog []byte
 
+//go:embed tinyasr-catalog.json
+var tinyasrCatalog []byte
+
 const runtimeVersion = "0.2.15"
 
 // Model describes a built-in or downloaded local recognizer.
@@ -48,6 +51,8 @@ type Model struct {
 	// LanguageControl is true when the engine can be forced to one language.
 	// Phonon recognizes its languages on its own; GGUF models take a decoder language.
 	LanguageControl bool `json:"languageControl"`
+	// Path is the downloaded pack directory for models the desktop helper runs.
+	Path string `json:"path,omitempty"`
 }
 
 // Status reports model selection and live installation/recording state.
@@ -97,7 +102,17 @@ type modelSpec struct {
 	bytes                                              int64
 	revision, filename, checksum, description, license string
 	languages                                          []string
+	pack                                               string
 }
+
+type tinyasrAsset struct {
+	Filename string
+	Size     int64
+	SHA256   string
+}
+
+var tinyasrSourceVersion string
+var tinyasrVad, tinyasrPara tinyasrAsset
 
 var models = loadModels()
 
@@ -120,10 +135,31 @@ func loadModels() []modelSpec {
 	for _, m := range catalog.Models {
 		result = append(result, modelSpec{id: m.ID, name: m.Name, bytes: m.Size, revision: m.Revision, filename: m.Filename, checksum: m.SHA256, description: m.Description, license: m.License, languages: m.Languages})
 	}
+	var tinyasr struct {
+		Source        string
+		SourceVersion string
+		Vad           tinyasrAsset
+		Para          tinyasrAsset
+		Models        []struct {
+			ID, Pack, Name, Filename, SHA256, Description, License string
+			Size                                                   int64
+			Languages                                              []string
+		}
+	}
+	if err := json.Unmarshal(tinyasrCatalog, &tinyasr); err != nil {
+		panic(err)
+	}
+	tinyasrSourceVersion = tinyasr.SourceVersion
+	tinyasrVad, tinyasrPara = tinyasr.Vad, tinyasr.Para
+	for _, m := range tinyasr.Models {
+		result = append(result, modelSpec{id: m.ID, name: m.Name, repo: tinyasr.Source, bytes: m.Size, revision: tinyasr.SourceVersion, filename: m.Filename, checksum: m.SHA256, description: m.Description, license: m.License, languages: m.Languages, pack: m.Pack})
+	}
 	return result
 }
 
-func (m modelSpec) gguf() bool { return m.filename != "" }
+func (m modelSpec) gguf() bool { return m.filename != "" && m.pack == "" }
+
+func (m modelSpec) tinyasrPack() bool { return m.pack != "" }
 
 func findModel(id string) (modelSpec, bool) {
 	for _, m := range models {
@@ -219,6 +255,9 @@ func (s *Service) hubCache(m modelSpec) string {
 	return filepath.Join(s.root, "models", "models--"+strings.ReplaceAll(m.repo, "__", "--"))
 }
 func (s *Service) modelPath(m modelSpec) string {
+	if m.tinyasrPack() {
+		return filepath.Join(s.tinyasrPackDir(m), "model.tzf")
+	}
 	if m.gguf() {
 		return filepath.Join(s.root, "models", "gguf", strings.ReplaceAll(m.id, "/", "--"), m.filename)
 	}
@@ -233,6 +272,9 @@ func (s *Service) python() string {
 func (s *Service) downloaded(m modelSpec) bool {
 	if !fileExists(s.marker(m)) {
 		return false
+	}
+	if m.tinyasrPack() {
+		return fileExists(s.modelPath(m))
 	}
 	if m.gguf() {
 		return fileExists(s.modelPath(m))
@@ -276,7 +318,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	for _, m := range models {
 		available, reason := modelAvailability(m, s.host)
-		model := Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.gguf()}
+		model := Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.gguf() || m.tinyasrPack()}
 		// Path is reported whenever the pack is downloaded, even before the
 		// runner exists: dictation then fails over to Apple dictation instead
 		// of reporting the selected model missing entirely.

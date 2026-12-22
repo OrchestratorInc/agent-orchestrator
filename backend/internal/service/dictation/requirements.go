@@ -146,6 +146,15 @@ func computeFor(env hostEnv) string {
 }
 
 func modelAvailability(m modelSpec, env hostEnv) (available bool, reason string) {
+	if m.tinyasrPack() {
+		if env.goos != "darwin" {
+			return false, "TinyASR dictation is available on macOS"
+		}
+		if env.macOSMajor > 0 && env.macOSMajor < 11 {
+			return false, "Needs macOS 11 or later"
+		}
+		return true, ""
+	}
 	if _, supported := uvAssetFor(env.goos, env.goarch); !supported {
 		return false, "Local speech models are not supported on this platform"
 	}

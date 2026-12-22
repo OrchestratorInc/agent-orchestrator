@@ -33403,6 +33403,8 @@ components:
           type: string
         name:
           type: string
+        path:
+          type: string
         unavailableReason:
           type: string
       required:
@@ -33473,6 +33475,10 @@ components:
           type: string
         supported:
           type: boolean
+        tinyasrRunnerInstalled:
+          type: boolean
+        tinyasrRunnerPath:
+          type: string
       required:
       - selected
       - language
@@ -33490,6 +33496,7 @@ components:
       - platformReason
       - compute
       - loaded
+      - tinyasrRunnerInstalled
       type: object
     DomainActivity:
       properties:
