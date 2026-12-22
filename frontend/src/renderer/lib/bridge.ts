@@ -30,6 +30,7 @@ export const aoBridge: AoBridge =
 		app: {
 			getVersion: async () => "0.0.0-preview",
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async (url: string) => {
@@ -65,6 +66,8 @@ export const aoBridge: AoBridge =
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onOpenSettingsShortcut: () => () => undefined,
 			onPreviousSessionShortcut: () => () => undefined,
 			onNextSessionShortcut: () => () => undefined,
@@ -564,6 +567,8 @@ export const aoBridge: AoBridge =
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			finishPaneSplit: async () => undefined,
+			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {

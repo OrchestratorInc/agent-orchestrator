@@ -17,6 +17,11 @@ import (
 )
 
 const taskNamingTimeout = time.Minute
+const defaultTaskNamingDelay = 6 * time.Second
+const defaultTaskNamingQuietWindow = 5 * time.Second
+const defaultTaskNamingMaxQuietWait = 25 * time.Second
+const defaultTaskNamingRenameQuietWindow = 2 * time.Second
+const defaultTaskNamingRenameMaxWait = 8 * time.Second
 const taskSlugMaxWords = 3
 const taskSlugMaxLength = 24
 const maxTaskNamingImageBytes = 10 << 20
@@ -46,48 +51,71 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 		fallback.Slug = taskSlug(string(rec.ID))
 	}
 	// Clients keep the temporary branch private until the rename settles.
-	m.setBranchNaming(rec.ID, true)
+	if !rec.BranchNaming {
+		m.setBranchNaming(rec.ID, true)
+	}
 	settled := func() { m.setBranchNaming(rec.ID, false) }
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return func() generatedTaskName { return fallback }, settled
 	}
-	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout)
+	delay := max(m.taskNamingDelay, 0)
+	quietWindow := min(max(m.taskNamingQuietWindow, 0), delay)
+	maxWait := time.Duration(0)
+	if quietWindow > 0 {
+		maxWait = max(m.taskNamingMaxQuietWait, 0)
+	}
+	namingCtx, cancelNaming := context.WithTimeout(m.backgroundContext, taskNamingTimeout+delay+maxWait)
 	cancel := func() { cancelNaming(); settled() }
 	done := make(chan generatedTaskName, 1)
 	slots := m.taskNamingSlots
-	select {
-	case slots <- struct{}{}:
-		config := cfg.AgentConfig
-		if !cfg.AgentConfigResolved {
-			config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
-		}
-		// Chat has already resolved model/effort; TUI callers carry their resolved
-		// config below. This temporary call never owns the worker's conversation.
-		rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort
-		m.runInBackground(func() {
-			defer func() { <-slots }()
-			content := m.taskNamingAttachments(namingCtx, rec.ID, cfg.Attachments)
-			if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+	config := cfg.AgentConfig
+	if !cfg.AgentConfigResolved {
+		config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
+	}
+	// Chat has already resolved model/effort; TUI callers carry their resolved
+	// config below. This temporary call never owns the worker's conversation.
+	rec.Metadata.Model, rec.Metadata.Effort = config.Model, config.Effort
+	m.runInBackground(func() {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-namingCtx.Done():
+				timer.Stop()
 				done <- fallback
 				return
 			}
-			started := time.Now()
-			raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, content, runner.RunBackgroundTask)
-			name := fallback
-			if err == nil {
-				name = parseTaskName(raw, fallback)
-			}
-			m.logger.Info("task naming", "sessionID", rec.ID, "durationMs", time.Since(started).Milliseconds(), "generated", name.Title != "", "error", err)
-			if cfg.KeepDisplayName {
-				name.Title = ""
-			}
-			done <- name
-		})
-	default:
-		// ponytail: overflow uses the local slug; queue only if skipped AI names become a problem.
-		done <- fallback
-	}
+		}
+		if !m.waitForSpawnQuiet(namingCtx, quietWindow, maxWait) {
+			done <- fallback
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			// ponytail: overflow uses the local slug; queue only if skipped AI names become a problem.
+			done <- fallback
+			return
+		}
+		content := m.taskNamingAttachments(namingCtx, rec.ID, cfg.Attachments)
+		if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+			done <- fallback
+			return
+		}
+		started := time.Now()
+		raw, err := m.runRecordBackgroundTask(namingCtx, rec, taskNamingSystemPrompt, prompt, content, runner.RunBackgroundTask)
+		name := fallback
+		if err == nil {
+			name = parseTaskName(raw, fallback)
+		}
+		m.logger.Info("task naming", "sessionID", rec.ID, "durationMs", time.Since(started).Milliseconds(), "generated", name.Title != "", "error", err)
+		if cfg.KeepDisplayName {
+			name.Title = ""
+		}
+		done <- name
+	})
 	return func() generatedTaskName {
 		select {
 		case name := <-done:
@@ -244,6 +272,13 @@ func (m *Manager) nameTaskBranchLater(ctx context.Context, rec domain.SessionRec
 		defer cancel()
 		started := time.Now()
 		name := taskName()
+		if delay := max(m.taskNamingDelay, 0); delay > 0 {
+			renameQuiet := min(max(m.taskNamingQuietWindow, 0), min(delay, defaultTaskNamingRenameQuietWindow))
+			renameMax := min(max(m.taskNamingMaxQuietWait, 0), defaultTaskNamingRenameMaxWait)
+			if !m.waitForSpawnQuiet(m.backgroundContext, renameQuiet, renameMax) {
+				return
+			}
+		}
 		if name.Title != "" {
 			// The title needs no gate, so another start's long setup cannot delay it.
 			ctx, done := context.WithTimeout(context.WithoutCancel(m.backgroundContext), taskNamingWriteTimeout)
@@ -338,10 +373,53 @@ func sameTaskBranches(a, b ports.WorkspaceProjectInfo) bool {
 }
 
 // setBranchNaming publishes whether a task's generated branch name is on the way.
-func (m *Manager) setBranchNaming(id domain.SessionID, naming bool) {
+func (m *Manager) setBranchNaming(id domain.SessionID, naming bool) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.backgroundContext), taskNamingWriteTimeout)
 	defer cancel()
 	if err := m.store.SetSessionBranchNaming(ctx, id, naming); err != nil {
 		m.logger.Warn("task naming: record branch naming", "sessionID", id, "error", err)
+		return false
+	}
+	return true
+}
+
+func (m *Manager) noteTaskSpawnActivity() {
+	m.lastTaskSpawnAt.Store(time.Now().UnixNano())
+}
+
+func (m *Manager) waitForSpawnQuiet(ctx context.Context, quietWindow, maxWait time.Duration) bool {
+	if quietWindow <= 0 {
+		return ctx.Err() == nil
+	}
+	var deadline time.Time
+	if maxWait > 0 {
+		deadline = time.Now().Add(maxWait)
+	}
+	for {
+		last := m.lastTaskSpawnAt.Load()
+		if last == 0 {
+			return ctx.Err() == nil
+		}
+		now := time.Now()
+		remaining := time.Unix(0, last).Add(quietWindow).Sub(now)
+		if remaining <= 0 {
+			return ctx.Err() == nil
+		}
+		if !deadline.IsZero() {
+			untilDeadline := deadline.Sub(now)
+			if untilDeadline <= 0 {
+				return ctx.Err() == nil
+			}
+			if remaining > untilDeadline {
+				remaining = untilDeadline
+			}
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		}
 	}
 }

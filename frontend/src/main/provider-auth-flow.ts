@@ -15,6 +15,7 @@ import {
 } from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
 
@@ -127,40 +128,21 @@ export async function firstExecutable(name: string, dirs: readonly string[]): Pr
 // by version managers (nvm, asdf) that neither the inherited PATH nor the static
 // list above can know. Bounded by a hard timeout so a slow or prompting shell
 // can never hang the login flow; any failure just falls through to "not found".
-function resolveViaLoginShell(name: string): Promise<string | null> {
-	if (process.platform === "win32") return Promise.resolve(null);
+export async function resolveViaLoginShell(
+	name: string,
+	runnerOptions?: LoginShellRunnerOptions,
+): Promise<string | null> {
+	if (process.platform === "win32") return null;
 	const shell = process.env.SHELL || "/bin/zsh";
-	return new Promise((resolve) => {
-		let out = "";
-		let settled = false;
-		const child = spawn(shell, ["-lic", `command -v ${name} 2>/dev/null`], {
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			try {
-				child.kill();
-			} catch {
-				// already gone
-			}
-			resolve(value);
-		};
-		const timer = setTimeout(() => finish(null), 4000);
-		child.stdout.on("data", (chunk: Buffer) => {
-			out += chunk.toString();
-		});
-		child.once("error", () => finish(null));
-		child.once("exit", () => {
-			const resolved = out
-				.split("\n")
-				.map((line) => line.trim())
-				.filter(Boolean)
-				.pop();
-			finish(resolved && path.isAbsolute(resolved) ? resolved : null);
-		});
-	});
+	// An exit trap can change the shell's status after command -v prints the path.
+	const runShell = createLoginShellRunner(4000, { ...runnerOptions, acceptNonZeroExit: true });
+	const out = await runShell(shell, ["-lic", `command -v ${name} 2>/dev/null`]);
+	const resolved = out
+		?.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.pop();
+	return resolved && path.isAbsolute(resolved) ? resolved : null;
 }
 
 // Resolve an agent CLI to an absolute path and build a PATH the spawned CLI can

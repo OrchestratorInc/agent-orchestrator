@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
 import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -68,13 +68,17 @@ function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefine
 	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
 }
 
-function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessView?: "local" | "cloud") {
+function useSettingsLayer(
+	settingsModal: SettingsModal | null,
+	defaultHarnessView?: "local" | "cloud",
+	closeCoveredProject?: (goHome: () => void) => void,
+) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
-	const dictation = useUiStore((state) => state.developerMode && state.dictation);
+
 	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
@@ -118,7 +122,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -161,8 +165,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// take their title from the mode the app already loaded.
 	const { settings: modeSettings } = useSettings(undefined, isProjectSettings && (knownLocal || Boolean(remoteHostId)));
 	const orchestratorMode = modeSettings?.orchestratorMode;
-	// Orchestrator V2 shows a local or self-hosted project as its orchestrator.
-	const asOrchestrator = isProjectSettings && !isCloudProjectSettings && orchestratorMode === "v2";
+	// Orchestrator V2 shows a project as its orchestrator. A Cloud project says itself
+	// which it runs, the same for everyone in it.
+	const cloudSettingsProject = cloudProjectRecord.data ?? cloudProject;
+	const asOrchestrator = isProjectSettings && (isCloudProjectSettings
+		? cloudSettingsProject?.orchestratorMode === "v2" && cloudSettingsProject.identity !== undefined
+		: orchestratorMode === "v2");
 	const globalHistory = useSectionHistory<GlobalSettingsSection>("general");
 	const activeSection = globalHistory.current;
 	const globalRequestRef = useRef<{ modal: SettingsModal; section: GlobalSettingsSection } | null>(null);
@@ -226,60 +234,67 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			setPendingProjectSection(null);
 		}
 	}, [pendingProjectSection, projectSaveState]);
-	const closeWhenSavedRef = useRef(false);
+	const closeWhenSavedRef = useRef<(() => void) | null>(null);
 	const globalSettingsWasOpen = useRef(false);
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).label(t);
 
-	const closeSettingsDialog = () => {
+	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
+		const finish = () => {
+			if (!afterClose) return closeSettings();
+			useUiStore.getState().leaveSettings();
+			afterClose();
+		};
 		if (isProjectSettings) {
 			if (closeWhenSavedRef.current) return;
 			if (projectSaveState.requestPending) {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
 			if (projectSaveState.unsaveable) {
-				closeSettings();
+				finish();
 				return;
 			}
 			if (projectSaveState.dirty) {
 				const form = document.getElementById("project-settings-form") as HTMLFormElement | null;
 				if (form) {
-					closeWhenSavedRef.current = true;
+					closeWhenSavedRef.current = finish;
 					form.requestSubmit();
 					return;
 				}
+				if (afterClose) return;
 			}
 			if (projectSaveState.phase === "pending" || projectSaveState.phase === "saving") {
-				closeWhenSavedRef.current = true;
+				closeWhenSavedRef.current = finish;
 				return;
 			}
 		}
-		closeSettings();
+		finish();
 	};
 	useEffect(() => {
-		if (!closeWhenSavedRef.current) return;
+		const finish = closeWhenSavedRef.current;
+		if (!finish) return;
 		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
-			closeWhenSavedRef.current = false;
-		} else if (projectSaveState.unsaveable && !projectSaveState.requestPending) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
-		} else if (!projectSaveState.dirty && !projectSaveState.requestPending &&
-			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle")) {
-			closeWhenSavedRef.current = false;
-			closeSettings();
+			closeWhenSavedRef.current = null;
+			return;
 		}
-	}, [closeSettings, projectSaveState]);
+		if (projectSaveState.requestPending) return;
+		if (projectSaveState.unsaveable || (!projectSaveState.dirty &&
+			(projectSaveState.phase === "saved" || projectSaveState.phase === "idle"))) {
+			closeWhenSavedRef.current = null;
+			finish();
+		}
+	}, [projectSaveState]);
 	// Re-resolves the requested page as the gates settle: the org's offering
 	// loads after the dialog opens, so a deep link to Upgrade or Coder lands on
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, dictation, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
@@ -394,7 +409,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		/** The project these settings are for is a Cloud one. */
 		isCloudProject: isCloudProjectSettings,
 		/** Orchestrator V2 names every project's settings, Cloud ones too, as an orchestrator's. */
-		orchestratorTitle: isProjectSettings && orchestratorMode === "v2",
+		orchestratorTitle: isProjectSettings && (asOrchestrator || orchestratorMode === "v2"),
 		navigation,
 		navItems,
 		search,
@@ -406,7 +421,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSaveState,
 		activeProjectSection,
 		remoteHostId,
-		close: closeSettingsDialog,
+		close: () => closeSettingsDialog(),
+		closeForHome: (goHome: () => void) => {
+			if (!closeCoveredProject) return closeSettingsDialog(goHome);
+			flushSync(closeSettings);
+			closeCoveredProject(goHome);
+		},
 		title: activeLabel,
 		isBodyReady,
 		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
@@ -570,7 +590,7 @@ function ActiveSettingsBridge({
 	// A request for a remote host's agents is never about Cloud ones.
 	const cloudContext = globalModal?.hostId === undefined
 		&& (globalModal?.returnTo !== undefined ? projectLayer.isCloudProject : routedProjectIsCloud);
-	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
+	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined, projectModal ? projectLayer.closeForHome : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;
 	const activeRef = useRef(active);

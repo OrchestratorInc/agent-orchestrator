@@ -11,6 +11,16 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("redeems a workspace ticket with the same pane request ID", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    const terminalId = "26558454-8abe-41df-9363-b661eeafce23";
+    const { ticket } = await client.createTerminalTicket("org", "session", "workspace", { terminalId });
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ kind: "workspace", terminalId }));
+    const ordinary = "wss://cloud.test/api/cloud/v1/terminal?ticket=issued&after=0&kind=workspace";
+    expect(client.terminalUrl(ticket)).toBe(ordinary);
+    expect(client.terminalUrl(ticket, { terminalId })).toBe(ordinary + "&terminalId=" + terminalId);
+  });
   it("loads normalized project settings and preserves PATCH omissions", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ project: { id: "project" } }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
@@ -27,6 +37,7 @@ describe("CloudClient", () => {
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
     await client.createOrchestrator("org/1", { name: "Nova", color: "violet", orchestratorId: "6b1f1c1e-0000-4000-8000-000000000001" }, { idempotencyKey: "key-1" });
     await client.setOrchestratorIdentity("org/1", "project/1", { objective: "Ship it", setUp: true });
+    await client.setOrchestratorMode("org/1", "project/1", "v2");
     await client.listProjectRepositories("org/1", "project/1");
     await client.addProjectRepository("org/1", "project/1", { githubRepositoryId: "42" });
     await client.removeProjectRepository("org/1", "project/1", "api/v2");
@@ -35,13 +46,15 @@ describe("CloudClient", () => {
     expect(calls).toEqual([
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/orchestrators"],
       ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/identity"],
+      ["PATCH", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator-mode"],
       ["GET", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos"],
       ["DELETE", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/repos/api%2Fv2"],
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/orchestrator/ensure-chat"],
     ]);
     expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe("key-1");
-    expect(fetchMock.mock.calls[3]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
+    expect(fetchMock.mock.calls[2]?.[1]?.body).toBe('{"mode":"v2"}');
+    expect(fetchMock.mock.calls[4]?.[1]?.body).toBe('{"githubRepositoryId":"42"}');
   });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {

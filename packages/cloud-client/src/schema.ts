@@ -1283,6 +1283,67 @@ export interface paths {
         patch: operations["setOrchestratorIdentity"];
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/orchestrator-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). */
+        patch: operations["setOrchestratorMode"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description What the project's Orchestrator V2 orchestrator does on a schedule, oldest first. The orchestrator adds and removes them itself when asked. */
+        get: operations["listProjectRoutines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/routines/{routineId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pause or resume one routine. A resumed one skips the runs it missed and runs at its next time. */
+        post: operations["pauseProjectRoutine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/repos": {
         parameters: {
             query?: never;
@@ -1936,6 +1997,50 @@ export interface paths {
         get?: never;
         /** @description Adds the uploaded conversation's sidecar folder (subagent transcripts, saved tool output) to its upload, which must exist and be the caller's. The worker places it beside the transcript, filling in the same placeholders. Uploading the transcript again clears it. */
         put: operations["putSessionTranscriptImportSidecar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as artifactImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Declares the artifact files of a session moving here from another machine, before createSession starts it, and answers with the ones still to upload (putSessionArtifactImportFile). The list replaces an earlier one under the same id. A file keeps its upload only while its path, size and sha256 stay the same; one declared again with another size or sha256 is missing until those bytes arrive. So repeating the list is how to retry and to check that everything arrived. A file AO Cloud cannot hold is left out and named in skipped; it never fails the others. Another user's id is 409 conflict. An import is one move's: use a new id for each move, and declare, upload and create from the one place, because createSession takes the list as last declared under the id. A person keeps 5 unused imports at once (429 artifact_import_limit), and an import no create uses is dropped after a day. Available when /me offering.features lists session.artifactImport. */
+        put: operations["putSessionArtifactImport"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/artifact-imports/{importId}/files": {
+        parameters: {
+            query: {
+                /** @description A path the import declares. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Uploads one declared file, streamed, with its Content-Length. It must have the declared size (400 artifact_import_size_mismatch) and SHA-256 (422 checksum_mismatch). Uploading it again is safe. An upload may take as long as its bytes keep arriving. 404 artifact_import_file_not_found means that the import does not declare the path, expired, or was used; declare the files again. */
+        put: operations["putSessionArtifactImportFile"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5148,6 +5253,20 @@ export interface components {
                 pullRequests?: string[];
             };
             handoffNote: string;
+            /** @description The session's artifact files, which are not on the branch, when the request asked with copyArtifacts=true. The caller downloads them (createSessionArtifactAccess) before it deletes the session, and checks each against its size and sha256 (a file's ETag is its SHA-256). One that differs changed after the export, for example by an edit saved in the app: it did not arrive, and the caller keeps the session. Absent without copyArtifacts, from an older control plane, or from one that keeps no artifacts. */
+            artifacts?: {
+                /** @description The files are the ones the session had on disk. False when the last changes could not be confirmed as synced, or the worker is too old to say: some may be missing or out of date. */
+                complete: boolean;
+                files: {
+                    path: string;
+                    /** Format: int64 */
+                    size: number;
+                    sha256: string;
+                    /** Format: date-time */
+                    modifiedAt: string;
+                    registered: boolean;
+                }[];
+            };
             /** @description The agent's conversation, checkpointed after the push, for the daemon to resume: a Claude Code, Codex, OpenCode or Cursor conversation, as that agent stores it (for OpenCode, its session export document). Absent for another agent or when none was captured. */
             transcript?: {
                 agentSessionId: string;
@@ -5502,7 +5621,7 @@ export interface components {
             sessionId?: string;
             /** @constant */
             source: "cloud";
-            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
+            /** @description What happened, such as needs_input or pr_merged. Clients show title and body for a type they do not know. `mentioned`: someone named the recipient, or a team they are in, in a session's message or steer, or in a reply in an aside; its metadata is a MentionNotificationMetadata. `aside_reply`: someone replied in an aside the recipient is in; its metadata is an AsideReplyNotificationMetadata. `orchestrator_message`: the orchestrator of a project in Orchestrator V2 told the user something they asked to be notified of, titled with the orchestrator's name. An automation run that finished is automation_run_completed, one that failed or timed out automation_run_failed, and a skipped occurrence automation_run_skipped; each goes to the automation's subscribers, once per run. Repeated skips of one automation for the same reason are told once while that notice is unread and no run has happened since; every skip is still in the run list. A run whose end turns the automation off is told as automation_run_failed titled with the automation's name and "turned off". Its sessionId is the run's session or, for a run that got none, the session of the automation's latest run that had one (no notification when no run had one). */
             type: string;
             title: string;
             /** @description The notification's text. A `mentioned` or `aside_reply` row's copies the first line of what was written (a message, steer, comment or reply; a thread's quote first). It goes, with the row and its events, when the session's content is deleted at the end of its retention period (getDataRetention). */
@@ -5638,12 +5757,18 @@ export interface components {
             teamMentions: boolean;
             /** @description New replies to comments I'm in (aside_reply). On by default. */
             asideReplies: boolean;
+            /** @description An orchestrator in Orchestrator V2 needs the person (orchestrator_message). On by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorNeedsYou?: boolean;
+            /** @description What an orchestrator's routine told the person (orchestrator_message). Off by default; off sends no notification. Absent from a control plane that does not know it. */
+            orchestratorRoutines?: boolean;
         };
         /** @description The preferences to change; a field left out keeps its value. */
         NotificationPreferencesInput: {
             mentions?: boolean;
             teamMentions?: boolean;
             asideReplies?: boolean;
+            orchestratorNeedsYou?: boolean;
+            orchestratorRoutines?: boolean;
         };
         /** @enum {string} */
         AuthProvider: "workos" | "local";
@@ -5891,7 +6016,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, the personal inbox and Threads operations under /me answer 404 without an error envelope, as for a route the control plane does not have (an older control plane answers 501 not_implemented), the other mentions operations answer 501 not_implemented, and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, the personal inbox and Threads operations under /me answer 404 without an error envelope, as for a route the control plane does not have (an older control plane answers 501 not_implemented), the other mentions operations answer 501 not_implemented, and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6371,6 +6496,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6563,6 +6692,10 @@ export interface components {
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
+            paused?: components["schemas"]["ProjectOrchestratorPaused"];
+            digest?: components["schemas"]["ProjectOrchestratorDigest"];
+            doneReports?: components["schemas"]["ProjectDoneReports"];
+            silentWorkers?: components["schemas"]["ProjectSilentWorkers"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
             sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
             agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
@@ -6578,6 +6711,23 @@ export interface components {
         ProjectOrchestratorSandboxProvider: "freestyle" | "coder";
         /** @description Workers request AO's review of their own pull request once it is pushed and ready, instead of waiting to be asked. Defaults to off. */
         ProjectWorkersRequestReview: boolean;
+        /** @description Orchestrator V2: the orchestrator is paused, so only the user's own messages start it. Defaults to false. */
+        ProjectOrchestratorPaused: boolean;
+        /** @description Orchestrator V2: the "While you were away" summary. */
+        ProjectOrchestratorDigest: {
+            /** @description Show a summary in the chat of what happened while the user was away. Defaults to false. */
+            enabled?: boolean;
+        };
+        /**
+         * @description Orchestrator V2: whether a worker's done report starts the orchestrator (wake, the default) or waits for the next thing that does (log).
+         * @enum {string}
+         */
+        ProjectDoneReports: "wake" | "log";
+        /**
+         * @description Orchestrator V2: what happens when a worker stops without reporting. log, the default, tells the orchestrator with the next thing that starts it; wake starts it; off does nothing.
+         * @enum {string}
+         */
+        ProjectSilentWorkers: "log" | "wake" | "off";
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
@@ -6945,6 +7095,41 @@ export interface components {
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
         };
+        /**
+         * @description Which orchestrator a project runs, the same for everyone in it.
+         * @enum {string}
+         */
+        OrchestratorMode: "v1" | "v2";
+        ProjectRoutine: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What the orchestrator does at each run. */
+            instruction: string;
+            /** @description A 5-field cron expression, in timezone. */
+            schedule: string;
+            /** @description The schedule in words, such as "Weekdays at 9:00 am", or the expression itself. */
+            scheduleText: string;
+            /** @description An IANA time zone name. */
+            timezone: string;
+            paused: boolean;
+            /**
+             * Format: date-time
+             * @description When it runs next; past while a due run waits for the orchestrator to be free.
+             */
+            nextRunAt: string;
+            /** Format: date-time */
+            lastRunAt?: string;
+        };
+        ProjectRoutineList: {
+            routines: components["schemas"]["ProjectRoutine"][];
+        };
+        PauseProjectRoutineInput: {
+            paused: boolean;
+        };
+        SetOrchestratorModeInput: {
+            mode: components["schemas"]["OrchestratorMode"];
+        };
         /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
@@ -7011,6 +7196,13 @@ export interface components {
             /** @description True for an orchestrator created with POST .../orchestrators: its owner's own, listed and worked in only by them. Absent otherwise. */
             privateOrchestrator?: boolean;
             identity?: components["schemas"]["OrchestratorIdentityView"];
+            /** @description The mode the project's orchestrator runs: the one its creator chose, else v2 for a private orchestrator and v1 for any other project. Absent for a standalone agent and from older servers. */
+            orchestratorMode?: components["schemas"]["OrchestratorMode"];
+            /**
+             * Format: uuid
+             * @description Who made the project: the person who may switch its orchestratorMode. Absent when that is not known, for someone the project is shared with from outside its organization, and from older servers.
+             */
+            createdByUserId?: string;
             /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
             canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
@@ -7598,7 +7790,24 @@ export interface components {
             type: "workspace.startup";
             payload: components["schemas"]["WorkerWorkspaceStartupPayload"];
         };
-        WorkerEventInput: components["schemas"]["WorkerActivityEventInput"] | components["schemas"]["WorkerReadyEventInput"] | components["schemas"]["WorkerOutputEventInput"] | components["schemas"]["WorkerSetupEventInput"] | components["schemas"]["WorkerWorkspaceStartupEventInput"] | components["schemas"]["WorkerScriptStepEventInput"];
+        PaneSplitPayload: {
+            /**
+             * Format: uuid
+             * @description One-time workspace terminal request, valid for 30 seconds in the requesting sandbox.
+             */
+            requestId: string;
+            /** @enum {string} */
+            side: "left" | "right" | "top" | "bottom";
+        };
+        WorkerPaneSplitInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "pane.split";
+            payload: components["schemas"]["PaneSplitPayload"];
+        };
+        WorkerEventInput: components["schemas"]["WorkerPaneSplitInput"] | components["schemas"]["WorkerActivityEventInput"] | components["schemas"]["WorkerReadyEventInput"] | components["schemas"]["WorkerOutputEventInput"] | components["schemas"]["WorkerSetupEventInput"] | components["schemas"]["WorkerWorkspaceStartupEventInput"] | components["schemas"]["WorkerScriptStepEventInput"];
         WorkerOKResponse: {
             /** @constant */
             ok: true;
@@ -9340,6 +9549,11 @@ export interface components {
              * @description A conversation uploaded to transcript-imports/{importId}. The session resumes it instead of starting from prompt, which it uses only if the conversation cannot be placed. The upload must be the caller's and for this harness, else 422 transcript_import_not_found; a create uses it up. Send it only when /me offering.features lists session.transcriptImport.
              */
             transcriptImportId?: string;
+            /**
+             * Format: uuid
+             * @description Files uploaded to artifact-imports/{importId}. They are the session's artifacts from its creation, and its worker puts them in its artifact folder. Every declared file must have arrived, else 409 artifact_import_incomplete; one that is not the caller's, or that expired or was used, is 422 artifact_import_not_found. A create uses it up; one that fails leaves it for another try. Send it only when /me offering.features lists session.artifactImport.
+             */
+            artifactImportId?: string;
         };
         /** @description A session create's body without projectId and kind (POST /standalone-agents). */
         CreateStandaloneAgentInput: {
@@ -10681,7 +10895,17 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
+        PaneSplitEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "pane.split";
+            payload: components["schemas"]["PaneSplitPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["PaneSplitEvent"] | components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -11248,6 +11472,8 @@ export interface components {
         After: number;
         /** @description Only events of these client event types, comma separated (for example types=workspace.setup,workspace.script.step); the parameter may also repeat. At most 32 types. A type the control plane does not serve to clients matches nothing. Omitted or empty, every client event type is served. nextAfter and hasMore follow the filtered events. */
         EventTypes: string[];
+        /** @description The sender's time zone, such as Asia/Kolkata, from their computer. On a message to an orchestrator the control plane keeps it for the person, and a routine the orchestrator adds for them runs in it unless it names another zone. A missing or unknown zone is ignored; a control plane that predates it ignores the header. */
+        UserTimezone: string;
         /** @description Reusing a key with the same command returns the original result.
          *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
          *      */
@@ -13946,6 +14172,87 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    setOrchestratorMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrchestratorModeInput"];
+            };
+        };
+        responses: {
+            /** @description The project in its new mode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRoutines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's routines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRoutineList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseProjectRoutine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseProjectRoutineInput"];
+            };
+        };
+        responses: {
+            /** @description The project's routines after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRoutineList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectRepositories: {
         parameters: {
             query?: never;
@@ -15221,6 +15528,12 @@ export interface operations {
                             bytes: number;
                             subagents?: number;
                         };
+                        /** @description The session's artifact files as AO Cloud last synced them, which move/export lists. Absent from an older control plane or one that keeps no artifacts. */
+                        artifacts?: {
+                            files: number;
+                            /** Format: int64 */
+                            bytes: number;
+                        };
                     };
                 };
             };
@@ -15241,6 +15554,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
             };
             header?: never;
             path: {
@@ -15305,7 +15620,10 @@ export interface operations {
     };
     getSessionMoveExport: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
+                copyArtifacts?: boolean;
+            };
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -15412,6 +15730,89 @@ export interface operations {
         requestBody: {
             content: {
                 "application/gzip": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionArtifactImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description Chosen by the caller; createSession names it as artifactImportId. */
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description More than 10000 is 413 artifact_import_too_many_files. */
+                    files: {
+                        /** @description Relative to the session's artifact folder, with / between folders. */
+                        path: string;
+                        /** Format: int64 */
+                        size: number;
+                        sha256: string;
+                        /** Format: date-time */
+                        modifiedAt?: string;
+                        /** @description The agent registered the file as a deliverable. */
+                        registered?: boolean;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description The import as it stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The declared paths still to upload, in NFC (a path sent decomposed, as macOS stores it, is answered composed; either form uploads). */
+                        missing: string[];
+                        /** @description Files the session will not have. */
+                        skipped: {
+                            /** @description As it was sent. */
+                            path: string;
+                            /** @description invalid_path (a name AO Cloud cannot store), path_too_long, excluded_folder (inside .git, node_modules or a nested .versions, which are not artifacts), duplicate_path, or too_large (over 5 GiB). New reasons may be added. */
+                            reason: string;
+                        }[];
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSessionArtifactImportFile: {
+        parameters: {
+            query: {
+                /** @description A path the import declares. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
             };
         };
         responses: {
@@ -16424,6 +16825,8 @@ export interface operations {
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
                  *      */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The sender's time zone, such as Asia/Kolkata, from their computer. On a message to an orchestrator the control plane keeps it for the person, and a routine the orchestrator adds for them runs in it unless it names another zone. A missing or unknown zone is ignored; a control plane that predates it ignores the header. */
+                "X-AO-Timezone"?: components["parameters"]["UserTimezone"];
             };
             path: {
                 orgId: components["parameters"]["OrgId"];
@@ -17939,6 +18342,11 @@ export interface operations {
             content: {
                 "application/json": {
                     kind: components["schemas"]["TerminalKind"];
+                    /**
+                     * Format: uuid
+                     * @description Reviewer terminal ID for agent tickets or pending pane.split request ID for workspace tickets.
+                     */
+                    terminalId?: string;
                 };
             };
         };
@@ -17961,6 +18369,8 @@ export interface operations {
                 ticket: string;
                 after?: number;
                 kind: components["schemas"]["TerminalKind"];
+                /** @description Must match the terminalId supplied when minting the ticket. */
+                terminalId?: string;
             };
             header?: never;
             path?: never;

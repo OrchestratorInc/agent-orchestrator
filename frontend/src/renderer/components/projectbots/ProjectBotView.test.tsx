@@ -1,13 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, navigate, setBot, refetch } = vi.hoisted(() => ({
+const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
+	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
 		ensure: { data: undefined as object | undefined, error: null as object | null },
 		hosts: [] as object[],
+		cloudLoading: false,
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -15,13 +17,19 @@ const { state, navigate, setBot, refetch } = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useCloudWorkspacesLoading: () => state.cloudLoading,
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
-vi.mock("../../hooks/useProjectBot", () => ({
-	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
+vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
+	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
+	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
+		ensureEnabled(enabled);
+		return { ...state.ensure, refetch };
+	},
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 	useProjectRepos: () => ({ data: [] }),
 }));
@@ -42,7 +50,7 @@ vi.mock("../bots/BotChatSurface", async (importOriginal) => ({
 vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>characters</span> }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
-import { ProjectBotView } from "./ProjectBotView";
+import { ProjectBotView, useProjectWorkspace } from "./ProjectBotView";
 
 const bot = { name: "Ops", color: "blue", objective: "", setUp: true, nameSet: false };
 
@@ -56,6 +64,17 @@ describe("ProjectBotView", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		state.ensure = { data: undefined, error: null };
 		state.hosts = [];
+		state.cloudLoading = false;
+	});
+
+	it("is still loading a project not found while the Cloud projects are read", () => {
+		const lookup = () => renderHook(() => useProjectWorkspace("ao")).result.current.loading;
+		state.cloudLoading = true;
+		expect(lookup()).toBe(false);
+		state.workspace = undefined;
+		expect(lookup()).toBe(true);
+		state.cloudLoading = false;
+		expect(lookup()).toBe(false);
 	});
 
 	it("shows the bots' page, switching the orchestrator to Chat until it is ready", () => {
@@ -77,20 +96,13 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
-	it("asks for the orchestrator's look and name on first open, in the bots' pop-up; closing it marks it set up", async () => {
+	it("keeps an existing orchestrator's own look and name on first open and marks it set up, with no pop-up", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false } };
 		state.ensure.data = { state: "switching" };
 		show();
-		expect(screen.getByRole("dialog", { name: "Set up your orchestrator" })).toBeInTheDocument();
-		const name = screen.getByRole("textbox", { name: "Name" });
-		expect(name).toHaveValue("Ops");
-		await userEvent.clear(name);
-		await userEvent.type(name, "Release");
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(setBot).toHaveBeenLastCalledWith({ name: "Release", color: undefined, setUp: true });
-
-		await userEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(setBot).toHaveBeenLastCalledWith({ setUp: true });
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(setBot).toHaveBeenCalledTimes(1);
+		expect(setBot).toHaveBeenCalledWith({ setUp: true });
 	});
 
 	it("tells the user to update a host whose daemon predates V2", () => {
@@ -116,5 +128,29 @@ describe("ProjectBotView after ready", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], identity: bot };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("ProjectBotView for a guest of a project shared from another organization", () => {
+	const shared = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", shared: { wholeProject: {} }, identity: { ...bot, setUp: false } };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		state.ensure = { data: undefined, error: null };
+	});
+
+	it("joins the running orchestrator without starting it or asking to set it up", () => {
+		state.workspace = { ...shared, sessions: [{ id: "orch-1", kind: "orchestrator", mode: "chat", status: "idle", isTerminated: false }] };
+		show();
+		expect(screen.getByText("chat orch-1")).toBeInTheDocument();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+	});
+
+	it("says who starts it when it isn't running", () => {
+		state.workspace = { ...shared, sessions: [] };
+		show();
+		expect(screen.getByRole("status")).toHaveTextContent("It starts when the project's owner opens it.");
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 });

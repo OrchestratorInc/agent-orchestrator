@@ -235,17 +235,6 @@ func BenchmarkQueryIndexes(b *testing.B) {
 		}
 	})
 
-	b.Run("HasAwakeAgentActivity_3k", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			active, err := st.HasAwakeAgentActivity(ctx)
-			if err != nil || active {
-				b.Fatalf("HasAwakeAgentActivity: active=%v err=%v", active, err)
-			}
-		}
-	})
-
 	b.Run("FindProjectByPath_1k", func(b *testing.B) {
 		targetPath := filepath.Join(dir, "repo-0500")
 		b.ReportAllocs()

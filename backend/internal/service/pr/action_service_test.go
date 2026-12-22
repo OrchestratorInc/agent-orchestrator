@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -628,5 +629,57 @@ func TestActionServiceResolveComments_NothingToResolve(t *testing.T) {
 	}
 	if writer.writeCalls != 0 || scm.resolveCalls != 0 {
 		t.Fatalf("writes=%d resolves=%d, want 0", writer.writeCalls, scm.resolveCalls)
+	}
+}
+
+func TestActionServiceMerge_RefusalAfterFreshReadRequestsRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		enqueueErr error
+		setup      func(*domain.PullRequest, *fakeSCMAction)
+		want       error
+		refresh    bool
+	}{
+		{name: "conflict landed on the base", want: ErrPRPreconditions, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.observation.Mergeability = ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}
+		}},
+		{name: "head moved on the provider", want: ErrPRHeadChanged, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.observation.PR.HeadSHA = "cccccccccccccccccccccccccccccccccccccccc"
+		}},
+		{name: "already in the merge queue", want: ErrPRQueued, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.observation.PR.MergeQueue = &domain.MergeQueueEntry{}
+		}},
+		{name: "provider refuses as unmergeable", want: ErrPRNotMergeable, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.mergeErr = ports.ErrSCMNotMergeable
+		}},
+		{name: "provider refuses a moved head", want: ErrPRHeadChanged, refresh: true, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.mergeErr = ports.ErrSCMHeadChanged
+		}},
+		{name: "queue refuses a moved head", want: ErrPRHeadChanged, refresh: true, enqueueErr: ports.ErrSCMHeadChanged, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.observation.PR.MergeQueueRequired = true
+		}},
+		{name: "stored row is a draft", want: ErrPRNotMergeable, setup: func(pr *domain.PullRequest, _ *fakeSCMAction) {
+			pr.Draft = true
+		}},
+		{name: "provider unreachable", want: nil, setup: func(_ *domain.PullRequest, scm *fakeSCMAction) {
+			scm.mergeErr = errors.New("connection reset")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, scm := mergeableActionFixture()
+			tc.setup(&pr, scm)
+			refresher := &fakeRefresher{}
+			svc := NewActionService(ActionDeps{Store: &fakeActionStore{pr: pr, ok: true}, Reader: scm, Merger: scm, Queuer: &fakeQueuer{enqueueErr: tc.enqueueErr}, Refresher: refresher})
+			_, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if tc.refresh && !slices.Equal(refresher.urls, []string{pr.URL}) {
+				t.Fatalf("refresh requests = %v, want one for %s", refresher.urls, pr.URL)
+			}
+			if !tc.refresh && len(refresher.urls) != 0 {
+				t.Fatalf("refresh requests = %v, want none", refresher.urls)
+			}
+		})
 	}
 }
