@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -36,6 +37,19 @@ func (a *captureAgent) GetRestoreCommand(_ context.Context, cfg ports.RestoreCon
 }
 func (a *captureAgent) SessionInfo(context.Context, ports.SessionRef) (ports.SessionInfo, bool, error) {
 	return ports.SessionInfo{}, false, nil
+}
+
+func useFakeCodexBinary(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name = "codex.exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
 }
 
 func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
@@ -82,11 +96,7 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 }
 
 func TestReviewCommandEmitsConfiguredCodexEffort(t *testing.T) {
-	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
+	useFakeCodexBinary(t)
 
 	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{
 		Config: ports.AgentConfig{Effort: "high"},
@@ -139,11 +149,7 @@ func TestReviewCommandUsesHiddenSystemPromptFile(t *testing.T) {
 }
 
 func TestReviewCommandKeepsSystemPromptFileOptionPair(t *testing.T) {
-	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
+	useFakeCodexBinary(t)
 
 	const systemFile = "/ao/prompts/reviewer/system.md"
 	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{
@@ -165,11 +171,7 @@ func TestReviewCommandKeepsSystemPromptFileOptionPair(t *testing.T) {
 }
 
 func TestReviewRestoreCommand(t *testing.T) {
-	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
+	useFakeCodexBinary(t)
 	t.Setenv("AO_PORT", "3103")
 	t.Setenv("AO_DATA_DIR", "/wrong/data")
 	t.Setenv("AO_RUN_FILE", "/wrong/running.json")
@@ -219,15 +221,18 @@ func TestReviewRestoreCommand(t *testing.T) {
 			if sandbox < 0 || sandbox+1 >= len(options) || options[sandbox+1] != "read-only" {
 				t.Fatalf("read-only sandbox missing from resume options: %q", options)
 			}
-			for _, want := range []string{
-				nativeID,
-				`shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
-				`shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
-				`shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
-				"--ask-for-approval", "on-request",
+			if !slices.Contains(options, nativeID) {
+				t.Fatalf("resume session id missing from options: %q", options)
+			}
+			for _, pair := range [][2]string{
+				{"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`},
+				{"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`},
+				{"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`},
+				{"--ask-for-approval", "on-request"},
 			} {
-				if !slices.Contains(options, want) {
-					t.Fatalf("resume options missing %q: %q", want, options)
+				idx := slices.Index(options, pair[1])
+				if idx <= 0 || options[idx-1] != pair[0] {
+					t.Fatalf("resume options missing %q directly after %q: %q", pair[1], pair[0], options)
 				}
 			}
 		})
