@@ -76,6 +76,17 @@ func TestACPRelayKeepsItsSessionAcrossAChildSessionLoad(t *testing.T) {
 	}
 }
 
+func TestACPRelayRetainsStdioBrowserCapabilityForReconnect(t *testing.T) {
+	relay := newTestACPRelay(t)
+	open := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[` +
+		`{"name":"ao","command":"/opt/ao-mcp","args":[],"env":[{"name":"AO_BROWSER_CAPABILITY","value":"cap-live"}]}]}}` + "\n"
+	provider := relayClientFrame(t, relay, []byte(open), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live"}}`+"\n"), 1, true)
+	if state := relay.snapshot(); state.BrowserCapability != "cap-live" || state.AOMCPURL != "" {
+		t.Fatalf("snapshot = cap:%q url:%q, want cap-live and no url", state.BrowserCapability, state.AOMCPURL)
+	}
+}
+
 func TestACPRelayRetainsBrowserCapabilityForReconnect(t *testing.T) {
 	relay := newTestACPRelay(t)
 	open := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[` +

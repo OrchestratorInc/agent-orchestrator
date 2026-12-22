@@ -1,8 +1,10 @@
 // agent-orchestrator: managed pi steering extension (do not edit)
-// AO Chat steers Pi through this file; see steer.go. It does nothing unless
-// AO_PI_STEER_DIR is set, so any other pi started in this workspace is
+// AO Chat steers Pi through this file (see steer.go) and gives it AO's browser
+// tools (see browser.go). It does nothing unless AO_PI_STEER_DIR or
+// AO_PI_BROWSER_FILE is set, so any other pi started in this workspace is
 // unaffected.
-import { rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 
@@ -84,7 +86,117 @@ function answerSteer(conn, sessions) {
   });
 }
 
-export default function (pi) {
+const BROWSER = Symbol.for("ao.pi.browser");
+const BROWSER_TOOLS = ["browser_run", "browser"];
+const BROWSER_START_MS = 10_000;
+
+// browserServer returns this process's connection to AO's tool server
+// (`ao mcp`), or undefined when AO gave it no browser access. pi-acp's process
+// outlives a launch, so each load looks for the access of a newer one. The file
+// is deleted once read and the variable leaves the environment, so a pi the
+// agent starts from here gets neither.
+function browserServer() {
+  const state = (globalThis[BROWSER] ??= { file: process.env.AO_PI_BROWSER_FILE ?? "" });
+  delete process.env.AO_PI_BROWSER_FILE;
+  if (!state.file) return undefined;
+  try {
+    const capability = readFileSync(state.file, "utf8").trim();
+    rmSync(state.file, { force: true });
+    state.server?.stop();
+    state.server = startBrowserServer(capability);
+  } catch {}
+  if (state.server?.stopped) state.server = startBrowserServer(state.server.capability);
+  return state.server;
+}
+
+function startBrowserServer(capability) {
+  const child = spawn("ao", ["mcp"], {
+    env: { ...process.env, AO_BROWSER_CAPABILITY: capability },
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
+  });
+  const pending = new Map();
+  const server = { capability, stopped: false };
+  let nextId = 0;
+  let buffer = "";
+  const send = (message) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  const stopped = () => {
+    server.stopped = true;
+    for (const call of pending.values()) call.reject(new Error("Orchestrator's browser tools stopped"));
+    pending.clear();
+  };
+  child.on("error", stopped);
+  child.on("exit", stopped);
+  child.stdin.on("error", () => {});
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    const lines = (buffer + chunk).split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      const call = message.method ? undefined : pending.get(message.id);
+      if (!call) continue;
+      pending.delete(message.id);
+      if (message.error) call.reject(new Error(message.error.message));
+      else call.resolve(message.result);
+    }
+  });
+  // An idle connection must not keep pi-acp's process alive.
+  for (const handle of [child, child.stdin, child.stdout]) handle.unref?.();
+  const request = (method, params, signal) => new Promise((resolve, reject) => {
+    if (server.stopped) return reject(new Error("Orchestrator's browser tools stopped"));
+    if (signal?.aborted) return reject(new Error("Stopped"));
+    const id = ++nextId;
+    const abort = () => {
+      pending.delete(id);
+      send({ method: "notifications/cancelled", params: { requestId: id } });
+      reject(new Error("Stopped"));
+    };
+    const settle = (done) => (value) => { signal?.removeEventListener("abort", abort); done(value); };
+    pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+    signal?.addEventListener("abort", abort, { once: true });
+    send({ id, method, params });
+  });
+  server.stop = () => child.kill();
+  server.call = (name, args, signal) => request("tools/call", { name, arguments: args }, signal);
+  server.tools = (async () => {
+    await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ao-pi", version: "1" } });
+    send({ method: "notifications/initialized" });
+    const { tools } = await request("tools/list", {});
+    return tools.filter((tool) => BROWSER_TOOLS.includes(tool.name));
+  })();
+  server.tools.catch(() => {});
+  return server;
+}
+
+async function addBrowserTools(pi) {
+  const server = browserServer();
+  if (!server) return;
+  const tools = await Promise.race([
+    server.tools.catch(() => []),
+    new Promise((resolve) => setTimeout(resolve, BROWSER_START_MS, []).unref()),
+  ]);
+  for (const tool of tools) {
+    pi.registerTool({
+      name: tool.name,
+      label: tool.title ?? tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+      async execute(_id, args, signal) {
+        const current = browserServer();
+        await current.tools;
+        const result = await current.call(tool.name, args, signal);
+        // Pi marks a call failed only when it throws.
+        if (result.isError) throw new Error(result.content.map((part) => part.text ?? "").join("\n"));
+        return { content: result.content, details: {} };
+      },
+    });
+  }
+}
+
+export default async function (pi) {
+  await addBrowserTools(pi);
   // Pi's ACP adapter never emits session_start, so the socket opens when this
   // loads and the Pi session registers on its first turn, which brings its
   // context.

@@ -44,7 +44,8 @@ read-only sandbox.
 
 The harness supplies Bash, image inspection, and workspace skills from
 `.harness/skills`. AO-supplied MCP servers, prompt attachments, additional
-workspace roots, and mid-conversation model changes are not supported yet.
+workspace roots, and mid-conversation model changes are not supported yet. With
+no `browser_run` tool, its prompt points it at `ao browser` in Bash.
 
 ## Persistence
 

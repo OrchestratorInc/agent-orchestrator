@@ -8357,7 +8357,7 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 	ctx = context.WithValue(ctx, startedByUserKey{}, startedByUser(ctx, cfg))
 	// Decide attribution once, before the first prompt asks for the footer.
 	attr = m.recordSpawnAttribution(ctx, cfg.ProjectID, sessionID)
-	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
+	systemPrompt, err = m.buildSystemPrompt(withPromptHarness(ctx, cfg.Harness), cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
 	if err != nil {
 		return "", "", spawnAttribution{}, err
 	}
@@ -8462,9 +8462,10 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	// panel) and computer use, but none of the other hands-on guidance (devices, privacy prompts,
 	// PR footer, bug reports, the user's skill list) that workers and chats need.
 	v2Orchestrator := kind == domain.KindOrchestrator && cfg.V2
-	pointer := m.aoSkillPointer(chat)
+	harness := promptHarness(ctx)
+	pointer := m.aoSkillPointer(chat, harness)
 	if v2Orchestrator {
-		pointer = m.orchestratorV2SkillPointer(chat)
+		pointer = m.orchestratorV2SkillPointer(chat, harness)
 	}
 	if pointer := strings.TrimSpace(pointer); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
@@ -8519,12 +8520,12 @@ func (m *Manager) devicesAreOffered() bool {
 // so the standing prompt stays a short pointer rather than a command dump.
 // aoSkillPointer is the always-on AO guide pointer. The html tools and ao
 // render work only in chat sessions, so only a chat prompt names them.
-func (m *Manager) aoSkillPointer(chat bool) string {
+func (m *Manager) aoSkillPointer(chat bool, harness domain.AgentHarness) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
-		m.browserSection(chat)
+		m.browserSection(chat, harness)
 	// Device tools are described only while devices are on (the desktop's
 	// Developer mode) and the user turned device support on: describing tools
 	// that refuse every call would steer the agent away from the simctl/adb it
@@ -8542,13 +8543,21 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 }
 
 // browserSection is the Browser panel guidance: the desktop panel, or the host's remote browser.
-func (m *Manager) browserSection(chat bool) string {
-	const sameActions = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. "
+func (m *Manager) browserSection(chat bool, harness domain.AgentHarness) string {
+	if chat && harness == domain.HarnessAider {
+		// Its chat has neither AO's tools nor a shell: Aider declines every
+		// command it suggests itself.
+		return ""
+	}
+	sameActions := "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. "
+	if chat && !chatHasAOTools(harness) {
+		sameActions = ""
+	}
 	const ownBrowser = "Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
 		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + sameActions + ownBrowser
-	if chat {
+	if chat && chatHasAOTools(harness) {
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
 			"To inspect or control the live page the user sees, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots). " +
 			"Scope reads to the requested records. For authorized writes, check state first, act once and verify a fresh change on the target. Never automatically repeat a write. " +
@@ -8574,12 +8583,12 @@ const chatPagesSection = "## Showing pages in chat\n\n" +
 
 // orchestratorV2SkillPointer is aoSkillPointer for a V2 orchestrator: it points at the short
 // list of coordination commands instead of the full catalog.
-func (m *Manager) orchestratorV2SkillPointer(chat bool) string {
+func (m *Manager) orchestratorV2SkillPointer(chat bool, harness domain.AgentHarness) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. " +
 		"`orchestrator-v2.md` there lists the commands you coordinate with; use only those, and read only the relevant guide. Don't use the full `SKILL.md` catalog: its other commands are for workers, setup or the user.\n\n" +
-		m.browserSection(chat)
+		m.browserSection(chat, harness)
 	if !chat {
 		return pointer
 	}

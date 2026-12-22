@@ -455,7 +455,8 @@ func supportsHTTPMCP(harness domain.AgentHarness) bool {
 // on, read like the system prompt when the chat starts or restores. Chat
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
-// for this session, never a credential such as AO_BROWSER_CAPABILITY.
+// for this session, never a credential: the chat driver adds
+// AO_BROWSER_CAPABILITY when it hands the server to the agent.
 func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
 	delete(env, envComputerUseTarget)
 	if m.computerUseEnabled(ctx) && env != nil {
@@ -480,7 +481,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
 	// without it config.Load needs $HOME to find the data dir.
 	serverEnv := make(map[string]string, 5)
-	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
+	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir, EnvAgentBrowserURL} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
@@ -503,6 +504,29 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		}
 	}
 	return []ports.ChatMCPServerConfig{stdio}
+}
+
+type promptHarnessKey struct{}
+
+// withPromptHarness names the agent a system prompt is for.
+func withPromptHarness(ctx context.Context, harness domain.AgentHarness) context.Context {
+	return context.WithValue(ctx, promptHarnessKey{}, harness)
+}
+
+func promptHarness(ctx context.Context) domain.AgentHarness {
+	harness, _ := ctx.Value(promptHarnessKey{}).(domain.AgentHarness)
+	return harness
+}
+
+// chatHasAOTools reports whether harness's chat connects AO's tool server:
+// Unreal has no MCP client, and the chat bridge (bridgeacp) drops the servers.
+func chatHasAOTools(harness domain.AgentHarness) bool {
+	switch harness {
+	case domain.HarnessUnreal, domain.HarnessAider, domain.HarnessAmp, domain.HarnessCrush, domain.HarnessContinue,
+		domain.HarnessMemcode, domain.HarnessCodewhale, domain.HarnessMastraCode, domain.HarnessTau:
+		return false
+	}
+	return true
 }
 
 // mcpServerCommand runs the ao-mcp executable next to ao when there is one: it
@@ -676,7 +700,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 
 	// Recomputed rather than persisted, matching the terminal path: a restored
 	// session keeps its standing instructions across the relaunch.
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSystemPrompt(withPromptHarness(ctx, rec.Harness), rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
