@@ -5,7 +5,6 @@ import { useSubagentSessions } from "./useSubagentSessions";
 
 type ConversationCommands = ReturnType<typeof useConversationCommands>;
 
-/** Where a chat's subagents are read, messaged and answered: this machine's daemon or a host's, unless a chat provides its own. */
 export interface SubagentSource {
 	useSessions(parentSessionId: string | undefined, hostId?: string): ReadonlyMap<string, SubagentSession>;
 	useConversation(sessionId: string | undefined, hostId?: string): Omit<ConversationQueryResult, "isLoading">;

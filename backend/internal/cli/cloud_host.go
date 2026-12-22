@@ -236,7 +236,7 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "send":
 		var req sendAPIRequest
 		if err = json.Unmarshal(payload, &req); err == nil {
-			err = c.cloudSend(ctx, parts[1], req.Message)
+			err = c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/messages", map[string]string{"text": req.Message})
 		}
 		out = struct{}{}
 	case method == http.MethodPost && route == "sessions":
@@ -244,11 +244,12 @@ func (c *commandContext) sendToCloud(ctx context.Context, method, path string, p
 	case method == http.MethodGet && session && len(parts) == 3 && parts[2] == "subagent-result":
 		out, err = c.cloudSubagentResult(ctx, parts[1])
 	case method == http.MethodPost && session && len(parts) == 6 && parts[2] == "conversation" && (parts[3] == "approvals" || parts[3] == "inputs") && parts[5] == "resolve":
-		out, err = struct{}{}, c.cloudAnswer(ctx, parts[1], parts[3], parts[4], payload)
+		verb := map[string]string{"approvals": "/decide", "inputs": "/resolve"}[parts[3]]
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/"+parts[3]+"/"+url.PathEscape(parts[4])+verb, json.RawMessage(payload))
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "stop-turn":
-		out, err = struct{}{}, c.cloudInterrupt(ctx, parts[1])
+		out, err = struct{}{}, c.cloudSessionCall(ctx, http.MethodPost, parts[1], "/interrupt", nil)
 	case method == http.MethodPost && session && len(parts) == 3 && parts[2] == "kill":
-		out, err = killSessionResponse{SessionID: parts[1], Freed: true}, c.cloudKill(ctx, parts[1])
+		out, err = killSessionResponse{SessionID: parts[1], Freed: true}, c.cloudSessionCall(ctx, http.MethodDelete, parts[1], "", nil)
 	case method == http.MethodPost && session && len(parts) == 4 && parts[2] == "conversation" && parts[3] == "messages":
 		out, err = c.cloudMessage(ctx, parts[1], payload)
 	case method == http.MethodPost && route == "orchestrators/delegate":

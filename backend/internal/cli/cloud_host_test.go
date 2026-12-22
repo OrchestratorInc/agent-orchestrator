@@ -1037,7 +1037,7 @@ func TestCloudSubagents(t *testing.T) {
 				{6, "side_chat.input_requested", map[string]any{"sideTurnId": "t2", "requestId": "q1", "mode": "form", "message": "Which database?",
 					"schema": map[string]any{"properties": map[string]any{"question_1": map[string]any{"type": "string", "enum": []string{"Postgres", "SQLite"}}}}}, "2026-12-05T10:00:06Z"},
 			}})
-		case len(parts) >= 4 && parts[2] == "side-chats":
+		case len(parts) >= 4 && parts[2] == "side-chats", len(parts) == 3 && parts[0] == "sessions" && parts[2] == "interrupt":
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			return false
@@ -1109,8 +1109,8 @@ func TestCloudSubagents(t *testing.T) {
 	if _, err := f.run(t, "session", "interrupt", "s1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/interrupt")) != 1 || len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa2/interrupt")) != 0 {
-		t.Fatalf("an idle session's interrupt: %+v", f.requests)
+	if len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/interrupt")) != 1 || len(f.find(http.MethodPost, "/orgs/org_team/sessions/s1/side-chats/sa1/interrupt")) != 0 {
+		t.Fatalf("a session's interrupt: %+v", f.requests)
 	}
 	f.requests = nil
 	if _, err := f.run(t, "send", "--session", "sa1", "--message", "and tests?"); err != nil {

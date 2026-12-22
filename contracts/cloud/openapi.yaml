@@ -6340,6 +6340,28 @@ paths:
                 $ref: "#/components/schemas/ChatSkillsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interrupt:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: interruptSession
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Stop what the session is doing: its running turn and the subagents
+        working for it. A session with no turn running stops its subagents
+        alone. Allowed as cancelTurn is. 409 SESSION_NO_ACTIVE_TURN when
+        neither runs.
+      responses:
+        "202":
+          description: The stop was durably requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"

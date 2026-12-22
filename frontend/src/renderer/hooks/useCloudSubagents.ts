@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isSubagentSpawn, type SubagentSession } from "../components/chat/subagent-team";
 import { appI18n } from "../i18n";
@@ -14,6 +14,7 @@ const LIST_IDLE_POLL_MS = 10_000;
 const CONVERSATION_POLL_MS = 1_000;
 const EVENT_PAGE = 500;
 const NONE: ReadonlyMap<string, SubagentSession> = new Map();
+const ignore = () => undefined;
 
 export type CloudSubagentClient = Pick<CloudCpClient,
 	"listSubagents" | "listSideChatEvents" | "sendSideChatMessage" | "interruptSideChat" | "decideSideChatApproval" | "resolveSideChatInput">;
@@ -30,8 +31,7 @@ export function cloudSubagentSession(subagent: CloudCpSubagent): SubagentSession
 	};
 }
 
-/** A subagent's event as the session's own chat event of the same name, whose payload it carries. */
-export function subagentChatEvent(event: CloudCpClientEvent): CloudCpClientEvent {
+function subagentChatEvent(event: CloudCpClientEvent): CloudCpClientEvent {
 	const payload = event.payload as Record<string, unknown>;
 	return {
 		...event,
@@ -42,7 +42,6 @@ export function subagentChatEvent(event: CloudCpClientEvent): CloudCpClientEvent
 
 const listKey = (orgId: string | undefined, sessionId: string) => ["cloud-subagents", orgId ?? "", sessionId];
 
-/** Reads the list again as soon as a chat records another start. */
 export function useCloudSubagentStarts(session: WorkspaceSession, items: ConversationSnapshot["items"] | undefined) {
 	const queryClient = useQueryClient();
 	const orgId = session.cloud?.orgId;
@@ -52,7 +51,6 @@ export function useCloudSubagentStarts(session: WorkspaceSession, items: Convers
 	}, [orgId, queryClient, session.id, starts]);
 }
 
-/** The subagents of one Cloud session, which its control plane keeps and its sandbox runs. */
 export function useCloudSubagents(
 	client: CloudSubagentClient,
 	session: WorkspaceSession,
@@ -98,7 +96,7 @@ export function useCloudSubagents(
 				});
 				const snapshot = useMemo(
 					() => id && query.data ? toSnapshot({ ...session, id, provider: agent ?? session.provider }, query.data) : undefined,
-					[agent, id, query.data],
+					[agent, id, query.data, session],
 				);
 				useCloudSubagentStarts(session, snapshot?.items);
 				return {
@@ -106,7 +104,7 @@ export function useCloudSubagents(
 					error: query.error ? describeCloudError(query.error, appI18n.t, query.error.message).summary : undefined,
 					hasOlder: false,
 					isLoadingOlder: false,
-					loadOlder: () => undefined,
+					loadOlder: ignore,
 				};
 			},
 			useCommands: (id, _hostId, activeTurnId) => {
@@ -129,7 +127,7 @@ export function useCloudSubagents(
 					resolveInput: (requestId, action, content) =>
 						client.resolveSideChatInput(orgId, session.id, id, requestId, { action, ...(content ? { content } : {}) }).finally(refresh),
 					pendingAcceptedTurnId: undefined,
-					acknowledgeAcceptedTurn: useCallback(() => undefined, []),
+					acknowledgeAcceptedTurn: ignore,
 				};
 			},
 		};

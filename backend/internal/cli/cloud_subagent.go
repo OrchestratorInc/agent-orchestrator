@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,8 +126,8 @@ func (c *commandContext) cloudSubagentResult(ctx context.Context, id string) (an
 		Agent: subagent.Agent, State: subagent.state(), Result: subagent.Result}, nil
 }
 
-func (c *commandContext) cloudSend(ctx context.Context, id, text string) error {
-	err := c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/messages", map[string]string{"text": text}, uuid.NewString(), nil)
+func (c *commandContext) cloudSessionCall(ctx context.Context, method, id, action string, body any) error {
+	err := c.cloudCall(ctx, method, "/sessions/"+url.PathEscape(id)+action, body, uuid.NewString(), nil)
 	if !cloudNotFound(err) {
 		return err
 	}
@@ -136,66 +135,7 @@ func (c *commandContext) cloudSend(ctx context.Context, id, text string) error {
 	if findErr != nil {
 		return err
 	}
-	return c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/messages"), map[string]string{"text": text}, uuid.NewString(), nil)
-}
-
-func (c *commandContext) cloudInterrupt(ctx context.Context, id string) error {
-	subagent, err := c.cloudSubagent(ctx, id)
-	if err == nil {
-		return c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil)
-	}
-	if !cloudNotFound(err) {
-		return err
-	}
-	page, err := c.cloudEvents(ctx, id, url.Values{"before": {cloudMaxSequence},
-		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted"}})
-	if err != nil {
-		return err
-	}
-	_, turns, _ := cloudConversationOf(page.Events)
-	for _, turn := range slices.Backward(turns) {
-		if turn.State == "running" {
-			return c.cloudCall(ctx, http.MethodPost, "/sessions/"+url.PathEscape(id)+"/turns/"+url.PathEscape(turn.ID)+"/cancel", nil, "", nil)
-		}
-	}
-	subagents, err := c.cloudSubagentsOf(ctx, id)
-	if err != nil {
-		return err
-	}
-	for _, subagent := range subagents {
-		if subagent.ParentID != "" || subagent.Ended {
-			continue
-		}
-		if err := c.cloudCall(ctx, http.MethodPost, cloudSubagentPath(subagent, "/interrupt"), nil, "", nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *commandContext) cloudKill(ctx context.Context, id string) error {
-	path := "/sessions/" + url.PathEscape(id)
-	subagent, err := c.cloudSubagent(ctx, id)
-	switch {
-	case err == nil:
-		path = cloudSubagentPath(subagent, "")
-	case !cloudNotFound(err):
-		return err
-	}
-	return c.cloudCall(ctx, http.MethodDelete, path, nil, "", nil)
-}
-
-func (c *commandContext) cloudAnswer(ctx context.Context, id, kind, requestID string, payload []byte) error {
-	path := "/sessions/" + url.PathEscape(id)
-	subagent, err := c.cloudSubagent(ctx, id)
-	switch {
-	case err == nil:
-		path = cloudSubagentPath(subagent, "")
-	case !cloudNotFound(err):
-		return err
-	}
-	action := map[string]string{"approvals": "/decide", "inputs": "/resolve"}[kind]
-	return c.cloudCall(ctx, http.MethodPost, path+"/"+kind+"/"+url.PathEscape(requestID)+action, json.RawMessage(payload), "", nil)
+	return c.cloudCall(ctx, method, cloudSubagentPath(subagent, action), body, uuid.NewString(), nil)
 }
 
 func (c *commandContext) cloudSubagentsOf(ctx context.Context, sessionID string) ([]cloudSubagentWire, error) {
