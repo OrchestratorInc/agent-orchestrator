@@ -7508,6 +7508,7 @@
 	"projectBots.chat.waiting": "Warte, bis der Orchestrator fertig ist, bevor er auf Chat umgestellt wird…",
 	"projectBots.chat.failed": "Der Orchestrator konnte nicht auf Chat umgestellt werden.",
 	"projectBots.chat.retry": "Erneut versuchen",
+	"projectBots.chat.settingUp": "{{name}} wird eingerichtet…",
 	"projectBots.nameCard.save": "Speichern",
 	"projectBots.objective.title": "Ziel",
 	"projectBots.objective.placeholder": "Worauf soll dieser Orchestrator hinarbeiten?",

@@ -130,6 +130,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : (
 		<BotNotice alert={notice.alert} action={ensure.data?.state === "failed" ? retry : undefined}>{notice.text}</BotNotice>
 	);
+	const noHomeFailed = guest || Boolean(ensure.error) || ensure.data?.state === "failed";
 	return (
 		<>
 			<ProjectOrchestrator
@@ -139,6 +140,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				hostLabel={host?.label}
 				homeId={homeId}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
@@ -146,13 +148,14 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
 	hostLabel?: string;
 	homeId: string;
 	noHome: React.ReactNode;
+	noHomeFailed: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -173,6 +176,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 					</span>
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
+				noHomeFailed={noHomeFailed}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>

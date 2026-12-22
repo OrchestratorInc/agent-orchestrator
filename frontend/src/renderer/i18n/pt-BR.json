@@ -7762,6 +7762,7 @@
 	"projectBots.chat.waiting": "Aguardando o orquestrador terminar antes de mudá-lo para o Chat…",
 	"projectBots.chat.failed": "Não foi possível mudar o orquestrador para o Chat.",
 	"projectBots.chat.retry": "Tentar novamente",
+	"projectBots.chat.settingUp": "Configurando {{name}}…",
 	"projectBots.nameCard.save": "Salvar",
 	"projectBots.objective.title": "Objetivo",
 	"projectBots.objective.placeholder": "Em direção a que este orquestrador deve trabalhar?",

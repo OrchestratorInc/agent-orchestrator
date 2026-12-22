@@ -166,6 +166,7 @@ import {
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
+	ReportChatSetUp,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
 	OrchestratorV2Marker,
@@ -343,6 +344,8 @@ import {
 const NO_SKILLS: ChatSkill[] = [];
 
 const CHAT_FONT_SIZE_DEFAULT = 14;
+/** How long a chat that is up but silent stays behind a new orchestrator's loader. */
+const STALLED_SETUP_MS = 30_000;
 
 /**
  * What a surface's onSend resolves to when the message went somewhere other
@@ -2347,6 +2350,18 @@ function ChatWorkspaceContent({
 		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
 		[snapshot.items, turn, live],
 	);
+	const reportSetUp = useContext(ReportChatSetUp);
+	const chatAnswered = signInRequired || startupState === "failed" || hasPendingInteraction ||
+		snapshot.turns.some((entry) => entry.state !== "queued" && entry.state !== "running") ||
+		snapshot.items.some((item) => (item.kind === "message" && item.role === "assistant") || (item.kind === "activity" && item.activityKind === "error"));
+	// A chat that is up with nothing coming: waited out rather than covered for good.
+	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) &&
+		(controllerStopped || (snapshot.controller.state === "ready" && snapshot.turns.length === 0));
+	useEffect(() => {
+		if (!reportSetUp || (!chatAnswered && !chatStalled)) return;
+		const timer = window.setTimeout(reportSetUp, chatAnswered ? 0 : STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [reportSetUp, chatAnswered, chatStalled]);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
 	const compactsAt = snapshot.harness === "claude-code" ? snapshot.settings?.autoCompactWindow : undefined;

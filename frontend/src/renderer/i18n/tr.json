@@ -7488,6 +7488,7 @@
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
 	"projectBots.chat.retry": "Yeniden dene",
+	"projectBots.chat.settingUp": "{{name}} hazırlanıyor…",
 	"projectBots.nameCard.save": "Kaydet",
 	"projectBots.objective.title": "Hedef",
 	"projectBots.objective.placeholder": "Bu orkestratör neye doğru çalışmalı?",

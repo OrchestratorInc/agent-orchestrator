@@ -1,10 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resetBotSetupCache } from "../../lib/bot-setup";
+import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[] }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[], last: null as { fromUser: boolean } | null }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
@@ -16,7 +16,7 @@ vi.mock("../../hooks/useSwitchHistoryRead", () => ({
 		return state.hold;
 	},
 }));
-vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: null }) }));
+vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => ({ isSuccess: true, isPending: false, data: state.last }) }));
 vi.mock("../../hooks/useCloudSessionPresence", () => ({ useCloudSessionPresence: state.presence }));
 vi.mock("../PageTopbar", () => ({
 	noDragStyle: undefined,
@@ -30,8 +30,11 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 vi.mock("./BotInspector", () => ({ useBotInspector: () => ({ enabled: false }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: () => null }));
 vi.mock("./BotChatReader", () => ({
-	BotChatReader: ({ timelineStart, hideStartup }: { timelineStart?: ReactNode; hideStartup?: boolean }) => (
-		<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
+	BotChatReader: ({ timelineStart, hideStartup, onSetUp }: { timelineStart?: ReactNode; hideStartup?: boolean; onSetUp?: () => void }) => (
+		<>
+			<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
+			{onSetUp ? <button type="button" onClick={onSetUp}>chat has something to read</button> : null}
+		</>
 	),
 }));
 vi.mock("./BotSetup", () => ({
@@ -57,6 +60,7 @@ describe("BotChatSurface", () => {
 		state.cloud = undefined;
 		state.hold = "none";
 		state.held = [];
+		state.last = null;
 		window.localStorage.clear();
 		resetBotSetupCache();
 	});
@@ -115,5 +119,28 @@ describe("BotChatSurface", () => {
 		const chat = show({ repos: { names: ["web"] }, done: true });
 		expect(chat).toContainElement(screen.getByTestId("records"));
 		expect(screen.getByTestId("greeting")).not.toHaveAttribute("data-plain");
+	});
+
+	const made = { page: true, repos: { names: ["web"] }, done: true, starting: true };
+
+	it("covers a new orchestrator's chat with its loader until the chat has something to read", () => {
+		show(made);
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web…");
+		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(readBotSetup("p1")?.starting).toBe(false);
+	});
+
+	it("drops the loader for a reply, but not for the note that asks for it", () => {
+		state.last = { fromUser: true };
+		show(made);
+		expect(screen.getByRole("status")).toBeInTheDocument();
+	});
+
+	it("does not cover a start that failed", () => {
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
+		render(<BotChatSurface bot={{ ...orchestrator, homeSessionId: undefined }} noHome={<p>no agent</p>} noHomeFailed panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByText("no agent")).toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 });

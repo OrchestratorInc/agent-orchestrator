@@ -7599,6 +7599,7 @@
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",
 	"projectBots.chat.ownerStarts": "The orchestrator isn't running. It starts when the project's owner opens it.",
 	"projectBots.chat.retry": "Retry",
+	"projectBots.chat.settingUp": "Setting up {{name}}…",
 	"projectBots.nameCard.save": "Save",
 	"projectBots.objective.title": "Objective",
 	"projectBots.objective.placeholder": "What should this orchestrator work toward?",

@@ -7508,6 +7508,7 @@
 	"projectBots.chat.waiting": "오케스트레이터가 작업을 마칠 때까지 기다린 후 채팅으로 전환합니다…",
 	"projectBots.chat.failed": "오케스트레이터를 채팅으로 전환하지 못했습니다.",
 	"projectBots.chat.retry": "다시 시도",
+	"projectBots.chat.settingUp": "{{name}} 설정 중…",
 	"projectBots.nameCard.save": "저장",
 	"projectBots.objective.title": "목표",
 	"projectBots.objective.placeholder": "이 오케스트레이터는 무엇을 목표로 해야 하나요?",

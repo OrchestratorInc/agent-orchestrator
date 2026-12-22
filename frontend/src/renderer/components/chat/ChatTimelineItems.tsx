@@ -1629,6 +1629,9 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
+/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
+export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+
 /** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
 export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
 
