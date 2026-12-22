@@ -143,7 +143,7 @@ describe("missingPlatforms", () => {
 
 describe("creatableDevices", () => {
 	it("offers only what the daemon says it can make", () => {
-		expect(creatableDevices([{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }]).map((device) => device.label)).toEqual(["New iPhone simulator", "New Android emulator"]);
+		expect(creatableDevices([{ platform: "ios", canCreate: true }, { platform: "android", canCreate: true }]).map((device) => device.name)).toEqual(["iPhone simulator", "Android emulator"]);
 		expect(creatableDevices([{ platform: "ios" }, { platform: "android", canCreate: true }]).map((device) => device.platform)).toEqual(["android"]);
 	});
 

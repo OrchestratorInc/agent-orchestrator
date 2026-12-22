@@ -184,6 +184,8 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	const make = ({ key, platform }: (typeof creatable)[number]) => open(key, { own: true, platform });
 	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
 	if (status.devices.length === 0 && creatable.length > 0) {
+		const making = creatable.find((device) => device.key === opening);
+		if (making) return <View style={styles.center}><EmptyState title={`Making a new ${making.name}…`} busy /></View>;
 		return <View style={styles.center}>
 			<EmptyState
 				icon="smartphone"
@@ -192,11 +194,9 @@ function DevicePicker({ config, sessionID, onOpened }: {
 				action={creatable.map((device) => (
 					<Button
 						key={device.key}
-						title={device.label}
+						title={`New ${device.name}`}
 						icon="plus"
 						variant={creatable.length > 1 ? "secondary" : undefined}
-						loading={opening === device.key}
-						disabled={opening !== undefined}
 						onPress={() => make(device)}
 					/>
 				))}
@@ -234,7 +234,7 @@ function DevicePicker({ config, sessionID, onOpened }: {
 		<SettingsButtonRow
 			key={device.key}
 			icon="add"
-			label={device.label}
+			label={`New ${device.name}`}
 			disabled={opening !== undefined}
 			loading={opening === device.key}
 			onPress={() => { haptics.tap(); make(device); }}

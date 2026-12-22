@@ -153,8 +153,8 @@ export function missingPlatforms(platforms: readonly { platform: "ios" | "androi
  * The new devices this machine can make. A daemon from before it could says
  * nothing about it, and would answer the request with any free device.
  */
-export function creatableDevices(platforms: readonly { platform: "ios" | "android"; canCreate?: boolean }[]): { platform: "ios" | "android"; label: string }[] {
+export function creatableDevices(platforms: readonly { platform: "ios" | "android"; canCreate?: boolean }[]): { platform: "ios" | "android"; name: string }[] {
 	return platforms
 		.filter((platform) => platform.canCreate)
-		.map(({ platform }) => ({ platform, label: platform === "ios" ? "New iPhone simulator" : "New Android emulator" }));
+		.map(({ platform }) => ({ platform, name: platform === "ios" ? "iPhone simulator" : "Android emulator" }));
 }
