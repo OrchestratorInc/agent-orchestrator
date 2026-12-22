@@ -613,11 +613,17 @@ async function run(): Promise<void> {
 			`);
 			const textGone = 'Saving "draft"';
 			const selectorGone = '[id="spinner"]';
+			await assert.rejects(nativeCommand(sessionId, "frame", { target: "   " }), {
+				code: "INVALID_ARGUMENT",
+			});
 			await assert.rejects(nativeCommand(sessionId, "wait", { textGone, timeoutMs: 250 }), {
 				code: "AGENT_BROWSER_WAIT_TIMEOUT",
 			});
 			await contents.executeJavaScript("setTimeout(() => spinner.hidden = true, 250)");
 			await nativeCommand(sessionId, "wait", { textGone, timeoutMs: 2_500 });
+			await assert.rejects(nativeCommand(sessionId, "__raw-args", { argv: ["frame", "main", "--state"] }), {
+				code: "AGENT_BROWSER_COMMAND_BLOCKED",
+			});
 			await assert.rejects(nativeCommand(sessionId, "wait", { selectorGone, timeoutMs: 250 }), {
 				code: "AGENT_BROWSER_WAIT_TIMEOUT",
 			});

@@ -124,6 +124,23 @@ export type AgentCommandContext = {
   syncBackgroundThrottling: (session: BrowserSessionEntry) => void;
 };
 
+function restoreRejectedFrameScope(
+  session: BrowserSessionEntry,
+  previous: boolean | undefined,
+  error: unknown,
+) {
+  if (session.nativeFrameScoped !== true) return;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (
+    code === "INVALID_ARGUMENT" ||
+    code === "AGENT_BROWSER_COMMAND_BLOCKED" ||
+    isAgentBrowserCommandFailure(error) ||
+    isStaleReferenceError(error)
+  ) {
+    session.nativeFrameScoped = previous;
+  }
+}
+
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const {
     options,
@@ -264,7 +281,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.snapshotDeltaBaseline = undefined;
           }
           const result = await options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal).catch((error: unknown) => {
-            if (argv[0] === "frame" && (isAgentBrowserCommandFailure(error) || isStaleReferenceError(error))) session.nativeFrameScoped = frameScopedBefore;
+            if (argv[0] === "frame") restoreRejectedFrameScope(session, frameScopedBefore, error);
             throw error;
           });
           if (argv[0] === "frame" && argv[1] === "main") {
@@ -368,9 +385,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               nativeSignal,
             );
           } catch (error) {
-            if (nativeAction === "frame" && (isAgentBrowserCommandFailure(error) || isStaleReferenceError(error))) {
-              session.nativeFrameScoped = frameScopedBefore;
-            }
+            if (nativeAction === "frame") restoreRejectedFrameScope(session, frameScopedBefore, error);
             if (
               nativeAction === "tab-select" &&
               isAgentBrowserCommandFailure(error)

@@ -8648,7 +8648,11 @@ describe("browser view host credential fills", () => {
 		expect(waits()).toBe(3);
 
 		await page.host.execute("sess-1", "frame", { target: "#child" });
-		page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+		vi.mocked(runtime.runAction).mockImplementationOnce(async () => {
+			page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+			throw Object.assign(new Error("Unknown ref: e99"), { code: "STALE_REFERENCE" });
+		});
+		await expect(page.host.execute("sess-1", "frame", { target: "e99" })).rejects.toThrow("Unknown ref");
 		await page.host.execute("sess-1", "wait", { selectorGone: "#spinner" });
 		expect(waits()).toBe(4);
 	});
