@@ -227,7 +227,9 @@ export function AgentModelField({
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -287,6 +289,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),

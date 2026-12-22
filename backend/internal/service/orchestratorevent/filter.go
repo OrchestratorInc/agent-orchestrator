@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // RideAlongLimit is how long a held checkpoint waits for a wake before the health loop retires it.
@@ -650,7 +651,7 @@ func prWatchText(p domain.FollowUpDuePayload) string {
 	if ref, ok := domain.ParsePRWatchRef(p.PR); ok {
 		link = "[" + p.PR + "](" + ref.URL() + ")"
 	}
-	return fmt.Sprintf("Your PR watch %s on %s fired: %s Your follow-up for it: %s\nThe user does not see this. Tell them only if what they should do next has changed since your last message about this PR; otherwise reply with only %s.", p.FollowUpID, link, p.Outcome, p.Instruction, DigestMarker)
+	return fmt.Sprintf("Your PR watch %s on %s fired: %s Your follow-up for it: %s\n%s", p.FollowUpID, link, p.Outcome, p.Instruction, orchestratorv2.PRWatchNote)
 }
 
 func routinesText(routines []domain.RoutineDue) string {

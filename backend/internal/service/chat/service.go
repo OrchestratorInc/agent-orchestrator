@@ -763,9 +763,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if permissionsFixed {
 		cfg.Permissions = fixedPermissions
 	}
-	// A V2 orchestrator and its subagents coordinate workers; the code and its
-	// edits are theirs. They write only their artifacts and run only ao and
-	// read-only shell commands.
+	// A V2 orchestrator coordinates workers; the code and its edits are theirs.
+	// It writes only its artifacts and runs only ao and read-only shell commands.
 	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -773,12 +772,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if writesOnlyArtifacts {
 		cfg.NoFileEdits = true
 	}
-	// The mode V2 gave this session; the user's own returns once V2 no longer does.
-	v2Mode := permissionsFixed || (writesOnlyArtifacts && cfg.Kind == domain.KindSubagent)
-	if writesOnlyArtifacts && cfg.Kind == domain.KindSubagent && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
-		if chosenPermissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
+	if cfg.Kind == domain.KindSubagent && s.sessions != nil && (cfg.ProviderConversationID == "" || cfg.ForkFirstStart) {
+		if cfg.Permissions, err = s.subagentModeOutsideV2(ctx, cfg); err != nil {
 			return nil, err
 		}
+		chosenPermissions = cfg.Permissions
 	}
 	if cfg.HistoryMode > ports.ChatHistoryDeferred {
 		return nil, errors.New("invalid Chat history mode")
@@ -1202,7 +1200,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
 	if cfg.ProviderConversationID != "" {
-		modeChanged := !v2Mode && restoreReplacedMode(&conversation)
+		modeChanged := !permissionsFixed && restoreReplacedMode(&conversation)
 		applyConversationSettings(&cfg, conversation.Settings)
 		// A V2 orchestrator's saved mode gives way to the fixed one, and is saved
 		// so every reader agrees. The user's own returns once nothing fixes it.
@@ -2329,6 +2327,11 @@ func (s *Service) Interrupt(ctx context.Context, id domain.SessionID) error {
 // InterruptTurn cancels a session's in-flight turn only while it is still the
 // turn the user pressed Stop on. See Controller.InterruptTurn.
 func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID string) error {
+	return s.InterruptTurnWithCleanup(ctx, id, turnID, nil)
+}
+
+// InterruptTurnWithCleanup defers queued switches until the stopped turn's subagent cleanup returns.
+func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.SessionID, turnID string, cleanup func() error) error {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return err
 	}
@@ -2336,7 +2339,28 @@ func (s *Service) InterruptTurn(ctx context.Context, id domain.SessionID, turnID
 	if err != nil {
 		return err
 	}
-	return controller.InterruptTurn(ctx, turnID)
+	if cleanup == nil {
+		return controller.InterruptTurn(ctx, turnID)
+	}
+	controller.mu.Lock()
+	controller.stopCleanups++
+	controller.mu.Unlock()
+	defer func() {
+		controller.mu.Lock()
+		controller.stopCleanups--
+		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
+		if release {
+			controller.queuedSwitchDeferred = false
+		}
+		controller.mu.Unlock()
+		if release {
+			controller.triggerDrain()
+		}
+	}()
+	if err := controller.InterruptTurn(ctx, turnID); err != nil {
+		return err
+	}
+	return cleanup()
 }
 
 // InterruptForOwner cancels the in-flight turn for an owner-specific controller.
@@ -3678,8 +3702,9 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
 }
 
-// subagentModeOutsideV2 is the mode a V2 orchestrator's subagent would start in
-// had V2 not bypassed its orchestrator: no looser than the mode V2 replaced.
+// subagentModeOutsideV2 is the mode a subagent starts in: no looser than the
+// mode V2 replaced for the orchestrator it works for. That orchestrator's bypass
+// is safe only behind its shell allow-list, which the subagent does not have.
 func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (ports.PermissionMode, error) {
 	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
 	for !seen[id] {
@@ -3705,7 +3730,7 @@ func (s *Service) subagentModeOutsideV2(ctx context.Context, cfg StartConfig) (p
 		if conversation.ReplacedApprovalMode == nil {
 			return cfg.Permissions, nil
 		}
-		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, ports.PermissionModeAuto))
+		ceiling := domain.PortablePermissionMode(record.Harness, cmp.Or(*conversation.ReplacedApprovalMode, record.Metadata.Permissions, ports.PermissionModeAuto))
 		return s.loosestWithin(ctx, cfg.Harness, cfg.Permissions, ceiling)
 	}
 	return cfg.Permissions, nil
@@ -3755,9 +3780,6 @@ func (s *Service) releasedSettings(ctx context.Context, source *Controller) doma
 
 // heldByV2 reports whether V2 still sets this session's mode.
 func (s *Service) heldByV2(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness) (bool, error) {
-	if record.Kind == domain.KindSubagent {
-		return s.orchestratorWritesOnlyArtifacts(ctx, StartConfig{SessionID: record.ID, Kind: record.Kind, Harness: harness})
-	}
 	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, harness)
 	return fixed, err
 }
@@ -3791,46 +3813,17 @@ func (s *Service) saveStartSettings(ctx context.Context, conversation *domain.Co
 }
 
 // orchestratorWritesOnlyArtifacts reports an Orchestrator V2 orchestrator's own
-// chat, or a subagent working for one, which may not edit files outside its
-// artifacts folder. A subagent whose parents cannot be read does not start.
+// chat, which may not edit files outside its artifacts folder. Its subagents
+// keep the access a V1 orchestrator's subagents have.
 func (s *Service) orchestratorWritesOnlyArtifacts(ctx context.Context, cfg StartConfig) (bool, error) {
-	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil ||
-		(cfg.Kind != domain.KindOrchestrator && cfg.Kind != domain.KindSubagent) {
+	if conversationOwner(cfg).Kind != domain.ConversationOwnerSession || s.orchestratorsBypass == nil || cfg.Kind != domain.KindOrchestrator {
 		return false, nil
 	}
 	v2, err := s.orchestratorsBypass(ctx)
 	if err != nil {
 		return false, errors.Errorf("read orchestrator mode for edit access: %w", err)
 	}
-	if !v2 {
-		return false, nil
-	}
-	switch cfg.Kind {
-	case domain.KindOrchestrator:
-		return true, nil
-	case domain.KindSubagent:
-	default:
-		return false, nil
-	}
-	if s.sessions == nil {
-		return false, nil
-	}
-	id, seen := cfg.SessionID, map[domain.SessionID]bool{}
-	for !seen[id] {
-		seen[id] = true
-		record, ok, err := s.sessions.GetSession(ctx, id)
-		if err != nil {
-			return false, errors.Errorf("read session %s for its edit access: %w", id, err)
-		}
-		if !ok {
-			return false, nil
-		}
-		if record.Kind != domain.KindSubagent || record.ParentSessionID == "" {
-			return record.Kind == domain.KindOrchestrator, nil
-		}
-		id = record.ParentSessionID
-	}
-	return false, nil
+	return v2, nil
 }
 
 // sessionPermissionsFixed reports whether the controller's session is a V2
