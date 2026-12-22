@@ -238,6 +238,16 @@ describe("cachedCloudOffersFeature", () => {
 		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(true);
 		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "active")).toBe(false);
 	});
+	it("does not answer for an organization /me does not list", () => {
+		const client = new QueryClient();
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {
+			user,
+			activeOrganizationId: "active",
+			organizations: [org("active", { offering: offering({ features: ["session.browserPreferences"] }) })],
+		});
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "active")).toBe(true);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "unlisted")).toBe(false);
+	});
 });
 
 describe("paidPlanBadge", () => {
