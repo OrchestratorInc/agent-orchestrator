@@ -644,8 +644,8 @@ func (s *Service) resolveOpenLanguage(m modelSpec, language string, explicit boo
 		return "", nil
 	}
 	base := normalizeLanguage(s.language)
-	if languageSupported(m, base) != nil {
-		return "", nil
+	if base != "" && len(m.languages) > 0 && !slices.Contains(m.languages, base) {
+		base = ""
 	}
 	return base, nil
 }
