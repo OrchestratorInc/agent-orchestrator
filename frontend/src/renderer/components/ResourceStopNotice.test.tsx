@@ -194,15 +194,21 @@ describe("over the sidebar", () => {
 		expect(await screen.findByTestId("resource-stop-sidebar")).toBeInTheDocument();
 	});
 
-	it.each(["w1", "o1"])("leaves it to %s's own view", async (open) => {
+	it.each(["w1", "o1"])("leaves it to %s's own view, with no second offer beside it", async (open) => {
 		daemon.stops = [stop("w1")];
 		publish();
 		route.params = { sessionId: open };
 		renderWithApp(<ResourceStopSidebarNotice><p>otherwise</p></ResourceStopSidebarNotice>, sessions);
+		await waitFor(() => expect(screen.queryByText("otherwise")).not.toBeInTheDocument());
+		expect(screen.queryByTestId("resource-stop-sidebar")).not.toBeInTheDocument();
+	});
+
+	it("shows what it wraps once no agent is stopped", async () => {
+		route.params = { sessionId: "w1" };
+		renderWithApp(<ResourceStopSidebarNotice><p>otherwise</p></ResourceStopSidebarNotice>, sessions);
 		await waitFor(() => expect(api.GET).toHaveBeenCalled());
 		await act(async () => {});
 		expect(screen.getByText("otherwise")).toBeInTheDocument();
-		expect(screen.queryByTestId("resource-stop-sidebar")).not.toBeInTheDocument();
 	});
 });
 

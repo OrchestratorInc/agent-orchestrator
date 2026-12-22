@@ -133,7 +133,10 @@ function SessionNotice({ group, own }: { group: ResourceStopGroup; own: boolean 
 	);
 }
 
-/** The same notice over the sidebar's footer, for stops the open session does not show itself. */
+/**
+ * The same notice over the sidebar's footer, for stops the open session does
+ * not show itself. `children`, another offer of the cloud, waits for either.
+ */
 export function ResourceStopSidebarNotice({ tabIndex, children }: { tabIndex?: number; children?: ReactNode }) {
 	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
 	const sessionId = params.hostId ? undefined : params.sessionId;
@@ -147,9 +150,9 @@ export function ResourceStopSidebarNotice({ tabIndex, children }: { tabIndex?: n
 			[sessionId],
 		),
 	});
-	const groups = useGroups().filter((group) => !open || !groupShownInSession(group, open));
+	const groups = useGroups();
 	if (groups.length === 0) return children;
-	return groups.map((group) => <SidebarNotice key={group.cause} group={group} tabIndex={tabIndex} />);
+	return groups.filter((group) => !open || !groupShownInSession(group, open)).map((group) => <SidebarNotice key={group.cause} group={group} tabIndex={tabIndex} />);
 }
 
 function SidebarNotice({ group, tabIndex }: { group: ResourceStopGroup; tabIndex?: number }) {
