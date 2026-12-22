@@ -507,6 +507,7 @@
 	"settings.seats.takeBackBodyRedundant": "この人は自分のプランを持っているので、共有したものでの作業を続けられます。シートは支払い済みのままで、ほかの人に付与できます。",
 	"settings.seats.countCharge": "今回追加するシート: {{added}}（1 シート {{price}}）。今期の残り分が請求されます。",
 	"settings.seats.countLower": "次回の更新からのシート数: {{seats}}。それまでは支払い済みの {{paid}} シートをすべて使えます（返金はありません）。",
+	"settings.seats.countChanged": "開いた後に支払い済みのシート数が変わりました。請求額を確認して、もう一度確定してください。",
 	"settings.seats.buyCount": "購入して保存",
 	"teams.seatNone": "席なし",
 	"teams.giveSeat": "席を割り当てる",

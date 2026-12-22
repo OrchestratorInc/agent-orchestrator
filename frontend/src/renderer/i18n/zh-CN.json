@@ -507,6 +507,7 @@
 	"settings.seats.takeBackBodyRedundant": "此人有自己的计划，因此可以继续在你共享的内容中工作。该席位仍已付费，可以分配给其他人。",
 	"settings.seats.countCharge": "本次新增席位：{{added}}，每个 {{price}}，按本计费周期剩余时间收费。",
 	"settings.seats.countLower": "下次续订起的席位数：{{seats}}。在此之前，已付的 {{paid}} 个席位仍可使用，不予退款。",
+	"settings.seats.countChanged": "打开后已付席位数有变化。请核对费用，然后再次确认。",
 	"settings.seats.buyCount": "购买并保存",
 	"teams.seatNone": "无席位",
 	"teams.giveSeat": "分配席位",

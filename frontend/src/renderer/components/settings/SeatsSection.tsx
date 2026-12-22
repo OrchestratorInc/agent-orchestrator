@@ -118,6 +118,7 @@ export function SeatsSection({ orgId, summary, manage, onCheckoutOpened }: {
 				onOpenChange={setCounting}
 				summary={summarySeats}
 				price={price}
+				refresh={async () => (await seats.list.refetch({ throwOnError: true })).data?.seats}
 				save={async (quantity) => {
 					await seats.setQuantity.mutateAsync(quantity);
 				}}
@@ -338,11 +339,12 @@ function GiveSeatDialog({ open, onOpenChange, summary, price, give, pending, err
  * How many seats the workspace pays for from the next renewal: more than are
  * paid for this period are charged now; fewer take effect at the renewal.
  */
-function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
+function SeatCountDialog({ open, onOpenChange, summary, price, refresh, save }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	summary: CloudCpSeatSummary;
 	price: string | undefined;
+	refresh: () => Promise<CloudCpSeatSummary | undefined>;
 	save: (quantity: number) => Promise<void>;
 }) {
 	const { t } = useTranslation();
@@ -371,6 +373,16 @@ function SeatCountDialog({ open, onOpenChange, summary, price, save }: {
 		setPending(true);
 		setError(null);
 		try {
+			// The server charges at once for seats above the paid count: save only if that charge is still the one shown.
+			const fresh = await refresh();
+			if (!fresh) {
+				setError(t("settings.seats.failed"));
+				return;
+			}
+			if (Math.max(quantity - fresh.purchased, 0) !== buys || (buys > 0 && seatPrice(fresh, t) !== price)) {
+				setError(t("settings.seats.countChanged"));
+				return;
+			}
 			await save(quantity);
 			onOpenChange(false);
 		} catch (cause) {

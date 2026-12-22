@@ -267,6 +267,26 @@ describe("SeatsSection", () => {
 		await waitFor(() => expect(mocks.client.setBillingSeatQuantity).toHaveBeenCalledWith("org-1", 2));
 	});
 
+	it("charges nothing unshown when the paid count fell since the dialog opened", async () => {
+		const stale = seatSummary({ purchased: 4, assigned: 2 });
+		const renewed = seatSummary({ purchased: 2, assigned: 2 });
+		mocks.client.getBilling.mockResolvedValue(billing(stale));
+		mocks.client.listBillingSeats.mockResolvedValueOnce(seatList(stale, [alice, { ...bob, status: "active" }]))
+			.mockResolvedValue(seatList(renewed, [alice, { ...bob, status: "active" }]));
+		mocks.client.setBillingSeatQuantity.mockResolvedValue(seatSummary({ purchased: 3, assigned: 2 }));
+		renderSection();
+
+		fireEvent.click(await screen.findByRole("button", { name: "Change count" }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.change(within(dialog).getByLabelText("Seats"), { target: { value: "3" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(await within(dialog).findByText(/The seats paid for changed/)).toBeInTheDocument();
+		expect(mocks.client.setBillingSeatQuantity).not.toHaveBeenCalled();
+		expect(within(dialog).getByText(/Seats added now: 1/)).toBeInTheDocument();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Buy and save" }));
+		await waitFor(() => expect(mocks.client.setBillingSeatQuantity).toHaveBeenCalledWith("org-1", 3));
+	});
+
 	it("only lowers the count while seats cannot be bought", async () => {
 		const seats = seatSummary({ purchased: 2, assigned: 1, canBuy: false });
 		mocks.client.getBilling.mockResolvedValue(billing(seats));

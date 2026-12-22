@@ -519,6 +519,7 @@
 	"settings.seats.takeBackBodyRedundant": "Essa pessoa tem um plano próprio, então continua trabalhando no que você compartilhou. O assento continua pago e pode ir para outra pessoa.",
 	"settings.seats.countCharge": "Assentos adicionados agora: {{added}}, a {{price}} cada, cobrados pelo restante deste período de cobrança.",
 	"settings.seats.countLower": "Assentos a partir da próxima renovação: {{seats}}. Até lá, os {{paid}} assentos pagos continuam utilizáveis, sem reembolso.",
+	"settings.seats.countChanged": "Os assentos pagos mudaram desde que isto foi aberto. Confira a cobrança e confirme de novo.",
 	"settings.seats.buyCount": "Comprar e salvar",
 	"teams.seatNone": "Sem vaga",
 	"teams.giveSeat": "Dar uma vaga",

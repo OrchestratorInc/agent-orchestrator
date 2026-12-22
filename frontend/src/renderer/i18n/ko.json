@@ -507,6 +507,7 @@
 	"settings.seats.takeBackBodyRedundant": "이 사람은 자신의 플랜이 있어 공유한 항목에서 계속 작업할 수 있습니다. 좌석은 결제된 상태로 남아 다른 사람에게 줄 수 있습니다.",
 	"settings.seats.countCharge": "지금 추가하는 좌석: {{added}}, 좌석당 {{price}}, 이번 결제 기간의 남은 기간에 대해 청구됩니다.",
 	"settings.seats.countLower": "다음 갱신부터의 좌석: {{seats}}. 그때까지 결제한 {{paid}}개 좌석은 모두 사용할 수 있으며 환불은 없습니다.",
+	"settings.seats.countChanged": "이 창을 연 뒤 결제한 좌석이 바뀌었습니다. 청구 금액을 확인한 뒤 다시 확인하세요.",
 	"settings.seats.buyCount": "구매 후 저장",
 	"teams.seatNone": "좌석 없음",
 	"teams.giveSeat": "좌석 배정",

@@ -519,6 +519,7 @@
 	"settings.seats.takeBackBodyRedundant": "Tiene un plan propio, así que sigue trabajando en lo que compartiste. La plaza sigue pagada y puede ser para otra persona.",
 	"settings.seats.countCharge": "Plazas añadidas ahora: {{added}}, a {{price}} cada una, cobradas por el resto de este periodo de facturación.",
 	"settings.seats.countLower": "Plazas desde la próxima renovación: {{seats}}. Hasta entonces, las {{paid}} plazas pagadas siguen disponibles, sin reembolso.",
+	"settings.seats.countChanged": "Las plazas pagadas cambiaron desde que se abrió esto. Revisa el cargo y confirma de nuevo.",
 	"settings.seats.buyCount": "Comprar y guardar",
 	"teams.seatNone": "Sin plaza",
 	"teams.giveSeat": "Dar una plaza",

@@ -468,6 +468,7 @@
 	"settings.seats.takeBackBodyRedundant": "Bu kişinin kendi planı var, bu yüzden paylaştıklarınızda çalışmaya devam eder. Koltuk ödenmiş olarak kalır ve başka birine verilebilir.",
 	"settings.seats.countCharge": "Şimdi eklenen koltuklar: {{added}}, her biri {{price}}, bu fatura döneminin geri kalanı için ücretlendirilir.",
 	"settings.seats.countLower": "Bir sonraki yenilemeden itibaren koltuklar: {{seats}}. O zamana kadar ödenen {{paid}} koltuğun tümü kullanılabilir, iade yapılmaz.",
+	"settings.seats.countChanged": "Bu açıldığından beri ödenen koltuklar değişti. Ücreti kontrol edip yeniden onaylayın.",
 	"settings.seats.buyCount": "Satın al ve kaydet",
 	"teams.seatNone": "Koltuk yok",
 	"teams.giveSeat": "Koltuk ver",

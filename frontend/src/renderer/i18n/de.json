@@ -507,6 +507,7 @@
 	"settings.seats.takeBackBodyRedundant": "Diese Person hat einen eigenen Plan und kann daher weiter in dem arbeiten, was du geteilt hast. Der Platz bleibt bezahlt und kann an jemand anderen gehen.",
 	"settings.seats.countCharge": "Jetzt hinzugefügte Plätze: {{added}}, zu je {{price}}, berechnet für den Rest dieses Abrechnungszeitraums.",
 	"settings.seats.countLower": "Plätze ab der nächsten Verlängerung: {{seats}}. Bis dahin bleiben alle {{paid}} bezahlten Plätze nutzbar, ohne Erstattung.",
+	"settings.seats.countChanged": "Die bezahlten Plätze haben sich geändert, seit dies geöffnet wurde. Prüfe die Kosten und bestätige erneut.",
 	"settings.seats.buyCount": "Kaufen und speichern",
 	"teams.seatNone": "Kein Platz",
 	"teams.giveSeat": "Platz vergeben",

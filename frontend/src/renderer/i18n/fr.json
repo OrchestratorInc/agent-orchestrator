@@ -519,6 +519,7 @@
 	"settings.seats.takeBackBodyRedundant": "Cette personne a son propre plan et continue donc de travailler dans ce que vous avez partagé. La place reste payée et peut aller à quelqu'un d'autre.",
 	"settings.seats.countCharge": "Places ajoutées maintenant : {{added}}, à {{price}} chacune, facturées pour le reste de cette période de facturation.",
 	"settings.seats.countLower": "Places à partir du prochain renouvellement : {{seats}}. D'ici là, les {{paid}} places payées restent utilisables, sans remboursement.",
+	"settings.seats.countChanged": "Les places payées ont changé depuis l'ouverture. Vérifiez le montant, puis confirmez à nouveau.",
 	"settings.seats.buyCount": "Acheter et enregistrer",
 	"teams.seatNone": "Pas de place",
 	"teams.giveSeat": "Attribuer une place",

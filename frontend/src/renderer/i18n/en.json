@@ -543,6 +543,7 @@
 	"settings.seats.takeBackBodyRedundant": "They have a plan of their own, so they keep working in what you shared. The seat stays paid for and can go to someone else.",
 	"settings.seats.countCharge": "Seats added now: {{added}}, at {{price}} each, charged for the rest of this billing period.",
 	"settings.seats.countLower": "Seats from the next renewal: {{seats}}. Until then all {{paid}} paid seats stay usable, with no refund.",
+	"settings.seats.countChanged": "The seats paid for changed since this opened. Check the charge, then confirm again.",
 	"settings.seats.buyCount": "Buy and save",
 	"teams.seatNone": "No seat",
 	"teams.giveSeat": "Give a seat",
