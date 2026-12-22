@@ -241,7 +241,6 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
-/** The daemon's longest tell (MaxTellCharacters). */
 
 /**
  * The start of a long markdown message, cut at a fixed length. A code fence the cut

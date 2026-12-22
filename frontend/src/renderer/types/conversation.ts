@@ -659,6 +659,7 @@ export interface OrchestratorMessageDetail {
 	notificationId?: string;
 }
 
+/** The daemon's longest tell (MaxTellCharacters). */
 const ORCHESTRATOR_TELL_LENGTH = 240;
 
 /**
