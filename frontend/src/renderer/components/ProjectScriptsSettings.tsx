@@ -136,6 +136,7 @@ export function CloudProjectScriptsSettings({ projectId, cloudOrgId, onSaveState
 	return <ScriptsEditor key={`${cloudOrgId}/${projectId}`} scratch={false}
 		postCreate={parseScriptSteps(project.config?.postCreate, project.repositoryUrl)} preRemove={parseScriptSteps(project.config?.preRemove, project.repositoryUrl)}
 		setupSnapshot={setupSnapshots ? setupSnapshotDraft(project.config?.setupSnapshot, project.repositoryUrl) : undefined}
+		setupSnapshotAvailable={setupSnapshots}
 		repositories={repositories}
 		snapshotStatus={setupSnapshots && statusVisible && !snapshotStatus.isError ? snapshotStatus.data : undefined}
 		cloud={{ cleanupRuns: cleanupRunsOn(provider), readOnly }}
@@ -341,7 +342,7 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 	</Button>;
 }
 
-function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapshot, repositories = [], snapshotStatus, cloud, save, onSaveState, onSaved }: {
+function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapshot, setupSnapshotAvailable = Boolean(setupSnapshot), repositories = [], snapshotStatus, cloud, save, onSaveState, onSaved }: {
 	/** The local project, for retrying its cleanup; absent for a Cloud project. */
 	projectId?: string;
 	scratch: boolean;
@@ -349,6 +350,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	preRemove?: ScriptStepDraft[];
 	/** A Cloud project's setup snapshot settings, where the control plane offers them; absent hides the Snapshot tab. */
 	setupSnapshot?: SetupSnapshotDraft;
+	setupSnapshotAvailable?: boolean;
 	/** A Cloud project's additional repositories, by the folder each checks out into, which a step may run in instead of the main one. */
 	repositories?: { folder: string; label: string }[];
 	/** A Cloud project's setup snapshot state, for owners and admins; absent hides it. */
@@ -376,7 +378,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	const commands: ScriptSteps = {
 		postCreate: kept(drafts.setup),
 		...(!scratch && { preRemove: kept(drafts.cleanup) }),
-		...(snapshot && { setupSnapshot: { ...snapshot, refresh: kept(drafts.refresh) } }),
+		...(setupSnapshotAvailable && snapshot && { setupSnapshot: { ...snapshot, refresh: kept(drafts.refresh) } }),
 	};
 	// The first step whose time limit is not a whole number of minutes in range.
 	const invalidTimeout = (["setup", "cleanup", "refresh"] as const).flatMap((kind) => kind === "cleanup" && scratch ? [] : drafts[kind]
@@ -456,7 +458,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 	// changed since this form opened.
 	const submitted = (): ScriptSteps => {
 		const before = JSON.parse(saved) as ScriptSteps;
-		return commands.setupSnapshot && JSON.stringify(commands.setupSnapshot) === JSON.stringify(before.setupSnapshot)
+		return !setupSnapshotAvailable || (commands.setupSnapshot && JSON.stringify(commands.setupSnapshot) === JSON.stringify(before.setupSnapshot))
 			? { postCreate: commands.postCreate, ...(commands.preRemove && { preRemove: commands.preRemove }) }
 			: commands;
 	};
@@ -522,7 +524,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 			<TabsList aria-label={t("settings.project.scripts")} className="shrink-0 self-start">
 				<TabsTrigger value="setup">{t("settings.project.scriptSetup")}</TabsTrigger>
 				<TabsTrigger value="cleanup">{t("settings.project.scriptCleanup")}</TabsTrigger>
-				{snapshot && <TabsTrigger value="refresh">{t("settings.project.snapshotTab")}</TabsTrigger>}
+				{setupSnapshotAvailable && snapshot && <TabsTrigger value="refresh">{t("settings.project.snapshotTab")}</TabsTrigger>}
 			</TabsList>
 			{(["setup", "cleanup"] as const).map((kind) => <TabsContent key={kind} value={kind}>
 				{kind === "cleanup" && scratch ? <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.project.cleanupScratchUnavailable")}</p> : <ProjectSettingsSection title={t(kind === "setup" ? "settings.project.scriptSetup" : "settings.project.scriptCleanup")} titleHidden grouped>
@@ -569,7 +571,7 @@ function ScriptsEditor({ projectId, scratch, postCreate, preRemove, setupSnapsho
 					</div>}
 				</ProjectSettingsSection>}
 			</TabsContent>)}
-			{snapshot && <TabsContent value="refresh">
+			{setupSnapshotAvailable && snapshot && <TabsContent value="refresh">
 				<ProjectSettingsSection title={t("settings.project.snapshotTab")} titleHidden grouped>
 					{snapshotStatus && <SetupSnapshotStatusRow status={snapshotStatus} />}
 					<div className="settings-content-row flex items-center justify-between gap-4">

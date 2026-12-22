@@ -767,10 +767,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudSessionWorkspace = directCloudWorkspace ?? (isCloudRoute ? routedWorkspace : undefined);
 	const directCloudSession = routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
 		projectId === cloudRouteSession.data.projectId
-		? withOptimisticSessionTitle(toCloudWorkspaceSession(cloudRouteSession.data, {
+		? withOptimisticSessionTitle({ ...toCloudWorkspaceSession(cloudRouteSession.data, {
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
-		}, routeCloudOrgId))
+		}, routeCloudOrgId), cloud: {
+			...toCloudWorkspaceSession(cloudRouteSession.data, {
+				id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
+				displayName: cloudSessionWorkspace?.name ?? "Cloud project",
+			}, routeCloudOrgId).cloud,
+			...(cloudSessionWorkspace?.shared ? { shared: true } : ownCloudOrg ? { shared: routeCloudOrgId !== ownCloudOrg.id } : {}),
+		} })
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
