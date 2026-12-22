@@ -430,6 +430,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
 	"ControllersSessionArchiveSummary":                    "SessionArchiveSummary",
 	"ControllersSpawnSessionRequest":                      "SpawnSessionRequest",
+	"ControllersCloudSpawnRequest":                        "CloudSpawnRequest",
+	"ControllersCloudSpawnOrigin":                         "CloudSpawnOrigin",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
 	"ControllersSessionResponse":                          "SessionResponse",
 	"ControllersSessionArtifactView":                      "SessionArtifact",
@@ -492,6 +494,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionTransferStateResponse":             "SessionTransferStateResponse",
 	"DomainSessionTransfer":                               "SessionTransfer",
 	"DomainSessionTransferSource":                         "SessionTransferSource",
+	"DomainArtifactTotals":                                "ArtifactTotals",
 	"DomainSessionTransferNative":                         "SessionTransferNative",
 	"DomainSessionTransferDestination":                    "SessionTransferDestination",
 	"DomainSessionMovedTo":                                "SessionMovedTo",
@@ -631,6 +634,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDelegateTaskRequest":                      "DelegateTaskRequest",
 	"ControllersDelegateTaskResponse":                     "DelegateTaskResponse",
 	"ControllersPrepareTaskResponse":                      "PrepareTaskResponse",
+	"ControllersSetTaskAgentRequest":                      "SetTaskAgentRequest",
 	"ControllersClaimPRResponse":                          "ClaimPRResponse",
 	"ControllersClaimPRRequest":                           "ClaimPRRequest",
 	"ControllersSessionPRFacts":                           "SessionPRFacts",
@@ -2043,6 +2047,10 @@ type lentComputerUseQuery struct {
 
 type terminalShellCheckQuery struct {
 	Path string `query:"path" description:"Custom shell: an absolute path, a ~/ path, or a command on PATH."`
+}
+
+type dictationStreamQuery struct {
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection."`
 }
 
 type renderSourceQuery struct {
@@ -4793,6 +4801,18 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/cloud-spawns", id: "cloudSpawnSession", tag: "sessions",
+			summary: "Start a session a Cloud session asked for",
+			reqBody: controllers.CloudSpawnRequest{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}", id: "getSession", tag: "sessions",
 			summary:    "Fetch one session",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -6362,6 +6382,26 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/task-preparations/{token}/agent", id: "setTaskAgent", tag: "projects",
+			summary:    "Start the selected agent in a prepared task's worktree before it is sent",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			reqBody:    controllers.SetTaskAgentRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/task-preparations/{token}/agent", id: "stopTaskAgent", tag: "projects",
+			summary:    "Stop the agent started for an unsent task and keep its worktree",
+			pathParams: []any{controllers.TaskPreparationTokenParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/orchestrators/{id}", id: "getOrchestrator", tag: "sessions",
 			summary:    "Fetch one orchestrator session",
 			pathParams: []any{controllers.OrchestratorIDParam{}},
@@ -6567,6 +6607,6 @@ func dictationOperations() []operation {
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/dictation", id: "getDictation", tag: "dictation", summary: "List local dictation models and installation progress", resps: getResponses},
 		{method: http.MethodPost, path: "/api/v1/dictation", id: "changeDictation", tag: "dictation", summary: "Install, select or delete a local speech model", reqBody: controllers.DictationRequest{}, resps: changeResponses},
-		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
+		{method: http.MethodGet, path: "/api/v1/dictation/stream", id: "streamDictation", tag: "dictation", summary: "Stream 16 kHz mono float32 audio to local dictation over WebSocket", pathParams: []any{dictationStreamQuery{}}, resps: []respUnit{{http.StatusSwitchingProtocols, nil}}},
 	}
 }

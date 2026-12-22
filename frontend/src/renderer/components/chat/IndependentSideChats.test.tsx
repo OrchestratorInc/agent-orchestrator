@@ -5,6 +5,30 @@ import { $getRoot, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from 
 import { SideComposer, appendReference } from "./IndependentSideChats";
 import { emptySideChatDraft } from "./sideChatDraft";
 import { lexicalEditorText, placeLexicalCaretAtEnd, typeAndPressInLexicalEditor, typeInLexicalEditor } from "../../test/lexical";
+import type { DictationEvent } from "../../../shared/dictation";
+import { useUiStore } from "../../stores/ui-store";
+import { setDictationStreaming } from "../../lib/dictation-preferences";
+
+const dictation = vi.hoisted(() => ({
+	listeners: new Set<(event: DictationEvent) => void>(),
+	start: vi.fn(async () => {}),
+	stop: vi.fn(async () => {}),
+}));
+vi.mock("../../lib/dictation-client", () => ({
+	dictationClient: {
+		onEvent: (listener: (event: DictationEvent) => void) => {
+			dictation.listeners.add(listener);
+			return () => dictation.listeners.delete(listener);
+		},
+		start: dictation.start,
+		stop: dictation.stop,
+		cancel: vi.fn(async () => {}),
+	},
+}));
+vi.mock("../../lib/dictation-sound", () => ({ playDictationSound: () => {} }));
+vi.mock("./DictationUpgradeDialog", () => ({
+	useDictationUpgrade: () => ({ requestStart: async (start: () => void) => start(), dialog: null }),
+}));
 
 const side = {
 	id: "side-1",
@@ -65,6 +89,74 @@ function renderSideComposer(
 		field: screen.getByLabelText("Side chat question") as HTMLElement,
 	};
 }
+
+describe("side composer dictation", () => {
+	it("streams dictated words into the side chat composer", async () => {
+		useUiStore.setState({ developerMode: false, dictation: true });
+		const { field } = renderSideComposer();
+		await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "listening" });
+		});
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "text", text: "hello" });
+		});
+		expect(field).toHaveTextContent("hello");
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "text", text: "hello there" });
+		});
+		expect(field).toHaveTextContent("hello there");
+		act(() => {
+			for (const listener of dictation.listeners) listener({ type: "end", text: "Hello there." });
+		});
+		expect(field).toHaveTextContent("Hello there.");
+	});
+
+	it("restores the destination side's draft when switching sides mid-dictation", async () => {
+		setDictationStreaming(false);
+		const previous = useUiStore.getState();
+		useUiStore.setState({ developerMode: true, dictation: true });
+		try {
+			const composer = (id: string) => (
+				<SideComposer
+					draft={emptySideChatDraft()}
+					onChange={vi.fn()}
+					onSend={vi.fn()}
+					onInterrupt={vi.fn()}
+					onAttach={vi.fn()}
+					files={[]}
+					onRemoveFile={vi.fn()}
+					ready
+					running={false}
+					sending={false}
+					models={[]}
+					skills={[]}
+					side={{ ...side, id }}
+					onSettings={vi.fn()}
+					onRemoveReference={vi.fn()}
+					onRemoveAllReferences={vi.fn()}
+					focusKey={0}
+				/>
+			);
+			const view = render(composer("side-a"));
+			const field = screen.getByLabelText("Side chat question") as HTMLElement;
+			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			act(() => {
+				for (const listener of dictation.listeners) listener({ type: "listening" });
+			});
+			act(() => {
+				for (const listener of dictation.listeners) listener({ type: "text", text: "from side a" });
+			});
+			// With streaming off the words are buffered, then flushed by the side switch's cleanup.
+			expect(field).not.toHaveTextContent("from side a");
+			view.rerender(composer("side-b"));
+			await waitFor(() => expect(field).not.toHaveTextContent("from side a"));
+		} finally {
+			setDictationStreaming(true);
+			useUiStore.setState({ developerMode: previous.developerMode, dictation: previous.dictation });
+		}
+	});
+});
 
 describe("side composer slash menu", () => {
 	it("attaches a clipboard-history image item while leaving its text in the composer", async () => {
@@ -271,4 +363,44 @@ describe("side chat references", () => {
 		expect(again.references).toEqual([{ ...selection, comment: "second" }]);
 		expect(appendReference(again, { ...selection, id: "c" }).draft).toBe(again);
 	});
+});
+
+it("keeps what is being typed when a render brings back an earlier keystroke's text", async () => {
+	const onChange = vi.fn();
+	const composer = (text: string) => (
+		<SideComposer
+			draft={{ ...emptySideChatDraft(), text }}
+			onChange={onChange}
+			onSend={vi.fn()}
+			onInterrupt={vi.fn()}
+			onAttach={vi.fn()}
+			files={[]}
+			onRemoveFile={vi.fn()}
+			ready
+			running
+			sending={false}
+			models={[]}
+			skills={[]}
+			side={side}
+			onSettings={vi.fn()}
+			onRemoveReference={vi.fn()}
+			onRemoveAllReferences={vi.fn()}
+			focusKey={0}
+		/>
+	);
+	const { rerender } = render(composer(""));
+	const field = screen.getByLabelText("Side chat question") as HTMLElement;
+	await typeInLexicalEditor(field, "Now");
+	await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("Now"));
+	await typeInLexicalEditor(field, " add");
+	await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("Now add"));
+
+	rerender(composer("Now"));
+	expect(lexicalEditorText(field)).toBe("Now add");
+	rerender(composer("Now add"));
+	expect(lexicalEditorText(field)).toBe("Now add");
+	rerender(composer(""));
+	expect(lexicalEditorText(field)).toBe("");
+	rerender(composer("Now add"));
+	expect(lexicalEditorText(field)).toBe("Now add");
 });

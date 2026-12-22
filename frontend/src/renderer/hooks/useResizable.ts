@@ -24,8 +24,6 @@ interface UseResizableOptions {
 	edge: "left" | "right";
 	/** Called once when a collapsed rail drag should reopen the owner. */
 	onExpand?: () => void;
-	/** Optional one-time floor when restoring a saved width for a new panel profile. */
-	restoreMin?: number;
 	/**
 	 * Grow a width clamped by a live `max` (a restore or reset in a narrow window
 	 * or zoom) back toward the preferred width when the window resizes. Grow
@@ -65,7 +63,6 @@ export function useResizable({
 	max,
 	edge,
 	onExpand,
-	restoreMin,
 	reclampOnWindowResize = false,
 	expandDragThreshold = 8,
 }: UseResizableOptions) {
@@ -137,8 +134,7 @@ export function useResizable({
 	// at the default width on reload and then jump/animate to the stored width.
 	useLayoutEffect(() => {
 		const saved = Number(window.localStorage.getItem(storageKey));
-		const restored = Number.isFinite(saved) && saved > 0 ? saved : defaultWidth;
-		preferredWidthRef.current = restoreMin === undefined ? restored : Math.max(restoreMin, restored);
+		preferredWidthRef.current = Number.isFinite(saved) && saved > 0 ? saved : defaultWidth;
 		apply(preferredWidthRef.current);
 		return () => {
 			activeDragCleanupRef.current?.();
@@ -146,7 +142,7 @@ export function useResizable({
 			for (const target of appliedTargetsRef.current) target.style.removeProperty(cssVar);
 			appliedTargetsRef.current.clear();
 		};
-	}, [apply, cssVar, defaultWidth, restoreMin, storageKey]);
+	}, [apply, cssVar, defaultWidth, storageKey]);
 
 	// Grow the width back toward the preferred one, and up to a `min` that rose
 	// (a measured floor), within `max`. Grow only, as on a window resize.
