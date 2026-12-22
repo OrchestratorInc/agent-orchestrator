@@ -29,6 +29,13 @@ describe("artifact comment batch", () => {
 		expect(parseArtifactCommentBatch(formatArtifactCommentBatch(batch))).toEqual(batch);
 	});
 
+	it("keeps consecutive spaces in the file path while compacting the display name", () => {
+		const path = "docs/Release  notes.md";
+		const message = formatArtifactCommentBatch({ ...batch, path, name: "Release  notes.md" });
+		expect(message).toContain(`\nFile: ${path}\n`);
+		expect(parseArtifactCommentBatch(message)).toEqual({ ...batch, path, name: "Release notes.md" });
+	});
+
 	it("says one comment in the singular", () => {
 		const one = formatArtifactCommentBatch({ ...batch, comments: batch.comments.slice(0, 1) });
 		expect(one.startsWith("The user left 1 comment on the artifact")).toBe(true);

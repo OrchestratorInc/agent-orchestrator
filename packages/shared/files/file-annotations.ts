@@ -202,10 +202,14 @@ function fenceSafe(code: string): string {
 
 /** Whitespace collapsed; past maxLength, cut with a " [truncated]" suffix. */
 export function compactText(value: string, maxLength: number): string {
-	const compact = value.replace(/\s+/g, " ").trim();
-	if (compact.length <= maxLength) return compact;
+	return limitSingleLine(value.replace(/\s+/g, " ").trim(), maxLength);
+}
+
+export function limitSingleLine(value: string, maxLength: number): string {
+	const line = value.replace(/[\r\n\u2028\u2029]+/g, " ");
+	if (line.length <= maxLength) return line;
 	const suffix = " [truncated]";
-	return `${compact.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
+	return `${line.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
 }
 
 /** Past maxLength, cut with a "\n[truncated]" suffix. */

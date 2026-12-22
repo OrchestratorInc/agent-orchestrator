@@ -9,7 +9,7 @@
 
 import { artifactCommentWhere } from "../artifact-comments/agent-message";
 import type { ArtifactCommentAnchor } from "../artifact-comments/types";
-import { compactText, limitMessage, MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
+import { compactText, limitMessage, limitSingleLine, MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
 
 const MAX_PATH_LENGTH = 500;
 const MAX_NAME_LENGTH = 200;
@@ -110,7 +110,7 @@ function batchMessage(batch: ArtifactCommentBatch, closing = CLOSING): string {
 	const lines = [
 		`The user left ${count} ${count === 1 ? "comment" : "comments"} on the artifact "${name}" in AO and asked for changes.`,
 		"",
-		`File: ${compactText(batch.path, MAX_PATH_LENGTH)}`,
+		`File: ${limitSingleLine(batch.path, MAX_PATH_LENGTH)}`,
 		...batch.comments.flatMap((comment, index) => [
 			"",
 			`Comment ${index + 1}:`,
