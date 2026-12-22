@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -10,7 +10,7 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, defaultPermissionsGate, applySelectionMock } = vi.hoisted(() => ({
+const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, defaultPermissionsGate, savedModelGate, applySelectionMock } = vi.hoisted(() => ({
 	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
@@ -26,6 +26,7 @@ const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, 
 	commitAttributionGate: { enabled: false },
 	modelVisibilityGate: { disabledModels: [] as string[] },
 	defaultPermissionsGate: { claude: undefined as string | undefined },
+	savedModelGate: {} as { defaultModel?: string; defaultEffort?: string },
 }));
 
 vi.mock("../lib/apply-orchestrator-selection", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/apply-orchestrator-selection")>(), applyOrchestratorSelection: applySelectionMock }));
@@ -57,7 +58,7 @@ vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
 }));
 
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels }, "claude-code": { permissions: defaultPermissionsGate.claude } } }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels }, "claude-code": { permissions: defaultPermissionsGate.claude, ...savedModelGate } } }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -212,6 +213,8 @@ beforeEach(() => {
 	commitAttributionGate.enabled = false;
 	modelVisibilityGate.disabledModels = [];
 	defaultPermissionsGate.claude = undefined;
+	delete savedModelGate.defaultModel;
+	delete savedModelGate.defaultEffort;
 	putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
 	postMock.mockResolvedValue({
 		data: { orchestrator: { id: "proj-1-orch-2" } },
@@ -932,6 +935,32 @@ describe("ProjectSettingsForm", () => {
 		expect(pinned).toHaveTextContent("Set for this project · Codex doesn't list it for this account");
 		await userEvent.click(pinned);
 		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+	});
+
+	it("shows a role without a model the default its sessions start on: ours, then the person's own", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "claude-code", selectionMode: "catalog", allowCustom: false,
+				newSessionDefault: { model: "claude-opus-5-6", effort: "high" },
+				models: [
+					{ id: "claude-sonnet-5-6", label: "Sonnet 5.6", efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["low", "high"], defaultEffort: "low" },
+				],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: { worker: { agent: "claude-code" }, orchestrator: { agent: "codex" } },
+			} } };
+		});
+		renderSettings("proj-1", undefined, "agents");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Opus 5.6"));
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("High");
+		cleanup();
+		Object.assign(savedModelGate, { defaultModel: "claude-sonnet-5-6", defaultEffort: "low" });
+		renderSettings("proj-1", undefined, "agents");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Sonnet 5.6"));
+		expect(screen.getByRole("button", { name: "Worker Effort" })).toHaveTextContent("Low");
 	});
 
 	it("saves Claude effort from the effort chip beside the model picker", async () => {
