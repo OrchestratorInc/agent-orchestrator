@@ -52,8 +52,10 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
-import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -130,7 +132,7 @@ import { pageHasTopbar } from "../lib/shell-topbar";
 import { forgetRemoteHost, syncRemoteCache } from "../lib/remote-chat-cache";
 import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
-import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
+import { buildSidebarSessionOrder, orderedSidebarProjects, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
@@ -418,10 +420,15 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
-	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
-	const LeftSidebar = useLeftSidebarV2Enabled() ? SidebarV2 : Sidebar;
-	const canGoForward = useCanGoForward();
+	const orchestratorV2 = useOrchestratorMode() === "v2";
 	const settingsPage = useSettingsPage();
+	const onBrandHome = orchestratorV2 ? () => {
+		const goHome = () => void navigate({ to: "/" });
+		if (settingsPage) settingsPage.closeForHome(goHome);
+		else goHome();
+	} : undefined;
+	const LeftSidebar = orchestratorV2 ? SidebarV2 : Sidebar;
+	const canGoForward = useCanGoForward();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
@@ -1453,7 +1460,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		// The palette's own list claims the digits while it is open.
 		if (useUiStore.getState().isCommandPaletteOpen) return;
 		if (useUiStore.getState().settingsModal?.scope === "global") return;
-		const target = index === undefined ? undefined : sidebarSessionOrder()[index];
+		if (index === undefined) return;
+		if (orchestratorV2) {
+			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
+			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
+			const bot = sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], useSidebarViewStore.getState())[index];
+			if (bot) void navigate(projectBotTarget(bot));
+			return;
+		}
+		const target = sidebarSessionOrder()[index];
 		if (target) openNavSession(target);
 	});
 	useAppShortcut("previous-attention-session", () => navigateSession(-1, true));
@@ -1834,6 +1849,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog
+					orchestratorV2={orchestratorV2}
 					open={isKeyboardShortcutsOpen}
 					onOpenChange={setIsKeyboardShortcutsOpen}
 					onCustomize={customizeKeyboardShortcuts}
@@ -1863,7 +1879,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{/* Windows-only custom title bar (sidebar toggle + File/Edit/View/…
             menu); paints the chrome the frameless window drops. Renders null on
             macOS/Linux. */}
-				<WindowTitlebar onBack={settingsPage?.close} />
+				<WindowTitlebar onBack={settingsPage?.close} onHome={onBrandHome} />
 				{/* Controlled by the ui-store inside ShellSidebarFrame so toggling the
 			    sidebar does not re-render AppShell, Outlet, or dialogs. */}
 				<ShellSidebarFrame
@@ -1924,6 +1940,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					}
 					titlebarNav={
 						<TitlebarNav
+							onHome={onBrandHome}
 							onBack={settingsPage?.close}
 							historyLocked={isHomeRoute}
 							isFullScreen={isFullScreen}

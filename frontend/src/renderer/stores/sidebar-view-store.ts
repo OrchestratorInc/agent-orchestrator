@@ -14,7 +14,6 @@ export const SIDEBAR_GROUP_BY_STORAGE_KEY = "ao.sidebar.group-by";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
 export const SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY = "ao.sidebar.orchestrator-order";
-export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
 export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 export const SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY = "ao.sidebar.orchestrator-activity";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
@@ -110,16 +109,12 @@ type SidebarViewState = {
 	 */
 	orchestratorProjectIds: string[] | null;
 	orchestratorOrder: string[];
-	orchestratorDensity: SidebarDensity;
 	orchestratorSort: SidebarOrchestratorSort;
 	orchestratorActivityAt: Record<string, number>;
-	setOrchestratorDensity: (density: SidebarDensity) => void;
 	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setOrchestratorOrder: (order: readonly string[]) => void;
 	setGroupBy: (groupBy: SidebarGroupBy) => void;
 	setDensity: (density: SidebarDensity) => void;
-	/** Adds the project's orchestrator to the end of the Orchestrators list, `shown` being its rows now. */
-	addOrchestrator: (projectId: string, shown: readonly string[]) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
 	touchOrchestrator: (projectId: string, at?: number, options?: { ensureListed?: boolean }) => void;
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
@@ -153,13 +148,8 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
 	orchestratorOrder: readStringSet(SIDEBAR_ORCHESTRATOR_ORDER_STORAGE_KEY),
-	orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
 	orchestratorActivityAt: readNumberRecord(SIDEBAR_ORCHESTRATOR_ACTIVITY_STORAGE_KEY),
-	setOrchestratorDensity: (orchestratorDensity) => {
-		write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
-		set({ orchestratorDensity });
-	},
 	setOrchestratorSort: (orchestratorSort) => {
 		write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
 		set({ orchestratorSort });
@@ -177,13 +167,6 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setDensity: (density) => {
 		write(SIDEBAR_DENSITY_STORAGE_KEY, density);
 		set({ density });
-	},
-	addOrchestrator: (projectId, shown) => {
-		const current = get().orchestratorProjectIds ?? shown;
-		if (current.includes(projectId)) return;
-		const next = [...current, projectId];
-		write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
-		set({ orchestratorProjectIds: next });
 	},
 	touchOrchestrator: (projectId, at = Date.now(), options) => {
 		const state = get();
