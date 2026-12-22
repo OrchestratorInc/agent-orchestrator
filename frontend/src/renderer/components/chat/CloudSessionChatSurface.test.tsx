@@ -1745,6 +1745,42 @@ describe("CloudSessionChatSurface", () => {
 		expect(outcome).toBe("steered");
 	});
 
+	// A steer with files is sent as a message, which carries them, and steered in
+	// from the queue. A control plane that would drop them there keeps the old answer.
+	it("steers files only where the control plane carries them", async () => {
+		const { queued } = steerEvents();
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queued.slice(0, 5), hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: { sequence: 9, type: "chat.user_message", payload: { turnId: "turn-files" } } });
+		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
+		const steer = async (features: string[]) => {
+			cloudSetup.features = features;
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSteer).toEqual(expect.any(Function)));
+			let outcome: unknown;
+			await act(async () => { outcome = await cloudMocks.chatProps.mock.lastCall?.[0].onSteer(text, undefined, "client-1"); });
+			view.unmount();
+			return outcome;
+		};
+		expect(await steer(["queued-steer"])).toMatchObject({ status: "not-accepted" });
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		expect(await steer(["queued-steer", "queued-steer-attachments"])).toEqual({ status: "accepted", queuedTurnId: "turn-files" });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+			expect.objectContaining({ text: "look", attachmentIds: ["file-1"] }), { idempotencyKey: "client-1" });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+	});
+
+	it("shows the files a steer brought, and none of the text that names files sent alone", () => {
+		const { queued, steered } = steerEvents();
+		const attachments = [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3, sha256: "ab" }];
+		const events = [...queued, ...steered].map((event) => event.type === "chat.turn_steered"
+			? { ...event, payload: { ...event.payload, text: "shot.png", displayText: "", attachments } } : event);
+		expect(toSnapshot(session, events).items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []))
+			.toEqual([expect.objectContaining({ text: "", cloudAttachments: [{ id: "file-1", fileName: "shot.png", contentType: "image/png", size: 3 }] })]);
+	});
+
 	// A steer the agent never answered (the worker went silent before the
 	// control plane recorded the expiry) is not read as steering forever: past
 	// the time it could be answered in, the message is back in the queue with
@@ -1813,6 +1849,8 @@ describe("CloudSessionChatSurface", () => {
 		};
 		expect(await outcome(new TypeError("Failed to fetch")))
 			.toBe("Couldn't steer: Orchestrator Cloud could not be reached. It's back in the queue; select Steer to try again.");
+		expect(await outcome(new CloudCpError("Its files can't go in.", { status: 409, code: "STEER_CONTENT_UNSUPPORTED" })))
+			.toBe("Couldn’t steer: this session’s agent can’t take files into a running turn. The message stays queued and runs next with its files.");
 		expect(await outcome(new CloudCpError("The agent is not running a turn it can take guidance in.", { status: 409, code: "TURN_NOT_STEERABLE" })))
 			.toBe("Couldn't steer: the agent's running turn can't take guidance. It's back in the queue; select Steer to try again.");
 		expect(await outcome(new CloudCpError("The request could not be completed.", { status: 500, code: "internal_error" })))
