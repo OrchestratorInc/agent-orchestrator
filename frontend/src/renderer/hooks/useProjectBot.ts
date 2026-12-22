@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
+import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -212,9 +213,15 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color, objective }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
-			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective } : {}) });
+			let template = {};
+			if (objective && objectiveTemplate) {
+				// An older control plane refuses the field. The cached offering, or a read already in flight, may be stale, so read it now.
+				const me = await client.me();
+				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
+			}
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),

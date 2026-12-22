@@ -1374,7 +1374,7 @@ describe("send keys", () => {
 			await typeInComposer(field, "accepted but not recorded");
 			fireEvent.keyDown(field, { key: "Enter" });
 			expect(await screen.findByRole("alert")).toHaveTextContent("acceptance couldn’t be recorded");
-			expect(field).toHaveAttribute("contenteditable", "false");
+			await waitFor(() => expect(field).toHaveAttribute("contenteditable", "false"));
 
 			failAcceptance = false;
 			expect(readChatSessionDraft(sessionId).composer.delivery?.state).toBe("dispatching");
