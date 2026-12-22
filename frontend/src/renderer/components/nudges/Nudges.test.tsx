@@ -7,14 +7,14 @@ import type { CloudCpBillingSummary, CloudCpNudges } from "../../lib/cloud-cp/ty
 import { resetNudgeLedgerForTest, useNudgeLedger } from "../../lib/nudges/ledger";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
-import { CloudChatNudge, NudgeTipsSettingRow, ReengageNudge, TryCloudNudge, UsageNudge } from "./Nudges";
+import { CloudChatNudge, NudgeTipsSettingRow, TryCloudNudge, UsageNudge } from "./Nudges";
 
 const NOW = Date.now();
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
 const mocks = vi.hoisted(() => ({
-	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn() },
+	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn(), listProjects: vi.fn(), setCreditOverflow: vi.fn(), setSessionPausedAutoResume: vi.fn(), resumeSession: vi.fn() },
 	capture: vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true),
 	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
 	role: "owner",
@@ -272,6 +272,142 @@ describe("in-app nudges", () => {
 		});
 	});
 
+	describe("a Cloud session the plan's usage limit paused", () => {
+		const resetsAt = new Date(NOW + 2 * HOUR).toISOString();
+
+		it("shows the limit reached with its reset, its offers, and Stop auto-resume, which it turns off and back on", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockImplementation(async (_org: string, sessionId: string, enabled: boolean) => ({ sessionId, autoResume: enabled }));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: true }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveAttribute("data-nudge", "full");
+			// The window's length comes with the billing read.
+			await waitFor(() => expect(band).toHaveTextContent("You've reached this 6-hour window's limit"));
+			expect(band).toHaveTextContent(/Cloud agents are paused until .+\. This session picks its work back up after the limit resets\./);
+			expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+			expect(await screen.findByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "See usage" })).toBeInTheDocument();
+
+			fireEvent.click(screen.getByRole("button", { name: "Stop auto-resume" }));
+			await waitFor(() => expect(mocks.client.setSessionPausedAutoResume).toHaveBeenCalledWith("org-1", "session-1", false));
+			expect(await screen.findByRole("button", { name: "Resume automatically" })).toBeInTheDocument();
+			expect(band).toHaveTextContent("Auto-resume is off: resume this session yourself.");
+			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "stop_auto_resume", level: "full", scope: "window" })]);
+
+			fireEvent.click(screen.getByRole("button", { name: "Resume automatically" }));
+			await waitFor(() => expect(mocks.client.setSessionPausedAutoResume).toHaveBeenLastCalledWith("org-1", "session-1", true));
+			expect(await screen.findByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
+		});
+
+		it("shows even with near-limit warnings off, and says so when the change fails", async () => {
+			mocks.nudges = undefined;
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockRejectedValue(new Error("offline"));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "week", resetsAt, autoResume: true }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("You've reached this week's limit");
+			fireEvent.click(screen.getByRole("button", { name: "Stop auto-resume" }));
+			expect(await screen.findByText("Couldn't change auto-resume. Try again.")).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
+		});
+
+		it("offers Resume now but no auto-resume when the control plane does not say (an idle session, or an older control plane)", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.resumeSession.mockResolvedValue({});
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window" }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("Cloud agents are paused until the limit resets. Local agents keep working.");
+			expect(screen.queryByRole("button", { name: "Stop auto-resume" })).toBeNull();
+			expect(screen.queryByRole("button", { name: "Resume automatically" })).toBeNull();
+			// Nothing resumes it on its own (paused while idle): the person resumes it here.
+			fireEvent.click(await screen.findByRole("button", { name: "Resume now" }));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" }));
+		});
+
+		it("keeps each session's answer to itself: switching chats never carries one session's Stop to another", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockResolvedValue({ sessionId: "session-a", autoResume: false });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const chat = (sessionId: string) => (
+				<QueryClientProvider client={queryClient}>
+					<CloudChatNudge shared={false} orgId="org-1" sessionId={sessionId} planPause={{ scope: "window", resetsAt, autoResume: true }} />
+				</QueryClientProvider>
+			);
+			const view = render(chat("session-a"));
+			fireEvent.click(await screen.findByRole("button", { name: "Stop auto-resume" }));
+			expect(await screen.findByRole("button", { name: "Resume automatically" })).toBeInTheDocument();
+			view.rerender(chat("session-b"));
+			expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeInTheDocument();
+			expect(screen.getByTestId("nudge-composer-band")).toHaveTextContent("This session picks its work back up after the limit resets.");
+			expect(screen.queryByRole("button", { name: "Resume now" })).toBeNull();
+		});
+
+		it("says the limit has reset, and keeps Resume now, once a pause nothing resumes outlives its reset", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.resumeSession.mockResolvedValue({});
+			const past = new Date(NOW - HOUR).toISOString();
+			const view = renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt: past, autoResume: false }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("The limit has reset. Resume this session to continue.");
+			expect(band).not.toHaveTextContent("paused until");
+			expect(await screen.findByRole("button", { name: "Resume now" })).toBeInTheDocument();
+			view.unmount();
+
+			// Paused while idle (no auto-resume to speak of): the same.
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-2" planPause={{ scope: "window", resetsAt: past }} />);
+			expect(await screen.findByTestId("nudge-composer-band")).toHaveTextContent("The limit has reset. Resume this session to continue.");
+		});
+
+		it("keeps saying when work resumes past the reset while auto-resume is on: the control plane resumes it once the plan admits it", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			const past = new Date(NOW - HOUR).toISOString();
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt: past, autoResume: true }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("This session picks its work back up after the limit resets.");
+			expect(screen.queryByRole("button", { name: "Resume now" })).toBeNull();
+		});
+
+		it("does not call a session resumed meanwhile a failure (409 SESSION_NOT_PLAN_PAUSED)", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.setSessionPausedAutoResume.mockRejectedValue(Object.assign(new Error("not plan paused"), { code: "SESSION_NOT_PLAN_PAUSED", status: 409 }));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: true }} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Stop auto-resume" }));
+			await waitFor(() => expect(mocks.client.setSessionPausedAutoResume).toHaveBeenCalled());
+			await waitFor(() => expect(screen.getByRole("button", { name: "Stop auto-resume" })).toBeEnabled());
+			expect(screen.queryByText("Couldn't change auto-resume. Try again.")).toBeNull();
+		});
+
+		it("offers Resume now once auto-resume is off, and says when the plan still refuses it", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			mocks.client.resumeSession.mockRejectedValueOnce(Object.assign(new Error("limit"), { code: "WINDOW_LIMIT_REACHED", status: 429 }));
+			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: false }} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Resume now" }));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" }));
+			expect(await screen.findByText("Still at the plan's limit. Try again once it resets.")).toBeInTheDocument();
+
+			mocks.client.resumeSession.mockResolvedValueOnce({});
+			fireEvent.click(screen.getByRole("button", { name: "Resume now" }));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledTimes(2));
+			await waitFor(() => expect(screen.queryByText("Still at the plan's limit. Try again once it resets.")).toBeNull());
+		});
+
+		it("shows no plan offers for another org's chat, and nothing to a guest", async () => {
+			mocks.client.getBilling.mockResolvedValue(billing());
+			const other = renderWith(<CloudChatNudge shared={false} orgId="org-2" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: false }} />);
+			const band = await screen.findByTestId("nudge-composer-band");
+			expect(band).toHaveTextContent("Auto-resume is off");
+			// Another org's usage is not read here, so the title does not guess the window's length.
+			expect(band).toHaveTextContent("You've reached this usage window's limit");
+			expect(screen.queryByRole("button", { name: "Upgrade plan" })).toBeNull();
+			expect(screen.getByRole("button", { name: "Resume automatically" })).toBeInTheDocument();
+			other.unmount();
+
+			renderWith(<CloudChatNudge shared orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: true }} />);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
+		});
+	});
+
 	describe("Usage page", () => {
 		it("suggests the next plan to the signed-in person, whatever their role, when the account keeps reaching its limits", async () => {
 			mocks.role = "member";
@@ -314,30 +450,6 @@ describe("in-app nudges", () => {
 			expect(screen.getByRole("button", { name: "Upgrade plan" })).toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Continue on credits" }));
 			await waitFor(() => expect(row).toHaveTextContent("Couldn't turn on credits. Try again."));
-		});
-	});
-
-	describe("Home", () => {
-		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
-			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];
-			mocks.cloudProjectsReady = true;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } }));
-			const requestNewTask = vi.fn();
-			useUiStore.setState({ requestNewTask });
-			renderWith(<ReengageNudge />);
-			const row = await screen.findByTestId("nudge-reengage-row");
-			expect(row).toHaveTextContent("Your cloud agents have been idle for 12 days");
-			expect(row).toHaveTextContent("Starter includes 20 cloud hours a week, renewing");
-			fireEvent.click(screen.getByRole("button", { name: "Start a cloud task" }));
-			expect(requestNewTask).toHaveBeenCalledWith("cloud-1");
-		});
-
-		it("waits for the org's Cloud projects before choosing what Start a cloud task opens", async () => {
-			mocks.cloudProjectsReady = false;
-			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7 } }));
-			renderWith(<ReengageNudge />);
-			expect(await screen.findByTestId("nudge-reengage-row")).toHaveTextContent("You haven't run a cloud agent yet");
-			expect(screen.getByRole("button", { name: "Start a cloud task" })).toBeDisabled();
 		});
 	});
 

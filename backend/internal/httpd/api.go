@@ -76,6 +76,7 @@ type APIDeps struct {
 	SessionSteps       controllers.SessionStepsReader
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
+	Notify             func(context.Context, ports.NotificationIntent) error
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	AutoReview         controllers.AutoReviewInspector
@@ -94,6 +95,8 @@ type APIDeps struct {
 	ShellTerminals controllers.ShellTerminalService
 	RepoSetup      controllers.RepoSetupService
 	Connectors     controllers.ConnectorService
+	// AOMCP serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+	AOMCP AOMCPHandler
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -109,6 +112,7 @@ type APIDeps struct {
 	CDC            cdc.Source
 	Events         cdcSubscriber
 	TaskChanges    taskSubscription
+	ChatDeltas     chatDeltaSubscription
 	Telemetry      ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
@@ -208,6 +212,12 @@ func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
 	return deps
 }
 
+// AOMCPHandler serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+type AOMCPHandler interface {
+	ServeSession(w http.ResponseWriter, r *http.Request, sessionID string)
+	ServeSide(w http.ResponseWriter, r *http.Request, hostID string)
+}
+
 // API owns one controller per resource and is the single Register call the
 // router invokes to mount the /api/v1 surface.
 type API struct {
@@ -263,13 +273,6 @@ type API struct {
 	events        *EventsController
 }
 
-// NewAPI constructs the API surface from its dependencies. cfg carries the
-// per-request timeout so the REST group can apply it without re-reading the
-// environment.
-func NewAPI(cfg config.Config, deps APIDeps) *API {
-	return newAPIWithLogger(cfg, deps, loggerOrDefault(nil))
-}
-
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
@@ -309,6 +312,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			HostID:                   deps.HostID,
 			LatestMessages:           deps.LatestMessages,
 			ReadStates:               deps.SessionReads,
+			Notify:                   deps.Notify,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations, Webhook: deps.Webhook},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -351,7 +355,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, ChatDeltas: deps.ChatDeltas},
 	}
 }
 
@@ -378,7 +382,7 @@ func setupRoute(req *http.Request) bool {
 		return false
 	}
 	switch chi.RouteContext(req.Context()).RoutePattern() {
-	case "/api/v1/sessions", "/api/v1/orchestrators", "/api/v1/sessions/{sessionId}/restore",
+	case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/orchestrators", "/api/v1/sessions/{sessionId}/restore",
 		// The first open of an imported chat runs Setup in its new workspace.
 		"/api/v1/sessions/{sessionId}/resume-agent",
 		// A fork spawns a session, whose Setup runs in its new worktree.
@@ -413,6 +417,32 @@ func serveWithSetupBudget(next http.Handler, w http.ResponseWriter, req *http.Re
 // as muxed terminal streams stay outside this timeout group.
 func (a *API) Register(root chi.Router) {
 	a.connectors.RegisterRoot(root)
+	root.HandleFunc("/mcp/s/{sessionId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		sessionID := chi.URLParam(r, "sessionId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(sessionID); err == nil {
+				sessionID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSession(w, r, sessionID)
+	})
+	root.HandleFunc("/mcp/side/{hostId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		hostID := chi.URLParam(r, "hostId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(hostID); err == nil {
+				hostID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSide(w, r, hostID)
+	})
 	timeout := a.cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = config.DefaultRequestTimeout

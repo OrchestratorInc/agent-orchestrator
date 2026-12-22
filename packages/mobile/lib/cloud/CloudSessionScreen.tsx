@@ -6,13 +6,14 @@ import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ChatComposer, CHIP_PERSON_SIZE } from "../chat/ChatComposer";
-import { sessionLink } from "../chat/automationMessages";
+import { artifactLink, sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
+import { useCardGlide } from "../chat/cardGlide";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
@@ -26,6 +27,7 @@ import type { ChatConfigOption, ChatImage, ChatResource, MessageFile, TurnSettin
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
 import { isAbsoluteFileReference, matchAbsoluteFile, matchBareFile } from "../chat/fileLinks";
+import { useFocusedRequest } from "../useFocusedRequest";
 import { useStillHere } from "../useStillHere";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { useBackendChangeSummary } from "../files/useChangeSummary";
@@ -64,11 +66,11 @@ import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
-import { useCloudSessionOrg } from "./sessionOrg";
+import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
 import { sharedAccessLabel } from "./shared";
 import { CloudSignIn } from "./components";
 import { CloudTerminalView } from "./CloudTerminalView";
-import { cloudErrorMessage } from "./errors";
+import { CloudError, cloudErrorMessage } from "./errors";
 import { canContinueOnCredits, canManageCredits, cloudCredits, cloudSessionBilled, FREE_HOUR_PAUSED_BODY, FREE_HOUR_PAUSED_REASON, FREE_HOUR_USED_CODE, freeHourRunning, freeHourShortLabel, planLimitReached, runsOnCredits } from "./plan";
 import { useCreditOverflow, useWakeOnCredits } from "./credits";
 import { useCloudPlan } from "./planStore";
@@ -91,6 +93,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { trackMessageSent } from "../telemetry/messagesSent";
 import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
@@ -245,6 +248,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
+	const cardGlide = useCardGlide();
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// Whether `composerHeight` is a padding to open the conversation with (see ChatSessionScreen).
@@ -507,7 +511,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
-	const send = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
+	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
@@ -525,6 +529,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+	// Each message from the composer counts once, delivered or not (messagesSent.ts).
+	const send = useCallback(
+		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
+		[sendUntracked],
+	);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
@@ -547,13 +556,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		}
 	}, [deleteQueued]);
 	const steer = useCallback(async (text: string) => {
-		// A picked agent takes the next message, so it starts the switch as a send does.
+		// A picked agent takes the next message, so it starts the switch as a send does
+		// (and is counted there).
 		if (pendingSwitch) return send(text);
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
-		await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
-		leaseRef.current.sent();
-		return `${Date.now()}`;
+		return trackMessageSent("chat", async () => {
+			await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+			leaseRef.current.sent();
+			return `${Date.now()}`;
+		});
 	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
@@ -730,15 +742,38 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
 	// goes to the browser, or GitHub's app for a GitHub page.
+	const beginLinkOpen = useFocusedRequest(sessionId, navigation);
 	const openLink = useCallback((url: string) => {
+		const current = beginLinkOpen();
 		const target = sessionLink(url);
 		if (target) {
 			// A session a shared one names is its organization's too.
 			router.push({ pathname: "/session/[id]", params: { id: target.sessionId, projectId: target.projectId, hostId: CLOUD_HOST_ID, ...(isShared && orgId ? { orgId } : {}) } });
 			return;
 		}
+		const artifact = artifactLink(url);
+		if (artifact) {
+			const openArtifact = () => router.push({ pathname: "/artifact/[sessionId]", params: { sessionId: artifact.sessionId, path: artifact.path, hostId: CLOUD_HOST_ID } });
+			if (!orgId || orgId === org?.id || artifact.sessionId === sessionId) {
+				openArtifact();
+				return;
+			}
+			void client.getSession(orgId, artifact.sessionId).then(
+				() => {
+					if (!current()) return;
+					rememberSessionOrg(artifact.sessionId, orgId);
+					openArtifact();
+				},
+				(cause) => {
+					if (!current()) return;
+					if (cause instanceof CloudError && (cause.status === 404 || cause.status === 403)) openArtifact();
+					else Alert.alert("Couldn't open this artifact", cloudErrorMessage(cause));
+				},
+			);
+			return;
+		}
 		void openGitHub(url);
-	}, [isShared, orgId, router]);
+	}, [beginLinkOpen, client, isShared, org?.id, orgId, router, sessionId]);
 	// git's totals, re-read when a turn reports edits. Only while the sandbox
 	// runs: the read goes to its worker, and would wake a paused one.
 	const lastTurn = snapshot?.turns.at(-1);
@@ -1023,6 +1058,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								insetsPending={!composerPadded}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
+								cardGlide={cardGlide}
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
@@ -1104,6 +1140,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					openDeficit={composerDeficit}
 					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
 					starting={agentOnItsWay}

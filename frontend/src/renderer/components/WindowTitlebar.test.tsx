@@ -21,10 +21,6 @@ vi.mock("@tanstack/react-router", () => ({
   useCanGoBack: () => false,
 }));
 
-vi.mock("./TitlebarNav", () => ({
-  useCanGoForward: () => false,
-}));
-
 describe("WindowTitlebar", () => {
   let actionMock: (action: string) => Promise<void>;
   const platformDescriptor = Object.getOwnPropertyDescriptor(
@@ -64,6 +60,18 @@ describe("WindowTitlebar", () => {
     for (const name of ["Minimize", "Maximize / Restore", "Close"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+  });
+
+  it("puts the V2 home control in the Windows titlebar", async () => {
+    const { WindowTitlebar } = await loadWindowTitlebar();
+    const { useUiStore } = await import("../stores/ui-store");
+    useUiStore.setState({ isSidebarOpen: true });
+    const onHome = vi.fn();
+    render(<TooltipProvider><WindowTitlebar onHome={onHome} /></TooltipProvider>);
+    const home = screen.getByRole("button", { name: "Go to home" });
+    expect(home.closest(".window-titlebar")).not.toBeNull();
+    await userEvent.click(home);
+    expect(onHome).toHaveBeenCalledOnce();
   });
 
   it("shows only View and Help in the top menu", async () => {

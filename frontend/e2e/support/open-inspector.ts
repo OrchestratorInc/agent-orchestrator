@@ -11,3 +11,8 @@ export async function openInspector(page: Page) {
 	await expect(inspector).toHaveAttribute("data-motion", "instant");
 	return inspector;
 }
+
+export async function openInspectorPanel(page: Page, panel: "browser" | "files" | "reviews") {
+	await page.getByTestId("inspector-add-tab").click();
+	await page.getByTestId(`inspector-launcher-item-${panel}`).click();
+}

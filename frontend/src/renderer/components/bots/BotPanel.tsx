@@ -58,7 +58,7 @@ function NameField({ bot }: { bot: BotView }) {
 				aria-label={t("bots.name")}
 				value={name}
 				maxLength={64}
-				disabled={ops.updating}
+				disabled={ops.updating || ops.readOnly}
 				// Plain text, with no fill even while it is being edited.
 				data-field="none"
 				onChange={(event) => setName(event.target.value)}
@@ -88,8 +88,7 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 	const ops = useBotOps();
 	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
 	const adding = useBotRepoAdd(bot, ops.saveRepos);
-	const cloud = ops.repoKind === "github";
-	// A cloud repo that fails to join says so where it was added (the folder's card or the GitHub picker), so the list shows only a failed removal.
+	// A repo that fails to join says so where it was added, so the list shows only a failed removal.
 	const [removeError, setRemoveError] = useState<unknown>();
 	const addTrigger = (
 		<Button type="button" variant="ghost" size="none" className={cn("flex w-full items-center justify-start rounded-none px-3 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60", grouped ? "min-h-11.5 gap-3" : "min-h-10 gap-2.5")}>
@@ -130,13 +129,14 @@ export function BotReposSection({ bot, hideTitle, grouped, capped }: { bot: BotV
 							disabled={ops.savingRepos || adding.settingUp}
 							existingPaths={bot.repos.map((repo) => repo.path)}
 							onAdd={adding.add}
+							onAddFolders={adding.addFolders}
 							trigger={addTrigger}
 						/>
 					)}
 				</li>
 			</ul>
 			{ops.repoKind === "github" ? null : adding.element}
-			<ErrorText error={(cloud ? removeError : ops.reposError) ? apiErrorMessage(cloud ? removeError : ops.reposError, t("bots.saveFailed")) : undefined} />
+			<ErrorText error={removeError ? apiErrorMessage(removeError, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);
 }
@@ -228,7 +228,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					look={bot.color}
 					size="lg"
 					mascotClassName="size-16"
-					disabled={ops.updating}
+					disabled={ops.updating || ops.readOnly}
 					onChange={(color) => ops.update({ color })}
 				/>
 				<NameField bot={bot} />
@@ -240,7 +240,7 @@ export function BotPanel({ bot, className }: { bot: BotView; className?: string 
 					<BotSessionList />
 				</Section>
 			) : null}
-			<BotReposSection bot={bot} capped />
+			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);
 }
