@@ -22,8 +22,8 @@ const ANDROID = Platform.OS === "android";
 
 export type ConnectorCardModel =
 	| { kind: "request"; view: ConnectorRequestView }
-	| { kind: "signIn"; name: string }
-	| { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean; restarting?: boolean };
+	| { kind: "signIn"; key: string; name: string }
+	| { kind: "ready"; key: string; name: string; agentBusy: boolean; restarted?: boolean; restarting?: boolean };
 
 export type ConnectorCardActions = {
 	approve(values: Record<string, string>, projectId: string): Promise<void>;
@@ -158,7 +158,7 @@ function SecretField({ name, value, editable, onChange }: { name: string; value:
 	);
 }
 
-function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "signIn"; name: string } }) {
+function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "signIn"; key: string; name: string } }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [address, setAddress] = useState("");
@@ -202,7 +202,7 @@ function SignInCard({ model, actions, growth, glide, onDismiss }: CardProps & { 
 	);
 }
 
-function ReadyCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean; restarting?: boolean } }) {
+function ReadyCard({ model, actions, growth, glide, onDismiss }: CardProps & { model: { kind: "ready"; key: string; name: string; agentBusy: boolean; restarted?: boolean; restarting?: boolean } }) {
 	const styles = useThemedStyles(makeStyles);
 	const { busy, sending, error, run } = useAnswer(false);
 	return (

@@ -159,7 +159,7 @@ it("puts the composer back from the ✕", () => {
 });
 
 it("finishes a sign-in from a pasted address", async () => {
-	const props = render({ kind: "signIn", name: "notion" });
+	const props = render({ kind: "signIn", key: "notion", name: "notion" });
 	await act(async () => pressable("Open sign-in page").props.onPress());
 	expect(props.actions.openSignIn).toHaveBeenCalledTimes(1);
 	expect(pressable("Finish sign-in").props.disabled).toBe(true);
@@ -169,13 +169,13 @@ it("finishes a sign-in from a pasted address", async () => {
 });
 
 it("offers the restart, and holds it while the agent works", async () => {
-	const props = render({ kind: "ready", name: "stripe", agentBusy: true });
+	const props = render({ kind: "ready", key: "stripe", name: "stripe", agentBusy: true });
 	expect(texts()).toContain("stripe is ready");
 	expect(pressable("Restart and continue").props.disabled).toBe(true);
 	expect(texts()).toContain("The agent is working. You can restart it when it stops.");
 	act(() => pressable("Dismiss and type instead").props.onPress());
 	expect(props.onDismiss).toHaveBeenCalledTimes(1);
-	act(() => renderer!.update(createElement(ConnectorRequestCard, { ...props, model: { kind: "ready", name: "stripe", agentBusy: false } })));
+	act(() => renderer!.update(createElement(ConnectorRequestCard, { ...props, model: { kind: "ready", key: "stripe", name: "stripe", agentBusy: false } })));
 	await act(async () => pressable("Restart and continue").props.onPress());
 	expect(props.actions.restart).toHaveBeenCalledTimes(1);
 });

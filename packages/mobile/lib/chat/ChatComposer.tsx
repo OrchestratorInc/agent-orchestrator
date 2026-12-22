@@ -451,7 +451,7 @@ function Composer({
 		/>
 	) : null) ?? (connector ? (
 		<ConnectorRequestCard
-			key={connector.model.kind === "request" ? connector.model.view.id : connector.model.kind}
+			key={connector.model.kind === "request" ? connector.model.view.id : `${connector.model.kind}:${connector.model.key}`}
 			model={connector.model}
 			actions={connector.actions}
 			growth={fieldGrowth}

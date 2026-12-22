@@ -55,7 +55,7 @@ function setRestarting(scope: string, on: boolean) {
 	listeners.forEach((listener) => listener());
 }
 function modelKey(model: ConnectorCardModel) {
-	return model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.name}`;
+	return model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.key}`;
 }
 function signedInFor(scope: string, connectorId: string, connector: ConnectorSummary) {
 	const current = stepOf(scope, connector.key);
@@ -187,7 +187,8 @@ export function useConnectorRequests({
 	const openSignIn = useCallback(async (connector: ConnectorSummary) => {
 		const started = await startConnectorSignIn(need(), connector.id);
 		if (!started.authorizationUrl || started.connector.signedIn) {
-			setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
+			const current = stepOf(scope, connector.key);
+			if (current?.kind === "signIn" && current.connector.id === connector.id) setStep(scope, connector.key, { kind: "ready", key: connector.key, name: connector.name });
 			return;
 		}
 		await WebBrowser.openBrowserAsync(started.authorizationUrl);
@@ -197,11 +198,11 @@ export function useConnectorRequests({
 
 	const candidates = useMemo(() => {
 		const list: { model: ConnectorCardModel; step?: Step }[] = [];
-		for (const one of stepList) if (one.kind === "signIn") list.push({ model: { kind: "signIn", name: one.connector.name }, step: one });
+		for (const one of stepList) if (one.kind === "signIn") list.push({ model: { kind: "signIn", key: one.key, name: one.connector.name }, step: one });
 		if (view) list.push({ model: { kind: "request", view } });
 		for (const one of stepList) {
-			if (one.kind === "ready" && !loaded.includes(one)) list.push({ model: { kind: "ready", name: one.name, agentBusy, restarting: restartRunning }, step: one });
-			if (one.kind === "continue") list.push({ model: { kind: "ready", name: one.name, agentBusy, restarted: true, restarting: restartRunning }, step: one });
+			if (one.kind === "ready" && !loaded.includes(one)) list.push({ model: { kind: "ready", key: one.key, name: one.name, agentBusy, restarting: restartRunning }, step: one });
+			if (one.kind === "continue") list.push({ model: { kind: "ready", key: one.key, name: one.name, agentBusy, restarted: true, restarting: restartRunning }, step: one });
 		}
 		return list;
 	}, [agentBusy, loaded, restartRunning, stepList, view]);

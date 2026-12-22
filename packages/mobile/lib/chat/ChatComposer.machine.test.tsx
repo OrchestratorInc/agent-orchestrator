@@ -240,7 +240,7 @@ describe("over a connector card", () => {
 
 	it("follows the model from request to ready", async () => {
 		const request = { kind: "request", view: { id: "p1" } } as never;
-		const ready = { kind: "ready", name: "linear" } as never;
+		const ready = { kind: "ready", key: "linear", name: "linear" } as never;
 		await act(async () => { renderer = create(<ChatComposer {...props("completed")} connector={{ model: request, actions, onDismiss: vi.fn() }} />); });
 		expect(card().map((node) => node.props.model)).toEqual([request]);
 		await act(async () => { renderer.update(<ChatComposer {...props("completed")} connector={{ model: ready, actions, onDismiss: vi.fn() }} />); });

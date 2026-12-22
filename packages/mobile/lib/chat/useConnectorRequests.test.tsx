@@ -82,7 +82,7 @@ it("shows the open request, then the restart offer after a plain approval", asyn
 	api.listConnectorProposals.mockResolvedValue([]);
 	await act(async () => latest.actions.approve({}, ""));
 	expect(api.approveConnectorProposal).toHaveBeenCalledWith(cfg, "p1", { projectId: "", values: {} });
-	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarting: false });
+	expect(latest.model).toEqual({ kind: "ready", key: "stripe", name: "stripe", agentBusy: false, restarting: false });
 });
 
 it("signs an OAuth connector in through the browser and finishes from a pasted address", async () => {
@@ -93,7 +93,7 @@ it("signs an OAuth connector in through the browser and finishes from a pasted a
 	api.listConnectorProposals.mockResolvedValue([]);
 	await act(async () => latest.actions.approve({}, "ao"));
 	expect(browser.openBrowserAsync).toHaveBeenCalledWith("https://notion.test/auth");
-	expect(latest.model).toEqual({ kind: "signIn", name: "stripe" });
+	expect(latest.model).toEqual({ kind: "signIn", key: "stripe", name: "stripe" });
 	api.finishConnectorSignIn.mockResolvedValue(connector({ auth: "oauth", signedIn: true }));
 	await act(async () => latest.actions.finishSignIn("http://127.0.0.1:3011/oauth/mcp/callback?code=x"));
 	expect(api.finishConnectorSignIn).toHaveBeenCalledWith(cfg, "c1", "http://127.0.0.1:3011/oauth/mcp/callback?code=x");
@@ -151,7 +151,7 @@ it("keeps a Continue offer until the message goes, without restarting again", as
 	await act(async () => latest.actions.approve({}, "ao"));
 	send.mockRejectedValueOnce(new Error("offline"));
 	await act(async () => { await expect(latest.actions.restart()).rejects.toThrow("offline"); });
-	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarted: true, restarting: false });
+	expect(latest.model).toEqual({ kind: "ready", key: "stripe", name: "stripe", agentBusy: false, restarted: true, restarting: false });
 	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot({ mcpServers: [{ name: "stripe", status: "ready" }] }) })); });
 	expect(latest.model).toMatchObject({ restarted: true });
 	await act(async () => latest.actions.restart());
@@ -175,13 +175,13 @@ it("drops the Continue offer once the banner's Retry delivers that message", asy
 
 it("keeps a postponed sign-in while the next request is approved, and brings it back on restore", async () => {
 	await mount();
-	api.approveConnectorProposal.mockResolvedValue(connector({ id: "c1", name: "notion", auth: "oauth", status: "needs_signin" }));
+	api.approveConnectorProposal.mockResolvedValue(connector({ id: "c1", key: "notion", name: "notion", auth: "oauth", status: "needs_signin" }));
 	api.startConnectorSignIn.mockResolvedValue({ authorizationUrl: "https://notion.test/auth", connector: connector({ auth: "oauth" }) });
 	api.getConnector.mockResolvedValue(connector({ auth: "oauth", signedIn: false }));
 	api.listConnectorProposals.mockResolvedValue([proposal({ id: "p2", key: "linear", name: "linear" })]);
 	await act(async () => latest.actions.approve({}, "ao"));
 	await act(async () => {});
-	expect(latest.model).toEqual({ kind: "signIn", name: "notion" });
+	expect(latest.model).toEqual({ kind: "signIn", key: "notion", name: "notion" });
 	act(() => latest.dismiss());
 	expect(latest.model).toMatchObject({ kind: "request", view: { id: "p2" } });
 	expect(latest.dismissed).toBe(false);
@@ -190,8 +190,8 @@ it("keeps a postponed sign-in while the next request is approved, and brings it 
 	await act(async () => latest.actions.approve({}, "ao"));
 	expect(latest.model).toMatchObject({ kind: "ready", name: "linear" });
 	act(() => latest.restore());
-	expect(latest.model).toEqual({ kind: "signIn", name: "notion" });
-	api.finishConnectorSignIn.mockResolvedValue(connector({ id: "c1", name: "notion", auth: "oauth", signedIn: true }));
+	expect(latest.model).toEqual({ kind: "signIn", key: "notion", name: "notion" });
+	api.finishConnectorSignIn.mockResolvedValue(connector({ id: "c1", key: "notion", name: "notion", auth: "oauth", signedIn: true }));
 	await act(async () => latest.actions.finishSignIn("http://127.0.0.1:3011/oauth/mcp/callback?code=x"));
 	expect(api.finishConnectorSignIn).toHaveBeenCalledWith(cfg, "c1", "http://127.0.0.1:3011/oauth/mcp/callback?code=x");
 });
