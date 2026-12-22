@@ -264,8 +264,8 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 					if (current.some((repo) => sourceOf(repo) === path)) continue;
 					tried += 1;
 					try {
-						const already = await addProjectFolder(projectId, path, hostId);
-						if (already) kept.add(already);
+						const { added, name } = await addProjectFolder(projectId, path, hostId);
+						if (!added && name) kept.add(name);
 					} catch (error) {
 						failures.push({ repo: path, error });
 					}

@@ -1,13 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const { saveRepos, sources } = vi.hoisted(() => ({
+const { saveRepos, sources, asked } = vi.hoisted(() => ({
 	saveRepos: vi.fn(),
 	sources: { current: {} as Record<string, unknown> },
+	asked: { current: {} as { existing: string[]; onRepos: (urls: string[]) => void } },
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: [] }), useRemoteHostWorkspacesQuery: () => ({ data: undefined }) }));
@@ -17,7 +18,10 @@ vi.mock("./bot-ops", () => ({
 }));
 vi.mock("./CloudRepoSources", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./CloudRepoSources")>()),
-	useCloudRepoSources: () => sources.current,
+	useCloudRepoSources: (options: typeof asked.current) => {
+		asked.current = options;
+		return sources.current;
+	},
 }));
 
 import { TooltipProvider } from "../ui/tooltip";
@@ -39,9 +43,9 @@ const connected = (extra: Record<string, unknown> = {}) => ({
 	...extra,
 });
 
-function Harness() {
+function Harness({ repos = [] }: { repos?: string[] }) {
 	const [record, setRecord] = useState<BotSetupRecord>({});
-	return <TooltipProvider><BotSetup bot={bot} record={record} onRecord={setRecord} /></TooltipProvider>;
+	return <TooltipProvider><BotSetup bot={repos.length ? { ...bot, repos: repos.map((path) => ({ path, name: path })) } as unknown as BotView : bot} record={record} onRecord={setRecord} /></TooltipProvider>;
 }
 const card = () => screen.getByRole("group", { name: "Which repos should I coordinate?" });
 
@@ -72,6 +76,19 @@ describe("BotSetup for a cloud orchestrator", () => {
 
 		await user.click(within(card()).getByRole("button", { name: "Continue" }));
 		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api", "https://github.com/acme/web"]);
+	});
+
+	it("lets an attached repo that was unticked be picked again through its folder", async () => {
+		sources.current = connected();
+		const url = "https://github.com/acme/api";
+		render(<Harness repos={[url]} />);
+		expect(asked.current.existing).toEqual([url]);
+		await userEvent.click(within(card()).getByRole("button", { name: /acme\/api/, pressed: true }));
+		// Folders are checked against these, so its checkout is no longer dropped as already there.
+		expect(asked.current.existing).toEqual([]);
+		act(() => asked.current.onRepos([url]));
+		await userEvent.click(within(card()).getByRole("button", { name: "Continue" }));
+		expect(saveRepos).toHaveBeenCalledWith([url]);
 	});
 
 	it("shows only the ways forward until GitHub is connected", () => {

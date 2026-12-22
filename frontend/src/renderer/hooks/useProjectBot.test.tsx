@@ -17,6 +17,15 @@ vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
+const cloud = vi.hoisted(() => ({
+	grants: [] as { githubRepositoryId: string; htmlUrl: string }[],
+	client: { listProjectRepositories: vi.fn(), addProjectRepository: vi.fn(), removeProjectRepository: vi.fn() },
+}));
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloud.client }) }));
+vi.mock("./useCloudGitHubAppRepositories", () => ({
+	useCloudGitHubAppRepositories: () => ({ refetch: async () => ({ data: cloud.grants }) }),
+}));
+
 function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 	return createElement(QueryClientProvider, { client: queryClient }, children);
@@ -102,13 +111,28 @@ it("adds folders that share a name, and the rest when one is refused, then names
 	expect(joined).toEqual(all);
 });
 
-it("takes out what an earlier try added once it is no longer picked, before Add later finishes", async () => {
-	postMock.mockReset().mockImplementation(async (_route: string, { body }: { body: { path: string } }) =>
-		body.path === "/src/bad" ? { error: { code: "REPO_PATH_MISSING", message: "Gone." } } : { data: {} });
-	getMock.mockReset().mockResolvedValue({ data: { repos: [{ name: "web", sourcePath: "/src/web", origin: "added" }] } });
+it("takes out only what an earlier try added once it is no longer picked, before Add later finishes", async () => {
+	postMock.mockReset().mockImplementation(async (_route: string, { body }: { body: { path: string } }) => {
+		if (body.path === "/src/bad") return { error: { code: "REPO_PATH_MISSING", message: "Gone." } };
+		return body.path === "/src/shared" ? { error: { code: "PROJECT_REPO_ALREADY_ADDED", details: { name: "shared" } } } : { data: {} };
+	});
+	// docs and shared were attached by another client.
+	getMock.mockReset().mockResolvedValue({ data: { repos: ["web", "docs", "shared"].map((name) => ({ name, sourcePath: `/src/${name}`, origin: "added" })) } });
 	deleteMock.mockReset().mockResolvedValue({});
 	const { result } = renderHook(() => useAddNewOrchestratorRepos(undefined), { wrapper });
-	await expect(result.current("nova", false, ["/src/bad", "/src/web"])).rejects.toThrow("/src/bad: Gone.");
+	await expect(result.current("nova", false, ["/src/bad", "/src/web", "/src/shared"])).rejects.toThrow("/src/bad: Gone.");
 	await result.current("nova", false, []);
 	expect(deleteMock.mock.calls.map(([, { params }]) => params.path)).toEqual([{ id: "nova", name: "web" }]);
+});
+
+it("takes out only the Cloud repositories an earlier try added", async () => {
+	const repository = (id: string, name: string) => ({ githubRepositoryId: id, name, url: `https://github.com/acme/${name}` });
+	const attached = [repository("9", "docs")];
+	cloud.grants = [{ githubRepositoryId: "1", htmlUrl: "https://github.com/acme/web" }];
+	cloud.client.listProjectRepositories.mockImplementation(async () => ({ repositories: [...attached] }));
+	cloud.client.addProjectRepository.mockImplementation(async () => void attached.push(repository("1", "web")));
+	const { result } = renderHook(() => useAddNewOrchestratorRepos("org-1"), { wrapper });
+	await expect(result.current("nova", true, ["https://github.com/acme/web", "https://github.com/acme/gone"])).rejects.toThrow("acme/gone");
+	await result.current("nova", true, []);
+	expect(cloud.client.removeProjectRepository.mock.calls).toEqual([["org-1", "nova", "web"]]);
 });

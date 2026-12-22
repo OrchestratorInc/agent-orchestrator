@@ -43,20 +43,21 @@ export async function checkRepos(paths: readonly string[], hostId?: string): Pro
 
 /**
  * Adds a folder to a project. One named like another of its repos joins as name-2. One the daemon finds already in it
- * counts as added, and resolves to the name it is there under.
+ * is left as it is: `added` is false, and `name` is what it is there under.
  */
-export async function addProjectFolder(projectId: string, path: string, hostId?: string): Promise<string | undefined> {
+export async function addProjectFolder(projectId: string, path: string, hostId?: string): Promise<{ added: boolean; name?: string }> {
 	const base = path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 	for (let attempt = 1; ; attempt += 1) {
+		const name = attempt === 1 ? base : suffixedName(base, attempt, MAX_REPO_NAME_LENGTH);
 		const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{id}/repos", {
 			params: { path: { id: projectId } },
-			body: attempt === 1 ? { path } : { path, name: suffixedName(base, attempt, MAX_REPO_NAME_LENGTH) },
+			body: attempt === 1 ? { path } : { path, name },
 		});
 		const code = error ? apiErrorCode(error) : undefined;
-		if (!error) return undefined;
+		if (!error) return { added: true, name };
 		if (code === "PROJECT_REPO_ALREADY_ADDED") {
-			const name = apiErrorDetails(error)?.name;
-			return typeof name === "string" ? name : undefined;
+			const matched = apiErrorDetails(error)?.name;
+			return { added: false, ...(typeof matched === "string" ? { name: matched } : {}) };
 		}
 		if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_NAME_ATTEMPTS) throw error;
 	}

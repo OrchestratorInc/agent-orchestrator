@@ -285,38 +285,49 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(cloudOrgId));
 	const granted = useCloudGitHubAppRepositories(cloudOrgId, Boolean(cloudOrgId));
-	// An earlier try may have added repos that are no longer picked: the next one takes those out first.
-	const triedBefore = useRef(false);
+	// What earlier tries added, folders by path with their repo name and repositories by URL. A retry takes out the
+	// ones no longer picked, and never a repo something else added to the project meanwhile.
+	const addedFolders = useRef(new Map<string, string>());
+	const addedRepositories = useRef(new Set<string>());
 	return async (projectId: string, cloud: boolean, paths: readonly string[]) => {
-		const retrying = triedBefore.current;
-		triedBefore.current = true;
 		// Every repo is tried, so one that fails leaves the others in; a retry adds only the rest.
 		const failures: RepoAddFailure[] = [];
 		if (!cloud) {
 			const daemon = clientForSessionHost(hostId);
-			if (retrying) {
+			const dropped = [...addedFolders.current].filter(([path]) => !paths.includes(path));
+			if (dropped.length) {
 				const { data, error } = await daemon.GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
 				if (error) throw error;
-				for (const repo of data.repos ?? []) {
-					if (repo.origin !== "added" || paths.includes(repo.sourcePath ?? "")) continue;
-					const { error: removeError } = await daemon.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name: repo.name } } });
-					if (removeError) throw removeError;
+				for (const [path, name] of dropped) {
+					if (data.repos?.some((repo) => repo.name === name)) {
+						const { error: removeError } = await daemon.DELETE("/api/v1/projects/{id}/repos/{name}", { params: { path: { id: projectId, name } } });
+						if (removeError) throw removeError;
+					}
+					addedFolders.current.delete(path);
 				}
 			}
 			for (const path of paths) {
-				await addProjectFolder(projectId, path, hostId).catch((error: unknown) => failures.push({ repo: path, error }));
+				try {
+					const { added, name } = await addProjectFolder(projectId, path, hostId);
+					if (added && name) addedFolders.current.set(path, name);
+				} catch (error) {
+					failures.push({ repo: path, error });
+				}
 			}
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 			throwRepoFailures(failures, paths.length);
 			return;
 		}
-		if (!paths.length && !retrying) return;
+		if (!paths.length && !addedRepositories.current.size) return;
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
 		const grants = (await granted.refetch()).data ?? [];
 		const { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
-		for (const repo of retrying ? attached : []) {
-			if (!paths.some((url) => sameRepository(repo.url, url))) await client.removeProjectRepository(cloudOrgId, projectId, repo.name);
+		for (const repo of attached) {
+			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
+			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
+			await client.removeProjectRepository(cloudOrgId, projectId, repo.name);
+			addedRepositories.current.delete(mine);
 		}
 		for (const url of paths) {
 			try {
@@ -324,6 +335,7 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 				if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
 				if (attached.some((repo) => repo.githubRepositoryId === grant.githubRepositoryId)) continue;
 				await client.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+				addedRepositories.current.add(url);
 			} catch (error) {
 				failures.push({ repo: url, error });
 			}

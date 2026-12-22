@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ExternalLink, FolderOpen, GitFork, LoaderCircle, Plus, TriangleAlert } from "@/components/app-icons";
-import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
@@ -417,6 +417,8 @@ export function BotSetupReady({ bot }: { bot: BotView }) {
 	);
 }
 
+type RepoPicks = { picked: string[]; setPicked: Dispatch<SetStateAction<string[]>> };
+
 /**
  * A new bot's setup, asked at the top of its chat as the bot's first message:
  * the time and a greeting, then its question (every bot is an orchestrator,
@@ -430,21 +432,25 @@ export function BotSetup(props: {
 	onRecord: (record: BotSetupRecord) => void;
 }) {
 	const ops = useBotOps();
-	return ops.repoKind === "github" ? <CloudBotSetup {...props} /> : <BotSetupBody {...props} />;
+	// Repos picked before Continue; it starts from the bot's own.
+	const [picked, setPicked] = useState<string[]>(() => props.bot.repos.map((repo) => repo.path));
+	const picks = { picked, setPicked };
+	return ops.repoKind === "github" ? <CloudBotSetup {...props} {...picks} /> : <BotSetupBody {...props} {...picks} />;
 }
 
 /**
  * A cloud orchestrator's setup: the same question, its repos the GitHub
  * repositories its organization grants, or folders that join as one.
  */
-function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void }) {
+function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: (record: BotSetupRecord) => void } & RepoPicks) {
 	const ops = useBotOps();
 	// The question's own picker takes the repos folders become.
 	const addReposRef = useRef<(urls: string[]) => void>(() => undefined);
 	const sources = useCloudRepoSources({
 		cloudOrgId: ops.cloudOrgId,
 		enabled: true,
-		existing: props.bot.repos.map((repo) => repo.path),
+		// The current picks, not the saved repos: one unticked here can be picked again through its folder.
+		existing: props.picked,
 		onRepos: (urls) => addReposRef.current(urls),
 		// A folder on its way in shows on its own row of the question, not in a card under it.
 		progressInRow: true,
@@ -452,14 +458,14 @@ function CloudBotSetup(props: { bot: BotView; record: BotSetupRecord; onRecord: 
 	return <BotSetupBody {...props} sources={sources} addReposRef={addReposRef} />;
 }
 
-function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
+function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addReposRef }: {
 	bot: BotView;
 	record: BotSetupRecord;
 	onRecord: (record: BotSetupRecord) => void;
 	/** A cloud orchestrator's repo sources; absent for a local one. */
 	sources?: CloudRepoSources;
 	addReposRef?: { current: (urls: string[]) => void };
-}) {
+} & RepoPicks) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A self-hosted orchestrator's repos are folders on its machine, so that
@@ -494,8 +500,6 @@ function BotSetupBody({ bot, record, onRecord, sources, addReposRef }: {
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.
 	const cloud = Boolean(sources);
-	// Repos picked before Continue; it starts from the bot's own.
-	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
 	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, projects), [host, ops.recentRepos, projects]);
 	const candidates = useMemo(
 		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : folderCandidates),
