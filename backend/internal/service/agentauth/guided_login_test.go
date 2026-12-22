@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +155,9 @@ func (p zcodeTestProber) EnsureAgentReadiness(context.Context, string, domain.Ag
 // a succeeded login is never shown as provider-verified, and a completed one
 // never offers a retry.
 func TestZcodeBrowserLoginCompletesOnProcessSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the login shim is a POSIX shell script")
+	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "zcode")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'Login successful (user@example.com).\\n'\nexit 0\n"), 0o755); err != nil { //nolint:gosec // test shim must be executable
