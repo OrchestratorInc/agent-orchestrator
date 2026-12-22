@@ -61,8 +61,11 @@ ao orchestrator set-config <id> [flags]
 
 Replace the rules an orchestrator follows for its objective, and attach or
 remove its PR watch tool. Attach PR watch only when the objective has you come
-back to the same pull requests, or the user asks you to watch one. Watches
-already set still fire after it is removed. Enabling the tool creates no watches.
+back to the same pull requests, or the user asks you to watch one. Turning off
+PR Watch cancels all open PR watches for this orchestrator, including those
+that matched but haven't delivered a follow-up yet.
+
+Enabling the tool creates no watches.
 Record which PRs qualify, the trigger and the next action in the rules, then
 use `ao follow-up watch --pr` for each qualifying PR. Add a daily 9 am brief
 only when the objective needs it. Turning it off preserves user-created routines. Pass the whole
