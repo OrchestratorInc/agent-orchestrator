@@ -936,8 +936,8 @@ describe("Sessions view menu (group by, density)", () => {
 			expect(found).not.toBeNull();
 			return found!;
 		});
-		expect(card).toHaveTextContent("Project One");
-		expect(card).toHaveTextContent("Plan the release");
+		expect(card.querySelector("[data-orchestrator-preview-name]")).toHaveTextContent("Project One");
+		expect(card).not.toHaveTextContent("Plan the release");
 		expect(card.querySelector("[data-orchestrator-preview-where]")).toHaveAttribute("data-orchestrator-preview-where", "local");
 		expect(card.querySelector("[data-orchestrator-preview-agent]")).toHaveAttribute("data-orchestrator-preview-agent", "claude-code");
 		// Running workers only, three of them, then how many more.

@@ -730,6 +730,41 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
   });
 
+  it("edits the profile, uploads its picture and deletes the account", async () => {
+    const profile = {
+      id: "00000000-0000-4000-8000-000000000001", email: "ada@example.com", displayName: "Ada", providerDisplayName: "Ada L",
+      displayNameCustom: true, avatarUrl: null, avatarSource: "none",
+      avatarUpload: { enabled: true, maxBytes: 2097152, maxDimension: 4096, contentTypes: ["image/png", "image/jpeg", "image/webp"] },
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ ...profile, avatarSource: "uploaded" }))
+      .mockResolvedValueOnce(jsonResponse(profile))
+      .mockResolvedValueOnce(jsonResponse({ status: "finishing", deletedAt: "2026-12-18T10:00:00Z" }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.getProfile()).resolves.toEqual(profile);
+    await client.updateProfile({ displayName: "Ada" });
+    const image = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    await expect(client.putProfileAvatar(image)).resolves.toMatchObject({ avatarSource: "uploaded" });
+    await client.deleteProfileAvatar();
+    await expect(client.deleteAccount({ confirmation: "ada@example.com" })).resolves.toMatchObject({ status: "finishing" });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`)).toEqual([
+      "GET https://cloud.test/api/cloud/v1/me/profile",
+      "PATCH https://cloud.test/api/cloud/v1/me/profile",
+      "PUT https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "DELETE https://cloud.test/api/cloud/v1/me/profile/avatar",
+      "POST https://cloud.test/api/cloud/v1/me/deletion",
+    ]);
+    const upload = fetchMock.mock.calls[2]?.[1];
+    expect(new Headers(upload?.headers).get("Content-Type")).toBe("image/png");
+    expect(new Headers(upload?.headers).get("Authorization")).toBe("Bearer token");
+    expect(upload?.body).toBe(image);
+    expect(fetchMock.mock.calls[4]?.[1]).toMatchObject({ body: JSON.stringify({ confirmation: "ada@example.com" }) });
+  });
+
   it("records the default worker session interface", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ interfaceMode: "chat" }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
