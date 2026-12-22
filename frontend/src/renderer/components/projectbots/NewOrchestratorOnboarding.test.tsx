@@ -355,18 +355,18 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("adds several folders at once, keeps the good ones, and says which can't join", async () => {
-		chooseDirectories.mockResolvedValue(["/src/web", "/a/api", "/b/api", "/src/nested", "/a/api"]);
+		chooseDirectories.mockResolvedValue(["/src/web", "/a/api", "/b/api", "/src/nested", "/src/gone", "/a/api"]);
 		check.mockImplementation(async (path: string) => {
 			if (path === "/src/nested") throw { code: "REPO_FOLDER_NESTED_REPOS", message: "It holds other repos." };
+			if (path === "/src/gone") throw { code: "REPO_FOLDER_NESTED_REPOS", message: "It holds more repos." };
 		});
 		await start();
 		await next();
 		await next();
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
 		expect(await screen.findByText("It holds other repos.")).toBeInTheDocument();
-		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "nested", "web-app"]);
-		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-		await userEvent.click(screen.getByRole("checkbox", { name: "nested" }));
+		expect(await screen.findByText("It holds more repos.")).toBeInTheDocument();
+		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "web-app"]);
 		// Cancelling the folder dialog changes nothing.
 		chooseDirectories.mockResolvedValue([]);
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));

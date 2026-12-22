@@ -99,7 +99,7 @@ export function RepoMultiPicker({ trigger, repos, picked, account, onToggle }: {
 								onClick={() => toggle(repo)}
 								className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2 text-control text-foreground", index === active && "bg-accent", blocked && "opacity-50")}
 							>
-								<span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center rounded-sm border border-border-strong text-primary-foreground", on && "border-primary bg-primary")}>
+								<span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center rounded-sm border border-border-strong bg-input/90 text-primary-foreground", on && "border-primary bg-primary")}>
 									{on ? <Check className="size-icon-xs" /> : null}
 								</span>
 								<span className="min-w-0 flex-1 truncate">{repo.fullName}</span>

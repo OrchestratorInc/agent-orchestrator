@@ -200,7 +200,10 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const hostReady = !hostId || host?.status === "connected";
 	const latest = useRef(draft);
 	latest.current = draft;
-	const update = (patch: Partial<RepoDraft>) => onDraft({ ...latest.current, ...patch });
+	const update = (patch: Partial<RepoDraft>) => {
+		latest.current = { ...latest.current, ...patch };
+		onDraft(latest.current);
+	};
 
 	const [adding, setAdding] = useState(false);
 	const [url, setUrl] = useState("");
@@ -249,16 +252,18 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const checkSeq = useRef<Record<string, number>>({});
 	const machine = useRef(hostId);
 	machine.current = hostId;
-	const checkFolder = (path: string) => {
+	const checkFolder = (path: string, justAdded = false) => {
 		const seq = (checkSeq.current[path] ?? 0) + 1;
 		checkSeq.current[path] = seq;
-		const latest = () => checkSeq.current[path] === seq && machine.current === hostId;
+		const current = () => checkSeq.current[path] === seq && machine.current === hostId;
 		void checkRepo(path, hostId).then(
 			() => {
-				if (latest()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
 			},
 			(err: unknown) => {
-				if (latest() && isRepoFolderRefusal(apiErrorCode(err))) setBlocked((now) => ({ ...now, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				if (!current() || !isRepoFolderRefusal(apiErrorCode(err))) return;
+				setBlocked((now) => ({ ...now, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				if (justAdded) update({ localPicked: (latest.current.localPicked ?? []).filter((item) => item !== path) });
 			},
 		);
 	};
@@ -297,7 +302,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		});
 		setAdding(false);
 		setQuery("");
-		fresh.forEach(checkFolder);
+		fresh.forEach((path) => checkFolder(path, true));
 	};
 	const openLocalFolder = async () => {
 		if (hostId) {
@@ -543,7 +548,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							name={row.name}
 							detail={status ?? (row.path ? homeShort(row.path) : row.clone?.url ?? "")}
 							busy={Boolean(status)}
-							warning={row.path && localPicked.includes(row.key) ? blocked[row.path] : undefined}
+							warning={row.path ? blocked[row.path] : undefined}
 							checked={localPicked.includes(row.key)}
 							onToggle={busy ? undefined : (on) => toggleLocal(row.key, on)}
 						/>
