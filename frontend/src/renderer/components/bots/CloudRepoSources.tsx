@@ -93,6 +93,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 	const [error, setError] = useState<{ message: string; detail?: string }>();
 	const [installationNeeded, setInstallationNeeded] = useState(false);
 	const [connectedHere, setConnectedHere] = useState(false);
+	const [authorizeStarted, setAuthorizeStarted] = useState(false);
 
 	const finish = async (url: string) => {
 		await onRepo(url);
@@ -269,10 +270,16 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepo, pro
 
 	// A connection whose GitHub authorization ended lists none of its repositories, while the organization still
 	// counts as connected and another account's repositories may still be listed: say so, with the way back.
-	const authorization = github.authorizationRequired ? (
+	// The sync after GitHub's approval can still fail once the flag has cleared, so an attempt started here keeps its status.
+	const authorization = github.authorizationRequired || (authorizeStarted && (github.busy || github.error)) ? (
 		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
-			<CloudGitHubConnectCard connection={github} disabled={false} />
-			<CloudGitHubConnectionStatus connection={github} cardShown />
+			{github.authorizationRequired ? (
+				<CloudGitHubConnectCard
+					connection={{ ...github, connect: () => { setAuthorizeStarted(true); return github.connect(); } }}
+					disabled={false}
+				/>
+			) : null}
+			<CloudGitHubConnectionStatus connection={github} cardShown={github.authorizationRequired} />
 		</div>
 	) : null;
 

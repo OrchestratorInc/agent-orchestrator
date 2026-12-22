@@ -133,6 +133,16 @@ describe("a connection whose GitHub authorization ended", () => {
 		expect(cancelConnect).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps the reason when the sync after GitHub's approval fails, once the authorization is back", async () => {
+		const { rerender } = render(<Sources />);
+		await userEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+		authorizationRequired = false;
+		connectError = "Failed to load repositories.";
+		rerender(<Sources />);
+		expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+		expect(screen.getByText(connectError)).toBeInTheDocument();
+	});
+
 	it("asks for nothing while every authorization holds", () => {
 		authorizationRequired = false;
 		render(<Sources />);
