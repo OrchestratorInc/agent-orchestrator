@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
-import { allowsDownload, DOWNLOAD_HOSTS } from "./sandbox-policy.mjs";
+import { allowsDownload, DOWNLOAD_HOSTS, githubRepo } from "./sandbox-policy.mjs";
 
 const run = promisify(execFile);
 const PLACEHOLDER = "added-outside-the-sandbox";
@@ -19,7 +19,7 @@ const box = JSON.parse(boxJSON);
 const home = userInfo().homedir;
 const env = { ...process.env };
 const model = new URL(env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").hostname;
-const repo = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(box.origin)?.[1].toLowerCase();
+const repo = githubRepo(box.origin);
 
 function savedClaudeLogin() {
 	const dir = env.CLAUDE_SECURESTORAGE_CONFIG_DIR || env.CLAUDE_CONFIG_DIR;

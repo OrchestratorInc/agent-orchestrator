@@ -49,6 +49,14 @@ func (w *Workspace) discard(path string) (string, bool) {
 	base := filepath.Base(path)
 	for i := range 100 {
 		candidate := filepath.Join(root, fmt.Sprintf("%s-%d-%d", base, time.Now().UnixNano(), i))
+		if box.Root(path) != "" {
+			// Still in the wall, for the git status that runs after the move.
+			parent := filepath.Join(w.managedRoot, box.Dir, fmt.Sprintf("%s-%d-%d", discardedDirName, time.Now().UnixNano(), i))
+			if err := os.MkdirAll(parent, 0o750); err != nil {
+				return "", false
+			}
+			candidate = filepath.Join(parent, base)
+		}
 		if _, err := os.Lstat(candidate); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -84,6 +92,8 @@ func (w *Workspace) removeInBackground(path string) {
 		defer w.discards.Done()
 		if err := removeAllWithRetry(context.Background(), path); err != nil {
 			w.logf("gitworktree: could not remove discarded worktree %q: %v", path, err)
+		} else if box.Root(path) != "" {
+			_ = os.Remove(filepath.Dir(path))
 		}
 	}()
 }
@@ -92,6 +102,10 @@ func (w *Workspace) removeInBackground(path string) {
 // A daemon that exits (or is killed) mid-removal would otherwise leak the
 // directory forever: nothing else ever looks at this path again.
 func (w *Workspace) sweepDiscarded() {
+	walled, _ := filepath.Glob(filepath.Join(w.managedRoot, box.Dir, discardedDirName+"-*"))
+	for _, path := range walled {
+		w.removeInBackground(path)
+	}
 	entries, err := os.ReadDir(w.discardedRoot())
 	if err != nil {
 		return
@@ -139,10 +153,6 @@ func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conc
 	return dirty, true
 }
 
-func dirtyWorktreeError(path string) error {
-	return errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
-}
-
 // discardWorktree is Destroy's fast path: it applies the same checks git would
 // have applied (registered, unlocked, clean), then moves the directory aside
 // and prunes the registration instead of waiting for git to walk the tree.
@@ -155,16 +165,6 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	registered, locked, conclusive := w.worktreeRegistration(ctx, repo, path)
 	if !conclusive || locked {
 		return false, nil
-	}
-	// Git runs in the wall only at a walled worktree's own path, and git status
-	// starts programs the agent can plant, so check that one before the move.
-	walled := box.Root(path) != ""
-	if registered && walled {
-		if dirty, conclusive := w.worktreeDirty(ctx, path); !conclusive {
-			return false, nil
-		} else if dirty {
-			return true, dirtyWorktreeError(path)
-		}
 	}
 	discarded, moved := w.discard(path)
 	if !moved {
@@ -179,7 +179,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// anyone, so what git reports here is exactly what gets unlinked. The
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
-	if registered && !walled {
+	if registered {
 		dirty, conclusive := w.worktreeDirty(ctx, discarded)
 		if !conclusive {
 			w.undiscard(discarded, path)
@@ -187,7 +187,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, dirtyWorktreeError(path)
+			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {

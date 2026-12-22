@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { allowsDownload } from "../acp-runtime/sandbox-policy.mjs";
+import { allowsDownload, githubRepo } from "../acp-runtime/sandbox-policy.mjs";
 
 it.each([
 	["GET", "https://registry.npmjs.org/left-pad"],
@@ -23,4 +23,22 @@ it.each([
 	["GET", "https://example.com/proxy-golang-org-prod/a.zip"],
 ])("refuses %s %s", (method, url) => {
 	expect(allowsDownload(method, url)).toBe(false);
+});
+
+it.each([
+	["https://github.com/Owner/repo.git", "owner/repo"],
+	["https://token@github.com/owner/repo", "owner/repo"],
+	["git@github.com:owner/repo.git", "owner/repo"],
+	["ssh://git@github.com/owner/repo.git", "owner/repo"],
+	["ssh://git@github.com:22/owner/repo.git", "owner/repo"],
+	["https://example.net/github.com/owner/repo", undefined],
+	["https://github.com.example.net/owner/repo", undefined],
+	["https://notgithub.com/owner/repo", undefined],
+	["https://github.com@example.net/owner/repo", undefined],
+	["git@example.net:github.com/owner/repo", undefined],
+	["/tmp/github.com/owner/repo", undefined],
+	["", undefined],
+	[undefined, undefined],
+])("reads the GitHub repository of %s", (origin, repo) => {
+	expect(githubRepo(origin)).toBe(repo);
 });

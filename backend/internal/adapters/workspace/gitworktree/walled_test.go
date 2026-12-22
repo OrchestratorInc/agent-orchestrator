@@ -2,6 +2,7 @@ package gitworktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,8 +144,20 @@ func TestWalledSessionNeverWritesTheProjectRepository(t *testing.T) {
 	runGit(t, git, info.Path, "-c", "user.name=AO", "-c", "user.email=ao@example.com", "commit", "-m", "nested")
 	commit = gitOutput(t, git, info.Path, "rev-parse", "HEAD")
 	runGit(t, git, nested, "config", "core.fsmonitor", "touch '"+ran+"' 2>/dev/null; false")
+	writeFile(t, info.Path, "unsaved.txt", "keep\n")
+	if err := ws.Destroy(ctx, renamed.Root); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("Destroy with unsaved work = %v, want it refused", err)
+	}
+	if err := os.Remove(filepath.Join(info.Path, "unsaved.txt")); err != nil {
+		t.Fatalf("a refused Destroy lost unsaved work: %v", err)
+	}
+	ws.sweepDiscarded()
 	if err := ws.Destroy(ctx, renamed.Root); err != nil {
 		t.Fatal(err)
+	}
+	ws.waitForDiscards()
+	if left, err := filepath.Glob(filepath.Join(tmp, "managed", box.Dir, discardedDirName+"*")); err != nil || len(left) != 0 {
+		t.Fatalf("discarded walled folders remain: %q (%v)", left, err)
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("removing the worktree ran the agent's program outside the wall")
