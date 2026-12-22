@@ -58,7 +58,11 @@ const FILE_HEADER_HEIGHT_PX = 36;
 const ANNOTATION_REVISION_SPAN = 65_536;
 // How long a picked comment waits for its diff.
 const PENDING_THREAD_TIMEOUT_MS = 15_000;
-const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 8, paddingTop: 0 };
+// The 4px above the first card is Pierre's paddingTop (a margin on its list), not
+// scroller padding: sticky headers pin inside the padding, so rows would peek above them.
+// Cards sit 6px apart: `gap` between text cards, then paddingBottom before the
+// image/binary cards, which each carry their own 6px below (mb-1.5).
+const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 6, paddingTop: 4 };
 const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
 const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
@@ -887,7 +891,10 @@ export function WorkspaceReviewPane({
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
-					<div className="mt-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
+						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
+						    same solid fill so the image scrolling under it doesn't show through. */}
+						<div className="sticky top-0 z-10 bg-[var(--solid-bg-primary,var(--color-bg-primary))]">
 						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
 								aria-expanded={!collapsed}
@@ -930,6 +937,7 @@ export function WorkspaceReviewPane({
 									</span>
 								</HeaderActionTooltip>
 							</div>
+						</div>
 						</div>
 						{!collapsed ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
@@ -1013,7 +1021,7 @@ export function WorkspaceReviewPane({
 						key={`${pageKey}:${pageIndex}`}
 						ref={codeViewRef}
 						className={cn(
-							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1 pt-1",
+							"ao-pierre-surface board-scrollbar h-full min-h-0 select-text overflow-y-auto px-1",
 							allowVerticalScrollChaining ? "overscroll-x-contain" : "overscroll-contain",
 						)}
 						disableWorkerPool={typeof Worker === "undefined"}
