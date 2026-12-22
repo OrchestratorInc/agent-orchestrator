@@ -16,6 +16,7 @@ import {
 } from "./api";
 import type { ConnectorCardActions, ConnectorCardModel } from "./ConnectorRequestCard";
 import {
+	CONNECTOR_REQUEST_POLL_MS,
 	connectorAskIn,
 	connectorLoaded,
 	connectorNeedsSignIn,
@@ -27,7 +28,10 @@ import type { ConversationSnapshot } from "./types";
 
 const SIGN_IN_POLL_MS = 2000;
 
-type Step = { kind: "signIn"; connector: ConnectorSummary } | { kind: "ready"; key: string; name: string };
+type Step =
+	| { kind: "signIn"; connector: ConnectorSummary }
+	| { kind: "ready"; key: string; name: string }
+	| { kind: "continue"; key: string; name: string };
 
 const steps = new Map<string, Step>();
 const listeners = new Set<() => void>();
@@ -35,6 +39,10 @@ function setStep(scope: string, step: Step | undefined) {
 	if (step) steps.set(scope, step);
 	else steps.delete(scope);
 	listeners.forEach((listener) => listener());
+}
+function signedInFor(scope: string, connectorId: string, connector: ConnectorSummary) {
+	const current = steps.get(scope);
+	if (connector.signedIn && current?.kind === "signIn" && current.connector.id === connectorId) setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
 }
 function subscribe(listener: () => void) {
 	listeners.add(listener);
@@ -74,8 +82,9 @@ export function useConnectorRequests({
 }): ConnectorRequests {
 	const scope = `${hostId ?? ""}|${sessionId}`;
 	const step = useSyncExternalStore(subscribe, () => steps.get(scope));
-	const [proposals, setProposals] = useState<ConnectorProposal[]>([]);
-	const [dismissedId, setDismissedId] = useState<string>();
+	const [read, setRead] = useState<{ scope: string; list: ConnectorProposal[] }>({ scope, list: [] });
+	const proposals = read.scope === scope ? read.list : [];
+	const [dismissed, setDismissed] = useState<{ scope: string; key: string }>();
 	const [tick, setTick] = useState(0);
 	const configRef = useRef(config);
 	configRef.current = config;
@@ -91,37 +100,41 @@ export function useConnectorRequests({
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const controller = new AbortController();
-		const read = async () => {
-			let open = 0;
+		const poll = async () => {
+			let next: number | undefined;
 			try {
 				const list = await listConnectorProposals(cfg, sessionId, { signal: controller.signal });
 				if (stopped) return;
-				open = list.length;
-				setProposals((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
+				setRead((old) => (old.scope === scope && JSON.stringify(old.list) === JSON.stringify(list) ? old : { scope, list }));
+				next = connectorRequestPollMs({ asked, waiting }, list.length);
 			} catch {
 				if (stopped) return;
+				next = CONNECTOR_REQUEST_POLL_MS;
 			}
-			const next = connectorRequestPollMs({ asked, waiting }, open);
-			if (next) timer = setTimeout(() => void read(), next);
+			if (next) timer = setTimeout(() => void poll(), next);
 		};
-		void read();
+		void poll();
 		return () => {
 			stopped = true;
 			if (timer) clearTimeout(timer);
 			controller.abort();
 		};
-	}, [active, asked, waiting, configKey, sessionId, tick]);
+	}, [active, asked, waiting, configKey, scope, sessionId, tick]);
 
 	const signingIn = step?.kind === "signIn" ? step.connector.id : undefined;
 	useEffect(() => {
 		const cfg = configRef.current;
 		if (!active || !signingIn || !cfg) return;
+		let stopped = false;
 		const timer = setInterval(() => {
 			void getConnector(cfg, signingIn).then((connector) => {
-				if (connector.signedIn && steps.get(scope)?.kind === "signIn") setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+				if (!stopped) signedInFor(scope, signingIn, connector);
 			}).catch(() => {});
 		}, SIGN_IN_POLL_MS);
-		return () => clearInterval(timer);
+		return () => {
+			stopped = true;
+			clearInterval(timer);
+		};
 	}, [active, configKey, scope, signingIn]);
 
 	const proposal = proposals[0];
@@ -146,14 +159,14 @@ export function useConnectorRequests({
 		}
 		await WebBrowser.openBrowserAsync(started.authorizationUrl);
 		const after = await getConnector(need(), connector.id).catch(() => undefined);
-		if (after?.signedIn) setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+		if (after) signedInFor(scope, connector.id, after);
 	}, [need, scope]);
 
 	const actions = useMemo<ConnectorCardActions>(() => ({
 		approve: async (values, projectId) => {
 			if (!proposal) return;
 			const connector = await approveConnectorProposal(need(), proposal.id, { projectId, values });
-			setProposals((old) => old.filter((one) => one.id !== proposal.id));
+			setRead((old) => ({ ...old, list: old.list.filter((one) => one.id !== proposal.id) }));
 			setTick((n) => n + 1);
 			if (connectorNeedsSignIn(connector)) {
 				setStep(scope, { kind: "signIn", connector });
@@ -165,7 +178,7 @@ export function useConnectorRequests({
 		decline: async () => {
 			if (!proposal) return;
 			await declineConnectorProposal(need(), proposal.id);
-			setProposals((old) => old.filter((one) => one.id !== proposal.id));
+			setRead((old) => ({ ...old, list: old.list.filter((one) => one.id !== proposal.id) }));
 			setTick((n) => n + 1);
 		},
 		openSignIn: async () => {
@@ -176,16 +189,20 @@ export function useConnectorRequests({
 			const current = steps.get(scope);
 			if (current?.kind !== "signIn") return;
 			const connector = await finishConnectorSignIn(need(), current.connector.id, address);
-			if (connector.signedIn) setStep(scope, { kind: "ready", key: connector.key, name: connector.name });
+			signedInFor(scope, current.connector.id, connector);
 		},
 		restart: async () => {
 			const current = steps.get(scope);
-			if (current?.kind !== "ready") return;
-			const cfg = need();
-			await exitSessionAgent(cfg, sessionId);
-			await resumeSessionAgent(cfg, sessionId);
-			setStep(scope, undefined);
-			await sendRef.current(connectorReadyMessage(current.key));
+			if (current?.kind !== "ready" && current?.kind !== "continue") return;
+			const sendHere = sendRef.current;
+			if (current.kind === "ready") {
+				const cfg = need();
+				await exitSessionAgent(cfg, sessionId);
+				await resumeSessionAgent(cfg, sessionId);
+				setStep(scope, { kind: "continue", key: current.key, name: current.name });
+			}
+			await sendHere(connectorReadyMessage(current.key));
+			if (steps.get(scope)?.kind === "continue") setStep(scope, undefined);
 		},
 		later: () => setStep(scope, undefined),
 	}), [need, openSignIn, proposal, scope, sessionId]);
@@ -194,15 +211,16 @@ export function useConnectorRequests({
 		if (step?.kind === "signIn") return { kind: "signIn", name: step.connector.name };
 		if (view) return { kind: "request", view };
 		if (step?.kind === "ready" && !loaded) return { kind: "ready", name: step.name, agentBusy };
+		if (step?.kind === "continue") return { kind: "ready", name: step.name, agentBusy, restarted: true };
 		return null;
 	}, [agentBusy, loaded, step, view]);
 
-	const dismissed = model?.kind === "request" && dismissedId === model.view.id;
+	const modelKey = model ? (model.kind === "request" ? `request:${model.view.id}` : `${model.kind}:${model.name}`) : undefined;
 	return {
 		model,
 		actions,
-		dismissed,
-		dismiss: useCallback(() => setDismissedId(view?.id), [view?.id]),
-		restore: useCallback(() => setDismissedId(undefined), []),
+		dismissed: Boolean(modelKey && dismissed?.scope === scope && dismissed.key === modelKey),
+		dismiss: useCallback(() => setDismissed(modelKey ? { scope, key: modelKey } : undefined), [modelKey, scope]),
+		restore: useCallback(() => setDismissed(undefined), []),
 	};
 }

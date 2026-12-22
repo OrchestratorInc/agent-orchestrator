@@ -23,7 +23,7 @@ const ANDROID = Platform.OS === "android";
 export type ConnectorCardModel =
 	| { kind: "request"; view: ConnectorRequestView }
 	| { kind: "signIn"; name: string }
-	| { kind: "ready"; name: string; agentBusy: boolean };
+	| { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean };
 
 export type ConnectorCardActions = {
 	approve(values: Record<string, string>, projectId: string): Promise<void>;
@@ -203,7 +203,7 @@ function SignInCard({ model, actions, growth, glide }: CardProps & { model: { ki
 	);
 }
 
-function ReadyCard({ model, actions, growth, glide }: CardProps & { model: { kind: "ready"; name: string; agentBusy: boolean } }) {
+function ReadyCard({ model, actions, growth, glide }: CardProps & { model: { kind: "ready"; name: string; agentBusy: boolean; restarted?: boolean } }) {
 	const styles = useThemedStyles(makeStyles);
 	const { busy, sending, error, run } = useAnswer(false);
 	return (
@@ -215,7 +215,7 @@ function ReadyCard({ model, actions, growth, glide }: CardProps & { model: { kin
 			glide={glide}
 			error={error}
 			footer={<View style={styles.buttons} testID="connector-ready-card">
-				<CardButton label="Restart and continue" primary disabled={busy || model.agentBusy} sending={sending === "restart"} onPress={() => run("restart", actions.restart())} />
+				<CardButton label={model.restarted ? "Continue" : "Restart and continue"} primary disabled={busy || model.agentBusy} sending={sending === "restart"} onPress={() => run("restart", actions.restart())} />
 			</View>}
 		>
 			{model.agentBusy ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.reason}>The agent is working. You can restart it when it stops.</Text> : null}

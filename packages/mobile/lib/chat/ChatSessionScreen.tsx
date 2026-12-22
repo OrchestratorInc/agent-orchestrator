@@ -665,12 +665,20 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		snapshot: conversation.snapshot,
 		active: chatFocused && foreground,
 		agentBusy,
-		send: (text) => send(text),
+		send: async (text) => {
+			const id = await send(text);
+			await conversation.acknowledgeSend(id);
+		},
 	});
 	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
 	const connectorModel = connectorShowing ? connectors.model : null;
 	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss]);
-	const connectorRestore = useMemo(() => connectors.dismissed ? { title: "Connector request", onRestore: connectors.restore } : undefined, [connectors.dismissed, connectors.restore]);
+	const dismissConnector = connectors.dismiss;
+	const hiddenConnector = connectors.dismissed ? connectors.model : null;
+	const connectorRestore = useMemo(() => hiddenConnector ? {
+		title: hiddenConnector.kind === "request" ? "Connector request" : hiddenConnector.kind === "signIn" ? `Sign in to ${hiddenConnector.name}` : `${hiddenConnector.name} is ready`,
+		onRestore: connectors.restore,
+	} : undefined, [hiddenConnector, connectors.restore]);
 	useLayoutEffect(() => {
 		composerIsCard.current = cardShowing || connectorShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
@@ -719,8 +727,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const addResponseToChat = useCallback((text: string, source?: ResponseQuoteRequest["source"]) => {
 		if (!text.length || !source) return;
 		setDismissedRequest(request?.sequence);
+		dismissConnector();
 		setQuoteRequest({ id: `${Date.now()}-${++quoteSequence.current}`, text, source, composerKey });
-	}, [composerKey, request?.sequence]);
+	}, [composerKey, dismissConnector, request?.sequence]);
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
 
 	const loadWorkspaceFiles = useCallback(async () => {

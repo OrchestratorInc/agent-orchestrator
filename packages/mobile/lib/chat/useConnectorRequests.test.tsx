@@ -45,8 +45,8 @@ let renderer: ReactTestRenderer | undefined;
 let latest: ConnectorRequests;
 const send = vi.fn(async () => {});
 
-function Harness(props: { snapshot: ConversationSnapshot; agentBusy?: boolean }) {
-	latest = useConnectorRequests({ config: cfg, hostId: "h1", sessionId: "s1", snapshot: props.snapshot, active: true, agentBusy: props.agentBusy ?? false, send });
+function Harness(props: { snapshot: ConversationSnapshot; agentBusy?: boolean; sessionId?: string }) {
+	latest = useConnectorRequests({ config: cfg, hostId: "h1", sessionId: props.sessionId ?? "s1", snapshot: props.snapshot, active: true, agentBusy: props.agentBusy ?? false, send });
 	return null;
 }
 
@@ -133,5 +133,29 @@ it("declines, and a dismissed request comes back on restore", async () => {
 	api.listConnectorProposals.mockResolvedValue([]);
 	await act(async () => latest.actions.decline());
 	expect(api.declineConnectorProposal).toHaveBeenCalledWith(cfg, "p1");
+	expect(latest.model).toBeNull();
+});
+
+it("shows no request from the session it left while the next one loads", async () => {
+	await mount();
+	expect(latest.model).toMatchObject({ kind: "request", view: { id: "p1" } });
+	api.listConnectorProposals.mockReturnValue(new Promise(() => {}));
+	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot(), sessionId: "s2" })); });
+	expect(latest.model).toBeNull();
+});
+
+it("keeps a Continue offer until the message goes, without restarting again", async () => {
+	await mount();
+	api.approveConnectorProposal.mockResolvedValue(connector());
+	api.listConnectorProposals.mockResolvedValue([]);
+	await act(async () => latest.actions.approve({}, "ao"));
+	send.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(latest.actions.restart()).rejects.toThrow("offline"); });
+	expect(latest.model).toEqual({ kind: "ready", name: "stripe", agentBusy: false, restarted: true });
+	await act(async () => { renderer!.update(createElement(Harness, { snapshot: snapshot({ mcpServers: [{ name: "stripe", status: "ready" }] }) })); });
+	expect(latest.model).toMatchObject({ restarted: true });
+	await act(async () => latest.actions.restart());
+	expect(api.exitSessionAgent).toHaveBeenCalledTimes(1);
+	expect(send).toHaveBeenCalledTimes(2);
 	expect(latest.model).toBeNull();
 });
