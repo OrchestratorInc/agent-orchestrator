@@ -3871,6 +3871,7 @@
 	"settings.canvasSaveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
 	"settings.legacySidebar": "Klassische Seitenleiste",
 	"settings.legacySidebarHint": "Das bisherige Layout der linken Seitenleiste und die Zahlentastenkürzel für Sitzungen verwenden.",
+	"settings.legacySidebarSaveFailed": "Das Seitenleistenlayout konnte nicht gespeichert werden. Es kann beim Neustart der App zurückgesetzt werden.",
 	"settings.pointerCursor": "Zeiger-Cursor",
 	"settings.pointerCursorHint": "Zeigt über Schaltflächen, Tabs und Zeilen eine Zeigehand statt des Desktop-Pfeils an.",
 	"settings.prView": "PR-Ansicht",

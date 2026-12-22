@@ -2650,6 +2650,7 @@
 	"settings.canvasSaveFailed": "Couldn't save. Try again.",
 	"settings.legacySidebar": "Legacy sidebar",
 	"settings.legacySidebarHint": "Use the previous left sidebar layout and number shortcuts for sessions.",
+	"settings.legacySidebarSaveFailed": "Could not save the sidebar layout. It may reset when you restart the app.",
 	"settings.pointerCursor": "Pointer cursor",
 	"settings.pointerCursorHint": "Show a pointing hand over buttons, tabs, and rows instead of the desktop arrow.",
 	"settings.prView": "PR view",

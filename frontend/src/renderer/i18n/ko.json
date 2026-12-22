@@ -3871,6 +3871,7 @@
 	"settings.canvasSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"settings.legacySidebar": "기존 사이드바",
 	"settings.legacySidebarHint": "이전 왼쪽 사이드바 레이아웃을 사용하고 숫자 단축키로 세션을 전환합니다.",
+	"settings.legacySidebarSaveFailed": "사이드바 레이아웃을 저장하지 못했습니다. 앱을 다시 시작하면 초기화될 수 있습니다.",
 	"settings.pointerCursor": "포인터 커서",
 	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.prView": "PR 보기",

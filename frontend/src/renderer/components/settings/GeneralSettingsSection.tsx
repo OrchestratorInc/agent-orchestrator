@@ -738,7 +738,15 @@ function LegacySidebarRow() {
 	if (settings?.orchestratorMode !== "v2") return null;
 	return (
 		<SettingsRow label={t("settings.legacySidebar")} description={t("settings.legacySidebarHint")}>
-			<Switch aria-label={t("settings.legacySidebar")} checked={legacySidebar} onCheckedChange={setLegacySidebar} />
+			<Switch
+				aria-label={t("settings.legacySidebar")}
+				checked={legacySidebar}
+				onCheckedChange={(enabled) => {
+					if (!setLegacySidebar(enabled)) {
+						useUiStore.getState().showGlobalToast(t("settings.legacySidebarSaveFailed"), undefined, "error");
+					}
+				}}
+			/>
 		</SettingsRow>
 	);
 }

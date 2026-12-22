@@ -509,7 +509,7 @@ export type UiState = {
 	setDictation: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
-	setLegacySidebar: (enabled: boolean) => void;
+	setLegacySidebar: (enabled: boolean) => boolean;
 	setPRView: (enabled: boolean) => void;
 	setNotificationsRevamp: (enabled: boolean) => void;
 	setProjectInstructions: (enabled: boolean) => void;
@@ -1080,9 +1080,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setLegacySidebar: (legacySidebar) => {
 		set({ legacySidebar });
 		try {
-			getLocalStorage()?.setItem(legacySidebarStorageKey, String(legacySidebar));
+			const storage = getLocalStorage();
+			if (!storage) return false;
+			storage.setItem(legacySidebarStorageKey, String(legacySidebar));
+			return true;
 		} catch {
-			return;
+			return false;
 		}
 	},
 	setPRView: (prView) => {
