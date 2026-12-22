@@ -2440,13 +2440,13 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean }[]; pendingModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	const shareSettings = useMutation({
 		mutationFn: async (next: CloudTurnSettings) => {
 			if (!cloud) return;
 			const { models: listed, pendingModel: pending } = listedModelsRef.current;
-			const model = listed.find((item) => item.id === (next.model ?? pending)) ?? listed.find((item) => item.default);
+			const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 			const leftOut = next.fastMode && !model?.supportsFast;
 			if (leftOut) setFastLeftOut(settingsKey);
 			await client.setSessionChatSettings(cloud.orgId, session.id, toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined }));
@@ -2660,7 +2660,7 @@ export function CloudSessionChatSurface({
 	}, [pendingEffort, pendingModel, settings]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
-		? (listedModels.find((model) => model.id === (settings.model ?? pendingModel)) ?? listedModels.find((model) => model.default))
+		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
 	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
@@ -2796,7 +2796,7 @@ export function CloudSessionChatSurface({
 			...(adoptsModel && native.model ? { model: native.model } : {}),
 			reasoningEffort: native.reasoningEffort || undefined,
 		};
-		if (next.fastMode && !(catalog.find((model) => model.id === next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
+		if (next.fastMode && !(cloudCatalogModel(catalog, next.model) ?? catalog.find((model) => model.default))?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
@@ -3945,7 +3945,7 @@ export function CloudSessionChatSurface({
 				if (!("value" in choice)) return;
 				if (id === "model") updateSettings({
 					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
-					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
+					fastMode: cloudCatalogModel(listedModels, choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
 				});
 				else if (id === "effort") updateSettings({ ...settingsRef.current.settings, reasoningEffort: choice.value });
 				else if (id === "mode" && planOptions?.[0].choices.some((option) => option.value === choice.value)) {

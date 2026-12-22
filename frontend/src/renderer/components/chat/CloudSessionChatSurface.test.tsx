@@ -2334,14 +2334,18 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(fast()?.currentBoolean).toBe(true));
 	});
 
-	it("keeps Fast mode when the worker reports only an effort and its default model has Fast", async () => {
+	it.each([
+		["its default model has Fast", undefined, true],
+		["the model saved by its full ID has Fast", "claude-opus-5-6", false],
+	])("keeps Fast mode when the worker reports only an effort and %s", async (_, model, opusDefault) => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ reasoningEffort: "high", models: [
-			{ id: "opus", displayName: "Opus", default: true, supportsFast: true, efforts: ["medium", "high"] },
-			{ id: "haiku", displayName: "Haiku", default: false },
+			{ id: "opus", displayName: "Opus", description: "Opus 5.6 · Most capable", default: opusDefault, supportsFast: true, efforts: ["medium", "high"] },
+			{ id: "haiku", displayName: "Haiku", default: !opusDefault },
 		] });
 		cloudMocks.chatProps.mockClear();
-		localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ fastMode: true }));
+		localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ model, fastMode: true }));
+		if (model) localStorage.setItem("cloud-chat-native:org-1:session-1:claude-code", JSON.stringify({ model, reasoningEffort: "medium" }));
 		render(
 			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
 				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
