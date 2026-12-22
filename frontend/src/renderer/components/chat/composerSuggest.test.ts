@@ -69,6 +69,34 @@ describe("findActiveTrigger", () => {
 	});
 });
 
+// The detector skips whole blocks of a long token that hold no sigil or
+// whitespace, so a trigger or boundary on either side of a block edge matters.
+describe("findActiveTrigger in a long unbroken token", () => {
+	const filler = "x".repeat(5000);
+
+	it.each([1022, 1023, 1024, 1025, 2047, 2048, 2049])("finds a sigil at offset %i", (at) => {
+		const text = `${"x".repeat(at - 1)} @${filler}`;
+		expect(findActiveTrigger(text, text.length)).toEqual({ kind: "file", start: at, query: filler });
+		const skillText = text.replace("@", "/");
+		expect(findActiveTrigger(skillText, skillText.length)?.start).toBe(at);
+	});
+
+	it.each([1023, 1024, 1025, 2048])("stops at Unicode whitespace at offset %i", (at) => {
+		const text = `@${"x".repeat(at - 1)}\u3000${filler}`;
+		expect(findActiveTrigger(text, text.length)).toBeUndefined();
+		expect(findActiveTrigger(text, at)?.query).toHaveLength(at - 1);
+	});
+
+	it("keeps a path's inner slash across blocks part of the @ query", () => {
+		const text = `@${filler}/${filler}`;
+		expect(findActiveTrigger(text, text.length)).toEqual({ kind: "file", start: 0, query: text.slice(1) });
+	});
+
+	it("finds nothing when the token has no sigil", () => {
+		expect(findActiveTrigger(filler, filler.length)).toBeUndefined();
+	});
+});
+
 describe("rankSkills", () => {
 	const skills = [
 		skill("code-review", "Review a pull request"),
