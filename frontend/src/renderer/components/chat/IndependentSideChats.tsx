@@ -564,7 +564,8 @@ export function useIndependentSideChats(
 	liveSnapshotRef.current = liveSnapshot;
 	const retainedSnapshots = useRef(new Map<string, { snapshot: Snapshot; olderPages: Snapshot[] }>());
 	const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
-	const [olderPages, setOlderPages] = useState<Snapshot[]>([]);
+	const [older, setOlder] = useState<{ sideId?: string; pages: Snapshot[] }>({ pages: [] });
+	const olderPages = useMemo(() => older.sideId === activeId ? older.pages : [], [older, activeId]);
 	const olderPagesRef = useRef(olderPages);
 	olderPagesRef.current = olderPages;
 	const [drafts, setDraftsState] = useState<Record<string, SideChatDraft>>({});
@@ -737,7 +738,7 @@ export function useIndependentSideChats(
 		loadingOlderRef.current = false;
 	}
 	useEffect(() => {
-		setOlderPages([]);
+		setOlder({ pages: [] });
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
@@ -865,7 +866,7 @@ export function useIndependentSideChats(
 		setActiveId(undefined);
 		setVisible(false);
 		setSnapshot(undefined);
-		setOlderPages([]);
+		setOlder({ pages: [] });
 		setDrafts({});
 		draftLoads.current.clear();
 		editedDraftText.current.clear();
@@ -1136,7 +1137,7 @@ export function useIndependentSideChats(
 				setSideError({ id: activeId, message: apiErrorMessage(requestError) });
 				return;
 			}
-			if (data?.snapshot && current()) setOlderPages((pages) => [...pages, data.snapshot]);
+			if (data?.snapshot && current()) setOlder((held) => ({ sideId: activeId, pages: [...(held.sideId === activeId ? held.pages : []), data.snapshot] }));
 		} catch (cause) {
 			if (current()) setSideError({ id: activeId, message: apiErrorMessage(cause), kind: "draft" });
 		} finally {
@@ -2431,7 +2432,7 @@ export function useIndependentSideChats(
 							onChange={(text) => updateDraft(activeId, text)}
 							onSend={(text) => void send(activeId, text)}
 							onCompact={backend.supports.compact ? () => void compact(activeId) : undefined}
-							onInterrupt={() => void interrupt(activeId)}
+							onInterrupt={() => void (snapshot.waitingTurnId ? cancelQueuedTurn(activeId, snapshot.waitingTurnId) : interrupt(activeId))}
 							onAttach={(files) => void attachFiles(activeId, files)}
 							onRemoveFile={(index) => {
 								if (!operationCurrent(activeId)()) return;

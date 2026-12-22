@@ -8,6 +8,7 @@ import type {
 	ConversationSnapshot,
 	ConversationTurn,
 	TurnState,
+	ChatConfigOption,
 } from "../../types/conversation";
 import type { SideChatSnapshot } from "./sideChatBackend";
 
@@ -139,6 +140,16 @@ function controllerState(side: SideSnapshot["side"], running: boolean): Controll
 		default:
 			return "stopped";
 	}
+}
+
+/**
+ * The model and effort the main composer shows, which a new side chat starts
+ * on: a provider's own options hold a pick before the saved settings do.
+ */
+export function sideMainSettings(settings: ConversationSnapshot["settings"] | undefined, options: readonly ChatConfigOption[]): { model?: string; reasoningEffort?: string } | undefined {
+	const model = options.find((option) => option.category === "model" || option.id === "model")?.currentValue;
+	if (!model) return settings;
+	return { model, reasoningEffort: options.find((option) => option.category === "thought_level" || option.id === "effort")?.currentValue };
 }
 
 /**

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../../api/schema";
-import { sideConversationSnapshot, sideQueue } from "./sideConversation";
+import { sideConversationSnapshot, sideMainSettings, sideQueue } from "./sideConversation";
 
 type SideSnapshot = components["schemas"]["SideSnapshot"];
 
@@ -171,5 +171,16 @@ describe("sideConversationSnapshot", () => {
 			role: "user",
 			content: [{ type: "excerpt", text: "quoted", sourceConversationId: "main", sourceMessageId: "source", sourceRevision: 3 }],
 		});
+	});
+});
+
+describe("sideMainSettings", () => {
+	const option = (id: string, category: string, currentValue: string) => ({ id, name: id, category, type: "select" as const, currentValue, choices: [] });
+
+	it("takes a pick the provider's options already hold over the saved settings", () => {
+		const saved = { model: "old", reasoningEffort: "low" };
+		expect(sideMainSettings(saved, [option("model", "model", "new"), option("effort", "thought_level", "high")])).toEqual({ model: "new", reasoningEffort: "high" });
+		expect(sideMainSettings(saved, [option("model", "model", "new")])).toEqual({ model: "new", reasoningEffort: undefined });
+		expect(sideMainSettings(saved, [option("mode", "mode", "plan")])).toBe(saved);
 	});
 });

@@ -93,6 +93,17 @@ describe("deferred side opening", () => {
 		expect(queuedOnce).not.toHaveBeenCalled();
 	});
 
+	it("stops a message that waits for another side chat by cancelling it, as nothing runs yet", async () => {
+		acceptOpening("first");
+		snapshot = { ...snapshot, waitingTurnId: "opening" } as typeof snapshot;
+		render(<Harness />);
+		await userEvent.click(await screen.findByRole("button", { name: "Stop turn" }));
+		const stopped = post.mock.calls.filter(([path]) => /cancel|interrupt/.test(path));
+		expect(stopped).toHaveLength(1);
+		expect(stopped[0][0]).toMatch(/cancel/);
+		expect(stopped[0][1].params.path).toMatchObject({ sideId: "side", turnId: "opening" });
+	});
+
 	it("starts a new side chat on the main chat's current pick, and leaves an existing one's own", async () => {
 		mainSettings = { model: "main-pick", reasoningEffort: "high" };
 		models = ["main-pick", "older"].map(id => ({ id, displayName: id, efforts: ["high", "low"], defaultEffort: "low", default: id === "older" }) as ChatModel);
