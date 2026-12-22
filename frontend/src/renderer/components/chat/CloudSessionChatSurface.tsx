@@ -3413,10 +3413,13 @@ export function CloudSessionChatSurface({
 		if (!intent) return;
 		if (latestContinuation > intent.sequence || (!snapshot.continueTurnId && snapshot.latestSequence > intent.sequence)) continueIntent.current = undefined;
 	}, [latestContinuation, snapshot.continueTurnId, snapshot.latestSequence]);
+	// The lease each steer with files was sent with: that send hands it to the next in line.
+	const steerSendEpochs = useRef(new Map<string, number>());
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
-			const composerEpoch = leaseRef.current.epoch;
+			const composerEpoch = leaseRef.current.epoch ?? steerSendEpochs.current.get(turnId);
+			steerSendEpochs.current.delete(turnId);
 			let after: number;
 			try {
 				const accepted = await client.steerQueuedMessage(cloud.orgId, session.id, turnId,
@@ -4125,9 +4128,14 @@ export function CloudSessionChatSurface({
 				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
 					// Sent as a message, which carries its files, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					const composerEpoch = leaseRef.current.epoch;
 					return send.mutateAsync({
 						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId, mentions,
-					}).then((sent) => ({ status: "accepted" as const, queuedTurnId: eventTurnID(sent.event) }));
+					}).then((sent) => {
+						const queuedTurnId = eventTurnID(sent.event);
+						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
+						return { status: "accepted" as const, queuedTurnId };
+					});
 				}
 				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });

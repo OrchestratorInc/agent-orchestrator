@@ -5537,6 +5537,17 @@ describe("post-paint snapshot deferral", () => {
 		});
 	}
 
+	it("keeps what was typed just before a Cloud Desktop annotation arrives", async () => {
+		const sessionId = "desktop-annotation-unpublished-text";
+		const { field } = renderComposer({ draftSessionId: sessionId });
+		await typeInComposer(field, "look at");
+		await insertCharactersWithoutPaint(field, " this");
+		await act(async () => { await sendDesktopAnnotationToChat(sessionId, { text: "[Cloud Desktop region]" }); });
+		expect(composerWireText(field)).toContain("look at this");
+		expect(readChatSessionDraft(sessionId).composer.text).toContain("look at this");
+		await act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+	});
+
 	it("defers snapshot publication past paint and coalesces rapid keystrokes", async () => {
 		vi.useFakeTimers();
 		const frames: FrameRequestCallback[] = [];

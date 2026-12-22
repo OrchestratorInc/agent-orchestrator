@@ -3708,7 +3708,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Steer a message whose turn is still queued into the session's running turn, instead of leaving it to run as a turn of its own. The text steered is the queued message's own. Its files are placed in the agent's workspace and named to it when offering.features lists queued-steer-attachments; without that, or for a session whose connected worker predates it, a message with files is refused and runs as its own turn with them. Allowed for whoever may stop the queued turn (see deleteQueuedMessage) and, like a steer, only with the composer lease. Answers chat.turn_steer_requested naming the queued turn (payload.queuedTurnId). The message leaves the queue only once the agent takes the guidance: chat.turn_steered with its queuedTurnId, then chat.turn_interrupted of reason steered for the queued turn. When the agent does not take it (it refused, the running turn ended, the worker did not answer in time) chat.turn_steer_failed names the queued turn and says why, and the message stays queued, in its place. While a steer of a queued message is in flight the queue waits for it, so a message is never both steered and run. Offered when offering.features lists queued-steer. */
+        /** @description Steer a message whose turn is still queued into the session's running turn, instead of leaving it to run as a turn of its own. The text steered is the queued message's own. Its files are placed in the agent's workspace and named to it when offering.features lists queued-steer-attachments; without that, or for a session whose connected worker predates it, a message with files is refused and runs as its own turn with them. Allowed for whoever may stop the queued turn (see deleteQueuedMessage) and, like a steer, only with the composer lease. Sending a message hands the lease to the next person in line, so its sender may present the epoch the message was sent with while that person has not sent yet; a control plane from before this refuses it with COMPOSER_LOCKED or COMPOSER_LEASE_LOST, and the message stays queued. Answers chat.turn_steer_requested naming the queued turn (payload.queuedTurnId). The message leaves the queue only once the agent takes the guidance: chat.turn_steered with its queuedTurnId, then chat.turn_interrupted of reason steered for the queued turn. When the agent does not take it (it refused, the running turn ended, the worker did not answer in time) chat.turn_steer_failed names the queued turn and says why, and the message stays queued, in its place. While a steer of a queued message is in flight the queue waits for it, so a message is never both steered and run. Offered when offering.features lists queued-steer. */
         post: operations["steerQueuedMessage"];
         delete?: never;
         options?: never;
@@ -19545,7 +19545,7 @@ export interface operations {
                 "application/json": {
                     /**
                      * Format: int64
-                     * @description The composer lease grant the caller holds; 0 or absent for none.
+                     * @description The composer lease grant the caller holds, or the one they sent the queued message with; 0 or absent for none.
                      */
                     composerEpoch?: number;
                 };

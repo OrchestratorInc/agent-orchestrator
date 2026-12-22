@@ -5367,7 +5367,7 @@
 	"chat.automation.screenshots_one": "参考スクリーンショット {{count}} 枚",
 	"chat.automation.screenshots_other": "参考スクリーンショット {{count}} 枚",
 	"chat.automation.steered": "誘導済み",
-	"chat.steerFilesUnsupported": "誘導できませんでした。このセッションのエージェントは、実行中のターンでファイルを受け取れません。メッセージはキューに残り、次にファイルと一緒に実行されます。",
+	"chat.steerFilesUnsupported": "誘導できませんでした。このセッションのエージェントは、実行中のターンでファイルを受け取れません。メッセージはファイルと一緒にキューに残ります。",
 	"chat.automation.reviewComments_one": "<pr>#{{number}}</pr> に <strong>{{count}} 件のレビューコメント</strong>",
 	"chat.automation.reviewComments_other": "<pr>#{{number}}</pr> に <strong>{{count}} 件のレビューコメント</strong>",
 	"chat.automation.failedChecks_one": "{{count}} 件のチェック",
