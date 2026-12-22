@@ -57,6 +57,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
+	const prSessions = useBotOps().prSessions ?? botSessions;
 	const routines = useBotOps().routines;
 	const botRoutines = routines?.data;
 	const navigate = useNavigate();
@@ -193,7 +194,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				onOpenArtifact={openArtifact}
 				onOpenView={openView}
 				onBrowserLink={setBrowserLink}
-				prSessions={botSessions}
+				prSessions={prSessions}
 				panelOpen={panelOpen}
 				settledClosed={settledClosed}
 				sideChatView={showSideChatTab ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSideChatContainer} /> : undefined}
