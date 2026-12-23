@@ -451,3 +451,12 @@ it("changes one attribute of an assessed task and keeps the others", async () =>
 		judgement: "low", risk: "high", scope: "small", reason: "The change is small.", skills: ["go"], allowed_agents: [],
 	} }), PILOT_PROJECT);
 });
+
+it("shows an empty allowed-agents list as not set", async () => {
+	const task = { ...leaf, id: "T-6", parent: null, title: "Open to all", assessment: { judgement: "low", risk: "low", scope: "small",
+		reason: "The change is small.", skills: [], allowed_agents: null } };
+	mount(true, undefined, "principal", [task]);
+	fireEvent.click(await screen.findByText("Open to all"));
+	expect(screen.getByText("Allowed agents")).toBeTruthy();
+	expect(screen.getByText("Not set")).toBeTruthy();
+});

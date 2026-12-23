@@ -168,7 +168,7 @@ export function AssessmentDetails({ task }: { task: PilotTask }) {
 		<div><dt>Assessment</dt><dd>{a ? `Judgement ${a.judgement} · Risk ${a.risk} · Scope ${a.scope}` : "Not assessed"}</dd></div>
 		{a && <div><dt>Reason</dt><dd>{a.reason}</dd></div>}
 		{!!a?.skills?.length && <div><dt>Skills</dt><dd>{a.skills.join(", ")}</dd></div>}
-		{!!a?.allowed_agents?.length && <div><dt>Allowed agents</dt><dd>{a.allowed_agents.join(", ")}</dd></div>}
+		{a && <div><dt>Allowed agents</dt><dd>{a.allowed_agents?.length ? a.allowed_agents.join(", ") : "Not set"}</dd></div>}
 		{!task.summary && task.reviewer && <div><dt>Review outcome</dt><dd>{reviewOutcomeLabel(task)}</dd></div>}
 	</>;
 }

@@ -26,7 +26,7 @@ export type TaskDefinition = { type: keyof typeof taskSections } & Record<string
 export const ASSESSMENT_LEVELS = ["low", "medium", "high"] as const;
 export const ASSESSMENT_SCOPES = ["small", "medium", "large"] as const;
 export type Assessment = {
-	judgement: string; risk: string; scope: string; reason: string; skills?: string[]; allowed_agents?: string[];
+	judgement: string; risk: string; scope: string; reason: string; skills?: string[]; allowed_agents?: string[] | null;
 };
 // The values of the form. An empty list removes the field.
 export type AssessmentChange = Required<Assessment>;
