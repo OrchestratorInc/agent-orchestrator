@@ -928,6 +928,23 @@ describe("reads that follow the list", () => {
 		expect([before, cp.lookups.filter((id) => id === "s-10").length]).toEqual([1, 2]);
 	});
 
+	it("leaves a change to the return when everyone left before the first read it waits for ended", async () => {
+		await mount();
+		cp.slowMs = 5 * SECOND;
+		renderHook(() => useCloudSessionQuery(cp.orgId, "s-10", true, true), { wrapper });
+		await advance(3 * SECOND);
+		cp.version = 2;
+		send("v2");
+		// The list has the change; the lookup's first read, from before it, runs on.
+		await advance(SECOND);
+		setHidden(true);
+		await advance(MINUTE);
+		expect(cp.lookups).toEqual(["s-10"]);
+		setHidden(false);
+		await advance(20 * SECOND);
+		expect(cp.lookups).toEqual(["s-10", "s-10"]);
+	});
+
 	it("reads them after the stream comes back when the list changed while it was down", async () => {
 		const { result } = await mountFollowers();
 		const at = Date.now();

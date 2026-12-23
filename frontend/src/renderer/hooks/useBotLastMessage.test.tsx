@@ -61,6 +61,29 @@ describe("a Cloud V2 orchestrator's last message", () => {
 		expect(list).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps a move heard while nobody can see the app for the return", async () => {
+		const reply = (text: string) => ({ events: [event(1, "chat.user_message", { turnId: "a", text: "Ship it" }), event(2, "chat.assistant_delta", { turnId: "a", itemId: "i", text }), event(3, "chat.turn_completed", { turnId: "a" })], hasOlder: false });
+		list.mockResolvedValueOnce(reply("On it.")).mockResolvedValue(reply("Shipped."));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(({ updatedAt }) => useBotLastMessage("s", undefined, "org", true, updatedAt), {
+			initialProps: { updatedAt: "2026-12-20T10:00:03Z" },
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.data?.text).toBe("On it."));
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		try {
+			document.dispatchEvent(new Event("visibilitychange"));
+			rerender({ updatedAt: "2026-12-20T10:00:09Z" });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(list).toHaveBeenCalledTimes(1);
+		} finally {
+			Reflect.deleteProperty(document, "visibilityState");
+		}
+		document.dispatchEvent(new Event("visibilitychange"));
+		await waitFor(() => expect(result.current.data?.text).toBe("Shipped."));
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
 	it.each([
 		["the first read", 0],
 		["a later read", 1],

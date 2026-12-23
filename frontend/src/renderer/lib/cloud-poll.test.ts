@@ -242,6 +242,102 @@ describe("cloud pacer", () => {
 		expect(counts).toEqual({ changed: 2, failed: 1 });
 	});
 
+	describe("a change heard while away", () => {
+		/** A shown query whose reads take a second, and fail while `down`; `poll` is its interval. */
+		function shown(poll: CloudPollBase = 60_000) {
+			const presence = fakePresence();
+			const pacer = createCloudPacer({ presence: presence.source });
+			const server = { reads: 0, down: false };
+			const observer = new QueryObserver(client, {
+				queryKey: ["heard"],
+				queryFn: async () => {
+					const read = ++server.reads;
+					await new Promise((resolve) => setTimeout(resolve, 1_000));
+					if (server.down) throw new Error("down");
+					return read;
+				},
+				refetchInterval: (query) => pacer.poll(query, poll),
+			});
+			stops.push(observer.subscribe(() => undefined));
+			const query = client.getQueryCache().find({ queryKey: ["heard"] })!;
+			/** Leaves, hears a change, and stays away for `ms`. */
+			const hear = async (ms: number) => {
+				presence.set("away");
+				pacer.readOnReturn(query);
+				await vi.advanceTimersByTimeAsync(ms);
+			};
+			const comeBack = async (ms = 1_500) => {
+				presence.set("active");
+				await vi.advanceTimersByTimeAsync(ms);
+			};
+			return { observer, server, presence, hear, comeBack };
+		}
+
+		it("is read once on return though a read from before it ended after it", async () => {
+			const { observer, server, presence, hear, comeBack } = shown();
+			await vi.advanceTimersByTimeAsync(1_500);
+			void observer.refetch();
+			await vi.advanceTimersByTimeAsync(100);
+			await hear(2_000);
+			expect([server.reads, observer.getCurrentResult().data]).toEqual([2, 2]);
+			await comeBack();
+			expect([server.reads, observer.getCurrentResult().data]).toEqual([3, 3]);
+			presence.set("away");
+			await comeBack();
+			expect(server.reads).toBe(3);
+		});
+
+		it.each([
+			["the first read", false],
+			["a later read", true],
+		])("is read once more when someone is back while %s from before it is still under way", async (_which, later) => {
+			const { observer, server, hear, comeBack } = shown();
+			if (later) {
+				await vi.advanceTimersByTimeAsync(1_500);
+				void observer.refetch();
+			}
+			await vi.advanceTimersByTimeAsync(100);
+			const before = server.reads;
+			await hear(100);
+			await comeBack(3_000);
+			expect([server.reads, observer.getCurrentResult().data]).toEqual([before + 1, before + 1]);
+		});
+
+		it("is read once on return after failed reads, whether or not the query still polls, and stays until a read succeeds", async () => {
+			for (const poll of [60_000, false] as const) {
+				const { observer, server, presence, hear, comeBack } = shown(poll);
+				server.down = true;
+				await vi.advanceTimersByTimeAsync(1_500);
+				await hear(2_000);
+				await comeBack();
+				expect(server.reads).toBe(2);
+				// That read failed too: the next return reads again.
+				presence.set("away");
+				await comeBack();
+				expect(server.reads).toBe(3);
+				// Any read that begins after the change and succeeds will do.
+				server.down = false;
+				void observer.refetch();
+				await vi.advanceTimersByTimeAsync(1_500);
+				presence.set("away");
+				await comeBack();
+				expect(server.reads).toBe(4);
+				stops.pop()!();
+				client.clear();
+			}
+		});
+
+		it("is left to the next view when nothing shows the query on return", async () => {
+			const { server, hear, comeBack } = shown();
+			await vi.advanceTimersByTimeAsync(1_500);
+			await hear(100);
+			stops.pop()!();
+			await comeBack();
+			expect(server.reads).toBe(1);
+			expect(client.getQueryState(["heard"])?.isInvalidated).toBe(true);
+		});
+	});
+
 	it("reads nothing on coming back for a query whose views all stopped polling", async () => {
 		const presence = fakePresence();
 		const pacer = createCloudPacer({ presence: presence.source });

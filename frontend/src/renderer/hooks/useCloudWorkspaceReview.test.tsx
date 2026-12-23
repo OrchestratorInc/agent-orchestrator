@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
 import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
+import { cloudPoll } from "../lib/cloud-poll";
 import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../lib/cloud-worker-starting";
 import {
 	cloudFileReferenceQueryKey,
@@ -544,6 +545,48 @@ describe("Cloud workspace change totals after the session's events", () => {
 		await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 3));
 		expect(summary).toHaveBeenCalledTimes(2);
 		queryClient.clear();
+	});
+
+	it.each([
+		["a read from before it ends after it", false],
+		["the reads failed and the poll stopped", true],
+	])("reads the totals on return for a turn that ended while away when %s", async (_when, failing) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const answers: Array<(ok: boolean) => void> = [];
+		const read = vi.fn(() => new Promise((resolve, reject) => { answers.push((ok) => (ok ? resolve({}) : reject(new Error("down")))); }));
+		const observer = new QueryObserver(queryClient, {
+			queryKey: [...key, "summary"], queryFn: read, staleTime: Infinity,
+			refetchInterval: (query) => cloudPoll(query, query.state.status === "error" ? false : 60_000),
+		});
+		const stop = observer.subscribe(() => undefined);
+		const hide = (hidden: boolean) => {
+			if (hidden) Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+			else Reflect.deleteProperty(document, "visibilityState");
+			document.dispatchEvent(new Event("visibilitychange"));
+		};
+		try {
+			answers[0]!(!failing);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			if (!failing) void observer.refetch();
+			const before = failing ? 1 : 2;
+			await vi.waitFor(() => expect(answers).toHaveLength(before));
+			hide(true);
+			await refreshCloudWorkspaceSummaryEvent(queryClient, key, event("chat.turn_completed", 2));
+			if (!failing) answers[1]!(true);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			expect(read).toHaveBeenCalledTimes(before);
+			hide(false);
+			await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(before + 1));
+			answers.at(-1)!(true);
+			await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+			hide(true);
+			hide(false);
+			expect(read).toHaveBeenCalledTimes(before + 1);
+		} finally {
+			hide(false);
+			stop();
+			queryClient.clear();
+		}
 	});
 
 	it("does not read the totals twice when the files explorer hears the same change", async () => {
