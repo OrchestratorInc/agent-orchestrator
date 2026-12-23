@@ -92,6 +92,7 @@ import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
+import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
 import { createSentRoomLift } from "./sentRoomLift";
 import type { CardGlide } from "./cardGlide";
@@ -647,9 +648,13 @@ function Timeline({
 	// list inside the composer's height hid a last activity row under the dock.
 	// The keyboard takes back a little of the gap (see `keyboardOffset`).
 	const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;
-	const contentStyle = useMemo(() => headerPad || topInset || bottomInset
-		? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
-		: styles.content, [bottomInset, endPad, headerPad, styles.content, topInset]);
+	const { floor, onContentHeight } = useContentFloor(following);
+	const contentStyle = useMemo(() => {
+		const padded = headerPad || topInset || bottomInset
+			? [styles.content, { paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }]
+			: styles.content;
+		return floor === undefined ? padded : [padded, { minHeight: floor }];
+	}, [bottomInset, endPad, floor, headerPad, styles.content, topInset]);
 	// The list's height as state, for the room a sent message's turn holds open.
 	const [listHeight, setListHeight] = useState(0);
 	// The send's message (or steer), drawn at once and then the conversation's
@@ -1180,6 +1185,7 @@ function Timeline({
 							}}
 							onContentSizeChange={(_width, height) => {
 								contentHeight.current = height;
+								onContentHeight(height);
 								measureFill();
 								notifyRenderViewport();
 								// Not while the person scrolls: a drag or its fling owns the list.

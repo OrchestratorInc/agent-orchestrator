@@ -308,6 +308,13 @@ describe("jump to latest", () => {
 		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
 	});
+	// Closing a tool call shortened the spacer above the screen a frame later, and
+	// iOS clamped the scroll to the shorter content before moving it by as much again.
+	it("holds the content's height while a closed row's spacer settles", () => {
+		expect(source).toContain("const { floor, onContentHeight } = useContentFloor(following);");
+		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");
+		expect(source).toContain("contentHeight.current = height;\n\t\t\t\t\t\t\t\tonContentHeight(height);");
+	});
 	// iOS reports each instant step of the jump as momentum ending.
 	it("lets the jump take the list from a fling still under way", () => {
 		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
