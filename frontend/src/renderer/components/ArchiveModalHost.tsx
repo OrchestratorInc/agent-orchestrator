@@ -74,7 +74,11 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	useEffect(() => {
 		if (!open || !router) return;
 		return router.subscribe("onBeforeNavigate", (event) => {
-			if (event.pathChanged) useUiStore.getState().closeArchive();
+			const previousCloud = new URLSearchParams(event.fromLocation?.searchStr).get("cloud");
+			const nextCloud = new URLSearchParams(event.toLocation?.searchStr).get("cloud");
+			if (event.pathChanged || previousCloud !== nextCloud) {
+				useUiStore.getState().closeArchive();
+			}
 		});
 	}, [open, router]);
 
