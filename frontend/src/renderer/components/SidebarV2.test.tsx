@@ -557,6 +557,10 @@ describe("Sessions view menu (group by, density)", () => {
 		await user.click(within(section).getByRole("button", { name: "Orchestrator actions for Nova" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Open board" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+
+		await user.click(within(section).getByRole("button", { name: "Orchestrator actions for Nova" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Remove from list" }));
+		expect(flatTitles()).toContain("Open Build release");
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {

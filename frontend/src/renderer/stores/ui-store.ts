@@ -324,6 +324,7 @@ export type LoginReturn = {
 export type ArchiveModalRequest = {
 	/** The project it starts scoped to; unset shows every project on the host. */
 	projectId?: string;
+	cloudProject?: boolean;
 	hostId?: string;
 	/** Prefills the search. */
 	query?: string;

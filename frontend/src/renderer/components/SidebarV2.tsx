@@ -1120,6 +1120,7 @@ export const SidebarV2 = memo(function SidebarV2({
 
 	const { listEntries, workersByProject } = useMemo(() => {
 		const workersByProject = new Map<string, SidebarListEntry[]>();
+		const listedOwners = new Set(listedBots.map((project) => sessionUiKey(project.id, project.hostId)));
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		const scratchpads = new Set(ownScratchpadWorkspaces(workspaces));
 		const entries: SidebarListEntry[] = [];
@@ -1140,7 +1141,7 @@ export const SidebarV2 = memo(function SidebarV2({
 					hostLabel: hostId ? (hostLabels.get(hostId) ?? hostId) : undefined,
 					cloud: Boolean(session.cloud),
 				};
-				if (!owner) entries.push(entry);
+				if (!owner || groupBy === "projects" || !listedOwners.has(owner)) entries.push(entry);
 				else {
 					const workers = workersByProject.get(owner);
 					if (workers) workers.push(entry);
@@ -1157,7 +1158,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
 		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
 		return { listEntries: entries.sort(compareListEntries), workersByProject };
-	}, [remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
+	}, [groupBy, listedBots, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
@@ -1846,6 +1847,7 @@ function useProjectRowMenu({
 	// Closing it returns focus to the ⋮ trigger or the right-clicked row.
 	const openArchive = () => useUiStore.getState().openArchive({
 		projectId: workspace.id,
+		cloudProject: workspace.hostId ? undefined : isCloudProject,
 		hostId: workspace.hostId,
 		returnFocus: menuFocusReturnTarget(),
 	});
