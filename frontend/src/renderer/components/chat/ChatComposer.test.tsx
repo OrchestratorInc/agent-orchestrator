@@ -5101,10 +5101,10 @@ describe("debounced draft persistence", () => {
 		const view = render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} emptyPlaceholder="first" />);
 		const field = screen.getByLabelText("Message the agent");
 		try {
-			expect(pendingChatDraftFlusherCountForTest()).toBe(1);
+			expect(pendingChatDraftFlusherCountForTest()).toBe(2);
 			await typeInComposer(field, " + unsaved");
 			view.rerender(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} emptyPlaceholder="second" />);
-			expect(pendingChatDraftFlusherCountForTest()).toBe(1);
+			expect(pendingChatDraftFlusherCountForTest()).toBe(2);
 			expect(getChatDraftBoundary(sessionId)).toBeUndefined();
 			expect(getWindowChatDraftRisks()).toEqual([]);
 

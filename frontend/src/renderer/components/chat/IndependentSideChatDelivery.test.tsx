@@ -950,6 +950,15 @@ describe("side panel navigation and recovery", () => {
 		await waitFor(() => expect(lexicalEditorText(screen.getByLabelText("Side chat question"))).toBe("First draft"));
 	});
 
+	it("saves letters typed in the same frame as the quit", async () => {
+		render(<SidePanelHarness />);
+		const field = await screen.findByLabelText("Side chat question");
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("First draft"));
+		await typeInLexicalEditor(field, "!", false);
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("First draft!");
+	});
+
 	it("selects completed side text into its own annotated draft", async () => {
 		const normalGet = get.getMockImplementation()!;
 		get.mockImplementation(async (path, options) => {

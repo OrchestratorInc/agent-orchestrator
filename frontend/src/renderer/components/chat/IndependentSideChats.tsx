@@ -1479,6 +1479,8 @@ export function useIndependentSideChats(
 				});
 		};
 		const flush = async () => {
+			// The editor publishes its last letters in the same round of flushers.
+			await Promise.resolve();
 			for (let waited = 0; available() && (sending() || !loaded()); waited += 25) {
 				if (waited >= 500) return savedSideChatDraft(sessionId, activeId)?.contentJson === JSON.stringify(draftsRef.current[activeId] ?? draft);
 				await new Promise((resolve) => window.setTimeout(resolve, 25));

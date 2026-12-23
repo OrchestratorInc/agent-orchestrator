@@ -24,7 +24,7 @@ async function flushPostPaint(): Promise<void> {
 }
 
 /** JSDOM does not perform native contenteditable insertion, so drive Lexical directly. */
-export async function typeInLexicalEditor(field: HTMLElement, text: string): Promise<void> {
+export async function typeInLexicalEditor(field: HTMLElement, text: string, afterPaint = true): Promise<void> {
 	const editor = lexicalEditor(field);
 	await act(async () => {
 		field.focus();
@@ -33,7 +33,7 @@ export async function typeInLexicalEditor(field: HTMLElement, text: string): Pro
 			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
 		}
 	});
-	await flushPostPaint();
+	if (afterPaint) await flushPostPaint();
 }
 
 /**

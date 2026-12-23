@@ -66,6 +66,7 @@ import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { registerChatDraftFlusher } from "../../lib/chat-draft-boundary";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { AppLink } from "../AppLink";
 import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
@@ -1466,6 +1467,7 @@ const EditorBridge = forwardRef<
 	const pendingFrameRef = useRef<number | undefined>(undefined);
 	const pendingTimerRef = useRef<number | undefined>(undefined);
 	const flushPendingRef = useRef<() => void>(() => {});
+	useEffect(() => registerChatDraftFlusher(() => flushPendingRef.current()), []);
 	const cancelPendingSnapshot = useCallback(() => {
 		if (pendingFrameRef.current !== undefined) window.cancelAnimationFrame(pendingFrameRef.current);
 		if (pendingTimerRef.current !== undefined) window.clearTimeout(pendingTimerRef.current);
