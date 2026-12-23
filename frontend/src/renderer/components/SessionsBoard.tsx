@@ -95,10 +95,11 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
-	const all = localWorkspaceQuery.data ?? [];
-	const workspaces = hostId
-		? remoteProjectQuery.data ? [remoteProjectQuery.data] : []
-		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
+	const workspaces = useMemo(() => {
+		if (hostId) return remoteProjectQuery.data ? [remoteProjectQuery.data] : [];
+		const all = localWorkspaceQuery.data ?? [];
+		return projectId ? all.filter((candidate) => candidate.id === projectId) : all;
+	}, [hostId, projectId, localWorkspaceQuery.data, remoteProjectQuery.data]);
 	const workspace = projectId ? workspaces[0] : undefined;
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
