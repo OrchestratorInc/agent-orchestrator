@@ -235,7 +235,7 @@ export function loadAccountState(): Promise<AccountState> {
 export function useAccountState(): AccountState {
 	const current = useSyncExternalStore(subscribeAccountState, getAccountState);
 	useEffect(() => {
-		if (getAccountState().kind === "loading" && !stateLoad) void loadAccountState().catch(() => setState({ kind: "signed-out" }));
+		if (getAccountState().kind === "loading" && !stateLoad) void loadAccountState().catch(() => { if (state.kind === "loading") setState({ kind: "signed-out" }); });
 	}, []);
 	return current;
 }
@@ -499,7 +499,10 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	} catch (error) {
 		// The attempt couldn't be read or consumed (the keystore refused): the
 		// sign-in it belongs to says so, rather than waiting on with nothing to show.
-		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: error instanceof AoError && error.code === "ACCOUNT_SIGN_IN_UNREAD" });
+		const unread = error instanceof AoError && error.code === "ACCOUNT_SIGN_IN_UNREAD";
+		// An old callback read at a cold start must not fail a signed-in phone or a newer sign-in.
+		if (unread && coldStart && (waiter || await readSession().catch(() => null))) return null;
+		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: unread });
 		return null;
 	}
 	if (!owns() || match === "cancelled") return null;

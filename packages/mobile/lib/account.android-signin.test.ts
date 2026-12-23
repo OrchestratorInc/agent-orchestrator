@@ -541,6 +541,17 @@ it("says a cold start's sign-in failed when its attempt can't be read, and keeps
 	expect(exchanges).toHaveLength(0);
 });
 
+it("leaves a signed-in phone alone when an old callback's attempt can't be read at a cold start", async () => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback("old"), initial: true });
+	await flush();
+	await account.loadAccountState();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its
