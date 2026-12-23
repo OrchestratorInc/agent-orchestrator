@@ -111,10 +111,9 @@ export function registerRetainedChatDraftFlusher(flush: () => void): () => void 
 	};
 }
 
-export function flushPendingChatDrafts(): (void | Promise<boolean>)[] {
-	const writes = Array.from(draftFlushers, (flush) => flush());
+export function flushPendingChatDrafts(): void {
+	for (const flush of Array.from(draftFlushers)) void flush();
 	for (const flush of Array.from(retainedDraftFlushers)) flush();
-	return writes;
 }
 
 export function pendingChatDraftFlusherCountForTest(): number {
@@ -142,7 +141,8 @@ export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKin
 }
 
 export async function settleWindowChatDraftRisks(): Promise<readonly ChatDraftBoundaryKind[]> {
-	const saved = await Promise.all(flushPendingChatDrafts());
+	const saved = await Promise.all(Array.from(draftFlushers, (flush) => flush()));
+	for (const flush of Array.from(retainedDraftFlushers)) flush();
 	const risks = getWindowChatDraftRisks();
 	return saved.includes(false) && !risks.includes("persistence-failed") ? [...risks, "persistence-failed"] : risks;
 }
