@@ -23,11 +23,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-          cache-dependency-path: packages/mobile/package-lock.json
+
+      - id: npm-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('packages/mobile/package-lock.json') }}
+          restore-keys: npm-mobile-${{ runner.os }}-${{ runner.arch }}-node20-
 
       # .npmrc pins legacy-peer-deps for this package; npm ci honors it.
       - run: npm ci
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Typecheck
         run: npm run typecheck
