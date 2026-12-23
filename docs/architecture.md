@@ -587,8 +587,8 @@ start/stop gate is released before provider I/O; Stop cancels the copy and Kill
 can terminate it. A canceled ACP copy terminates its destination host before
 releasing source dispatch. Native drivers record the returned child in the side's
 row before loading it. A closed row stays until its host has stopped and the
-provider copy is deleted, so failed deletions are retried. A child whose ACP reply
-never returns still has an unknown identity.
+provider has been asked once to delete its copy. A deletion the provider refuses is
+not retried. A child whose ACP reply never returns still has an unknown identity.
 
 ```mermaid
 sequenceDiagram
