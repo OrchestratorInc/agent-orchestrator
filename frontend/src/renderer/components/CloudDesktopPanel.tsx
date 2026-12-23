@@ -4,6 +4,7 @@ import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monito
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
 import { cn } from "../lib/utils";
+import { useUiStore } from "../stores/ui-store";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Switch } from "./ui/switch";
@@ -167,6 +168,7 @@ async function cropCanvasRegion(
 export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning, ended = false }: CloudDesktopPanelProps) {
 	const { t } = useTranslation();
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const canvasInitializedRef = useRef(false);
 	const needsRefreshRef = useRef(false);
@@ -482,7 +484,10 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (!httpUrl) return;
 		try {
 			const res = await fetch(`${httpUrl}/screenshot`);
-			if (!res.ok) return;
+			if (!res.ok) {
+				showGlobalToast(t("browser.screenshotFailed"), undefined, "top-center");
+				return;
+			}
 			const blob = await res.blob();
 			const url = URL.createObjectURL(blob);
 			const link = document.createElement("a");
@@ -491,9 +496,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			link.click();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		} catch {
-			// Ignore download errors.
+			showGlobalToast(t("browser.screenshotFailed"), undefined, "top-center");
 		}
-	}, [sessionId]);
+	}, [sessionId, showGlobalToast, t]);
 
 	useEffect(() => {
 		if (ended) {

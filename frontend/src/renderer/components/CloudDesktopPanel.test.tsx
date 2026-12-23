@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
+import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudDesktopPanel, DEAD_LINK_MS, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS, RETRY_MAX_MS } from "./CloudDesktopPanel";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
@@ -638,6 +639,27 @@ describe("CloudDesktopPanel", () => {
 
 			ws.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }) });
 			expect(await screen.findByTestId("cloud-desktop-screenshot-btn")).toBeInTheDocument();
+		});
+
+		it("reports a failed screenshot and keeps the stream so the button can retry", async () => {
+			const screenshots = [
+				() => Promise.resolve({ ok: false, status: 504 }),
+				() => Promise.reject(new TypeError("Failed to fetch")),
+			];
+			vi.stubGlobal("fetch", vi.fn((url: string) => (url.endsWith("/screenshot") ? screenshots.shift()!() : Promise.resolve(running()))));
+			const showGlobalToast = vi.spyOn(useUiStore.getState(), "showGlobalToast");
+			renderPanel("ses-shot-failed");
+			await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+			await screen.findByTestId("cloud-desktop-canvas");
+			act(() => FakeWebSocket.instances[0]!.onmessage?.({ data: JSON.stringify({ type: "state", canControl: true, owner: "none", holding: false, width: 1280, height: 800 }) }));
+
+			for (const failures of [1, 2]) {
+				fireEvent.click(await screen.findByTestId("cloud-desktop-screenshot-btn"));
+				await waitFor(() => expect(showGlobalToast).toHaveBeenCalledTimes(failures));
+				expect(showGlobalToast).toHaveBeenLastCalledWith("Could not take screenshot", undefined, "top-center");
+			}
+			expect(screen.getByTestId("cloud-desktop-canvas")).toBeInTheDocument();
+			expect(FakeWebSocket.instances).toHaveLength(1);
 		});
 
 		it("releases the key it pressed, ignores auto-repeat, and lifts keys whose key-up Cmd swallowed", async () => {
