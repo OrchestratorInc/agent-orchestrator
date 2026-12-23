@@ -8218,7 +8218,9 @@ const TurnGroup = memo(function TurnGroup({
 	const loginNoteMessageId = login?.align === "end"
 		? group.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human")?.id
 		: undefined;
-	const drawsOutcome = endsWithOutcome && !loginNoteMessageId;
+	// A bot's chat says nothing for an interruption with no reason (TurnOutcome).
+	const silentInterrupt = bubbleReplies && group.outcome?.state === "interrupted" && !group.outcome.sessionEnded && !group.outcome.stoppedBy && !group.outcome.error;
+	const drawsOutcome = endsWithOutcome && !loginNoteMessageId && !silentInterrupt;
 	// Counted here, not in the outcome, so a failure shown as a login note counts too.
 	// A usage limit carries no failure code of its own, so it is named here; any
 	// other failure is named from its error text, which itself is never sent.
