@@ -2,7 +2,9 @@ package orchestratorevent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -196,8 +198,41 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 			return apierr.Conflict("PR_WATCH_UNAVAILABLE", "Could not read the initial PR state. Try again later. "+err.Error(), nil)
 		}
 	}
+	if event == domain.PRWatchCIFinished {
+		if f.PRSeen, err = s.lastReportedCI(ctx, f.ProjectID, ref); err != nil {
+			return err
+		}
+	}
 	f.TargetKind, f.Kind, f.FireMode, f.MatchEvent, f.RelatedRef = domain.FollowUpTargetPR, domain.FollowUpEventWatch, domain.FollowUpOnEvent, event, ref.String()
 	return nil
+}
+
+// lastReportedCI is what this orchestrator's last fired CI watch on the PR saw, so a new one does not report it again.
+func (s *FollowUps) lastReportedCI(ctx context.Context, projectID domain.ProjectID, ref domain.PRWatchRef) (string, error) {
+	all, err := s.store.ListOrchestratorFollowUps(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	for _, old := range slices.Backward(all) {
+		if old.Status != domain.FollowUpFired || old.MatchEvent != domain.PRWatchCIFinished {
+			continue
+		}
+		if watched, ok := domain.ParsePRWatchRef(old.RelatedRef); ok && watched.Key() == ref.Key() {
+			var seen struct {
+				Looked     bool   `json:"looked,omitempty"`
+				ReportedCI string `json:"reportedCI,omitempty"`
+			}
+			if old.PRSeen == "" {
+				return "", nil
+			}
+			if err := json.Unmarshal([]byte(old.PRSeen), &seen); err != nil {
+				return "", errors.Errorf("read PR watch %s: %w", old.ID, err)
+			}
+			carried, err := json.Marshal(seen)
+			return string(carried), err
+		}
+	}
+	return "", nil
 }
 
 // userFollowUp makes f a follow-up with the user: a timer (--unless makes it a nudge) or a watch on a user event.

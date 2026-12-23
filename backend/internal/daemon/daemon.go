@@ -2014,6 +2014,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			if err := sessMgr.RefreshOrchestratorPromptsAfterStart(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("refresh orchestrator prompts after start", "err", err)
+			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
 			// After boot reconciliation, so reattached providers are not
 			// restarted; then a change to Claude's own setting is picked up.
 			select {

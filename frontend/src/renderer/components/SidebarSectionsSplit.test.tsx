@@ -3,37 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIDEBAR_SECTION_MIN_PX, SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY, useSidebarViewStore } from "../stores/sidebar-view-store";
 
-/**
- * Lays the sidebar out as jsdom cannot: the Orchestrators section shows 200px
- * from y=100 of a sidebar ending at y=800, and its rows run 240px past that.
- */
 function renderSplit({ orchestrators = true } = {}) {
 	const result = render(
 		<div className="sidebar-sections-container" data-testid="container">
 			<SidebarSectionsSplit
 				orchestrators={orchestrators ? (
-					<div data-orchestrators-section="" data-testid="orchestrators">
-						<div data-sidebar-section-scroller="" data-testid="scroller" />
-					</div>
+					<div data-orchestrators-section="" data-testid="orchestrators" />
 				) : null}
 			>
 				<div>Sessions</div>
 			</SidebarSectionsSplit>
 		</div>,
 	);
-	vi.spyOn(screen.getByTestId("container"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 240, 800));
+	vi.spyOn(screen.getByTestId("container"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 240, 700));
 	if (orchestrators) {
 		vi.spyOn(screen.getByTestId("orchestrators"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 240, 200));
-		const scroller = screen.getByTestId("scroller");
-		Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 400 });
-		Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 160 });
 	}
 	return result;
 }
 
 const split = () => document.querySelector<HTMLElement>("[data-sidebar-sections-split]")!;
-// Every row showing: 200px shown + 240px scrolled out of view.
-const NATURAL_PX = 440;
+const MAX_HEIGHT_PX = (700 - 8) / 2;
 
 beforeEach(() => {
 	window.localStorage.clear();
@@ -57,7 +47,7 @@ describe("SidebarSectionsSplit", () => {
 		expect(screen.queryByRole("separator")).toBeNull();
 	});
 
-	it("drags the Orchestrators height, clamped between one row and every row, and saves it", () => {
+	it("allows dragging past the last orchestrator while reserving space for Sessions", () => {
 		renderSplit();
 		const divider = screen.getByRole("separator");
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
@@ -73,7 +63,7 @@ describe("SidebarSectionsSplit", () => {
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: 2000, pointerId: 1 });
 		fireEvent.pointerUp(divider, { pointerId: 1 });
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(NATURAL_PX);
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(MAX_HEIGHT_PX);
 
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: -2000, pointerId: 1 });
@@ -81,15 +71,14 @@ describe("SidebarSectionsSplit", () => {
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(SIDEBAR_SECTION_MIN_PX);
 	});
 
-	it("keeps Sessions its minimum when the sidebar is short", () => {
+	it("reserves half the available space for Sessions when the sidebar is short", () => {
 		renderSplit();
-		vi.spyOn(screen.getByTestId("container"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 240, 400));
+		vi.spyOn(screen.getByTestId("container"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 240, 300));
 		const divider = screen.getByRole("separator");
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: 2000, pointerId: 1 });
 		fireEvent.pointerUp(divider, { pointerId: 1 });
-		// 400 bottom − 100 top − 8 gap − 72 for Sessions.
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(220);
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(146);
 	});
 
 	it("changes nothing on a click without a move", () => {
@@ -110,8 +99,8 @@ describe("SidebarSectionsSplit", () => {
 		fireEvent.keyDown(divider, { key: "ArrowDown" });
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(224);
 		fireEvent.keyDown(divider, { key: "End" });
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(NATURAL_PX);
-		expect(divider).toHaveAttribute("aria-valuenow", String(NATURAL_PX));
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(MAX_HEIGHT_PX);
+		expect(divider).toHaveAttribute("aria-valuenow", String(MAX_HEIGHT_PX));
 		fireEvent.keyDown(divider, { key: "Home" });
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(SIDEBAR_SECTION_MIN_PX);
 	});
