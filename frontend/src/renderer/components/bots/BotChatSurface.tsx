@@ -6,6 +6,7 @@ import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
 import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwitchHistoryRead";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { useBotChatStyle } from "../../stores/ui-store";
@@ -144,6 +145,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
+		<OpenSessionInPanel.Provider value={inspector.enabled ? inspector.openSessionInPanel : undefined}>
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
 				ref={splitRef}
@@ -243,5 +245,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 				)}
 			</PageTopbarTrailingAction>
 		</div>
+		</OpenSessionInPanel.Provider>
 	);
 }

@@ -2516,6 +2516,16 @@ describe("side command routing", () => {
 			);
 		},
 	);
+	it("hands /btw back where the chat has no Side chat tab, without making a side chat or sending to the agent", async () => {
+		sideMocks.create.mockReset();
+		const mainSend = vi.fn().mockResolvedValue(undefined);
+		(conversationCommandState as { send?: unknown }).send = mainSend;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} sideChatsHosted={false} /></Wrapper>);
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "panel-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NEEDS_SESSION_PAGE" });
+		expect(sideMocks.create).not.toHaveBeenCalled();
+		expect(mainSend).not.toHaveBeenCalled();
+		delete (conversationCommandState as { send?: unknown }).send;
+	});
 	it.each(["/side", "/side question"])("sends literal %s to the main agent even when side creation is available", async text => {
 		sideMocks.create.mockReset();
 		const mainSend=vi.fn().mockResolvedValue(undefined);
