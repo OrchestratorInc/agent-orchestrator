@@ -99,7 +99,7 @@ describe("the workspace in People with access", () => {
 		expect(within(row).getByText("Everyone in your workspace")).toBeInTheDocument();
 		const access = within(row).getByText("Full access");
 		await userEvent.hover(access);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Everyone in your workspace can open and work in every session in this project. Workspace admins manage who is a member.");
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("Everyone in your workspace can open and work in every worker in this project. Workspace admins manage who is a member.");
 		expect(await sentence()).toBe("Only members of your workspace and people added above can open this session.");
 		expect(mocks.calls).toEqual(["listOrgMembers:org"]);
 	});

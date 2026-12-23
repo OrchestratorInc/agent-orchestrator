@@ -71,8 +71,8 @@ vi.mock("../../hooks/usePreparedClone", () => ({
 		current: () => null,
 	}),
 }));
-vi.mock("../bots/CloudRepoSources", () => ({
-	cloudRepoAccount: (urls: string[]) => urls[0]?.split("/")[3],
+vi.mock("../bots/CloudRepoSources", async (importOriginal) => ({
+	cloudReposProblem: (await importOriginal<typeof import("../bots/CloudRepoSources")>()).cloudReposProblem,
 	useCloudRepoSources: ({ onRepos }: { onRepos: (urls: string[]) => void }) => ({
 		granted: state.granted,
 		connected: state.connected,
@@ -341,15 +341,29 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
 		await userEvent.click(screen.getByRole("button", { name: "Add repositories" }));
-		// api, then web past docs; other/site is another account's, so it can't join them.
+		// api, then web past docs, then other/site from another GitHub account.
 		await userEvent.keyboard("{Enter}{ArrowDown}{ArrowDown}{Enter}{ArrowDown}{Enter}");
-		expect(screen.getAllByRole("option", { selected: true }).map((option) => option.getAttribute("aria-label"))).toEqual(["acme/api", "acme/web"]);
-		expect(screen.getByRole("option", { name: "other/site" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getAllByRole("option", { selected: true }).map((option) => option.getAttribute("aria-label"))).toEqual(["acme/api", "acme/web", "other/site"]);
+		expect(screen.getByRole("button", { name: "Connect more repositories" })).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		const add = screen.getByRole("button", { name: "Add a local folder" });
 		expect(add.compareDocumentPosition(screen.getByRole("checkbox", { name: "api" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		await next();
-		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api", "https://github.com/acme/web"]);
+		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api", "https://github.com/acme/web", "https://github.com/other/site"]);
+	});
+
+	it("holds Continue while two picked GitHub repos would check out into the same folder", async () => {
+		state.features = ["orchestrators"];
+		state.granted = ["acme/api", "globex/api"].map((fullName) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: false }));
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Add repositories" }));
+		await userEvent.keyboard("{Enter}{ArrowDown}{Enter}{Escape}");
+		expect(screen.getByText("globex/api would check out into the same folder as another repository (api).")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+		expect(addRepos).not.toHaveBeenCalled();
 	});
 
 	it("adds several folders at once, keeps the good ones, and says which can't join", async () => {

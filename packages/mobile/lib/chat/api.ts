@@ -284,6 +284,14 @@ export async function steerConversation(cfg: ServerConfig, sessionId: string, te
 	return res.json();
 }
 
+/** Steers the running turn, or sends an ordinary message when it has ended: the daemon decides under one lock. */
+export async function steerOrSendConversation(cfg: ServerConfig, sessionId: string, text: string, clientMessageId: string): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/steer-or-send"), {
+		method: "POST",
+		body: JSON.stringify({ text, clientMessageId }),
+	});
+}
+
 export async function interruptConversation(cfg: ServerConfig, sessionId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, "/interrupt"), { method: "POST" });
 }

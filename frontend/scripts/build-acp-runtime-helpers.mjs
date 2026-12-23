@@ -533,6 +533,23 @@ export function patchClaudePermissionFallback(modePath, adapterPath) {
 	writeFileSync(adapterPath, adapter.replace(fork, "permissionMode: undefined,"));
 }
 
+// AO answers some permission requests itself and says why in the answer's _meta.
+// Without this the agent is told that the user refused.
+export function patchClaudeDenyReason(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const marker = "}, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);";
+	const aborted = `${marker}
+            if (signal.aborted)
+                throw new Error("Tool use aborted");`;
+	if (source.split(aborted).length !== 2) {
+		throw new Error("claude-agent-acp no longer matches AO's deny reason patch");
+	}
+	writeFileSync(adapterPath, source.replace(aborted, `${aborted}
+            const aoDenyReason = response._meta?.["orchestrator.inc/denyReason"];
+            if (typeof aoDenyReason === "string" && aoDenyReason)
+                return { behavior: "deny", message: aoDenyReason, toolUseID };`));
+}
+
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling
