@@ -1538,6 +1538,46 @@ func TestImportMoveRestoresBranchesWhenOneFails(t *testing.T) {
 	}
 }
 
+// A branch someone checks out while the move runs keeps its commit, and the error says where it was left.
+func TestImportMoveNamesTheBranchItCouldNotRestore(t *testing.T) {
+	w := newWorkspaceMove(t)
+	for _, name := range []string{"api", "web", "docs"} {
+		w.git("session/"+name, "commit", "-q", "--allow-empty", "-m", "work")
+	}
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	w.git("local/docs", "branch", "feat/move", "main")
+	w.write(t, "local/docs/.git/refs/heads/feat/move.lock")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case " $* " in *"/local/docs update-ref "*)
+	"` + realGit + `" -C "` + filepath.Join(w.root, "local/api") + `" worktree add -q "` + filepath.Join(bin, "api") + `" feat/move ;;
+esac
+exec "` + realGit + `" "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil { //nolint:gosec // a script has to be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"})
+	var failure *apierr.Error
+	if !errors.As(err, &failure) || failure.Code != "MOVE_GIT_FAILED" || !strings.Contains(failure.Message, "feat/move back where it was in: api.") {
+		t.Fatalf("ImportMove err = %v, want MOVE_GIT_FAILED naming api only", err)
+	}
+	if got := w.git("local/api", "rev-parse", "feat/move"); got != out.Manifest.Repos[0].Tip {
+		t.Fatalf("the checked-out branch moved to %s", got)
+	}
+	if got := w.git("local/web", "branch", "--list", "feat/move"); got != "" {
+		t.Fatalf("web kept the branch: %q", got)
+	}
+}
+
 // Two checkouts of one repository would push the same branch, and land on one checkout here.
 func TestMoveRefusesTheSameRepositoryTwice(t *testing.T) {
 	w := newWorkspaceMove(t)

@@ -301,6 +301,8 @@ func (s *Service) movedRepos(ctx context.Context, m MoveManifest) []repoMatch {
 // projectRepo is a repository of a project on this machine. name is "" when it is the project's only one.
 type projectRepo struct{ name, path, origin string }
 
+func (r projectRepo) label() string { return cmp.Or(r.name, filepath.Base(r.path)) }
+
 // matchProjectRepos finds project's repository for each wanted one, and lists the keys of those it lacks.
 // others are what a new session also checks out: the project's folder, and the repositories the moved session does not have.
 func (s *Service) matchProjectRepos(ctx context.Context, project domain.ProjectRecord, wanted []repoMatch) (matched, others []projectRepo, missing []string, err error) {
@@ -385,19 +387,45 @@ func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRec
 	for i, repo := range matched {
 		commit, err := sessionmove.ImportBranch(ctx, repo.path, m.Branch, wanted[i].want.Tip)
 		if err != nil {
-			s.restoreBranches(ctx, matched, wanted, before, m.Branch)
-			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
+			left := s.restoreBranches(ctx, matched, wanted, before, m.Branch)
+			if errors.Is(err, sessionmove.ErrNotRestored) {
+				left = append(left, repo.label())
+			}
+			return notRestoredError(moveRepoError(repo.name, s.moveAPIError(ctx, err)), m.Branch, left)
 		}
 		before = append(before, commit)
 	}
 	return nil
 }
 
-// restoreBranches undoes the placements of a move that failed partway. before holds one commit for each one made.
-func (s *Service) restoreBranches(ctx context.Context, matched []projectRepo, wanted []repoMatch, before []string, branch string) {
+// restoreBranches undoes the placements of a move that failed partway, and names the repositories it could not.
+// before holds one commit for each placement made.
+func (s *Service) restoreBranches(ctx context.Context, matched []projectRepo, wanted []repoMatch, before []string, branch string) []string {
+	var left []string
 	for i, commit := range before {
 		if err := sessionmove.RestoreBranch(ctx, matched[i].path, branch, wanted[i].want.Tip, commit); err != nil {
 			s.moveLog().WarnContext(ctx, "move: put a branch back after a failed move", "repo", matched[i].path, "branch", branch, "err", err)
+			left = append(left, matched[i].label())
 		}
 	}
+	return left
+}
+
+// notRestoredError adds to a failed move's error the repositories that still have its branch at the moved commit.
+func notRestoredError(err error, branch string, left []string) error {
+	if len(left) == 0 {
+		return err
+	}
+	note := fmt.Sprintf("Orchestrator could not put %s back where it was in: %s. Check that branch there before you try again.", branch, strings.Join(left, ", "))
+	var refusal *apierr.Error
+	if !errors.As(err, &refusal) {
+		return errors.Errorf("%w. %s", err, note)
+	}
+	noted := *refusal
+	noted.Message = refusal.Message + " " + note
+	noted.Details = map[string]any{"notRestored": left}
+	for key, value := range refusal.Details {
+		noted.Details[key] = value
+	}
+	return &noted
 }

@@ -14,6 +14,7 @@ var (
 	ErrMissingCommit    = errors.New("origin does not have the moved commit")
 	ErrDiverged         = errors.New("the branch here has commits the moved branch does not")
 	ErrBranchCheckedOut = errors.New("the branch is checked out in a worktree here")
+	ErrNotRestored      = errors.New("the branch could not be put back where it was")
 )
 
 // originHeads fetches every origin branch, whatever refspec the clone has
@@ -110,7 +111,7 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 // PlaceBranch creates branch at tip, or fast-forwards it. It refuses a branch
 // with commits tip lacks, and one checked out in a worktree, whose files would
 // no longer match it. It returns the commit the branch was at, "" when new.
-// When it fails, the branch is where it was.
+// When it fails, the branch is where it was unless the error is ErrNotRestored.
 func PlaceBranch(ctx context.Context, repo, branch, tip string) (string, error) {
 	cur, err := checkPlace(ctx, repo, branch, tip)
 	if err != nil || cur == tip {
@@ -121,7 +122,9 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) (string, error) 
 	if err != nil && ctx.Err() != nil {
 		// Cancelling kills git, which may have moved the branch already.
 		if now, _ := resolveRef(context.WithoutCancel(ctx), repo, ref); now == tip {
-			err = errors.Join(err, RestoreBranch(ctx, repo, branch, tip, cur))
+			if undo := RestoreBranch(ctx, repo, branch, tip, cur); undo != nil {
+				err = errors.Join(err, errors.Errorf("%w: %v", ErrNotRestored, undo))
+			}
 		}
 	}
 	return cur, err
@@ -130,13 +133,17 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) (string, error) 
 const restoreTimeout = 30 * time.Second
 
 // RestoreBranch puts branch back at before, where ImportBranch found it,
-// unless it has left tip since. It runs even when ctx is cancelled.
+// unless it has left tip or been checked out since. It runs even when ctx is
+// cancelled.
 func RestoreBranch(ctx context.Context, repo, branch, tip, before string) error {
 	if before == tip {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTimeout)
 	defer cancel()
+	if err := CheckBranchFree(ctx, repo, branch); err != nil {
+		return err
+	}
 	args := []string{"update-ref", "refs/heads/" + branch, before, tip}
 	if before == "" {
 		args = []string{"update-ref", "-d", "refs/heads/" + branch, tip}
