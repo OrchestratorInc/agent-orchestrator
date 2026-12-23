@@ -40,13 +40,15 @@ import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type Workspac
 import { getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
+import { spawnOrchestrator } from "../lib/spawn-orchestrator";
+import { captureRendererException } from "../lib/telemetry";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -142,8 +144,9 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { SidebarSectionsSplit } from "./SidebarSectionsSplit";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
-import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
+import { observeWorkingRow, SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
+import { ReplyBadge } from "./OrchestratorReplyIcon";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -800,6 +803,17 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const orchestratorPlaces = useMemo(() => groupOrchestratorsByPlace(sortedBots, remoteHosts), [sortedBots, remoteHosts]);
 	const listedBots = useMemo(() => orchestratorPlaces.flatMap((place) => place.projects), [orchestratorPlaces]);
+	// The projectless workspace holds the global orchestrator's session, so the
+	// Orchestrators rail can pin the All projects row above the listed projects.
+	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
+		const scratchpads = ownScratchpadWorkspaces(workspaces);
+		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
+		if (scratchpads.length === 1 && local) return local;
+		return {
+			...(local ?? { id: STANDALONE_WORKSPACE_ID, name: t("standalone.workspaceName"), kind: STANDALONE_PROJECT_KIND, path: "" }),
+			sessions: scratchpads.flatMap((workspace) => workspace.sessions),
+		};
+	}, [t, workspaces]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	const { mutate: pinSessionMutate } = usePinSession();
 	const { mutate: unpinSessionMutate } = useUnpinSession();
