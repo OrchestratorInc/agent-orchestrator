@@ -9,6 +9,7 @@ import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
 import { isDelimitedTextPath } from "../lib/delimited-text";
+import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
 import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
@@ -133,10 +134,12 @@ export function ArtifactFileView({
 		setEditing(next);
 		onEditingChange?.(next);
 	}, [onEditingChange]);
+	// Media and Office files fill the view and scroll in their own viewers.
+	const scrollsItself = Boolean(fileMediaKind(path) || officeKind(path));
 	// A document scales with a transform and pans by the pane's scroll; media
 	// zoom in their own viewers, and an open editor keeps its own size.
 	// Applied straight to the DOM, so a pinch does not re-render the document.
-	const zoomController = useArtifactZoomRegistration(!fileMediaKind(path) && !editing);
+	const zoomController = useArtifactZoomRegistration(!scrollsItself && !editing);
 	const contentRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = scrollRef.current;
@@ -181,10 +184,10 @@ export function ArtifactFileView({
 		<div className={cn("relative flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
 			<div className="relative flex min-h-0 flex-1 flex-col" ref={setMediaBoxLayer}>
 				{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
-				{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
-				<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
+				{/* Its scroll is remembered for a return to the file; media and Office files scroll in their own viewers (a PDF or an Office file marks its own). */}
+				<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={scrollsItself ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
 					{/* Room under the last lines for the threads bar, which floats over the file: the box grows with a document, or its padding would add nothing. */}
-					<div className={cn("origin-top-left", hasThreads && !fileMediaKind(path) ? "min-h-full" : "h-full", hasThreads && "pb-16")} ref={contentRef}>
+					<div className={cn("origin-top-left", hasThreads && !scrollsItself ? "min-h-full" : "h-full", hasThreads && "pb-16")} ref={contentRef}>
 						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
