@@ -17,6 +17,7 @@ import { SettingsInlineInput, SettingsRow } from "../settings/SettingsRow";
 import { SettingsSection } from "../settings/SettingsSection";
 import { Button } from "../ui/button";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
+import { ProfileConnectors } from "./ProfileConnectors";
 
 type Notice = { kind: "saved" } | { kind: "error"; message: string };
 
@@ -46,7 +47,7 @@ export function profileError(error: unknown, t: TFunction): string {
 
 /**
  * The signed-in person's Cloud profile: their picture, name, email and plan,
- * how long their cloud session content is kept, and deleting the account.
+ * the accounts they connected, how long their cloud session content is kept, and deleting the account.
  */
 export function ProfilePage() {
 	const { t } = useTranslation();
@@ -96,6 +97,7 @@ export function ProfileBody({ className }: { className?: string }) {
 	return (
 		<div className={cn("flex w-full flex-col", className)} data-testid="profile-page">
 			{account}
+			<ProfileConnectors />
 			<DataRetentionSection />
 			{profile.data ? <DangerZoneSection /> : null}
 		</div>

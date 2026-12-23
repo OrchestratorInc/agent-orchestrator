@@ -2,8 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
+import { aoBridge } from "../../lib/bridge";
 import { CloudCpError, type CloudCpAccountDeletionPreview, type CloudCpProfile } from "../../lib/cloud-cp";
 import { ProfilePage } from "./ProfilePage";
 
@@ -11,6 +12,10 @@ const mocks = vi.hoisted(() => ({
 	client: {
 		getProfile: vi.fn(),
 		getAccountDeletion: vi.fn(),
+		getGitHubUser: vi.fn(),
+		startGitHubUserAuthorization: vi.fn(),
+		getGitHubUserDisconnectImpact: vi.fn(),
+		disconnectGitHubUser: vi.fn(),
 	},
 	userId: "user-1",
 	listeners: new Set<() => void>(),
@@ -114,6 +119,10 @@ describe("ProfilePage", () => {
 		for (const mock of Object.values(mocks.client)) mock.mockReset();
 		mocks.client.getProfile.mockResolvedValue(profile);
 		mocks.client.getAccountDeletion.mockResolvedValue(preview);
+		mocks.client.getGitHubUser.mockResolvedValue({ connected: false, installations: [] });
+		mocks.client.startGitHubUserAuthorization.mockResolvedValue({ authorizeUrl: "https://github.com/login/oauth/authorize?state=s", expiresAt: "" });
+		mocks.client.getGitHubUserDisconnectImpact.mockResolvedValue({ projects: [] });
+		mocks.client.disconnectGitHubUser.mockResolvedValue(undefined);
 		mocks.userId = "user-1";
 		for (const mock of [mocks.upload, mocks.rename, mocks.remove, mocks.deleteAccount]) mock.mockReset();
 		mocks.signOut.mockReset().mockResolvedValue(true);
@@ -437,5 +446,100 @@ describe("ProfilePage", () => {
 		await waitFor(() => expect(mocks.rename).toHaveBeenCalled());
 		expect(await screen.findByText(/Leave it empty to use your sign-in name, Ada Lovelace/)).toBeVisible();
 		expect(screen.getByRole("button", { name: /Display name/ })).toHaveTextContent("Ada");
+	});
+});
+
+describe("GitHub connector", () => {
+	const connectedAs = (login: string) => ({ connected: true, login, installations: [] });
+	const openExternal = vi.spyOn(aoBridge.app, "openExternal");
+
+	beforeEach(async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		await appI18n.changeLanguage("en");
+		for (const mock of Object.values(mocks.client)) mock.mockReset();
+		mocks.userId = "user-1";
+		mocks.client.getProfile.mockResolvedValue(profile);
+		mocks.client.getGitHubUser.mockResolvedValue({ connected: false, installations: [] });
+		mocks.client.startGitHubUserAuthorization.mockResolvedValue({ authorizeUrl: "https://github.com/login/oauth/authorize?state=s", expiresAt: "" });
+		mocks.client.disconnectGitHubUser.mockResolvedValue(undefined);
+		openExternal.mockReset().mockResolvedValue(undefined);
+	});
+	afterEach(() => vi.useRealTimers());
+
+	const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+	const poll = () => act(() => vi.advanceTimersByTimeAsync(2600));
+
+	it("connects through GitHub's page, and Cancel stops waiting", async () => {
+		renderPage();
+		await user().click(await screen.findByRole("button", { name: "Connect GitHub" }));
+		expect(await screen.findByText(/Waiting for GitHub/)).toBeVisible();
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?state=s"));
+		await user().click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeVisible();
+
+		await user().click(screen.getByRole("button", { name: "Connect GitHub" }));
+		mocks.client.getGitHubUser.mockRejectedValueOnce(new CloudCpError("bad gateway", { status: 502 }));
+		await poll();
+		expect(screen.getByText(/Waiting for GitHub/)).toBeVisible();
+		mocks.client.getGitHubUser.mockResolvedValue(connectedAs("ada"));
+		await poll();
+		expect(await screen.findByText("ada")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Disconnect GitHub" })).toBeVisible();
+	});
+
+	it("names what stops before it disconnects, then connects another account", async () => {
+		mocks.client.getGitHubUser.mockResolvedValue(connectedAs("ada"));
+		mocks.client.getGitHubUserDisconnectImpact.mockResolvedValue({
+			projects: [
+				{ orgId: "o1", projectId: "p1", displayName: "Engine", people: 3 },
+				{ orgId: "o1", projectId: "p2", displayName: "Notes", people: 0 },
+			],
+		});
+		renderPage();
+		await user().click(await screen.findByRole("button", { name: "Disconnect GitHub" }));
+		const dialog = await screen.findByRole("dialog");
+		const rows = await within(dialog).findAllByRole("listitem");
+		expect(rows.map((row) => row.textContent)).toEqual(["EngineShared with 3 people", "NotesOnly you"]);
+		expect(within(dialog).getByText(/including your own and any running now/)).toBeVisible();
+		expect(within(dialog).getByText(/same access restores them/)).toBeVisible();
+
+		mocks.client.disconnectGitHubUser.mockRejectedValueOnce(new CloudCpError("offline", { status: 0 }));
+		await user().click(within(dialog).getByRole("button", { name: "Disconnect GitHub" }));
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent(/Couldn't reach/);
+		await user().click(within(dialog).getByRole("button", { name: "Disconnect GitHub" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(screen.queryByText("ada")).toBeNull();
+
+		await user().click(screen.getByRole("button", { name: "Connect GitHub" }));
+		mocks.client.getGitHubUser.mockResolvedValue(connectedAs("grace"));
+		await poll();
+		expect(await screen.findByText("grace")).toBeVisible();
+	});
+
+	it.each([
+		["the list fails to load", 500, /Couldn't check which projects/],
+		["the server is too old to give it", 404, /can't tell which projects/],
+	])("never implies nothing is affected when %s", async (_name, status, message) => {
+		mocks.client.getGitHubUser.mockResolvedValue(connectedAs("ada"));
+		mocks.client.getGitHubUserDisconnectImpact.mockRejectedValue(new CloudCpError("no", { status }));
+		renderPage();
+		await user().click(await screen.findByRole("button", { name: "Disconnect GitHub" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(await within(dialog).findByText(message)).toBeVisible();
+		expect(within(dialog).queryByText(/No project depends/)).toBeNull();
+		expect(within(dialog).queryAllByRole("button", { name: "Retry" })).toHaveLength(status === 500 ? 1 : 0);
+	});
+
+	it("offers to authorize again after the authorization ended, and to retry a failed load", async () => {
+		mocks.client.getGitHubUser.mockRejectedValueOnce(new CloudCpError("offline", { status: 0 }));
+		mocks.client.getGitHubUser.mockResolvedValue({ connected: false, login: "ada", authorizationEnded: true, installations: [] });
+		renderPage();
+		expect(await screen.findByText(/Couldn't reach/)).toBeVisible();
+		await user().click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText(/authorization for ada ended/)).toBeVisible();
+		mocks.client.startGitHubUserAuthorization.mockRejectedValueOnce(new CloudCpError("down", { status: 503 }));
+		await user().click(screen.getByRole("button", { name: "Authorize GitHub" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(/ran into a problem/);
+		expect(openExternal).not.toHaveBeenCalled();
 	});
 });

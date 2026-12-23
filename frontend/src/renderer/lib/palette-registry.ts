@@ -105,6 +105,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "profile", section: "profile", label: "profile.title", keywords: ["account", "email"] },
 	{ id: "profile-picture", section: "profile", label: "profile.picture", keywords: ["avatar", "photo"] },
 	{ id: "display-name", section: "profile", label: "profile.displayName", keywords: ["my name", "rename"] },
+	{ id: "github-account", section: "profile", label: "profile.connectors.github", keywords: ["connect github", "disconnect github", "connectors"] },
 	{ id: "data-retention", section: "profile", label: "settings.dataRetention.label", keywords: ["data retention", "cloud sessions", "purge"] },
 	{ id: "delete-account", section: "profile", label: "profile.delete.label", keywords: ["close account", "remove account"] },
 	{ id: "general", section: "general", label: "settings.general", keywords: ["preferences"] },

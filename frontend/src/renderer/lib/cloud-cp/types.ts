@@ -2851,6 +2851,20 @@ export interface CloudCpGitHubUserConnection {
 	avatarUrl?: string;
 	installations: CloudCpGitHubUserInstallation[];
 	lastSyncedAt?: string;
+	/** The authorization for `login` ended without the person disconnecting; absent from older servers. */
+	authorizationEnded?: boolean;
+}
+
+/** POST /github/user/authorize */
+export interface CloudCpGitHubUserAuthorizationStart {
+	authorizeUrl: string;
+	expiresAt: string;
+}
+
+/** GET /github/user/disconnect-impact */
+export interface CloudCpGitHubUserDisconnectImpact {
+	/** Projects that stop once the person disconnects, the most shared first. */
+	projects: { orgId: string; projectId: string; displayName: string; people: number }[];
 }
 
 /** One repository an installation grants access to (GET /orgs/{orgId}/github/repositories). */
