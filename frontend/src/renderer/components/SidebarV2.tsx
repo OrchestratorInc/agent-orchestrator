@@ -3272,9 +3272,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								type="button"
 							>
 								<BotMascot sidebar working={busy || isSessionRowWorkingIndicator(indicator)} color={bot.color} size="md" className="relative z-[1] shrink-0" />
-								<span className="z-[2] flex min-w-0 flex-col">
+								<span className="z-[1] flex min-w-0 flex-col">
 									<span className="flex min-w-0 items-center gap-1.5 pb-4">
-										<span className={cn("truncate", unreadCount > 0 && "font-medium")} data-orchestrator-title="">{bot.name}</span>
+										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 										{cloud ? <CloudMark /> : null}
 									</span>
@@ -3287,7 +3287,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								<Pressable
 									aria-expanded={expanded}
 									aria-label={`${t("inspector.workers")} · ${bot.name} (${workers.length})`}
-									className="relative z-[1] mb-4 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground group-has-[[data-orchestrator-title]:hover]/orch-row:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+									className="relative z-[1] mb-4 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 									onClick={() => {
 										preview.hide();
 										toggleWorkers(rowKey);
