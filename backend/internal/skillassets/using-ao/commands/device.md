@@ -87,9 +87,9 @@ not run setup yourself unless the user asked for device support.
 
 A device AO started that nobody uses for 15 minutes (less when the machine
 is low on memory) is shut down to free memory, and so may one unused for 10
-minutes when another session needs the room. `ao device open`, `install`,
-`launch` and `screenshot`, and every run of the agent-device command, count as
-use (`ao device status` does not). A build, test run,
+minutes when another session needs the room. `ao device open`, `install` and
+`launch`, and every run of the agent-device command, count as use
+(`ao device status` does not). A build, test run,
 install or log stream naming the device id (`xcodebuild -destination
 id=<udid>`, `simctl`, `adb -s <serial>`, `expo run:ios --device <udid>`)
 keeps it awake while it runs; Metro on its own, or an app left running on the
@@ -97,9 +97,11 @@ device, does not. Neither does a Gradle run that finds the device only
 through `ANDROID_SERIAL`, which names it nowhere AO can see: run
 `ao device open` just before it, or install with `ao device install`. Before a long manual session, run `ao device open` again to
 count as use. This session keeps its device while it sleeps: `ao device open`,
-`install`, `launch`, `screenshot`, and the agent-device command all start it
-again first, which takes up to a minute. An emulator may come back under a new
-serial: use the `Device id:` the latest `ao device open` printed.
+`install` and `launch`, and the agent-device command, all start it again
+first, which takes up to a minute. Take captures with
+`<agent-device> screenshot` as in step 3, also when the device is asleep. An
+emulator may come back under a new serial: use the `Device id:` the latest
+`ao device open` printed.
 
 ## A device of your own
 
