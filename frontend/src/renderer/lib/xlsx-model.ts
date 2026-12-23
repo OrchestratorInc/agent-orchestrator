@@ -114,23 +114,38 @@ const ATTRIBUTE = /([^\s<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 /** Comments and character data, which hold no elements. */
 const NOT_MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
 
+/** A formula's saved result that is text, an error or TRUE/FALSE. */
+type SavedResult = string | boolean | { error: string };
+
+function savedResult(type: string | undefined, value: string): SavedResult | undefined {
+	if (type === "str") return decodeXml(value);
+	if (type === "b") return Number.parseInt(value, 10) !== 0;
+	if (type === "e") return { error: decodeXml(value) };
+	return undefined;
+}
+
 /**
  * Throws for a row or cell placed outside what a sheet can hold: exceljs goes
  * through every row up to the last. A place written any other way than plainly,
- * as with character references, is refused too. Returns the cells whose
- * formula was saved with empty text as its result, which exceljs reads as no
- * result at all. One pass, however the tags are nested.
+ * as with character references, is refused too. Returns, by cell, the saved
+ * results exceljs loses: empty text, which it reads as no result, and text, an
+ * error or TRUE/FALSE, which it turns into a date in a date-formatted cell.
+ * One pass, however the tags are nested.
  */
-function readPlaces(xml: string): Set<string> {
-	const emptyResults = new Set<string>();
-	let cell: { formula: boolean; place?: string; empty: boolean; valueAt?: number } | undefined;
+function readPlaces(xml: string): Map<string, SavedResult> {
+	const savedResults = new Map<string, SavedResult>();
+	let cell: { formula: boolean; place?: string; type?: string; empty: boolean; value?: string; valueAt?: number } | undefined;
 	const markup = xml.replace(NOT_MARKUP, "");
 	for (const match of markup.matchAll(SHEET_TAG)) {
 		const [tag, closing, name, attributes, selfClosing] = match;
 		if (closing) {
-			if (name === "v" && cell?.valueAt !== undefined && cell.valueAt === match.index) cell.empty = true;
+			if (name === "v" && cell?.valueAt !== undefined) {
+				if (cell.valueAt === match.index) cell.empty = true;
+				else cell.value = markup.slice(cell.valueAt, match.index);
+			}
 			if (name === "c") {
-				if (cell?.formula && cell.empty && cell.place) emptyResults.add(cell.place);
+				const saved = cell?.empty ? "" : cell?.value === undefined ? undefined : savedResult(cell.type, cell.value);
+				if (cell?.formula && cell.place && saved !== undefined) savedResults.set(cell.place, saved);
 				cell = undefined;
 			}
 			continue;
@@ -145,15 +160,17 @@ function readPlaces(xml: string): Set<string> {
 			continue;
 		}
 		let place: string | undefined;
+		let type: string | undefined;
 		for (const [, attribute, double, single] of attributes.matchAll(ATTRIBUTE)) {
+			if (attribute === "t") type = double ?? single;
 			if (attribute !== "r") continue;
 			place = double ?? single ?? "";
 			const row = /^[A-Z]{0,3}(\d{1,7})$/.exec(place)?.[1];
 			if (row === undefined || Number(row) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
 		}
-		if (name === "c") cell = selfClosing ? undefined : { empty: false, formula: false, place };
+		if (name === "c") cell = selfClosing ? undefined : { empty: false, formula: false, place, type };
 	}
-	return emptyResults;
+	return savedResults;
 }
 
 /** Columns that share a width in px, by 0-based number. */
@@ -229,15 +246,15 @@ function cssColor(color: FileColor, colors: WorkbookColors): string | undefined 
 	return hex ? tinted(hex, typeof color.tint === "number" ? color.tint : 0) : undefined;
 }
 
-function cellStyle(cell: ExcelJS.Cell, colors: WorkbookColors): XlsxStyle {
+function cellStyle(cell: ExcelJS.Cell, colors: WorkbookColors, saved?: SavedResult): XlsxStyle {
 	const { alignment, fill, font } = cell.style ?? {};
 	const style: XlsxStyle = {};
+	const result = saved ?? resultOf(cell);
 	const horizontal = alignment?.horizontal;
 	if (horizontal === "center" || horizontal === "centerContinuous") style.align = "center";
 	else if (horizontal === "right" || horizontal === "left") style.align = horizontal;
-	else if (cell.value instanceof Date || typeof resultOf(cell) === "number") style.align = "right";
-	else if (typeof resultOf(cell) === "boolean") style.align = "center";
-	const result = resultOf(cell);
+	else if (result instanceof Date || typeof result === "number") style.align = "right";
+	else if (typeof result === "boolean") style.align = "center";
 	if (result instanceof Date) style.number = "formatted";
 	else if (typeof result === "number" && cell.numFmt !== "@") style.number = /^general$/i.test(cell.numFmt || "General") ? "general" : "formatted";
 	if (alignment?.vertical === "top" || alignment?.vertical === "middle") style.verticalAlign = alignment.vertical;
@@ -272,13 +289,15 @@ const DAY_MS = 86_400_000;
 const EPOCH_DAYS = 25_569;
 /** Days from 1900's count to 1904's, which some workbooks (most from old Macs) count from. */
 const DAYS_1900_TO_1904 = 1_462;
+/** Excel's day after 31 December 9999. */
+const LAST_DAY = 2_958_466;
 /** A format that counts hours, minutes or seconds in all, past a day: [h]:mm. Quoted text and escaped characters do not count. */
 const ELAPSED = /\[(?:h+|m+|s+)\]/i;
 
 /** How a cell is shown, beyond what exceljs keeps of it. */
 export type CellReading = {
-	/** Its formula was saved with empty text as its result. */
-	emptyResult?: boolean;
+	/** Its formula's saved result, where exceljs loses or changes it. */
+	saved?: SavedResult;
 	/** The workbook counts days from 1904. */
 	date1904?: boolean;
 };
@@ -304,13 +323,15 @@ function dateSerial(date: Date, numFmt: string, date1904: boolean): number {
 
 /** What a cell shows; a formula saved without a result shows itself. */
 export function cellText(cell: ReadCell, reading: CellReading = {}): string {
-	const value = resultOf(cell);
-	if (value === null || value === undefined) return cell.formula && !reading.emptyResult ? `=${cell.formula}` : "";
+	const value = reading.saved ?? resultOf(cell);
+	if (value === null || value === undefined) return cell.formula ? `=${cell.formula}` : "";
 	if (typeof value === "number") return formatted(value, cell.numFmt);
 	if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
 	if (value instanceof Date) {
 		const numFmt = cell.numFmt || "yyyy-mm-dd";
-		return formatted(dateSerial(value, numFmt, reading.date1904 === true), numFmt);
+		const serial = dateSerial(value, numFmt, reading.date1904 === true);
+		// Excel shows a date or time before its first day or after 9999 as #.
+		return serial >= 0 && serial < LAST_DAY ? formatted(serial, numFmt) : "########";
 	}
 	if (typeof value === "object") {
 		if ("error" in value) return String(value.error);
@@ -357,9 +378,9 @@ function wrappedHeight(text: string, width: number): number {
 }
 
 /** What a sheet's own XML says that exceljs does not keep. */
-type SheetPart = { columns: ColumnRange[]; emptyResults: Set<string>; merges: XlsxMerge[] };
+type SheetPart = { columns: ColumnRange[]; savedResults: Map<string, SavedResult>; merges: XlsxMerge[] };
 
-function readSheet(sheet: ExcelJS.Worksheet, { columns, emptyResults, merges }: SheetPart, date1904: boolean, colors: WorkbookColors, styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number, budget: { text: number }): XlsxSheet {
+function readSheet(sheet: ExcelJS.Worksheet, { columns, savedResults, merges }: SheetPart, date1904: boolean, colors: WorkbookColors, styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number, budget: { text: number }): XlsxSheet {
 	const cells: XlsxCell[] = [];
 	const columnWidths: Record<number, number> = {};
 	const rowHeights: Record<number, number> = {};
@@ -376,8 +397,9 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, emptyResults, merges }: 
 		sparse<ExcelJS.Cell | undefined>(row, "_cells").forEach((cell, index) => {
 			const columnNumber = index + 1;
 			if (!cell || columnNumber > MAX_COLUMNS || truncated) return;
-			const text = cellText(cell, { date1904, emptyResult: emptyResults.has(cell.address) }).slice(0, MAX_CELL_TEXT);
-			const style = cellStyle(cell, colors);
+			const saved = savedResults.get(cell.address);
+			const text = cellText(cell, { date1904, saved }).slice(0, MAX_CELL_TEXT);
+			const style = cellStyle(cell, colors, saved);
 			if (!text && !style.background) return;
 			if (cells.length >= maxCells || text.length > budget.text) {
 				truncated = true;
@@ -484,12 +506,18 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 					return `<${tag}${renamePrefix ? renamed.replace(new RegExp(`(\\s)${prefix}:id(\\s*=)`), "$1r:id$2") : renamed}>`;
 				});
 			if (renamePrefix) xml = xml.replace(/<((?:\w+:)?workbook)\b/, `$& xmlns:r="${RELATIONSHIPS_NAMESPACE}"`);
+			// exceljs counts from 1904 only for "1", though "true" says the same.
+			xml = xml.replace(/(\sdate1904\s*=\s*)(["'])true\2/, '$1"1"');
 		}
 		if (name.startsWith("xl/theme/")) {
 			if (colors.theme.length === 0) colors.theme = parseTheme(xml);
 			continue;
 		}
-		if (name === "xl/styles.xml") colors.indexed = parsePalette(xml);
+		if (name === "xl/styles.xml") {
+			colors.indexed = parsePalette(xml);
+			// exceljs takes bold, italic and strikethrough as on, whatever their val says.
+			xml = xml.replace(/<(b|i|strike)\s+val\s*=\s*(["'])(?:0|false)\2\s*(?:\/>|><\/\1>)/g, "");
+		}
 		// exceljs finds a sheet only by a target written plainly from xl/.
 		if (name === "xl/_rels/workbook.xml.rels") xml = withPlainTargets(xml);
 		kept.file(name, xml);
@@ -503,7 +531,7 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	};
 	for (const name of sheetParts.sort((a, b) => order(a) - order(b))) {
 		let xml = await source.files[name].async("string");
-		parts.set(name, { columns: parseColumns(xml), emptyResults: readPlaces(xml), merges: parseMerges(xml) });
+		parts.set(name, { columns: parseColumns(xml), merges: parseMerges(xml), savedResults: readPlaces(xml) });
 		const shorter = cutSheet(xml, Math.max(0, sheetRoom));
 		if (shorter !== undefined) {
 			xml = shorter;
@@ -533,7 +561,7 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
 			.map((sheet) => {
 				const target = targets.get(sheet.name) ?? "";
-				const read = readSheet(sheet, parts.get(target) ?? { columns: [], emptyResults: new Set(), merges: [] }, date1904, colors, styleIndex, maxCells, budget);
+				const read = readSheet(sheet, parts.get(target) ?? { columns: [], merges: [], savedResults: new Map() }, date1904, colors, styleIndex, maxCells, budget);
 				return { ...read, name: names.get(sheet.name) ?? sheet.name, truncated: read.truncated || cut.has(target) };
 			}),
 	};

@@ -29,8 +29,10 @@ describe("readXlsx", () => {
 			put("G1", { formula: "1+2", result: 3 } as ExcelJS.CellFormulaValue);
 			put("H1", { formula: "SUM(A1:B1)" } as ExcelJS.CellFormulaValue);
 			put("I1", "plain");
+			put("J1", -5, "yyyy-mm-dd");
+			put("K1", 10_000_000, "yyyy-mm-dd");
 		});
-		expect(sheet.cells.map((cell) => cell.text)).toEqual(["1 Jan 2026", "5.0%", "1,234.50", "TRUE", "#DIV/0!", "rich text", "3", "=SUM(A1:B1)", "plain"]);
+		expect(sheet.cells.map((cell) => cell.text)).toEqual(["1 Jan 2026", "5.0%", "1,234.50", "TRUE", "#DIV/0!", "rich text", "3", "=SUM(A1:B1)", "plain", "########", "########"]);
 	});
 
 	it("keeps looks, sizes and merges", async () => {
@@ -327,20 +329,72 @@ describe("readXlsx", () => {
 		expect(sheet.cells.map(({ column, text }) => [column, text])).toEqual([[0, "0"], [1, "FALSE"], [4, "=SUM(X1)"], [5, "a"]]);
 	});
 
-	it("shows elapsed time in a workbook that counts days from 1904", async () => {
-		const { sheets: [sheet] } = await read((workbook) => {
-			workbook.properties.date1904 = true;
+	it("shows a formula's saved text, error or TRUE/FALSE as saved in a date-formatted cell", async () => {
+		const { sheets: [sheet], styles } = await read((workbook) => {
 			const ws = workbook.addWorksheet("S");
-			ws.getCell("A1").value = 1.5;
-			ws.getCell("A1").numFmt = "[h]:mm";
-			ws.getCell("B1").value = 0.75;
-			ws.getCell("B1").numFmt = "[mm]:ss";
-			ws.getCell("C1").value = 1.25;
-			ws.getCell("C1").numFmt = "h:mm";
-			ws.getCell("D1").value = new Date(Date.UTC(2026, 0, 1));
-			ws.getCell("D1").numFmt = "d mmm yyyy";
+			ws.getCell("A1").value = 1;
+			ws.getCell("A1").numFmt = "yyyy-mm-dd";
+		}, {
+			patch: async (zip) => {
+				const saved = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+				const style = /<c r="A1" s="(\d+)"/.exec(saved)![1];
+				const cell = (place: string, type: string, formula: string, value: string) => `<c r="${place}" s="${style}"${type ? ` t="${type}"` : ""}><f>${formula}</f><v>${value}</v></c>`;
+				zip.file("xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">`
+					+ cell("A1", "str", "IF(Z1=\"\",\"TBD\",Z1+30)", "TBD")
+					+ cell("B1", "e", "VLOOKUP(Z1,Y:Y,1,0)", "#N/A")
+					+ cell("C1", "b", "Z1=Z1", "1")
+					+ cell("D1", "str", "\"a &amp; &lt;b&gt;\"", "a &amp;amp; &lt;b&gt;")
+					+ cell("E1", "", "DATE(2026,1,1)", "46023")
+					+ `</row></sheetData></worksheet>`);
+			},
 		});
-		expect(sheet.cells.map((cell) => cell.text)).toEqual(["36:00", "1080:00", "6:00", "1 Jan 2026"]);
+		expect(sheet.cells.map((cell) => cell.text)).toEqual(["TBD", "#N/A", "TRUE", "a &amp; <b>", "2026-01-01"]);
+		expect(sheet.cells.map((cell) => styles[cell.style ?? -1]?.number)).toEqual([undefined, undefined, undefined, undefined, "formatted"]);
+		expect(sheet.cells.map((cell) => styles[cell.style ?? -1]?.align)).toEqual([undefined, undefined, "center", undefined, "right"]);
+	});
+
+	it("reads bold, italic and strikethrough written off as off", async () => {
+		const looks = async (on: string, off: string) => {
+			const { sheets: [sheet], styles } = await read((workbook) => {
+				const ws = workbook.addWorksheet("S");
+				ws.getCell("A1").value = "x";
+				ws.getCell("A1").font = { bold: true, italic: true, strike: true };
+			}, {
+				patch: async (zip) => {
+					const xml = await zip.file("xl/styles.xml")!.async("string");
+					expect(xml).toContain("<b/>");
+					zip.file("xl/styles.xml", xml.replace("<b/>", `<b val="${on}"/>`).replace("<i/>", `<i val='${off}'/>`).replace("<strike/>", `<strike val="${off}"></strike>`));
+				},
+			});
+			const { bold, italic, strike } = styles[sheet.cells[0].style ?? -1] ?? {};
+			return [bold, italic, strike];
+		};
+		expect(await looks("0", "false")).toEqual([undefined, undefined, undefined]);
+		expect(await looks("1", "true")).toEqual([true, true, true]);
+	});
+
+	it("shows elapsed time in a workbook that counts days from 1904, however it says so", async () => {
+		for (const written of ["1", "true"]) {
+			const { sheets: [sheet] } = await read((workbook) => {
+				workbook.properties.date1904 = true;
+				const ws = workbook.addWorksheet("S");
+				ws.getCell("A1").value = 1.5;
+				ws.getCell("A1").numFmt = "[h]:mm";
+				ws.getCell("B1").value = 0.75;
+				ws.getCell("B1").numFmt = "[mm]:ss";
+				ws.getCell("C1").value = 1.25;
+				ws.getCell("C1").numFmt = "h:mm";
+				ws.getCell("D1").value = new Date(Date.UTC(2026, 0, 1));
+				ws.getCell("D1").numFmt = "d mmm yyyy";
+			}, {
+				patch: async (zip) => {
+					const xml = await zip.file("xl/workbook.xml")!.async("string");
+					expect(xml).toContain('date1904="1"');
+					zip.file("xl/workbook.xml", xml.replace('date1904="1"', `date1904="${written}"`));
+				},
+			});
+			expect(sheet.cells.map((cell) => cell.text)).toEqual(["36:00", "1080:00", "6:00", "1 Jan 2026"]);
+		}
 	});
 
 	it("finds a sheet whose relationship names it relative to the workbook", async () => {
