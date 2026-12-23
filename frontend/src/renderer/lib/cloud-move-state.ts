@@ -10,7 +10,8 @@ import { CloudCpError } from "./cloud-cp";
  * (nothing committed or pushed; Try again is safe), MOVE_TURNS_QUEUED when
  * messages are still queued for the session (let them run or remove them,
  * then move), and MOVE_IN_PROGRESS when agent/restart cannot abandon a move
- * whose export still runs.
+ * whose export still runs. MOVE_MULTI_REPOSITORY refuses a session of several
+ * repositories to a caller that did not say it carries them all.
  */
 const MOVE_STATE_TEXT = {
 	SESSION_MOVING: "move.sessionMoving",
@@ -18,6 +19,7 @@ const MOVE_STATE_TEXT = {
 	MOVE_AGENT_STILL_RUNNING: "move.agentStillRunning",
 	MOVE_TURNS_QUEUED: "move.turnsQueued",
 	MOVE_IN_PROGRESS: "move.inProgress",
+	MOVE_MULTI_REPOSITORY: "move.repositoriesNeedCloudUpdate",
 } as const;
 
 /**

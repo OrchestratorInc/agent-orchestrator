@@ -18,8 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
-// movedRepos are the repositories of the tests' workspace: folder to origin,
-// of different owners.
 var movedRepos = map[string]string{
 	"api":  "https://github.com/acme/api",
 	"docs": "https://github.com/acme/docs",
@@ -41,7 +39,6 @@ func (w workspaceStore) ListProjects(context.Context) ([]domain.ProjectRecord, e
 	return slices.Collect(maps.Values(w.projects)), nil
 }
 
-// computer is one machine with the workspace cloned, its worktrees real.
 type computer struct {
 	t       *testing.T
 	root    string
@@ -88,8 +85,6 @@ func moveRead(t *testing.T, path string) string {
 	return string(data)
 }
 
-// newOrigins makes one bare repository per name in movedRepos, each with a
-// commit on main.
 func newOrigins(t *testing.T) string {
 	t.Helper()
 	isolateMoveGit(t)
@@ -129,7 +124,6 @@ func newComputer(t *testing.T, origins string) *computer {
 	return c
 }
 
-// start makes a session's worktrees as the manager does and records them.
 func (c *computer) start(id domain.SessionID, branch string, reuse bool) domain.SessionRecord {
 	c.t.Helper()
 	cfg := ports.WorkspaceProjectConfig{ProjectID: "ws", SessionID: id, Kind: domain.KindWorker, Branch: branch, ReuseBranch: reuse, RootRepoPath: c.root}
@@ -185,8 +179,6 @@ func originBranch(t *testing.T, origins, repo, branch string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// makeMovedWork leaves a commit in api, uncommitted and untracked files in
-// web, and nothing in docs.
 func (c *computer) makeMovedWork() {
 	c.t.Helper()
 	moveWrite(c.t, filepath.Join(c.dir("api"), "api.txt"), "committed\n")
@@ -196,8 +188,6 @@ func (c *computer) makeMovedWork() {
 	moveWrite(c.t, filepath.Join(c.dir("web"), "new.txt"), "untracked\n")
 }
 
-// A session of three repositories goes to another computer and back again with
-// every repository's commits, uncommitted and untracked files.
 func TestMoveCarriesEveryRepositoryBothWays(t *testing.T) {
 	origins := newOrigins(t)
 	from, to := newComputer(t, origins), newComputer(t, origins)
@@ -273,8 +263,6 @@ func TestMoveCarriesEveryRepositoryBothWays(t *testing.T) {
 	}
 }
 
-// Every refusal comes before anything is committed or pushed, and names the
-// repository.
 func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		breakIt func(c *computer, origins string)
@@ -327,8 +315,6 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	}
 }
 
-// A push that fails after another went through names the repository, keeps the
-// files here, and a retry finishes the move.
 func TestMoveRetriesAfterAPushFailedHalfWay(t *testing.T) {
 	origins := newOrigins(t)
 	c := newComputer(t, origins)
@@ -364,8 +350,6 @@ func TestMoveRetriesAfterAPushFailedHalfWay(t *testing.T) {
 	}
 }
 
-// A caller that does not carry every repository is refused, and nothing is
-// pushed.
 func TestMoveOfSeveralRepositoriesRefusesAnOlderApp(t *testing.T) {
 	origins := newOrigins(t)
 	c := newComputer(t, origins)
@@ -383,8 +367,6 @@ func TestMoveOfSeveralRepositoriesRefusesAnOlderApp(t *testing.T) {
 	}
 }
 
-// An import that one repository refuses places no branch in the others, and
-// the targets list says so beforehand.
 func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	origins := newOrigins(t)
 	from, to := newComputer(t, origins), newComputer(t, origins)

@@ -54,9 +54,7 @@ func (s *Service) SetMoveNoter(n MoveNoter) { s.moveNotes = n }
 type MoveExportInput struct {
 	MoveID      string
 	SourceLabel string
-	// Repositories says the caller carries every repository of a session of
-	// several. Without it such a session is refused, so an app that would send
-	// AO Cloud only one of them never pushes any.
+	// Repositories says the caller carries every repository; a session of several is refused without it.
 	Repositories bool
 }
 
@@ -81,9 +79,7 @@ type MoveManifest struct {
 	TerminateOnPRMerge bool                   `json:"terminateOnPrMerge"`
 	AutoInjectReview   bool                   `json:"autoInjectReview"`
 	AutoInjectCI       bool                   `json:"autoInjectCI"`
-	// Repositories lists every repository of a session of several, the main one
-	// first; RepoKey, Tip and WIP repeat it. Empty for a session of one.
-	Repositories []MoveRepository `json:"repositories,omitempty"`
+	Repositories       []MoveRepository       `json:"repositories,omitempty"`
 }
 
 // MoveExport is the pushed session: what AO Cloud needs to continue it.
@@ -189,7 +185,6 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	return out, nil
 }
 
-// moveManifest is the session's settings, without where its code went.
 func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveManifest {
 	return MoveManifest{
 		SourceSessionID: rec.ID, SourceLabel: label,
@@ -215,8 +210,6 @@ func (s *Service) recordMoveStarted(ctx context.Context, id domain.SessionID, mo
 	return err
 }
 
-// errMoveNeedsRepositories refuses a session of several repositories to a
-// caller that did not say it carries them all.
 func errMoveNeedsRepositories() error {
 	return apierr.Conflict("MOVE_UNSUPPORTED_PROJECT", "This session has more than one repository. Update Orchestrator to move it.", nil)
 }
@@ -228,9 +221,7 @@ type MovePreview struct {
 	// the move creates gets; "" when it cannot be resolved.
 	DefaultBranch string
 	Changes       []sessionmove.Change
-	// Repositories lists every repository of a session of several, the main one
-	// first, each with its own changes; Changes is then empty.
-	Repositories []MovePreviewRepository
+	Repositories  []MovePreviewRepository
 	// Withheld lists the secret environment files that stay on this computer.
 	Withheld   []string
 	Transcript MoveTranscriptInfo

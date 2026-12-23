@@ -89,8 +89,6 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string) error {
 	return err
 }
 
-// placeableFrom returns the commit branch is at in repo, "" when it does not
-// exist, or why PlaceBranch cannot move it to tip.
 func placeableFrom(ctx context.Context, repo, branch, tip string) (string, error) {
 	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
 		return "", err
@@ -109,8 +107,7 @@ func placeableFrom(ctx context.Context, repo, branch, tip string) (string, error
 	return cur, nil
 }
 
-// RefuseCheckedOut returns ErrBranchCheckedOut when a worktree of repo has
-// branch checked out.
+// RefuseCheckedOut returns ErrBranchCheckedOut when a worktree of repo has branch checked out.
 func RefuseCheckedOut(ctx context.Context, repo, branch string) error {
 	ref := "refs/heads/" + branch
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {

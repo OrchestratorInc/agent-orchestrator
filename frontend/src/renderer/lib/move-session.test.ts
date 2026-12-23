@@ -94,6 +94,109 @@ describe("moveSession", () => {
 		expect(inTerminal.result.warnings).toEqual([{ kind: "interface", reason: "claude-code" }]);
 	});
 
+	describe("a session of several repositories", () => {
+		const repositories = [
+			{ repoKey: "github.com/acme/web", url: "https://github.com/acme/web", directory: "web", main: true, tip: "a".repeat(40), wip: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "api", tip: "b".repeat(40) },
+		];
+		const severalExport = ok({ ...exported, manifest: { ...exported.manifest, repositories } });
+		const input = { sessionId: "app-1", moveId: "m-several", target, repositories: true };
+		const daemonAnswers = (moved: Reply = severalExport) => ({
+			"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+			"/api/v1/sessions/{sessionId}/move/export": moved,
+			"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			"/api/v1/sessions/{sessionId}/resume-agent": ok(),
+		});
+		const complete = "/api/v1/sessions/{sessionId}/move/complete";
+		const resume = "/api/v1/sessions/{sessionId}/resume-agent";
+		const placing = (...states: unknown[]) => {
+			const getSessionStart = vi.fn(async () => {
+				const next = states.length > 1 ? states.shift() : states[0];
+				if (next instanceof Error) throw next;
+				return next;
+			});
+			const deleteSession = vi.fn(async () => ({}));
+			return Object.assign(cloud(), { getSessionStart, deleteSession });
+		};
+		const wait = async () => undefined;
+
+		it("starts in Cloud with every repository, and is archived here only once all are in place", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "starting" }, new CloudCpError("bad gateway", { status: 502 }), { state: "placed" });
+			cp.getSessionStart.mockImplementation(((start) => async () => {
+				expect(calls).not.toContain(complete);
+				return start();
+			})(cp.getSessionStart.getMockImplementation()!));
+			const source = fakeDaemon(daemonAnswers(), calls);
+			const result = await moveSession(input, { source, cloud: cp, wait });
+			expect(result).toMatchObject({ sessionId: "cloud-9" });
+			expect((source.POST as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toEqual({ moveId: "m-several", repositories: true });
+			expect(cp.createSession.mock.calls[0][1].repositories).toEqual([
+				{ url: "https://github.com/acme/web", commit: "a".repeat(40) },
+				{ url: "https://github.com/other/api", commit: "b".repeat(40) },
+			]);
+			expect(cp.getSessionStart).toHaveBeenCalledTimes(3);
+			expect(calls.at(-1)).toBe(complete);
+		});
+
+		it("drops the Cloud session and resumes the agent here when Cloud cannot place one of them", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "failed", error: { code: "repository_checkout_failed", message: "Orchestrator couldn't bring the work in other/api to this session." } });
+			const state = {};
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait, cloudRequest: state }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "import", code: "repository_checkout_failed", rolledBack: true, message: expect.stringContaining("other/api") });
+			expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
+			expect(calls.at(-1)).toBe(resume);
+			expect(calls).not.toContain(complete);
+			const again = placing({ state: "placed" });
+			await moveSession(input, { source: fakeDaemon(daemonAnswers(), []), cloud: again, wait, cloudRequest: state });
+			expect(again.createSession.mock.calls[0][2].idempotencyKey).not.toBe(cp.createSession.mock.calls[0][2].idempotencyKey);
+		});
+
+		it("keeps both copies, neither running twice, while Cloud has not said that all are in place", async () => {
+			const calls: string[] = [];
+			const cp = placing({ state: "starting" });
+			let clock = 0;
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait: async (ms) => { clock += ms; }, now: () => clock }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "import", rolledBack: false });
+			expect(cp.deleteSession).not.toHaveBeenCalled();
+			expect(calls).not.toContain(complete);
+			expect(calls).not.toContain(resume);
+		});
+
+		it.each([
+			["leaves them out", ok(exported)],
+			["does not say where one is", ok({ ...exported, manifest: { ...exported.manifest, repositories: [repositories[0], { ...repositories[1], tip: undefined }] } })],
+		])("starts nothing in Cloud when the export %s", async (_, answer) => {
+			const calls: string[] = [];
+			const cp = placing({ state: "placed" });
+			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(answer), calls), cloud: cp, wait }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "export", rolledBack: true });
+			expect(cp.createSession).not.toHaveBeenCalled();
+			expect(calls.at(-1)).toBe(resume);
+		});
+
+		it("moves only into an existing Cloud project that has exactly the same repositories", async () => {
+			const exists = async () => {
+				throw new CloudCpError("exists", { status: 409, code: "project_repository_exists" });
+			};
+			const createProject: MoveNewProject = {
+				kind: "github", repositoryKey: "github.com/acme/web", workspaceKeys: repositories.map((repo) => repo.repoKey), request: { githubRepositoryId: "1", displayName: "shop" },
+			};
+			const web = { id: "web-only", repositoryUrl: "https://github.com/acme/web", config: {} };
+			const both = { id: "both", repositoryUrl: "https://github.com/other/api", config: { repos: [{ url: "https://github.com/Acme/web.git" }] } };
+			const run = async (items: unknown[]) => {
+				const cp = Object.assign(placing({ state: "placed" }), cloud(undefined, exists, exists, async () => ({ items, page: { hasMore: false } })));
+				const outcome = await moveSession({ ...input, target: { ...target, projectId: "" }, createProject }, { source: fakeDaemon(daemonAnswers(), []), cloud: cp, wait }).catch((e: unknown) => e);
+				return { cp, outcome };
+			};
+			expect((await run([web, both])).outcome).toMatchObject({ projectId: "both" });
+			const refused = await run([web]);
+			expect(refused.outcome).toMatchObject({ step: "project", rolledBack: true });
+			expect(refused.cp.createSession).not.toHaveBeenCalled();
+		});
+	});
+
 	describe("when Orchestrator Cloud has no project for the repository", () => {
 		const appProject: MoveNewProject = { kind: "github", repositoryKey: "github.com/acme/app", request: { githubRepositoryId: "1333499888", displayName: "app" } };
 		const tokenRequest = { displayName: "app", repositoryUrl: "https://github.com/acme/app", defaultBranch: "main" };

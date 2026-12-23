@@ -8,29 +8,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// Refusals for the root folder of a workspace, which has no origin to carry
-// its content.
+// Refusals for the root folder of a workspace.
 var (
 	ErrRootChanges = errors.New("the workspace folder has uncommitted files")
 	ErrRootCommits = errors.New("the workspace folder has commits of this session")
 )
 
-// RepositoryState is one repository of a session of several, checked and not
-// yet pushed.
+// RepositoryState is one checked repository of a session of several.
 type RepositoryState struct {
-	Capture Capture
-	// Published says origin already has everything here, so the repository
-	// travels by its commit: it needs no push, whatever branch it is on.
-	Published bool
-	// WIP says the tip is a move's commit of the uncommitted work, made now or
-	// by an earlier try that was cut short.
+	Capture       Capture
+	Published     bool
 	WIP           bool
 	DefaultBranch string
 }
 
-// InspectRepository checks that a move can carry one repository's checkout,
-// writing nothing to it or to origin. One with work origin lacks must be on a
-// branch of its own that this machine may push.
+// InspectRepository checks that a move can carry a checkout, writing nothing to it or to origin.
 func InspectRepository(ctx context.Context, worktree string, exclude []string) (RepositoryState, error) {
 	if err := FetchOrigin(ctx, worktree); err != nil {
 		return RepositoryState{}, err
@@ -66,8 +58,7 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 	return st, CheckPushAccess(ctx, worktree, c)
 }
 
-// onOriginBranch reports whether a branch origin has now contains commit. A
-// tracking ref alone does not say so: it outlives a branch origin deleted.
+// onOriginBranch asks origin, as a tracking ref outlives a branch origin deleted.
 func onOriginBranch(ctx context.Context, worktree, commit string) (bool, error) {
 	out, err := runGit(ctx, worktree, nil, nil, "ls-remote", "--heads", "origin")
 	if err != nil {
@@ -92,8 +83,7 @@ func onOriginBranch(ctx context.Context, worktree, commit string) (bool, error) 
 	return false, nil
 }
 
-// OriginDefaultTip fetches origin into repo and returns its default branch
-// and that branch's commit, for a repository the session never checked out.
+// OriginDefaultTip fetches origin and returns its default branch and that branch's commit.
 func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err error) {
 	if err := FetchOrigin(ctx, repo); err != nil {
 		return "", "", err
@@ -108,9 +98,7 @@ func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err
 	return branch, tip, nil
 }
 
-// CheckWorkspaceRoot refuses a workspace's root checkout that holds work of
-// the session. Orchestrator keeps the root on this machine only, so nothing in
-// it could travel. base is the commit the session's root started from.
+// CheckWorkspaceRoot refuses a workspace root that holds work, as it has no origin to travel by.
 func CheckWorkspaceRoot(ctx context.Context, worktree, base string, exclude []string) error {
 	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
 	if err != nil {
@@ -136,8 +124,7 @@ func CheckWorkspaceRoot(ctx context.Context, worktree, base string, exclude []st
 	return nil
 }
 
-// CheckPlaceBranch says whether PlaceBranch could place branch at tip in repo,
-// which must have fetched origin already.
+// CheckPlaceBranch says whether PlaceBranch could place branch at tip; repo must be fetched.
 func CheckPlaceBranch(ctx context.Context, repo, branch, tip string) error {
 	if _, err := runGit(ctx, repo, nil, nil, "cat-file", "-e", tip+"^{commit}"); err != nil {
 		return errors.Errorf("%w: %s", ErrMissingCommit, tip)

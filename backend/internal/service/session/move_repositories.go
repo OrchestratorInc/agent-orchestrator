@@ -13,20 +13,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
-// MoveRepository is where a moved session left one of its repositories, for a
-// session of several.
+// MoveRepository is where a moved session left one of its repositories.
 type MoveRepository struct {
-	RepoKey string `json:"repoKey"`
-	URL     string `json:"url"`
-	// Directory is the folder the session had it in.
+	RepoKey   string `json:"repoKey"`
+	URL       string `json:"url"`
 	Directory string `json:"directory"`
-	// Main marks the repository the manifest's own repoKey and tip name.
-	Main bool `json:"main,omitempty"`
-	// Tip is the commit its checkout is on, which its origin has. It is empty
-	// for a repository the session never checked out.
-	Tip string `json:"tip,omitempty"`
-	// WIP says Tip is the move's commit of the uncommitted work.
-	WIP bool `json:"wip,omitempty"`
+	Main      bool   `json:"main,omitempty"`
+	Tip       string `json:"tip,omitempty"`
+	WIP       bool   `json:"wip,omitempty"`
 }
 
 // MovePreviewRepository is one repository a move of several would carry.
@@ -36,13 +30,10 @@ type MovePreviewRepository struct {
 	Directory     string
 	Main          bool
 	DefaultBranch string
-	// Changed says the move pushes its branch. One with nothing its origin
-	// lacks goes by its commit alone.
-	Changed bool
-	Changes []sessionmove.Change
+	Changed       bool
+	Changes       []sessionmove.Change
 }
 
-// workspaceRepo is one repository of a workspace project on this machine.
 type workspaceRepo struct {
 	key, url  string
 	name      string
@@ -51,7 +42,6 @@ type workspaceRepo struct {
 	exclude   []string
 }
 
-// label names the repository to the user.
 func (r workspaceRepo) label() string {
 	if id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(r.url)); err == nil {
 		return id.Namespace + "/" + id.Name
@@ -59,8 +49,6 @@ func (r workspaceRepo) label() string {
 	return r.directory
 }
 
-// workspaceRepos lists the repositories a session of the project checks out.
-// A plain folder, or one without a usable origin, is not one of them.
 func (s *Service) workspaceRepos(ctx context.Context, project domain.ProjectRecord) ([]workspaceRepo, error) {
 	rows, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -84,7 +72,6 @@ func (s *Service) workspaceRepos(ctx context.Context, project domain.ProjectReco
 	return repos, nil
 }
 
-// refuseWorkspace says why no session of a workspace project can move, or nil.
 func refuseWorkspace(project domain.ProjectRecord, repos []workspaceRepo) error {
 	if strings.TrimSpace(project.RepoOriginURL) != "" {
 		return apierr.Conflict("MOVE_WORKSPACE_ROOT", "The workspace folder is itself a repository with an origin, with other repositories inside it. Orchestrator Cloud keeps repositories next to each other, so this session cannot move.", nil)
@@ -105,10 +92,8 @@ func refuseWorkspace(project domain.ProjectRecord, repos []workspaceRepo) error 
 	return nil
 }
 
-// plannedRepo is one repository of a move to AO Cloud, checked and not pushed.
 type plannedRepo struct {
 	workspaceRepo
-	// worktree is the session's checkout, or "" when it has none.
 	worktree string
 	state    sessionmove.RepositoryState
 	tip      string
@@ -116,8 +101,6 @@ type plannedRepo struct {
 
 func (r plannedRepo) changed() bool { return r.worktree != "" && !r.state.Published }
 
-// planWorkspaceMove checks every repository of the session, changing nothing,
-// and returns them with the one branch that carries their work.
 func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]plannedRepo, string, error) {
 	repos, err := s.workspaceRepos(ctx, project)
 	if err != nil {
@@ -178,7 +161,7 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 }
 
 func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, worktree string) (plannedRepo, error) {
-	out := plannedRepo{workspaceRepo: repo, worktree: worktree}
+	out := plannedRepo{workspaceRepo: s.currentRepository(ctx, repo), worktree: worktree}
 	if worktree == "" {
 		var err error
 		out.state.DefaultBranch, out.tip, err = sessionmove.OriginDefaultTip(ctx, repo.source)
@@ -191,6 +174,21 @@ func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, worktr
 	out.state, err = sessionmove.InspectRepository(ctx, worktree, repo.exclude)
 	out.tip = out.state.Capture.Tip()
 	return out, err
+}
+
+// currentRepository follows renames, as the GitHub App knows only the current name.
+func (s *Service) currentRepository(ctx context.Context, repo workspaceRepo) workspaceRepo {
+	id, err := domain.ParseRepositoryIdentity(repo.url)
+	if err != nil || id.Host != "github.com" || s.githubRepos == nil {
+		return repo
+	}
+	current, err := s.githubRepos.ResolveGitHubRepository(ctx, id.Namespace, id.Name)
+	if err != nil || current.FullName == "" {
+		return repo
+	}
+	repo.url = "https://github.com/" + current.FullName
+	repo.key = domain.RepositoryKey(repo.url)
+	return repo
 }
 
 func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (MovePreview, error) {
@@ -211,10 +209,6 @@ func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRe
 	return out, nil
 }
 
-// exportWorkspaceMove is ExportMove for a session of several repositories. All
-// of them are checked before the first is pushed. A push that fails after
-// another went through leaves the session usable here, and a retry finds the
-// pushed ones on origin already.
 func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, label string, in MoveExportInput) (MoveExport, error) {
 	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
 	if err != nil {
@@ -260,9 +254,6 @@ func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRec
 	return out, nil
 }
 
-// moveRepositoriesNote names every repository of a moved session, where each
-// is, and which commits the move made. folders describes them in the
-// manifest's order.
 func moveRepositoriesNote(m MoveManifest, folders []string) string {
 	source := strings.TrimSpace(m.SourceLabel)
 	if source == "" {
@@ -289,9 +280,7 @@ func moveRepositoriesNote(m MoveManifest, folders []string) string {
 	return b.String()
 }
 
-// placeMovedRepositories puts every repository of a moved session on its
-// pushed commit in project, and returns the note naming them. It checks all of
-// them before it moves any branch.
+// placeMovedRepositories checks every repository before it moves any branch.
 func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, m MoveManifest) (string, error) {
 	var repos []workspaceRepo
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
@@ -346,8 +335,6 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	return moveRepositoriesNote(m, folders), nil
 }
 
-// matchRepositories finds the repository of repos each key names, in the keys'
-// order. ok is false unless both sides hold exactly the same repositories.
 func (s *Service) matchRepositories(ctx context.Context, keys []string, repos []workspaceRepo) ([]workspaceRepo, bool) {
 	if len(keys) != len(repos) {
 		return nil, false
@@ -371,8 +358,6 @@ func (s *Service) matchRepositories(ctx context.Context, keys []string, repos []
 	return out, true
 }
 
-// workspaceMoveTargets lists this machine's workspace projects with exactly
-// the repositories keys names, and whether branch could be placed in each.
 func (s *Service) workspaceMoveTargets(ctx context.Context, projects []domain.ProjectRecord, keys []string, branch string) ([]MoveTarget, error) {
 	var out []MoveTarget
 	for _, project := range projects {
@@ -414,8 +399,6 @@ func (s *Service) workspaceTargetRefusal(ctx context.Context, project domain.Pro
 	return nil
 }
 
-// releaseMovedBranches detaches every checkout of a session that moved, so
-// the archive holds none of the branches AO Cloud continues on.
 func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRecord) {
 	paths := []string{}
 	if rec.Metadata.WorkspacePath != "" {
@@ -437,7 +420,6 @@ func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRe
 	}
 }
 
-// moveRepositoryError is moveAPIError naming the repository it is about.
 func (s *Service) moveRepositoryError(ctx context.Context, repo workspaceRepo, err error) error {
 	var refusal *apierr.Error
 	if !errors.As(err, &refusal) && !errors.As(s.moveAPIError(ctx, err), &refusal) {
@@ -452,7 +434,6 @@ func (s *Service) moveRepositoryError(ctx context.Context, repo workspaceRepo, e
 	return &named
 }
 
-// maxParallelMoveRepositories bounds how many repositories a move checks at once.
 const maxParallelMoveRepositories = 4
 
 func inEachRepository(count int, work func(int)) {

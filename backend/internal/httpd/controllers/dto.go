@@ -6016,9 +6016,7 @@ type MoveChange struct {
 	Status string `json:"status" enum:"added,modified,deleted"`
 	// Untracked marks an added file git did not track, which the user may not
 	// expect the move to commit and push.
-	Untracked bool `json:"untracked,omitempty"`
-	// Repository is the folder of the repository the path is in, for a session
-	// of several.
+	Untracked  bool   `json:"untracked,omitempty"`
 	Repository string `json:"repository,omitempty"`
 }
 
@@ -6029,10 +6027,8 @@ type MoveExportRequest struct {
 	MoveID string `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
-	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
-	// Repositories says the caller carries every repository of the session.
-	// Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT.
-	Repositories bool `json:"repositories,omitempty"`
+	SourceLabel  string `json:"sourceLabel,omitempty" maxLength:"100"`
+	Repositories bool   `json:"repositories,omitempty"`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -6076,9 +6072,8 @@ type MoveTargetsQuery struct {
 // MoveTargetsResponse lists the projects here a session from Orchestrator
 // Cloud could move into.
 type MoveTargetsResponse struct {
-	Targets []MoveTargetView `json:"targets"`
-	// An older daemon reads only the first repoKey and leaves this out.
-	Repositories bool `json:"repositories,omitempty" description:"Every repoKey was taken into account."`
+	Targets      []MoveTargetView `json:"targets"`
+	Repositories bool             `json:"repositories,omitempty" description:"Every repoKey was taken into account."`
 }
 
 // MoveTargetView is one project; refusal says why the session cannot move into it.

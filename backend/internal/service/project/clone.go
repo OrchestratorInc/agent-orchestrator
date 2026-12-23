@@ -123,9 +123,6 @@ func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
 	return project, nil
 }
 
-// cloneWorkspace clones several repositories next to each other into one new
-// folder and registers it as a workspace project. A failure removes what this
-// call cloned; a checkout an earlier call left is used again.
 func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project, retErr error) {
 	name := ""
 	if in.Name != nil {
@@ -200,7 +197,6 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 	return project, nil
 }
 
-// nameCloneError says which of several repositories failed.
 func nameCloneError(repository string, err error) error {
 	var refusal *apierr.Error
 	if !errors.As(err, &refusal) {

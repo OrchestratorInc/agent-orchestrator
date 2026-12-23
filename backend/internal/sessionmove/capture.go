@@ -31,9 +31,7 @@ type CaptureOptions struct {
 	Worktree string
 	// Exclude lists repo-relative paths that stay behind as they are in HEAD,
 	// such as AO project symlinks or files the user chose not to move.
-	Exclude []string
-	// AllowDetached captures a worktree with no branch checked out, leaving
-	// Capture.Branch empty.
+	Exclude       []string
 	AllowDetached bool
 }
 
