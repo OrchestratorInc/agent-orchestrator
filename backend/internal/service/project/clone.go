@@ -106,7 +106,7 @@ func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
 	}
 	if !repoHasCommit(ctx, prepared.Path) {
 		m.cleanupPreparedCloneAfterFailure(ctx, prepared)
-		return Project{}, apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil)
+		return Project{}, errCloneEmptyRepository()
 	}
 
 	project, err := m.Add(ctx, AddInput{
@@ -136,6 +136,9 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		return Project{}, err
 	}
 	root := filepath.Join(parent, name)
+	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
+	m.workspaceCloneMu.Lock()
+	defer m.workspaceCloneMu.Unlock()
 	expected := map[string]bool{".git": true, ".gitignore": true}
 	destinations := make([]CloneDestination, 0, len(in.WorkspaceRemoteURLs)+1)
 	for _, remoteURL := range append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...) {
@@ -150,10 +153,14 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		if destination.Exists && !destination.CanUseExisting {
 			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "Another folder is already at "+destination.Path+".", map[string]any{"path": destination.Path})
 		}
+		if destination.CanUseExisting && !repoHasCommit(ctx, destination.Path) {
+			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
+		}
 		expected[folder] = true
 		destinations = append(destinations, destination)
 	}
 	entries, err := os.ReadDir(root)
+	createsRoot := errors.Is(err, os.ErrNotExist)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Project{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", map[string]any{"path": root})
 	}
@@ -171,7 +178,9 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		for _, clone := range prepared {
 			m.cleanupPreparedCloneAfterFailure(ctx, clone)
 		}
-		_ = os.Remove(root)
+		if createsRoot {
+			_ = os.Remove(root)
+		}
 	}()
 	for _, destination := range destinations {
 		if destination.CanUseExisting {
@@ -184,7 +193,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		}
 		prepared = append(prepared, clone)
 		if !repoHasCommit(ctx, clone.Path) {
-			return Project{}, nameCloneError(folder, apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil))
+			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
 		}
 	}
 	project, err := m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
@@ -195,6 +204,10 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		removeClonePreparationMarker(clone.Path)
 	}
 	return project, nil
+}
+
+func errCloneEmptyRepository() error {
+	return apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil)
 }
 
 func nameCloneError(repository string, err error) error {

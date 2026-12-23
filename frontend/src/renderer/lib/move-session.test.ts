@@ -159,6 +159,8 @@ describe("moveSession", () => {
 			let clock = 0;
 			const error = await moveSession(input, { source: fakeDaemon(daemonAnswers(), calls), cloud: cp, wait: async (ms) => { clock += ms; }, now: () => clock }).catch((e: unknown) => e);
 			expect(error).toMatchObject({ step: "import", rolledBack: false });
+			const [, , options] = cp.getSessionStart.mock.calls[0] as unknown as [string, string, { signal: AbortSignal }];
+			expect(options.signal).toBeInstanceOf(AbortSignal);
 			expect(cp.deleteSession).not.toHaveBeenCalled();
 			expect(calls).not.toContain(complete);
 			expect(calls).not.toContain(resume);
@@ -507,7 +509,7 @@ describe("moveSession", () => {
 		await moveSession({ sessionId: "app-1", moveId: "m-2", target }, { source, cloud: cp, onCreate });
 		expect(order).toEqual(["saved", "create"]);
 		expect(onCreate).toHaveBeenCalledWith({
-			request: cp.createSession.mock.calls[0][1], key: "m-2", pushed: { branch: "feat/move", tip: "abc", wip: true },
+			request: cp.createSession.mock.calls[0][1], key: "m-2", pushed: { branch: "feat/move", tip: "abc", wip: true }, agentWasRunning: true,
 		});
 	});
 

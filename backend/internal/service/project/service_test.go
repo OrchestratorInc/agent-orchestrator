@@ -336,6 +336,15 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
 		t.Fatalf("a failed clone left %v, %v", entries, err)
 	}
+	if err := os.Mkdir(filepath.Join(parent, "shop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Clone(ctx, in); err == nil {
+		t.Fatal("cloned without web")
+	}
+	if _, err := os.Stat(filepath.Join(parent, "shop")); err != nil {
+		t.Fatalf("a failed clone removed the folder that was already there: %v", err)
+	}
 
 	gitRepoWithCommit(t, filepath.Join(sources, "web"))
 	proj, err := m.Clone(ctx, in)

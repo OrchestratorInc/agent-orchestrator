@@ -113,7 +113,8 @@ type Service struct {
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
 	// subsequent mutation must be atomic from the perspective of concurrent callers.
-	addMu sync.Mutex
+	addMu            sync.Mutex
+	workspaceCloneMu sync.Mutex
 }
 
 const maxDisplayNameLen = 100

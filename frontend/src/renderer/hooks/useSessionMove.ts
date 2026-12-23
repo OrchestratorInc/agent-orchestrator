@@ -121,7 +121,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, createUnsettled: true }
+				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, agentWasRunning: saved.agentWasRunning, createUnsettled: true }
 				: session.moveStarted
 					? { key: crypto.randomUUID() }
 					: {},
@@ -347,9 +347,9 @@ export function useSessionMove(session: WorkspaceSession) {
 					cloudRequest,
 					sourceErrorText,
 					...(hostLabel ? { noAnswerText: t("move.hostNoAnswer", { host: hostLabel }) } : {}),
-					onCreate: ({ request, key, pushed, artifacts }) => {
+					onCreate: ({ request, key, pushed, artifacts, agentWasRunning }) => {
 						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, artifacts, projectId: createdProject.current, accountId: userId,
+							moveId, orgId: target.orgId, request, key, pushed, artifacts, agentWasRunning, projectId: createdProject.current, accountId: userId,
 						});
 					},
 					...(carriesTranscript

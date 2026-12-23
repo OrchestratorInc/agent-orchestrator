@@ -233,6 +233,7 @@ export interface UnsettledMove {
 	pushed?: MovePushed;
 	/** The artifact files that stay on this computer. */
 	artifacts?: MoveArtifacts;
+	agentWasRunning?: boolean;
 	/** A Cloud project this move created. */
 	projectId?: string;
 	/** The Orchestrator Cloud account that made the move. */

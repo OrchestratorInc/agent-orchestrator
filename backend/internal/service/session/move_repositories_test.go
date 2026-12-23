@@ -290,6 +290,10 @@ func TestMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 		"files beside the repositories": {func(c *computer, _ string) {
 			moveWrite(c.t, filepath.Join(c.dir(""), "plan.md"), "plan\n")
 		}, "MOVE_WORKSPACE_ROOT_CHANGES", "plan.md"},
+		"work in a repository the project no longer has": {func(c *computer, _ string) {
+			c.repos = slices.DeleteFunc(slices.Clone(c.repos), func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == "web" })
+			c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
+		}, "MOVE_REPOSITORY_REMOVED", "web has work"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			origins := newOrigins(t)
@@ -404,6 +408,17 @@ func TestImportMoveOfSeveralRepositoriesIsAllOrNothing(t *testing.T) {
 	}
 	if out, err := exec.Command("git", "-C", filepath.Join(to.root, "api"), "rev-parse", "-q", "--verify", "refs/heads/"+movedBranch).Output(); err == nil {
 		t.Fatalf("api's branch was placed at %s", out)
+	}
+	neverCheckedOut := out.Manifest
+	neverCheckedOut.Repositories = slices.Clone(out.Manifest.Repositories)
+	for i, repo := range neverCheckedOut.Repositories {
+		if strings.HasSuffix(repo.RepoKey, "/web") {
+			neverCheckedOut.Repositories[i].Tip = ""
+		}
+	}
+	_, err = to.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-3", Manifest: neverCheckedOut})
+	if got := moveRefusal(t, err); got.Code != "MOVE_BRANCH_DIVERGED" || !strings.HasPrefix(got.Message, "other/web: ") {
+		t.Fatalf("a repository without a tip, on another local branch: refusal %s %q", got.Code, got.Message)
 	}
 	if to.fc.spawnCalls != 0 {
 		t.Fatal("the session was started")

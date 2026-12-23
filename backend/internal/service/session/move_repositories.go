@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -129,6 +131,16 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		return nil, "", s.moveAPIError(ctx, err)
 	}
 
+	left := maps.Clone(worktrees)
+	for _, repo := range repos {
+		delete(left, repo.name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(left)) {
+		if err := refuseLeftBehind(ctx, name, left[name]); err != nil {
+			return nil, "", err
+		}
+	}
+
 	planned := make([]plannedRepo, len(repos))
 	failures := make([]error, len(repos))
 	inEachRepository(len(repos), func(i int) {
@@ -158,6 +170,17 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		return nil, "", s.moveAPIError(ctx, sessionmove.ErrDetachedHead)
 	}
 	return planned, branch, nil
+}
+
+// refuseLeftBehind refuses a checkout with work whose repository the project no longer has.
+func refuseLeftBehind(ctx context.Context, name, worktree string) error {
+	if _, err := os.Stat(worktree); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if state, err := sessionmove.InspectRepository(ctx, worktree, nil); err == nil && state.Published {
+		return nil
+	}
+	return apierr.Conflict("MOVE_REPOSITORY_REMOVED", name+" has work in this session, but the project no longer has that repository. Add it back to the project, then try again.", nil)
 }
 
 func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, worktree string) (plannedRepo, error) {
@@ -306,17 +329,17 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	if err := sessionmove.RefuseCheckedOut(ctx, project.Path, m.Branch); err != nil {
 		return "", s.moveAPIError(ctx, err)
 	}
-	failures := make([]error, len(matched))
+	failures, tips := make([]error, len(matched)), make([]string, len(matched))
 	inEachRepository(len(matched), func(i int) {
-		source, tip := matched[i].source, m.Repositories[i].Tip
-		if failures[i] = sessionmove.FetchOrigin(ctx, source); failures[i] != nil {
-			return
+		source := matched[i].source
+		if tips[i] = m.Repositories[i].Tip; tips[i] == "" {
+			_, tips[i], failures[i] = sessionmove.OriginDefaultTip(ctx, source)
+		} else {
+			failures[i] = sessionmove.FetchOrigin(ctx, source)
 		}
-		if tip == "" {
-			failures[i] = sessionmove.RefuseCheckedOut(ctx, source, m.Branch)
-			return
+		if failures[i] == nil {
+			failures[i] = sessionmove.CheckPlaceBranch(ctx, source, m.Branch, tips[i])
 		}
-		failures[i] = sessionmove.CheckPlaceBranch(ctx, source, m.Branch, tip)
 	})
 	for i, err := range failures {
 		if err != nil {
@@ -325,10 +348,8 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	}
 	folders := make([]string, 0, len(matched))
 	for i, repo := range matched {
-		if tip := m.Repositories[i].Tip; tip != "" {
-			if err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tip); err != nil {
-				return "", s.moveRepositoryError(ctx, repo, err)
-			}
+		if err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i]); err != nil {
+			return "", s.moveRepositoryError(ctx, repo, err)
 		}
 		folders = append(folders, fmt.Sprintf("%s (folder %s)", repo.label(), repo.directory))
 	}
