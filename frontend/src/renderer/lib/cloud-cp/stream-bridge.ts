@@ -336,6 +336,8 @@ export interface SubscribeOrgSessionEventsBridgedOptions {
 	onEvent: (event: CloudCpOrgSessionsEvent) => void;
 	/** Invoked once the control plane accepted the stream, before any event. */
 	onOpen?: () => void;
+	/** Invoked whenever bytes arrive, keepalives included: a stream silent for long is dead. */
+	onActivity?: () => void;
 	/**
 	 * Setup or mid-stream failure; a control plane without the route reports 404
 	 * or 501 here, and one that cannot take another stream 429 with retryAfterMs.
@@ -351,7 +353,7 @@ export interface SubscribeOrgSessionEventsBridgedOptions {
  * stream ends; failures go to onError.
  */
 export async function subscribeOrgSessionEventsBridged(options: SubscribeOrgSessionEventsBridgedOptions): Promise<void> {
-	const { baseUrl, orgId, onEvent, onOpen, onError, signal } = options;
+	const { baseUrl, orgId, onEvent, onOpen, onActivity, onError, signal } = options;
 	const bridge = options.bridge ?? aoBridge.cloudCp;
 	if (isAborted(signal)) return;
 	const fail = (error: CloudCpError): void => { if (!isAborted(signal)) onError?.(error); };
@@ -380,15 +382,17 @@ export async function subscribeOrgSessionEventsBridged(options: SubscribeOrgSess
 				fail(new CloudCpError("The session list stream sent an event without a version.", { status: 200 }));
 				return;
 			}
-			onEvent(event);
+			// A subscriber that throws loses this event, not the ones after it nor the stream's end.
+			try { onEvent(event); } catch (error) { fail(new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error })); }
 		}
 		unsubscribe = bridge.onStreamEvent(streamId, (event) => {
 			if (settled) return;
-			if (event.type === "chunk") { for (const frame of parser.push(event.data)) deliver(frame); return; }
+			if (event.type === "chunk") { onActivity?.(); for (const frame of parser.push(event.data)) deliver(frame); return; }
 			if (event.type === "end") { for (const frame of parser.flush()) deliver(frame); finish(); return; }
 			fail(new CloudCpError(event.message, { status: 0 })); finish();
 		});
+		// Before onOpen, which may abort: the stream is then closed, not left open unheard.
+		signal?.addEventListener("abort", abort, { once: true });
 		onOpen?.();
-		if (signal !== undefined) signal.addEventListener("abort", abort, { once: true });
 	});
 }

@@ -1328,7 +1328,7 @@ describe("refreshCloudSessionLifecycle", () => {
 
 describe("seedCreatedFreestyleSession", () => {
 	const created = (sandboxProvider: string) => ({ id: "s-new", projectId: "p1", sandboxProvider }) as unknown as CloudCpSession;
-	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1"];
+	const listKey = [...cloudSessionsQueryKey, "https://cp", "org-1", "user-1"];
 	const lookupKey = ["cloud-session", "https://cp", "org-1", "s-new"];
 
 	it.each(["freestyle", "boat"])("seeds a %s session's lookup but never an unloaded list", (provider) => {

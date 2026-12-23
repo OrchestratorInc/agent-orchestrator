@@ -1,10 +1,14 @@
 // One `/orgs/{orgId}/session-events` stream per Cloud organization, shared by
 // every view of the organization's session list. The list is read when the
 // stream says it changed, not on a timer, and at most once every few seconds
-// however often it changes. While the stream is down, or the control plane has
-// no such stream or cannot take another one now, the list is read on a slow
-// timer instead; a refused stream waits as long as the control plane asks
-// (Retry-After) before trying again. While the app is shown but nobody touched
+// however often it changes. Until the stream delivers its first event, while
+// it is down, and while the control plane cannot take another one, the list is
+// read on a slow timer instead. A control plane that has no such stream has its
+// list read every few seconds, as the app did before there was one, and so has
+// the data that follows the list. A stream that sends nothing for a while, not
+// even a keepalive, is taken for dead and opened again. After any failure no
+// view, window or return opens a stream sooner than the backoff, or than the
+// control plane asked (Retry-After). While the app is shown but nobody touched
 // the computer for a while (idle), the stream stays and the list is read at
 // most once a minute. While nobody can see the app
 // (away) nothing is read: the stream closes after a while, and the list is
@@ -31,6 +35,17 @@ export const SESSION_LIST_EVENT_READ_GAP_MS = 3_000;
 export const SESSION_LIST_IDLE_EVENT_READ_GAP_MS = 60_000;
 /** The fallback read never comes sooner than this while idle. */
 export const SESSION_LIST_IDLE_POLL_MIN_MS = 120_000;
+/**
+ * How often the list is read from a control plane that has no stream: what the
+ * app did before there was one, active or idle, so nothing shows later than it
+ * did. A hint slower than SESSION_LIST_POLL_DEFAULT_SECONDS still slows it.
+ */
+export const SESSION_LIST_NO_STREAM_POLL_MS = 5_000;
+/** How long an open stream may go without a byte before it counts as dead: three of the control plane's 15 s keepalives. */
+export const SESSION_LIST_STREAM_STALL_MS = 45_000;
+/** On coming back (from sleep, a locked screen or a hidden window), a stream quiet for longer than one keepalive is opened again. */
+export const SESSION_LIST_STREAM_RETURN_QUIET_MS = 20_000;
+const STALL_CHECK_MS = 5_000;
 /** How long nobody may see the app before its stream closes. */
 export const SESSION_LIST_AWAY_CLOSE_MS = 5 * 60_000;
 /** How long a control plane without the stream is read on the timer before the stream is tried again. */
@@ -59,13 +74,19 @@ const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
 export function sessionListPollMs(hintSeconds: number | undefined, starting: boolean, random: () => number = Math.random): number {
 	const base = Math.min(Math.max(hintSeconds ?? SESSION_LIST_POLL_DEFAULT_SECONDS, SESSION_LIST_POLL_MIN_SECONDS), SESSION_LIST_POLL_MAX_SECONDS);
 	const seconds = starting && base <= SESSION_LIST_POLL_DEFAULT_SECONDS ? SESSION_LIST_POLL_MIN_SECONDS : base;
-	const jitter = 0.8 + Math.min(Math.max(random(), 0), 1) * 0.4;
-	return Math.round(seconds * 1000 * jitter);
+	return jittered(seconds * 1000, random);
+}
+
+/** `ms` +-20%. */
+function jittered(ms: number, random: () => number = Math.random): number {
+	return Math.round(ms * (0.8 + Math.min(Math.max(random(), 0), 1) * 0.4));
 }
 
 export interface OrgSessionsTarget {
 	baseUrl: string;
 	orgId: string;
+	/** Whose list it is: two people in one organization can see different sessions. */
+	userId: string;
 }
 
 export interface OrgSessionsReader {
@@ -79,9 +100,11 @@ export interface OrgSessionsFollower {
 	 * beginOrgSessionsRead) of the newest change the hub knows of: a version
 	 * the stream sent, or a change by time alone that came due. A follower
 	 * whose newest read began before it reads again; one that began after it
-	 * already shows the change.
+	 * already shows the change. `announced` is false while the control plane has
+	 * no stream to announce changes: then every read of the list offers this,
+	 * whether or not something changed.
 	 */
-	read: (changedBy: number) => Promise<unknown>;
+	read: (changedBy: number, announced: boolean) => Promise<unknown>;
 }
 
 export interface OrgSessionsReadFacts {
@@ -99,10 +122,27 @@ type Timer = ReturnType<typeof setTimeout>;
 
 interface Stream {
 	controller: AbortController;
-	/** The clock when the stream opened. */
+	/** The clock when the control plane accepted the stream. */
 	openedAt?: number;
+	/** Date.now() of the last byte, a keepalive included, or of the accept. */
+	activeAt: number;
+	/** An event arrived: until then the stream keeps nothing current (a proxy may be holding it back). */
 	received: boolean;
+	watchdog?: ReturnType<typeof setInterval>;
 	error?: CloudCpError;
+}
+
+/**
+ * What is known of the control plane's stream for one list. It outlives the
+ * hub, so a view that mounts later does not open a refused stream early.
+ */
+interface StreamHistory {
+	/** Connects in a row that ended before an event arrived. */
+	failures: number;
+	/** Date.now() before which no stream is opened, set by every failure. */
+	notBefore: number;
+	/** The control plane last answered that it has no such stream. */
+	missing: boolean;
 }
 
 interface Hub {
@@ -114,10 +154,7 @@ interface Hub {
 	readers: Set<OrgSessionsReader>;
 	level: PresenceLevel;
 	stream?: Stream;
-	/** Connects in a row that ended before a frame arrived. */
-	failures: number;
-	/** Until when (Date.now()) the control plane is taken to have no stream. */
-	unsupportedUntil: number;
+	history: StreamHistory;
 	reconnectTimer?: Timer;
 	pollTimer?: Timer;
 	/** The read that follows the stream's newest version once the gap since the last read has passed. */
@@ -158,11 +195,12 @@ let clock = 0;
 const tick = (): number => ++clock;
 const hubs = new Map<string, Hub>();
 const lastReads = new Map<string, LastRead>();
+const histories = new Map<string, StreamHistory>();
 /** By hub key: what is offered a read after each read of that list (followOrgSessions). */
 const followers = new Map<string, Set<OrgSessionsFollower>>();
 
 function hubKey(target: OrgSessionsTarget): string {
-	return `${target.baseUrl.replace(/\/+$/, "")}|${target.orgId}`;
+	return `${target.baseUrl.replace(/\/+$/, "")}|${target.orgId}|${target.userId}`;
 }
 
 function clear(timer: Timer | undefined): undefined {
@@ -170,8 +208,9 @@ function clear(timer: Timer | undefined): undefined {
 	return undefined;
 }
 
+/** Whether the stream keeps the list current: it is up and has delivered an event. */
 function streamOpen(hub: Hub): boolean {
-	return hub.stream?.openedAt !== undefined;
+	return hub.stream?.received === true;
 }
 
 /**
@@ -180,20 +219,27 @@ function streamOpen(hub: Hub): boolean {
  * the stream's changes reach followers at the list's pace: at most one read
  * per gap, none while away.
  */
-function readFollowers(hub: Hub, changedBy: number): void {
-	for (const follower of [...(followers.get(hub.key) ?? [])]) void follower.read(changedBy).catch(() => undefined);
+function readFollowers(hub: Hub, changedBy: number, announced = true): void {
+	for (const follower of [...(followers.get(hub.key) ?? [])]) void follower.read(changedBy, announced).catch(() => undefined);
+}
+
+/** How long until the next fallback read, at the level someone is present now. */
+function fallbackPollMs(hub: Hub): number {
+	const last = lastReads.get(hub.key);
+	const slowed = (last?.hintSeconds ?? 0) > SESSION_LIST_POLL_DEFAULT_SECONDS;
+	if (hub.history.missing && !slowed) return jittered(SESSION_LIST_NO_STREAM_POLL_MS);
+	const ms = sessionListPollMs(last?.hintSeconds, last?.starting ?? false);
+	return hub.level === "idle" ? Math.max(ms, SESSION_LIST_IDLE_POLL_MIN_MS) : ms;
 }
 
 /** Arms the fallback read while someone can see the app and the stream does not keep the list current. */
 function schedulePoll(hub: Hub): void {
 	hub.pollTimer = clear(hub.pollTimer);
 	if (hub.level === "away" || hub.readers.size === 0 || (streamOpen(hub) && !hub.behind && !hub.clockDue)) return;
-	const last = lastReads.get(hub.key);
-	const ms = sessionListPollMs(last?.hintSeconds, last?.starting ?? false);
 	hub.pollTimer = setTimeout(() => {
 		hub.pollTimer = undefined;
 		read(hub);
-	}, hub.level === "idle" ? Math.max(ms, SESSION_LIST_IDLE_POLL_MIN_MS) : ms);
+	}, fallbackPollMs(hub));
 }
 
 /**
@@ -298,12 +344,13 @@ function connect(hub: Hub): void {
 	hub.reconnectTimer = clear(hub.reconnectTimer);
 	if (hub.stream || hub.level === "away" || hub.readers.size === 0) return;
 	if (hub.pollTimer === undefined) schedulePoll(hub);
-	const wait = hub.unsupportedUntil - Date.now();
+	// Never longer than the longest wait a failure sets, should the computer's clock be set back.
+	const wait = Math.min(hub.history.notBefore - Date.now(), SESSION_LIST_STREAM_RETRY_MS * (1 + SESSION_LIST_STREAM_RETRY_AFTER_JITTER));
 	if (wait > 0) {
 		hub.reconnectTimer = setTimeout(() => connect(hub), wait);
 		return;
 	}
-	const stream: Stream = { controller: new AbortController(), received: false };
+	const stream: Stream = { controller: new AbortController(), activeAt: Date.now(), received: false };
 	hub.stream = stream;
 	void subscribeOrgSessionEventsBridged({
 		baseUrl: hub.target.baseUrl,
@@ -311,8 +358,17 @@ function connect(hub: Hub): void {
 		bridge: hub.bridge,
 		signal: stream.controller.signal,
 		onOpen: () => {
+			if (hub.stream !== stream) return;
 			stream.openedAt = tick();
-			schedulePoll(hub);
+			stream.activeAt = Date.now();
+			hub.history.missing = false;
+			// A connection dropped silently (sleep, network change), or held back by a proxy, never ends on its own.
+			stream.watchdog = setInterval(() => {
+				if (Date.now() - stream.activeAt >= SESSION_LIST_STREAM_STALL_MS) ended(hub, stream);
+			}, STALL_CHECK_MS);
+		},
+		onActivity: () => {
+			stream.activeAt = Date.now();
 		},
 		onEvent: (event) => {
 			if (hub.stream === stream) onVersion(hub, stream, event.version);
@@ -320,31 +376,46 @@ function connect(hub: Hub): void {
 		onError: (error) => {
 			stream.error = error;
 		},
-	}).then(() => {
-		if (hub.stream !== stream) return;
-		hub.stream = undefined;
-		stream.controller.abort();
-		const status = stream.error?.status;
-		let delay: number;
-		if (status !== undefined && UNSUPPORTED_STATUSES.has(status)) {
-			hub.failures = 0;
-			hub.unsupportedUntil = Date.now() + SESSION_LIST_STREAM_RETRY_MS;
-			delay = SESSION_LIST_STREAM_RETRY_MS;
-		} else {
-			hub.failures = stream.received ? 1 : hub.failures + 1;
-			delay = Math.max(computeSseRetryDelayMs(hub.failures), retryAfterDelayMs(stream.error?.retryAfterMs));
-		}
-		// Keep a timer already counting: reconnects may fail more often than it fires.
-		if (hub.pollTimer === undefined) schedulePoll(hub);
-		hub.reconnectTimer = setTimeout(() => connect(hub), delay);
-	});
+	}).then(() => ended(hub, stream));
+}
+
+/** The stream ended, was refused, or went silent: says when the next one may open, and opens it then. */
+function ended(hub: Hub, stream: Stream): void {
+	if (hub.stream !== stream) return;
+	dropStream(hub);
+	const { history } = hub;
+	const status = stream.error?.status;
+	const wasMissing = history.missing;
+	let delay: number;
+	if (status !== undefined && UNSUPPORTED_STATUSES.has(status)) {
+		history.failures = 0;
+		history.missing = true;
+		delay = SESSION_LIST_STREAM_RETRY_MS;
+	} else {
+		// Refused for now: there is a stream to come back to. Without a
+		// Retry-After it was this window's own limit, which says nothing of the control plane.
+		if (status === 429 && stream.error?.retryAfterMs !== undefined) history.missing = false;
+		history.failures = stream.received ? 1 : history.failures + 1;
+		delay = Math.max(computeSseRetryDelayMs(history.failures), retryAfterDelayMs(stream.error?.retryAfterMs));
+	}
+	history.notBefore = Date.now() + delay;
+	// Keep a timer already counting, unless its pace changed: reconnects may fail more often than it fires.
+	if (hub.pollTimer === undefined || history.missing !== wasMissing) schedulePoll(hub);
+	connect(hub);
+}
+
+/** Closes the stream, if one is open or opening, without counting it as a failure. */
+function dropStream(hub: Hub): void {
+	const stream = hub.stream;
+	if (!stream) return;
+	hub.stream = undefined;
+	if (stream.watchdog !== undefined) clearInterval(stream.watchdog);
+	stream.controller.abort();
 }
 
 function closeStream(hub: Hub): void {
 	hub.reconnectTimer = clear(hub.reconnectTimer);
-	const stream = hub.stream;
-	hub.stream = undefined;
-	stream?.controller.abort();
+	dropStream(hub);
 }
 
 function onPresence(hub: Hub): void {
@@ -365,6 +436,9 @@ function onPresence(hub: Hub): void {
 	}
 	if (hub.readers.size === 0) return;
 	if (wasAway) {
+		// The computer may have slept or changed networks meanwhile: a connection
+		// that missed a keepalive is not trusted, and its replacement is no failure.
+		if (hub.stream?.openedAt !== undefined && Date.now() - hub.stream.activeAt > SESSION_LIST_STREAM_RETURN_QUIET_MS) dropStream(hub);
 		connect(hub);
 		read(hub);
 		return;
@@ -372,6 +446,15 @@ function onPresence(hub: Hub): void {
 	// Between active and idle the stream stays; the pending reads take the new pace.
 	follow(hub);
 	if (!hub.reading) schedulePoll(hub);
+}
+
+function historyOf(key: string): StreamHistory {
+	let history = histories.get(key);
+	if (!history) {
+		history = { failures: 0, notBefore: 0, missing: false };
+		histories.set(key, history);
+	}
+	return history;
 }
 
 function teardown(hub: Hub): void {
@@ -409,8 +492,7 @@ export function subscribeOrgSessions(
 			stopPresence: () => undefined,
 			readers: new Set(),
 			level: presence.level(),
-			failures: 0,
-			unsupportedUntil: 0,
+			history: historyOf(key),
 			seenAt: 0,
 			behind: false,
 			clockDue: false,
@@ -479,6 +561,11 @@ export function noteOrgSessionsRead(target: OrgSessionsTarget, facts: OrgSession
 	if (newest) armClock(hub);
 	// The fallback timer counts from the newest read, whoever made it.
 	if (!hub.reading) schedulePoll(hub);
+	// Without a stream nothing says what changed: what follows the list is read with it, as it was before there was one.
+	if (hub.history.missing) {
+		readFollowers(hub, facts.token, false);
+		return;
+	}
 	// A follower read that starts now shows every change seen so far, even one
 	// that came after this read of the list began: while the list changes every
 	// second, no read of it catches up with the newest version.
@@ -510,7 +597,7 @@ export function followOrgSessions(target: OrgSessionsTarget, follower: OrgSessio
 	};
 }
 
-/** Whether the organization's session list stream is open, so the cached list is current. */
+/** Whether the organization's session list stream is up and delivering, so the cached list is current. */
 export function orgSessionsStreamOpen(target: OrgSessionsTarget): boolean {
 	const hub = hubs.get(hubKey(target));
 	return hub !== undefined && streamOpen(hub);
@@ -520,5 +607,6 @@ export function orgSessionsStreamOpen(target: OrgSessionsTarget): boolean {
 export function resetOrgSessionsHubsForTests(): void {
 	for (const hub of [...hubs.values()]) teardown(hub);
 	lastReads.clear();
+	histories.clear();
 	followers.clear();
 }

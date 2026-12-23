@@ -3281,7 +3281,7 @@ describe("TaskComposer Cloud model catalog", () => {
 
 	it("opens a Cloud task on the model its agent's newest Cloud session ran", async () => {
 		const queryClient = cloudFixture("claude-code");
-		queryClient.setQueryData(["cloud-sessions", h.cloudBaseUrl, h.cloudOrgId], [
+		queryClient.setQueryData(["cloud-sessions", h.cloudBaseUrl, h.cloudOrgId, h.cloudUserId], [
 			{ id: "s-old", harness: "claude-code", model: "claude-opus-test", createdAt: "2026-01-01T00:00:00Z" },
 			{ id: "s-new", harness: "claude-code", model: "claude-sonnet-test", createdAt: "2026-02-01T00:00:00Z" },
 			{ id: "s-codex", harness: "codex", model: "gpt-5", createdAt: "2026-03-01T00:00:00Z" },
@@ -4213,7 +4213,7 @@ describe("TaskComposer Cloud orchestrator model", () => {
 
 	/** The project's sessions as the sidebar's poll left them: its running orchestrator, and any others. */
 	function seedSessions(queryClient: QueryClient, orchestrator: Record<string, unknown> = {}, others: Array<Record<string, unknown>> = []) {
-		queryClient.setQueryData(["cloud-sessions", h.cloudBaseUrl, h.cloudOrgId], [orchestratorSession(orchestrator), ...others]);
+		queryClient.setQueryData(["cloud-sessions", h.cloudBaseUrl, h.cloudOrgId, h.cloudUserId], [orchestratorSession(orchestrator), ...others]);
 	}
 
 	/** The orchestrator's Chat, open elsewhere in this window, following its live state; returns how to send that state. */

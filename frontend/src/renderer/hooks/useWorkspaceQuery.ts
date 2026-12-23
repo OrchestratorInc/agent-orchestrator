@@ -735,7 +735,8 @@ export function forgetLinkedCloudProjects(): void {
 
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
 	if (!startsInPlace(session.sandboxProvider)) return;
-	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
+	// The list is kept per person: this reaches the one that is loaded.
+	queryClient.setQueriesData<CloudCpSession[]>({ queryKey: [...cloudSessionsQueryKey, baseUrl, orgId] }, (current) =>
 		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
 	// An unloaded list stays unloaded; the view's own lookup of this session starts in place.
 	queryClient.setQueryData<CloudCpSession | undefined>(["cloud-session", baseUrl, orgId, session.id], (current) => current ?? session);
@@ -1029,17 +1030,19 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 	const follows = enabled && options.subscribed !== false;
 	useEffect(() => {
 		if (!follows || orgId === undefined) return;
-		const queryKey = [...cloudSessionsQueryKey, baseUrl, orgId];
+		const queryKey = [...cloudSessionsQueryKey, baseUrl, orgId, userId];
 		// A read under way is joined, not restarted: the hub reads again if it started too early.
-		return subscribeOrgSessions({ baseUrl, orgId }, { read: () => queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false }) });
-	}, [follows, baseUrl, orgId, queryClient]);
+		return subscribeOrgSessions({ baseUrl, orgId, userId }, { read: () => queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false }) });
+	}, [follows, baseUrl, orgId, userId, queryClient]);
 	const list = useQuery({
-		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
+		// Per person: two people in one organization can see different sessions, and
+		// one may sign in without the other signing out.
+		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? "", userId],
 		enabled,
 		subscribed: options.subscribed,
 		retry: 1,
-		// While the stream is open the cached list is current, so a view that mounts reads nothing.
-		staleTime: () => (orgId !== undefined && orgSessionsStreamOpen({ baseUrl, orgId }) ? Infinity : CLOUD_SESSION_LIST_STALE_MS),
+		// While the stream delivers the cached list is current, so a view that mounts reads nothing.
+		staleTime: () => (orgId !== undefined && orgSessionsStreamOpen({ baseUrl, orgId, userId }) ? Infinity : CLOUD_SESSION_LIST_STALE_MS),
 		queryFn: async (): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();
@@ -1058,7 +1061,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 				throw new CloudCpError("The control plane answered an unconditional session list read with 304.", { status: 304 });
 			}
 			const now = Date.now();
-			noteOrgSessionsRead({ baseUrl, orgId }, {
+			noteOrgSessionsRead({ baseUrl, orgId, userId }, {
 				token,
 				pollIntervalSeconds: response.pollIntervalSeconds,
 				listChangesInSeconds: response.listChangesInSeconds,
@@ -1410,7 +1413,8 @@ export function useCloudSessionQuery(
 		// moves on its own. Every 5 s only while the session starts or wakes,
 		// which the person waits on; 30 s otherwise, as a fallback: while it
 		// polls, it is also read after each read of the organization's list
-		// that came after a change (useFollowOrgSessions below).
+		// that came after a change, or after every one from a control plane
+		// that cannot say what changed (useFollowOrgSessions below).
 		refetchInterval: (query) => {
 			const session = query.state.data;
 			if (!poll || query.state.status === "error" || session?.isTerminated) return cloudPoll(query, false);

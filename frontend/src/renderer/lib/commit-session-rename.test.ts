@@ -150,7 +150,7 @@ describe("renaming without a query cache", () => {
 describe("renaming a Cloud session", () => {
 	const cloud = { orgId: "org-1" };
 	const target = { id: "c-1", title: "Old", cloud };
-	const listKey = [...cloudSessionsQueryKey, "https://cp.test", "org-1"];
+	const listKey = [...cloudSessionsQueryKey, "https://cp.test", "org-1", "user-1"];
 	const lookupKey = ["cloud-session", "https://cp.test", "org-1", "c-1"];
 	const sessions = [{ id: "c-1", displayName: "Old" }, { id: "c-2", displayName: "Other" }] as CloudCpSession[];
 	const cloudClient = () => {

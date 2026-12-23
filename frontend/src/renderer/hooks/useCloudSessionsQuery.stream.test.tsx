@@ -78,14 +78,16 @@ vi.mock("./useCloudCp", async () => {
 	const client = createCloudCpClient({ baseUrl: "https://cp.test", getToken: async () => "token", fetchImpl });
 	return { useCloudCp: () => ({ client, ready: true, baseUrl: "https://cp.test", userId: cp.userId }) };
 });
-vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cp.orgId }, ready: true }) }));
+// An empty orgId stands for a /me that has not answered yet.
+vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: cp.orgId === "" ? undefined : { id: cp.orgId }, ready: true }) }));
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 
 // The organization's session-events stream: "up" sends the version on
-// connect and then whatever a test sends; "missing" is a control plane
+// connect, a keepalive every 15 s as the control plane does, and then whatever
+// a test sends; "missing" is a control plane
 // without the route (404), "older" an older one (501); "failing" answers 503;
 // "busy" cannot take another stream (429 with Retry-After).
 const stream = {
@@ -94,13 +96,21 @@ const stream = {
 	retryAfterSeconds: 300,
 	/** How long after connecting the control plane sends the current version. */
 	connectDelayMs: 0,
+	/** No byte gets through an accepted stream: a dead connection, or a proxy that holds the response back. */
+	quiet: false,
 	opens: 0,
 	closes: 0,
 	listener: undefined as ((event: CloudCpStreamEvent) => void) | undefined,
 };
 
+const KEEPALIVE_MS = 15 * SECOND;
+
+function chunk(data: string): void {
+	if (!stream.quiet) stream.listener?.({ type: "chunk", data });
+}
+
 function send(version: string): void {
-	stream.listener?.({ type: "chunk", data: `id: ${version}\nevent: sessions\ndata: {"version":"${version}"}\n\n` });
+	chunk(`id: ${version}\nevent: sessions\ndata: {"version":"${version}"}\n\n`);
 }
 
 let presenceListener: ((presence: PresenceLevel) => void) | undefined;
@@ -170,6 +180,7 @@ beforeEach(() => {
 	stream.mode = "up";
 	stream.retryAfterSeconds = 300;
 	stream.connectDelayMs = 0;
+	stream.quiet = false;
 	stream.opens = 0;
 	stream.closes = 0;
 	stream.listener = undefined;
@@ -185,7 +196,9 @@ beforeEach(() => {
 		stream.listener = listener;
 		// The control plane sends the current version on connect.
 		setTimeout(() => send(`v${cp.version}`), stream.connectDelayMs);
+		const keepalive = setInterval(() => chunk(": keepalive\n\n"), KEEPALIVE_MS);
 		return () => {
+			clearInterval(keepalive);
 			if (stream.listener === listener) stream.listener = undefined;
 		};
 	});
@@ -220,8 +233,9 @@ describe("the cloud session list follows the organization's stream", () => {
 		// The first read, then one conditional read for the version the stream
 		// opened with, 3 s after the first began.
 		expect(cp.reads).toEqual([null, 'W/"v1"']);
+		// Keepalives alone keep a stream with nothing to say open.
 		expect(await readsDuring(HOUR)).toBe(0);
-		expect(stream.opens).toBe(1);
+		expect([stream.opens, stream.closes]).toEqual([1, 0]);
 	});
 
 	it("reads once per change, conditionally, and shows the change within a second", async () => {
@@ -364,6 +378,24 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(cp.reads[before]).toBeNull();
 	});
 
+	it.each([500, 3 * SECOND])("gives another person who signs in to the same organization without a sign-out their own list and stream (/me takes %i ms)", async (meMs) => {
+		const view = await mount();
+		expect(view.result.current.data?.map((item) => item.id)).toEqual(["s-1"]);
+		const orgId = cp.orgId;
+		// Nothing changed in the organization, so its stream says nothing.
+		cp.userId = "u-2";
+		cp.items = [session("s-of-u-2")];
+		cp.orgId = "";
+		view.rerender();
+		await advance(meMs);
+		cp.orgId = orgId;
+		view.rerender();
+		expect(view.result.current.data).toBeUndefined();
+		await advance(10 * SECOND);
+		expect(view.result.current.data?.map((item) => item.id)).toEqual(["s-of-u-2"]);
+		expect([stream.opens, stream.closes]).toEqual([2, 1]);
+	});
+
 	it("closes the stream and reads nothing more once no view of the list is left, as after signing out", async () => {
 		const view = await mount();
 		expect(stream.opens).toBe(1);
@@ -405,24 +437,135 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(cp.reads.slice(-3)).toEqual(['W/"v1"', 'W/"v1"', 'W/"v1"']);
 	});
 
-	it("reads every 60 s from a control plane without the stream, and tries the stream again every 30 minutes", async () => {
-		stream.mode = "missing";
+	// The pace the app had before there was a stream, so a control plane that
+	// does not have it yet shows changes no later than it did.
+	it.each([
+		["without the stream (404)", "missing", "active"],
+		["without the stream (404), while idle", "missing", "idle"],
+		["that is older (501)", "older", "active"],
+	] as const)("reads every 5 s from a control plane %s, and tries the stream again every 30 minutes", async (_what, mode, presence) => {
+		stream.mode = mode;
 		await mount();
+		presenceListener?.(presence);
 		expect(stream.opens).toBe(1);
 		const reads = await readsDuring(HOUR);
-		expect(reads).toBeGreaterThanOrEqual(59);
-		expect(reads).toBeLessThanOrEqual(60);
+		// Each read takes 100 ms before the next 5 s start.
+		expect(reads).toBeGreaterThanOrEqual(700);
+		expect(reads).toBeLessThanOrEqual(710);
 		expect(stream.opens).toBe(3);
 	});
 
-	it("reads every 60 s from an older control plane that answers 501, and tries the stream again every 30 minutes", async () => {
-		stream.mode = "older";
+	it("keeps the slow timer when the stream fails for another reason, or the control plane asks for slower than 60 s", async () => {
+		stream.mode = "missing";
+		cp.hint = "120";
 		await mount();
-		expect(stream.opens).toBe(1);
+		await advance(2 * MINUTE);
+		const reads = await readsDuring(HOUR);
+		expect(reads).toBeGreaterThanOrEqual(29);
+		expect(reads).toBeLessThanOrEqual(30);
+	});
+
+	it("reads on the timer while an accepted stream delivers nothing, and opens it again with backoff", async () => {
+		// A proxy that holds the response back until it ends.
+		stream.quiet = true;
+		const { result } = await mount();
+		cp.version = 2;
+		cp.items = [session("s-1"), session("s-2")];
+		await advance(MINUTE);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-1", "s-2"]);
+		const opens = stream.opens;
 		const reads = await readsDuring(HOUR);
 		expect(reads).toBeGreaterThanOrEqual(59);
 		expect(reads).toBeLessThanOrEqual(60);
+		// 45 to 50 s of silence, then up to a minute of backoff.
+		expect(stream.opens - opens).toBeGreaterThanOrEqual(30);
+		expect(stream.opens - opens).toBeLessThanOrEqual(50);
+		expect(stream.closes).toBe(stream.opens - 1);
+	});
+
+	it("opens a stream that went silent again, and shows what changed meanwhile", async () => {
+		const { result } = await mount();
+		await advance(6 * SECOND);
+		// The network changes a second after a keepalive: nothing arrives any more, and nothing says so.
+		stream.quiet = true;
+		cp.version = 2;
+		cp.items = [session("s-2")];
+		await advance(40 * SECOND);
+		expect([stream.opens, stream.closes]).toEqual([1, 0]);
+		await advance(5 * SECOND);
+		expect(stream.closes).toBe(1);
+		stream.quiet = false;
+		await advance(8 * SECOND);
+		expect(stream.opens).toBe(2);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-2"]);
+		expect(await readsDuring(HOUR)).toBe(0);
+		expect([stream.opens, stream.closes]).toEqual([2, 1]);
+	});
+
+	it("opens a new stream on return from sleep, and keeps the one that is alive on return from a hidden window", async () => {
+		const { result } = await mount();
+		setHidden(true);
+		await advance(2 * MINUTE);
+		setHidden(false);
+		await advance(10 * SECOND);
+		expect([stream.opens, stream.closes]).toEqual([1, 0]);
+
+		// Asleep: no timer runs and no byte arrives while the clock moves on.
+		presenceListener?.("away");
+		vi.setSystemTime(Date.now() + HOUR);
+		cp.version = 2;
+		cp.items = [session("s-2")];
+		presenceListener?.("active");
+		await advance(SECOND);
+		expect([stream.opens, stream.closes]).toEqual([2, 1]);
+		expect(result.current.data?.map((item) => item.id)).toEqual(["s-2"]);
+	});
+
+	it.each([
+		["refused with Retry-After", "busy", 5 * MINUTE],
+		["the control plane does not have", "missing", 30 * MINUTE],
+	] as const)("opens a stream %s no sooner for a new view, a shown window or a return", async (_what, mode, wait) => {
+		stream.mode = mode;
+		const views = [await mount()];
+		const refusedAt = Date.now() - 10 * SECOND;
+		for (let i = 0; i < 5; i++) {
+			views.push(renderHook(() => useCloudSessionsQuery(), { wrapper }));
+			setHidden(true);
+			await advance(SECOND);
+			setHidden(false);
+			await advance(SECOND);
+			presenceListener?.("away");
+			await advance(SECOND);
+			presenceListener?.("active");
+			await advance(SECOND);
+		}
+		expect(stream.opens).toBe(1);
+		// Nor for a view that opens after the last one closed.
+		for (const view of views) view.unmount();
+		await advance(5 * SECOND);
+		renderHook(() => useCloudSessionsQuery(), { wrapper });
+		await advance(refusedAt + wait - Date.now() - SECOND);
+		expect(stream.opens).toBe(1);
+		await advance(MINUTE);
+		expect(stream.opens).toBe(2);
+	});
+
+	it("keeps the backoff of a stream that fails when views mount and the window is shown", async () => {
+		stream.mode = "failing";
+		// Failures 0, 3.75 and 11.25 s in; the next open is due 26.25 s in.
+		await mount();
+		await advance(2 * SECOND);
 		expect(stream.opens).toBe(3);
+		for (let i = 0; i < 5; i++) {
+			renderHook(() => useCloudSessionsQuery(), { wrapper });
+			setHidden(true);
+			await advance(SECOND);
+			setHidden(false);
+			await advance(SECOND);
+		}
+		expect(stream.opens).toBe(3);
+		await advance(5 * SECOND);
+		expect(stream.opens).toBe(4);
 	});
 
 	it("reads every 60 s while the control plane cannot take another stream, and opens it again only after Retry-After", async () => {
@@ -495,8 +638,8 @@ describe("the cloud session list follows the organization's stream", () => {
 		["120", 120],
 		["5", 15],
 		["3600", 600],
-	])("honors a poll hint of %s s as %i s while there is no stream", async (hint, seconds) => {
-		stream.mode = "missing";
+	])("honors a poll hint of %s s as %i s while the stream is down", async (hint, seconds) => {
+		stream.mode = "failing";
 		cp.hint = hint;
 		await mount();
 		await advance(10 * MINUTE);
@@ -507,8 +650,8 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(reads).toBeLessThanOrEqual(Math.ceil(expected));
 	});
 
-	it("reads every 15 s while a session is starting and there is no stream", async () => {
-		stream.mode = "missing";
+	it("reads every 15 s while a session is starting and the stream is down", async () => {
+		stream.mode = "failing";
 		cp.items = [session("s-1", { observedState: "provisioning", runtimeConnected: false })];
 		await mount();
 		const reads = await readsDuring(10 * MINUTE);
@@ -545,8 +688,8 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(await readsDuring(SECOND)).toBe(1);
 	});
 
-	it("reads every 120 s while idle without a stream, even while a session is starting", async () => {
-		stream.mode = "missing";
+	it("reads every 120 s while idle and the stream is down, even while a session is starting", async () => {
+		stream.mode = "failing";
 		cp.items = [session("s-1", { observedState: "provisioning", runtimeConnected: false })];
 		await mount();
 		presenceListener?.("idle");
@@ -722,6 +865,20 @@ describe("reads that follow the list", () => {
 		// Its first event names the version that read already had.
 		await advance(2500);
 		expect(counts(at)).toEqual([1, 1, 1]);
+	});
+
+	it("reads them with every read of the list from a control plane without the stream", async () => {
+		stream.mode = "missing";
+		await mountFollowers();
+		const at = Date.now();
+		await advance(MINUTE);
+		const [list, lookups, children] = counts(at);
+		expect(list).toBeGreaterThanOrEqual(11);
+		expect(list).toBeLessThanOrEqual(12);
+		// The last list read's followers may still be due.
+		expect(lookups).toBeGreaterThanOrEqual(list - 1);
+		expect(lookups).toBeLessThanOrEqual(list + 1);
+		expect(children).toBe(lookups);
 	});
 
 	it("leaves a session the list shows to the list", async () => {

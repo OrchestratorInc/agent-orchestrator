@@ -15,14 +15,14 @@ describe("renameCloudSession", () => {
 		const queryClient = new QueryClient();
 		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
 		const cached = [{ id: "s-1", displayName: "Old" }];
-		queryClient.setQueryData(["cloud-sessions", "https://cp.test", "org-1"], cached);
+		queryClient.setQueryData(["cloud-sessions", "https://cp.test", "org-1", "user-1"], cached);
 		h.renameSession.mockResolvedValue({ session: { id: "s-1", displayName: "New name" } });
 
 		await expect(renameCloudSession(queryClient, { id: "s-1", cloud: { orgId: "org-1" } }, "New name")).resolves.toBe("New name");
 
 		expect(h.renameSession).toHaveBeenCalledWith("org-1", "s-1", "New name");
 		// An older answer must not overwrite a newer rename, so showing it is commitSessionRename's job.
-		expect(queryClient.getQueryData(["cloud-sessions", "https://cp.test", "org-1"])).toBe(cached);
+		expect(queryClient.getQueryData(["cloud-sessions", "https://cp.test", "org-1", "user-1"])).toBe(cached);
 	});
 
 	it("refuses without a configured control plane", async () => {

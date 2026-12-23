@@ -4048,7 +4048,9 @@ paths:
         page it already has on a 304. X-AO-Poll-Interval is the number of
         seconds the control plane suggests between two reads by a client
         that is not following streamOrgSessionEvents; clients clamp it to
-        [15, 600] and read every 60 seconds when it is absent.
+        [15, 600] and read every 60 seconds when it is absent. A client may
+        read more often from a control plane that has no such stream, unless
+        this asks for more than 60 seconds.
         X-AO-List-Changes-In is the number of seconds until something in the
         list changes by time passing alone, such as a session that reads as
         silent once its worker has been gone a while, a hold that resets or
@@ -4195,8 +4197,10 @@ paths:
         reads the list after every event, after each reconnect and when
         X-AO-List-Changes-In comes due misses no change, and ignores events
         with any other name. A control plane that does not stream answers
-        404 (an older one may answer 501); a client then reads the list
-        every X-AO-Poll-Interval seconds instead. One that cannot take
+        404 (an older one may answer 501); a client then reads the list on
+        a timer instead (see X-AO-Poll-Interval on listSessions). A client
+        may take a stream that sends nothing for 45 seconds, not even a
+        keepalive, for dead and connect again. One that cannot take
         another stream now answers 429 with Retry-After; a client reads the
         list every X-AO-Poll-Interval seconds until then and connects again
         after it.
@@ -4211,7 +4215,7 @@ paths:
           description: >-
             This control plane does not stream session events, so it answers
             as for a route it does not have: 404 without an error envelope.
-            A client reads the list every X-AO-Poll-Interval seconds instead.
+            A client reads the list on a timer instead.
         "429":
           description: >-
             The caller holds as many session event streams as it may, or the

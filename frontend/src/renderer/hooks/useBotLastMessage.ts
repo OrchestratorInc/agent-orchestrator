@@ -112,8 +112,9 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 		},
 	});
 	// A message in a Cloud chat moves the organization's session list version,
-	// so until someone writes, it is read again as soon as the list is.
-	useFollowOrgSessions(baseUrl, cloudOrgId, queryKey, Boolean(cloudOrgId && homeSessionId) && lastMessage.data === null);
+	// so until someone writes, it is read again as soon as the list is. Without
+	// that announcement, the session's own updatedAt below says it.
+	useFollowOrgSessions(baseUrl, cloudOrgId, queryKey, Boolean(cloudOrgId && homeSessionId) && lastMessage.data === null, { announcedOnly: true });
 	// Then the list says when this chat moved (the session's own updatedAt), and
 	// only that reads it: a change to another session does not.
 	const hash = hashKey(queryKey);

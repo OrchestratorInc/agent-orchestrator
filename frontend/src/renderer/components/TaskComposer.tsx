@@ -860,6 +860,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudOrchestrator = useCloudOrchestratorModel({
 		baseUrl: cloudBaseUrl,
 		orgId: cloudOrg?.id,
+		userId: cloudUserId,
 		projectId,
 		// A standalone agent has no orchestrator to start beside.
 		enabled: isCloudProject && !isCloudStandalone,
@@ -1082,7 +1083,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const catalogUsesModes = modelCatalog?.selectionMode === "mode";
 	// The model this user ran most recently. Cloud reports no last use per
 	// model; the newest Cloud session of this agent that named one stands in.
-	const cloudSessions = queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloudBaseUrl, cloudOrg?.id ?? ""]);
+	const cloudSessions = queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloudBaseUrl, cloudOrg?.id ?? "", cloudUserId]);
 	// Only a model the control plane's catalog lists is picked for a Cloud task:
 	// this computer's models, listed for an older control plane, are suggestions.
 	const cloudPicksAllowed = !isCloudProject || cloudCatalog !== undefined;

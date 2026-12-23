@@ -98,6 +98,49 @@ describe("the organization's session list stream", () => {
 		expect(received).toEqual([{ version: "v1" }, { version: "v2", sessionIds: ["s-1"] }]);
 	});
 
+	it("goes on, and ends, after a subscriber throws on an event", async () => {
+		const bridge = fakeBridge();
+		const received: string[] = [];
+		const onError = vi.fn();
+		const done = subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test", orgId: "o", bridge, onError, onEvent: (next) => {
+			received.push(next.version);
+			throw new Error("boom");
+		} });
+		await vi.waitFor(() => expect(bridge.onStreamEvent).toHaveBeenCalled());
+		const frame = (version: string) => `event: sessions\ndata: {"version":"${version}"}\n\n`;
+		bridge.emit({ type: "chunk", data: frame("v1") + frame("v2") });
+		// The last frame has no blank line after it: the end delivers it.
+		bridge.emit({ type: "chunk", data: frame("v3").trimEnd() });
+		bridge.emit({ type: "end" });
+		await done;
+		expect(received).toEqual(["v1", "v2", "v3"]);
+		expect(onError).toHaveBeenCalledTimes(3);
+		expect(onError).toHaveBeenLastCalledWith(expect.objectContaining({ message: "boom" }));
+	});
+
+	it("closes the stream when the subscriber aborts as it opens", async () => {
+		const bridge = fakeBridge();
+		const controller = new AbortController();
+		const onEvent = vi.fn();
+		const done = subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test", orgId: "o", bridge, signal: controller.signal, onOpen: () => controller.abort(), onEvent });
+		await done;
+		expect(bridge.closeStream).toHaveBeenCalledWith("stream-1");
+		bridge.emit({ type: "chunk", data: 'event: sessions\ndata: {"version":"v1"}\n\n' });
+		expect(onEvent).not.toHaveBeenCalled();
+	});
+
+	it("says when bytes arrive, a keepalive included", async () => {
+		const bridge = fakeBridge();
+		const onActivity = vi.fn();
+		const onEvent = vi.fn();
+		const done = subscribeOrgSessionEventsBridged({ baseUrl: "https://cp.test", orgId: "o", bridge, onActivity, onEvent });
+		await vi.waitFor(() => expect(bridge.onStreamEvent).toHaveBeenCalled());
+		bridge.emit({ type: "chunk", data: ": keepalive\n\n" });
+		expect([onActivity.mock.calls.length, onEvent.mock.calls.length]).toEqual([1, 0]);
+		bridge.emit({ type: "end" });
+		await done;
+	});
+
 	it("reports a control plane without the route through onError", async () => {
 		const bridge = fakeBridge();
 		bridge.openStream = vi.fn(async () => { throw new Error("CLOUD_CP_STREAM_ERROR 404 not found"); });
