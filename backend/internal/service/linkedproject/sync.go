@@ -225,8 +225,17 @@ func (s *Service) apply(ctx context.Context, links []domain.ProjectLink, request
 			s.onCards()
 		}
 	}
+	gone := map[domain.ProjectID]bool{}
 	for id := range known {
-		if !linked[id] {
+		gone[id] = !linked[id]
+	}
+	for _, p := range answer.Projects {
+		if gone[p.LocalProjectID] && p.Status != linkOK && p.Status != linkGone {
+			gone[p.LocalProjectID], linked[p.LocalProjectID] = false, true
+		}
+	}
+	for id := range gone {
+		if gone[id] {
 			if err := s.d.Store.DeleteProjectLink(ctx, id); err != nil {
 				return nil, err
 			}

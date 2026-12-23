@@ -120,6 +120,67 @@ func TestUnlinkedProjectsLoseTheirCards(t *testing.T) {
 	}
 }
 
+func TestAProblemInAOCloudKeepsTheLink(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}}
+	a.mustSync()
+	for name, fail := range map[string]func(){
+		"refused": func() { a.cloud.err = apierr.Conflict("HOST_KEY_REQUIRED", "no host key", nil) },
+		"broken":  func() { a.cloud.err = errors.New("control plane returned 500") },
+		"off":     func() { a.cloud.err = ErrUnsupported },
+	} {
+		fail()
+		if _, _, err := a.sync(context.Background(), false); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		requireEqual(t, name+": sessions elsewhere", a.elsewhere("web"), []string{"s1 on Cloud"})
+	}
+	a.cloud.err = nil
+	a.cloud.status = "busy"
+	a.mustSync()
+	requireEqual(t, "a status this app does not know: sessions elsewhere", a.elsewhere("web"), []string{"s1 on Cloud"})
+	a.ProjectChanged("web")
+	requireEqual(t, "changes still count", len(a.changed), 1)
+	a.cloud.status = linkGone
+	a.mustSync()
+	requireEqual(t, "once the link is gone", a.elsewhere("web"), []string{})
+}
+
+func TestANudgeDuringASyncIsNotLost(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	a.d.Now = time.Now
+	synced, release := make(chan struct{}), make(chan struct{})
+	a.cloud.during = func() {
+		synced <- struct{}{}
+		<-release
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	close(ready)
+	done := a.Start(ctx, ready)
+	next := func(what string) {
+		t.Helper()
+		select {
+		case <-synced:
+			release <- struct{}{}
+		case <-time.After(10 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	<-synced
+	a.Nudge()
+	a.Nudge()
+	release <- struct{}{}
+	next("the list was not sent")
+	next("a nudge that came during a sync was lost")
+	cancel()
+	<-done
+}
+
 func TestLinkToAProjectThisComputerDoesNotHaveIsReported(t *testing.T) {
 	c, _ := newCloud(t)
 	a := c.computer("h_a", "web")

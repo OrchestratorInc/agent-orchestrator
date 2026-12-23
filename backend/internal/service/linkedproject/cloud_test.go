@@ -57,6 +57,9 @@ type at struct {
 	off      bool
 	err      error
 	loseNext bool
+	// status is answered instead of ok, and during runs inside each request.
+	status   string
+	during   func()
 	requests []SyncInput
 	bytes    []int
 }
@@ -71,6 +74,9 @@ func (c *at) Sync(_ context.Context, in SyncInput) (SyncAnswer, error) {
 	c.requests, c.bytes = append(c.requests, in), append(c.bytes, len(body))
 	if len(in.Projects) > 20 {
 		c.t.Errorf("a request names %d projects", len(in.Projects))
+	}
+	if c.during != nil {
+		c.during()
 	}
 	if c.err != nil {
 		return SyncAnswer{}, c.err
@@ -104,7 +110,7 @@ func (c *at) Sync(_ context.Context, in SyncInput) (SyncAnswer, error) {
 			}
 		}
 		answer := ProjectAnswer{
-			LocalProjectID: local, Status: linkOK, OrgID: "org", ProjectID: name, Revision: mine.revision,
+			LocalProjectID: local, Status: cmp.Or(c.status, linkOK), OrgID: "org", ProjectID: name, Revision: mine.revision,
 			Messages: slices.Clone(mine.inbox), Sessions: slices.Clone(project.cards),
 		}
 		if answer.Sessions == nil {

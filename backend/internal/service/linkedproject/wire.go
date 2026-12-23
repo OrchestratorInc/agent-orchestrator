@@ -76,7 +76,11 @@ type ProjectAnswer struct {
 	Messages []Message            `json:"messages"`
 }
 
-const linkOK = "ok"
+const (
+	linkOK = "ok"
+	// linkGone is the only status that ends a link.
+	linkGone = "not_linked"
+)
 
 // Message is a message waiting for a session on this computer.
 type Message struct {

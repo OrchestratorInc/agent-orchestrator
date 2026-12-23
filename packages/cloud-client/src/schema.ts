@@ -5689,8 +5689,9 @@ export interface paths {
          *     waits for that computer's next sync, at most 24 hours. The receiver
          *     sees who sent it. It is a message from an agent, so it never counts as
          *     the person's approval. When a message sent `from` a session is refused
-         *     or expires, that session gets a message back that says so. Always
-         *     needs the host signature.
+         *     or expires, that session gets a message back that says so, or that it
+         *     may have arrived when the computer fetched it and never confirmed it.
+         *     Always needs the host signature.
          *      */
         post: operations["sendRemoteHostProjectMessage"];
         delete?: never;
@@ -14897,7 +14898,7 @@ export interface operations {
             403: components["responses"]["Error"];
             /** @description The caller's account does not list this computer, or there is no such project. */
             404: components["responses"]["Error"];
-            /** @description `LOCAL_PROJECT_LINKED`: that local project is linked to another Cloud project. `COMPUTER_ALREADY_LINKED`: this project is linked to another local project on that computer. `HOST_KEY_REQUIRED`: the computer's listing has no host key; link the computer to the account again. */
+            /** @description `LOCAL_PROJECT_LINKED`: that local project is linked to another Cloud project. `COMPUTER_ALREADY_LINKED`: this project is linked to another local project on that computer. `HOST_KEY_REQUIRED`: the computer's listing has no host key; link the computer to the account again. `COMPUTER_LINK_LIMIT`: the computer is linked to 100 projects already. */
             409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -23276,7 +23277,7 @@ export interface operations {
             403: components["responses"]["Error"];
             /** @description The local project is not linked, or the project has no such session there. `PROJECT_COMPUTERS_DISABLED` as for syncRemoteHostProjects. */
             404: components["responses"]["Error"];
-            /** @description `SESSION_ENDED`: the session ended. `HOST_KEY_REQUIRED`: the listing has no host key. */
+            /** @description `SESSION_ENDED`: the session ended. `HOST_KEY_REQUIRED`: the listing has no host key. `COMPUTER_INBOX_FULL`: 200 messages wait for the receiving computer already; the same key can be sent again once there is room. */
             409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
