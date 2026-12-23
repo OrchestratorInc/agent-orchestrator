@@ -284,14 +284,18 @@ export function clearPreviousAccount(id: string): Promise<void> {
 
 type Attempt = { state: string; verifier: string; url: string; createdAt: number; cancelled?: true };
 
-async function readAttempts(now = Date.now()): Promise<Attempt[]> {
+async function storedAttempts(now = Date.now()): Promise<Attempt[]> {
+	const raw = await SecureStore.getItemAsync(ATTEMPTS_KEY);
 	try {
-		const raw = await SecureStore.getItemAsync(ATTEMPTS_KEY);
 		const attempts = raw ? JSON.parse(raw) as Attempt[] : [];
 		return Array.isArray(attempts) ? attempts.filter((item) => item?.state && item.verifier && now - item.createdAt < ATTEMPT_TTL_MS) : [];
 	} catch {
 		return [];
 	}
+}
+
+function readAttempts(): Promise<Attempt[]> {
+	return storedAttempts().catch(() => []);
 }
 
 /** Attempts whose callback may still sign in: not cancelled. */
@@ -482,7 +486,10 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	let match: Attempt | "cancelled" | undefined;
 	try {
 		match = await mutateCredentials(async () => {
-			const known = (await readAttempts()).find((attempt) => attempt.state === attemptState);
+			const attempts = await storedAttempts().catch((cause: unknown) => {
+				throw new AoError("ACCOUNT_SIGN_IN_UNREAD", "Couldn't read your saved sign-in. Try again.", { cause });
+			});
+			const known = attempts.find((attempt) => attempt.state === attemptState);
 			// A cancelled attempt's callback is its own: it does nothing, to it or to a newer sign-in.
 			if (known?.cancelled) return "cancelled" as const;
 			// Consumed together: one sign-in per callback, and no second one from a duplicate.
@@ -492,7 +499,7 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	} catch (error) {
 		// The attempt couldn't be read or consumed (the keystore refused): the
 		// sign-in it belongs to says so, rather than waiting on with nothing to show.
-		if (owns()) await failSignIn(error);
+		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: error instanceof AoError && error.code === "ACCOUNT_SIGN_IN_UNREAD" });
 		return null;
 	}
 	if (!owns() || match === "cancelled") return null;

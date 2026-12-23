@@ -523,6 +523,24 @@ it("says a sign-in failed when its matched attempt can't be consumed", async () 
 	expect(exchanges).toHaveLength(0);
 });
 
+it("says a cold start's sign-in failed when its attempt can't be read, and keeps the attempt", async () => {
+	const first = await load();
+	void first.account.signInToAccount();
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	const stored = secure.get("ao.account.signInAttempts")!;
+
+	vi.resetModules();
+	const { account, redirectSystemPath } = await load();
+	const { getItemAsync } = await import("expo-secure-store");
+	vi.mocked(getItemAsync).mockRejectedValueOnce(new Error("Keystore unavailable"));
+	redirectSystemPath({ path: callback(state), initial: true });
+	await flush();
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed" });
+	expect(secure.get("ao.account.signInAttempts")).toBe(stored);
+	expect(exchanges).toHaveLength(0);
+});
+
 // ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
 
 // Taking an attempt back up (Sign in after a cancel, or Continue) starts its
