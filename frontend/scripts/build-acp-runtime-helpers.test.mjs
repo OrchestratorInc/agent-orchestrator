@@ -1046,7 +1046,7 @@ describe("bundled Node runtime pin", () => {
 
 		const runtimePin = runtimeScript.match(/const NODE_VERSION = "(\d+\.\d+\.\d+)";/)?.[1];
 		const bootstrapPin = bootstrapScript.match(/^\s*node_version=(\d+\.\d+\.\d+)$/m)?.[1];
-		const workflowPin = frontendWorkflow.match(/bootstrap-self-hosted\.sh\.\r?\n\s*node-version:\s*(\d+\.\d+\.\d+)/)?.[1];
+		const workflowPin = frontendWorkflow.match(/bootstrap-self-hosted\.sh\.\r?\n\s*node-version:\s*(\S+)/)?.[1];
 
 		expect(runtimePin).toMatch(/^22\.\d+\.\d+$/);
 		expect(bootstrapPin).toBe(runtimePin);
