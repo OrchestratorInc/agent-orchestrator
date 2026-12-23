@@ -21,7 +21,7 @@ export function ToolSignInRequests({ orgId, projectId, sessionId, version }: { o
 		refetchInterval: REQUESTS_REFRESH_MS,
 		queryFn: ({ signal }) => client.listToolSignInRequests(orgId, sessionId, { signal }),
 	});
-	const seenVersion = useRef(version);
+	const seenVersion = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (seenVersion.current === version) return;
 		seenVersion.current = version;

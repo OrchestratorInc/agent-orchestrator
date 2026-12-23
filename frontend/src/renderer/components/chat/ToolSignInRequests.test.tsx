@@ -78,14 +78,19 @@ describe("an agent's request to sign in to a tool", () => {
 		expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
 	});
 
-	it("goes once someone else answers the last request", async () => {
+	it("is read again on opening the chat, and goes once someone else answers the last one", async () => {
 		asks(request());
 		const client = new QueryClient();
 		const at = (version?: string) => <QueryClientProvider client={client}><ToolSignInRequests orgId="org" projectId="project" sessionId="s" version={version} /></QueryClientProvider>;
 		const view = render(at("1"));
 		expect(await screen.findByTestId("tool-sign-in-request")).toBeInTheDocument();
+		asks(request({ tool: "stripe" }));
+		view.unmount();
+		client.setQueryDefaults(["cloud-tool-sign-in-requests"], { staleTime: Infinity });
+		const again = render(at("1"));
+		expect(await screen.findByText(/Stripe/)).toBeInTheDocument();
 		asks();
-		view.rerender(at());
+		again.rerender(at());
 		await waitFor(() => expect(screen.queryByTestId("tool-sign-in-request")).not.toBeInTheDocument());
 	});
 
