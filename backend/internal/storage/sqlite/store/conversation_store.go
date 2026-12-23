@@ -3071,16 +3071,22 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 	}, nil
 }
 
-// ClearQueuedTurnProviderSwitch drops the switch a queued message waited for, once it has run.
-func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error {
+// SetQueuedComposerSwitch updates waiting human messages without changing explicit context resets.
+func (s *Store) SetQueuedComposerSwitch(ctx context.Context, conversationID, pick string) (int64, error) {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
-		ID: turnID, ConversationID: conversationID,
-	}); err != nil {
-		return errors.Errorf("clear provider switch of queued turn %s: %w", turnID, err)
-	}
-	return nil
+	return q.SetQueuedComposerSwitch(ctx, gen.SetQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
+}
+
+// ReleaseQueuedComposerSwitch releases messages sharing the completed switch.
+func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID, pick string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	return q.ReleaseQueuedComposerSwitch(ctx, gen.ReleaseQueuedComposerSwitchParams{
+		ConversationID: conversationID, ProviderSwitchJson: pick,
+	})
 }
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
@@ -3413,7 +3419,7 @@ func (s *Store) CompleteQueuedTurnPromotion(
 	})
 }
 
-// CancelQueuedTurns closes out everything queued at or before cutoff.
+// CancelQueuedTurns stops work through the cutoff, preserving a switch away from a named harness.
 //
 // They settle as interrupted rather than failed: nothing went wrong, the user
 // stopped the agent, and a message that was never dispatched did not fail. The
@@ -3422,6 +3428,7 @@ func (s *Store) CancelQueuedTurns(
 	ctx context.Context,
 	conversationID string,
 	cutoff, now time.Time,
+	harness domain.AgentHarness,
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -3429,6 +3436,7 @@ func (s *Store) CancelQueuedTurns(
 		CompletedAt:    sql.NullTime{Time: now, Valid: true},
 		ConversationID: conversationID,
 		RequestedAt:    cutoff,
+		CurrentHarness: string(harness),
 	}); err != nil {
 		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}

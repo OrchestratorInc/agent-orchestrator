@@ -94,12 +94,18 @@ function replyQuote(author: string, body: string): string {
 	return `${quoted}\n\n@${author} `;
 }
 
+const githubAppIds = new Map([
+	["github-actions", 15368],
+	["github-advanced-security", 57789],
+	["orchestrator-inc", 4562411],
+]);
+
 /** A GitHub login's avatar, or its first letter when the picture can't load. */
 export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boolean; size?: "sm" | "md" | "lg" }) {
 	const [failed, setFailed] = useState(false);
 	const login = name.replace(/\[bot\]$/, "");
-	// GitHub Actions has no profile picture under its login.
-	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
+	const appId = githubAppIds.get(login);
+	const src = appId ? `https://avatars.githubusercontent.com/in/${appId}?s=40&v=4` : `https://github.com/${login}.png?size=40`;
 	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-caption" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
 		// oxlint-disable-next-line ao/no-uppercase-labels -- a single-letter avatar initial, not a label

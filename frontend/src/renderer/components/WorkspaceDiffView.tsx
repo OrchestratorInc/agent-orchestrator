@@ -75,7 +75,7 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
 	// A range's last line only where there is one: other keys stay as they were saved.
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? "", ...(target.endLine != null ? [target.endLine] : [])].join("\u0000");
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? "", ...(target.endLine != null ? [target.endLine] : []), ...(target.elementPath ? [target.elementPath] : [])].join("\u0000");
 }
 
 /** A box on part of a rendered file: selected text, or a picked element with no text. */
@@ -732,7 +732,7 @@ function ArtifactNoteComposer({ add, annotation, target }: { add: NonNullable<Fi
 		<div className="p-2 font-sans">
 			<ArtifactNoteBox
 				// A line's box sits in the code column, which a narrow panel makes narrower than chat's box.
-				className="w-full max-w-80"
+				className={isPickedTarget(target) ? "w-80 max-w-full" : "w-full max-w-80"}
 				initialText={annotation.draftFor(target)}
 				label={t("files.feedbackLabel", { target: label })}
 				onAdd={(text) => add(target, text)}

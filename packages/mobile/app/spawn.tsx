@@ -20,8 +20,7 @@ import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { useExperiment } from "../lib/experiments/store";
-import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
@@ -50,7 +49,7 @@ import { useCloudPlan } from "../lib/cloud/planStore";
 import { useCloudPlanWatch } from "../lib/cloud/useCloudPlanWatch";
 import { agentModelCatalog, isReleaseCatalog } from "../lib/cloud/modelCatalog";
 import { useReleaseCatalogRereads } from "../lib/cloud/useReleaseCatalogRereads";
-import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "../lib/cloud/spawnSource";
+import { cloudAgentCatalog, cloudNewTaskCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "../lib/cloud/spawnSource";
 import { standaloneAgentsOffered } from "../lib/cloud/standaloneAgents";
 import { useVoiceInput } from "../lib/voice/useVoiceInput";
 import type { Theme } from "../lib/theme";
@@ -586,7 +585,7 @@ function SpawnPage() {
 	// the same Cloud catalog (always models, never modes), so that is sent.
 	const defaultRowCatalog = modelCatalog?.agentId === harness
 		? modelCatalog
-		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness] } : undefined;
+		: cloudSelected && agentModelLists[harness]?.length ? { selectionMode: "catalog" as const, models: agentModelLists[harness], cloudAppliesDefault: false } : undefined;
 	// The project's pin is known once its details have loaded for this project;
 	// until then, or when that load failed, no default is sent and the server
 	// applies whatever the project pins. A paired machine's catalog is the
@@ -606,13 +605,15 @@ function SpawnPage() {
 	const variantModel = variantEffortModel(harness, currentModels, runningModel?.id);
 	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort), [effort, effortModel, variantModel]);
+	const cloudProjectEffort = cloudSelected && !modelTouched && harness === projectWorkerAgent ? projectDetail?.config?.worker?.agentConfig?.effort : undefined;
+	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort ?? cloudProjectEffort), [cloudProjectEffort, effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
 	// names no default, and on Cloud any level shown. Not a stand-in's
 	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
 	// A variant's level is in its model id, so none is sent, as on desktop.
-	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	const cloudStartsDefault = !displayedModel && Boolean(defaultRowCatalog?.cloudAppliesDefault);
+	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected && !cloudStartsDefault);
 	// The level the person picked, of the one sent: what a Start's identity compares.
 	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Fast mode on a machine's own task (a Cloud worker has none). A model with
@@ -647,15 +648,14 @@ function SpawnPage() {
 		: undefined), [ultracode, ultracodeOffered]);
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
-	const modelPickerOn = useExperiment("model-picker");
 	const harnessTakesCustom = modelCatalog?.agentId === harness && (modelCatalog.selectionMode === "text" || modelCatalog.allowCustom);
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
 		{
-			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", modelPickerOn ? Number.POSITIVE_INFINITY : MENU_MODEL_LIMIT, agent.id),
+			...menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", Number.POSITIVE_INFINITY, agent.id),
 			...(agent.id === harness && harnessTakesCustom ? { allowCustom: true } : {}),
 		},
-	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelPickerOn, modelSelection]);
+	])), [agentModelLists, agents, currentModels, harness, harnessTakesCustom, modelSelection]);
 	const hostNotices = selectedHostId === null && hostSelectionInitialized.current
 		? [routeHostId ? "That machine is not connected." : "No connected machines are available."]
 		: [];
@@ -776,7 +776,7 @@ function SpawnPage() {
 		void Promise.all(agentIds.split("|").map(async (id) => {
 			try {
 				const catalog = await agentModelCatalog(cloudState.client, cloudOrgId, id, { rereadRelease: reread });
-				return [id, cloudModelCatalog(id, catalog).models, isReleaseCatalog(catalog)] as const;
+				return [id, cloudNewTaskCatalog(id, catalog).models, isReleaseCatalog(catalog)] as const;
 			} catch {
 				return [id, undefined, undefined] as const;
 			}
@@ -839,7 +839,7 @@ function SpawnPage() {
 			.then((catalog) => {
 				if (cancelled) return;
 				cloudCatalogFor.current = key;
-				setModelCatalog(cloudModelCatalog(harness, catalog));
+				setModelCatalog(cloudNewTaskCatalog(harness, catalog));
 				setCloudPickedListRelease(isReleaseCatalog(catalog));
 				setModelError(undefined);
 			})

@@ -33,6 +33,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
+import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
 import { useComposerMachineState } from "./useComposerMachineState";
@@ -47,6 +48,7 @@ import { keyboardDragOffset } from "../session/keyboardInset";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { composerOpening } from "./composerOpening";
+import { useCardGlide } from "./cardGlide";
 import { useFlag } from "./flag";
 import { useComposerPadding } from "./useComposerPadding";
 import { McpServerNotice } from "./McpServerNotice";
@@ -290,6 +292,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	const cardGlide = useCardGlide();
 	// Whether the composer has worked out `composerDeficit` (ChatComposer's `openDeficitMeasured`).
 	const composerMeasured = useSharedValue(false);
 	// The composer's height as drawn, lines typed and all: where a drag down the
@@ -428,7 +431,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A send carries the picked agent as a switch. A Resume on that agent also names the
 	// usage-limited turn and keeps one id per attempt (`resume`).
 	const sendThroughPick = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }, typed?: string) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId?: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			try {
@@ -442,7 +445,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						fastMode: pendingSwitch.fastMode && switchOffersFast(pendingSwitch, agentSwitchMenu?.fast) ? true : undefined,
 						// The mode picked for it; none keeps the chat's (desktop's switchRequest).
 						permissionMode: pendingSwitch.approvalMode,
-						...(resume ? { resumeTurnId: resume.turnId } : {}),
+						...(resume?.turnId ? { resumeTurnId: resume.turnId } : {}),
 						...(pendingSwitch.harness === ULTRACODE_HARNESS && pendingSwitch.ultracode ? { ultracode: true } : {}),
 					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
@@ -655,10 +658,33 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// button still leaves the session, and the card's ✕ still returns the
 	// composer, so nothing becomes unreachable.
 	const cardShowing = Boolean(request && !requestDismissed);
+	const connectors = useConnectorRequests({
+		config,
+		hostId: currentHostId,
+		sessionId: session.id,
+		snapshot: conversation.snapshot,
+		active: chatFocused && foreground,
+		agentBusy,
+		send: async (text, id) => {
+			const sent = await sendThroughPick(text, undefined, undefined, undefined, { id });
+			await conversation.acknowledgeSend(sent);
+		},
+		deliveredId: conversation.completedRetry?.id,
+		messageId: clientMessageId,
+	});
+	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
+	const connectorModel = connectorShowing ? connectors.model : null;
+	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss]);
+	const dismissConnector = connectors.dismiss;
+	const hiddenConnector = connectors.dismissed ? connectors.model : null;
+	const connectorRestore = useMemo(() => hiddenConnector ? {
+		title: hiddenConnector.kind === "request" ? "Connector request" : hiddenConnector.kind === "signIn" ? `Sign in to ${hiddenConnector.name}` : `${hiddenConnector.name} is ready`,
+		onRestore: connectors.restore,
+	} : undefined, [hiddenConnector, connectors.restore]);
 	useLayoutEffect(() => {
-		composerIsCard.current = cardShowing;
+		composerIsCard.current = cardShowing || connectorShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
-	}, [cardShowing, navigation]);
+	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
 	useLayoutEffect(() => {
@@ -703,8 +729,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const addResponseToChat = useCallback((text: string, source?: ResponseQuoteRequest["source"]) => {
 		if (!text.length || !source) return;
 		setDismissedRequest(request?.sequence);
+		dismissConnector();
 		setQuoteRequest({ id: `${Date.now()}-${++quoteSequence.current}`, text, source, composerKey });
-	}, [composerKey, request?.sequence]);
+	}, [composerKey, dismissConnector, request?.sequence]);
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
 
 	const loadWorkspaceFiles = useCallback(async () => {
@@ -893,9 +920,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuCompacting = conversation.pendingActions.includes("compact");
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
-	const previewReady = useSessionPreview(config, session.id);
+	const previewReady = useSessionPreview(config, session.id, chatViewing);
 	// Only a local worker can hold a simulator or emulator.
-	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
+	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id, chatViewing)?.device.name;
 	// Offered only where the agent can carry the conversation on in Terminal UI.
 	const menuCanSwitch = Boolean(interfaceSwitch.status?.supported);
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
@@ -1367,6 +1394,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
@@ -1452,6 +1480,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onShowRequest={setJumpToSequence}
 					onDismissRequest={() => setDismissedRequest(request?.sequence)}
 					onRestoreRequest={restoreRequest}
+					connector={connector}
+					connectorRestore={connectorRestore}
 					skills={conversation.skills}
 					filePaths={filePaths}
 					filePathsTruncated={filePathsTruncated}
@@ -1483,6 +1513,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					openDeficit={composerDeficit}
 					openDeficitMeasured={composerMeasured}
 					fieldGrowth={composerFieldGrowth}
+					cardGlide={cardGlide}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					openingTurnId={startupView?.openingTurnId}
 					startingAgentName={startupShown && !startupView?.failed ? startupView?.agentName : undefined}

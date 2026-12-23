@@ -26,6 +26,7 @@ import {
 	Package,
 	Settings2,
 } from "@/components/app-icons";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -38,7 +39,6 @@ import { aoBridge } from "../lib/bridge";
 import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
@@ -1421,8 +1421,6 @@ export function SessionQuickDetailsFloatingPanel({
 	useLayoutEffect(() => () => {
 		onVisibleChange?.(false);
 	}, [onVisibleChange]);
-	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
-	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>
@@ -1478,13 +1476,17 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
+	const { settings } = useSettings(undefined, false);
+	const label = settings?.orchestratorMode === "v2"
+		? t("quickDetails.label")
+		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					aria-expanded={isOpen}
-					aria-label={isOpen ? t("quickDetails.close") : t("quickDetails.open")}
+					aria-label={label}
 					aria-pressed={isOpen}
 					data-testid="quick-details-trigger"
 					onClick={onToggle}
@@ -1496,9 +1498,7 @@ export function SessionQuickDetailsTrigger({
 					<Settings2 aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">
-				{isOpen ? t("quickDetails.close") : t("quickDetails.open")}
-			</TooltipContent>
+			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
 }
