@@ -195,11 +195,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const headerSubtitle = orchestratorFace && machineName && projectName?.trim().toLowerCase() === orchestratorFace.name.trim().toLowerCase() ? machineName : projectName;
 	const { scheme } = useThemeState();
 	const ownerOf = useWorkerOwners(currentHostId);
+	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
 	const orchestratorChat = useMemo(() => ({
 		v2: Boolean(orchestratorLink) && orchestratorMode === "v2",
-		tint: orchestratorFace ? botBubbleHex(orchestratorFace.look, scheme) : undefined,
-		face: orchestratorFace ? { name: orchestratorFace.name, look: orchestratorFace.look, character: orchestratorFace.character } : undefined,
-	}), [orchestratorLink, orchestratorMode, orchestratorFace?.name, orchestratorFace?.look, orchestratorFace?.character, scheme]);
+		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
+		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
+	}), [orchestratorLink, orchestratorMode, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
