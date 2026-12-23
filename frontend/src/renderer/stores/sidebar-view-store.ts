@@ -124,7 +124,7 @@ type SidebarViewState = {
 	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
 	removeOrchestrator: (projectId: string, shown: readonly string[]) => void;
 	/**
-	 * The most height, in px, the Orchestrators section takes once the divider
+	 * The height, in px, the Orchestrators section takes once the divider
 	 * under it has been dragged; Sessions takes the rest. Null: the two share the
 	 * sidebar on their own.
 	 */

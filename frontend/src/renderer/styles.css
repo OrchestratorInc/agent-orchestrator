@@ -1097,8 +1097,8 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 /* The Orchestrators / Sessions split (SidebarSectionsSplit). Until its divider
  * is dragged both wrappers are display: contents, so the sections stay rows of
- * the grid above and share it as before. Once dragged, Orchestrators takes at
- * most the saved height and Sessions the rest; neither drops below a header and
+ * the grid above and share it as before. Once dragged, Orchestrators takes
+ * the saved height and Sessions the rest; neither drops below a header and
  * about one row (--sidebar-section-min, SIDEBAR_SECTION_MIN_PX in the
  * component), against the real sidebar space (100cqh), as the window resizes. */
 .sidebar-sections-split,
@@ -1115,7 +1115,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
-	max-height: max(
+	height: max(
 		var(--sidebar-section-min),
 		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
 	);

@@ -32,8 +32,7 @@ function renderSplit({ orchestrators = true } = {}) {
 }
 
 const split = () => document.querySelector<HTMLElement>("[data-sidebar-sections-split]")!;
-// Every row showing: 200px shown + 240px scrolled out of view.
-const NATURAL_PX = 440;
+const MAX_HEIGHT_PX = 800 - 100 - 8 - SIDEBAR_SECTION_MIN_PX;
 
 beforeEach(() => {
 	window.localStorage.clear();
@@ -57,7 +56,7 @@ describe("SidebarSectionsSplit", () => {
 		expect(screen.queryByRole("separator")).toBeNull();
 	});
 
-	it("drags the Orchestrators height, clamped between one row and every row, and saves it", () => {
+	it("allows dragging past the last orchestrator while reserving space for Sessions", () => {
 		renderSplit();
 		const divider = screen.getByRole("separator");
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
@@ -73,7 +72,7 @@ describe("SidebarSectionsSplit", () => {
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: 2000, pointerId: 1 });
 		fireEvent.pointerUp(divider, { pointerId: 1 });
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(NATURAL_PX);
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(MAX_HEIGHT_PX);
 
 		fireEvent.pointerDown(divider, { button: 0, clientY: 300, pointerId: 1 });
 		fireEvent.pointerMove(divider, { clientY: -2000, pointerId: 1 });
@@ -110,8 +109,8 @@ describe("SidebarSectionsSplit", () => {
 		fireEvent.keyDown(divider, { key: "ArrowDown" });
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(224);
 		fireEvent.keyDown(divider, { key: "End" });
-		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(NATURAL_PX);
-		expect(divider).toHaveAttribute("aria-valuenow", String(NATURAL_PX));
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(MAX_HEIGHT_PX);
+		expect(divider).toHaveAttribute("aria-valuenow", String(MAX_HEIGHT_PX));
 		fireEvent.keyDown(divider, { key: "Home" });
 		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(SIDEBAR_SECTION_MIN_PX);
 	});
