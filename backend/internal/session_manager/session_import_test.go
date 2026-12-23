@@ -17,9 +17,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestImportCopiesDirtyGitStateWithoutChangingSource(t *testing.T) {
+	// A line feed in a file name checks the NUL-separated git output. Windows
+	// file names cannot hold a line feed, so a space stands in there.
+	untrackedName := "new\nfile"
+	if runtime.GOOS == "windows" {
+		untrackedName = "new file"
+	}
+	testenv.RequireSymlink(t)
 	for _, linked := range []bool{false, true} {
 		t.Run(map[bool]string{false: "checkout", true: "linked-worktree"}[linked], func(t *testing.T) {
 			ctx := context.Background()
@@ -63,7 +71,7 @@ func TestImportCopiesDirtyGitStateWithoutChangingSource(t *testing.T) {
 			write("file", []byte("staged plus local\n"))
 			write("binary", []byte{0, 3, 4, 255})
 			write(".env", []byte("ignored local data\n"))
-			write("new\nfile", []byte("untracked\n"))
+			write(untrackedName, []byte("untracked\n"))
 			// A nested repository, such as Claude's agent worktree, is not part of this checkout.
 			nested := filepath.Join(source, ".claude", "worktrees", "agent")
 			if err := os.MkdirAll(nested, 0700); err != nil {
@@ -115,7 +123,7 @@ func TestImportCopiesDirtyGitStateWithoutChangingSource(t *testing.T) {
 					t.Fatalf("%s copied; ignored files and nested repositories stay behind", name)
 				}
 			}
-			for _, name := range []string{"new\nfile", "binary", "file"} {
+			for _, name := range []string{untrackedName, "binary", "file"} {
 				a, _ := os.ReadFile(filepath.Join(source, name))
 				b, err := os.ReadFile(filepath.Join(destination, name))
 				if err != nil || !bytes.Equal(a, b) {
@@ -522,6 +530,7 @@ func TestImportedConfigEnvKeepsDefaultProviderLogin(t *testing.T) {
 	if err := os.MkdirAll(account, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	testenv.RequireSymlink(t)
 	if err := os.Symlink(filepath.Join(source, "projects"), filepath.Join(account, "projects")); err != nil {
 		t.Fatal(err)
 	}

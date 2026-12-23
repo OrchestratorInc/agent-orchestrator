@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 var ctx = context.Background()
@@ -8441,7 +8442,12 @@ func TestSpawnAndRestore_PrependsResolvedBinaryAndNodeDirsToRuntimePATH(t *testi
 	// The daemon-dir pin stays at the HEAD: the agent binary is launched by
 	// absolute path and does not need its directory first, but a bare `ao` in
 	// the session must resolve to this daemon (see restorePinnedDir).
-	want := strings.Join([]string{filepath.Dir(daemonExe), binDir, nodeDir, "/usr/bin"}, string(os.PathListSeparator))
+	wantDirs := []string{filepath.Dir(daemonExe), binDir, nodeDir, "/usr/bin"}
+	if runtime.GOOS == "windows" {
+		// The product looks for a node runtime folder only on POSIX systems.
+		wantDirs = []string{filepath.Dir(daemonExe), binDir, "/usr/bin"}
+	}
+	want := strings.Join(wantDirs, string(os.PathListSeparator))
 
 	for _, operation := range []string{"spawn", "restore"} {
 		t.Run(operation, func(t *testing.T) {
@@ -8513,6 +8519,7 @@ func TestSpawn_LaunchBinaryDirDoesNotShadowDaemonAO(t *testing.T) {
 }
 
 func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
+	daemonExe := testenv.AbsPath("/ao/bin/ao")
 	t.Setenv("PATH", "/usr/bin")
 	home := t.TempDir()
 	binDir := filepath.Join(home, "native", "bin")
@@ -8536,7 +8543,7 @@ func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
 			}
 			return agentBin, nil
 		},
-		Executable: func() (string, error) { return "/ao/bin/ao", nil },
+		Executable: func() (string, error) { return daemonExe, nil },
 	})
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
 		t.Fatalf("Spawn: %v", err)
@@ -8544,7 +8551,7 @@ func TestSpawn_DoesNotAddNodeRuntimeForNativeBinary(t *testing.T) {
 	if nodeLookups != 0 {
 		t.Fatalf("node LookPath calls = %d, want 0 for native binary", nodeLookups)
 	}
-	want := strings.Join([]string{"/ao/bin", binDir, "/usr/bin"}, string(os.PathListSeparator))
+	want := strings.Join([]string{filepath.Dir(daemonExe), binDir, "/usr/bin"}, string(os.PathListSeparator))
 	if got := rt.lastCfg.Env["PATH"]; got != want {
 		t.Fatalf("runtime env PATH = %q, want %q", got, want)
 	}

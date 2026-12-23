@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	goruntime "runtime"
 )
 
 func TestInterfaceTransitionPromptlessHookCannotAuthorizeFreshConversation(t *testing.T) {
@@ -127,6 +128,11 @@ func TestInterfaceTransitionReservedTranscriptRequiresUntouchedTerminal(t *testi
 				}
 				if name == "lookup error" {
 					path = filepath.Join(path, "child.jsonl")
+					if goruntime.GOOS == "windows" {
+						// Windows reports a path below a file as not found, which is an absent
+						// transcript. A NUL byte makes the stat call fail with another error.
+						path = filepath.Join(filepath.Dir(path), "bad\x00name.jsonl")
+					}
 				}
 			case "directory":
 				if err := os.Mkdir(path, 0o700); err != nil {
