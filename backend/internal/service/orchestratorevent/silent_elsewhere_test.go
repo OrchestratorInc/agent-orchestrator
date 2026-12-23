@@ -66,7 +66,11 @@ func TestSilentStopIsNotedForAnOrchestratorElsewhere(t *testing.T) {
 			if got := r.silentReports(worker); len(got) != 2 {
 				t.Fatalf("silent reports = %+v, want one more after new work", got)
 			}
-			r.report(worker, domain.ReportBlocked, "Need a key")
+			for _, left := range append(r.silentReports(worker), r.report(worker, domain.ReportBlocked, "Need a key")) {
+				if got := r.get(left.ID); got.DeliveryState != domain.ReportAbandoned || got.FilterDecision != "" {
+					t.Errorf("the %s report is %s here, decision %q", got.State, got.DeliveryState, got.FilterDecision)
+				}
+			}
 			r.afterGather()
 			r.wantWakes(0, "the orchestrator here is not the worker's")
 			if got := r.o.status(r.ctx, "proj"); !strings.Contains(got, `(reports to "Boss" on Studio, not to you)`) {
@@ -270,7 +274,7 @@ func TestTheReportsOfSeveralWorkersAreTakenOverInOneWake(t *testing.T) {
 	r.report(workers[1], domain.ReportBlocked, "Need a key since last week")
 	r.now = r.now.Add(7 * 24 * time.Hour)
 	r.report(workers[2], domain.ReportDone, "merged today")
-	r.report(workers[3], domain.ReportBlocked, "Need a region")
+	question := r.report(workers[3], domain.ReportBlocked, "Need a region")
 	r.now = r.now.Add(time.Hour)
 	r.wantWakes(0, "they report to Studio")
 	if err := r.store.DeleteProjectLink(r.ctx, "proj"); err != nil {
@@ -283,6 +287,9 @@ func TestTheReportsOfSeveralWorkersAreTakenOverInOneWake(t *testing.T) {
 		if !strings.Contains(wake, text) {
 			t.Errorf("the wake lacks %q:\n%s", text, wake)
 		}
+	}
+	if got := r.get(question.ID).FilterDecision; got != domain.ReportFilterWake {
+		t.Errorf("a report taken over is not judged like a new one: %q", got)
 	}
 	if strings.Contains(wake, "merged last week") {
 		t.Errorf("an old result is news again:\n%s", wake)
