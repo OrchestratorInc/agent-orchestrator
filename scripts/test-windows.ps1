@@ -23,7 +23,8 @@ New-Item -ItemType Directory -Force $clean | Out-Null
 $env:TEMP = $clean
 $env:TMP = $clean
 
-Get-ChildItem Env: | Where-Object { $_.Name -like "AO_*" } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+$sessionVariables = @(Get-ChildItem Env: | Where-Object { $_.Name -like "AO_*" } | ForEach-Object { $_.Name })
+foreach ($name in $sessionVariables) { [Environment]::SetEnvironmentVariable($name, $null, "Process") }
 
 if ($Suite -eq "go") {
 	if (-not $Arguments) { $Arguments = @("-count=1", "-p", "2", "./...") }

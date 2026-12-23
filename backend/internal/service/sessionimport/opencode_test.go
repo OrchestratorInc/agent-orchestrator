@@ -82,11 +82,11 @@ func addMessage(t *testing.T, db *sql.DB, sessionID, msgID, role string, created
 func TestOpenCodeDiscoverSkipsChildAndArchived(t *testing.T) {
 	root, db := newOpenCodeStore(t)
 	archived := int64(1790000000000)
-	addSession(t, db, "ses_top", "", "/work/repo", "Top chat", 3000, nil)
+	addSession(t, db, "ses_top", "", workRepo, "Top chat", 3000, nil)
 	addMessage(t, db, "ses_top", "msg_1", "user", 100, "text:hi")
-	addSession(t, db, "ses_child", "ses_top", "/work/repo", "Sub-agent", 4000, nil)
+	addSession(t, db, "ses_child", "ses_top", workRepo, "Sub-agent", 4000, nil)
 	addMessage(t, db, "ses_child", "msg_2", "user", 200, "text:spawned")
-	addSession(t, db, "ses_archived", "", "/work/repo", "Old chat", 5000, &archived)
+	addSession(t, db, "ses_archived", "", workRepo, "Old chat", 5000, &archived)
 	addMessage(t, db, "ses_archived", "msg_3", "user", 300, "text:gone")
 
 	files, err := discoverOpenCode(context.Background(), root)
@@ -122,7 +122,7 @@ func TestScanOffersOpenCodeWithReadableHistory(t *testing.T) {
 
 func TestOpenCodeTranscriptKeepsOnlyUserAssistantText(t *testing.T) {
 	root, db := newOpenCodeStore(t)
-	addSession(t, db, "ses_abc123", "", "/work/repo", "Fix the parser", 9000, nil)
+	addSession(t, db, "ses_abc123", "", workRepo, "Fix the parser", 9000, nil)
 	// A user turn whose typed prompt sits beside an OpenCode-injected @file echo
 	// (synthetic) and an ignored part, then an assistant turn whose
 	// reasoning/tool/step parts are provider internals. Only the typed prompt and
@@ -135,14 +135,14 @@ func TestOpenCodeTranscriptKeepsOnlyUserAssistantText(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: Fix the parser", "assistant: Done, fixed it.")
-	if got.nativeID != "ses_abc123" || got.cwd != "/work/repo" || got.title != "Fix the parser" {
+	if got.nativeID != "ses_abc123" || got.cwd != workRepo || got.title != "Fix the parser" {
 		t.Fatalf("id=%q cwd=%q title=%q", got.nativeID, got.cwd, got.title)
 	}
 }
 
 func TestOpenCodePlaceholderTitleFallsBackToPrompt(t *testing.T) {
 	root, db := newOpenCodeStore(t)
-	addSession(t, db, "ses_ph", "", "/work/repo", "New session - 2026-10-27T10:41:48.917Z", 9000, nil)
+	addSession(t, db, "ses_ph", "", workRepo, "New session - 2026-10-27T10:41:48.917Z", 9000, nil)
 	addMessage(t, db, "ses_ph", "msg_u", "user", 1000, "text:What does this function do?")
 	addMessage(t, db, "ses_ph", "msg_a", "assistant", 2000, "text:It parses input.")
 
@@ -158,9 +158,9 @@ func TestOpenCodePlaceholderTitleFallsBackToPrompt(t *testing.T) {
 func TestOpenCodeTranscriptRejectsNonConversations(t *testing.T) {
 	root, db := newOpenCodeStore(t)
 	// Assistant-only (no user prompt) and a child session are not conversations.
-	addSession(t, db, "ses_noprompt", "", "/work/repo", "", 9000, nil)
+	addSession(t, db, "ses_noprompt", "", workRepo, "", 9000, nil)
 	addMessage(t, db, "ses_noprompt", "msg_a", "assistant", 1000, "text:Hello there.")
-	addSession(t, db, "ses_sub", "ses_noprompt", "/work/repo", "Sub", 9000, nil)
+	addSession(t, db, "ses_sub", "ses_noprompt", workRepo, "Sub", 9000, nil)
 	addMessage(t, db, "ses_sub", "msg_b", "user", 1000, "text:spawned")
 
 	for _, id := range []string{"ses_noprompt", "ses_sub", "ses_missing"} {
@@ -185,7 +185,7 @@ func TestOpenCodeHeldTextIsBoundedWhileReading(t *testing.T) {
 	t.Cleanup(func() { maxHeldText = held })
 	root, db := newOpenCodeStore(t)
 	const id = "ses_e830c4a8affelmmC9j6HFbCZAr"
-	addSession(t, db, id, "", "/work/repo", "Long chat", 1700000009000, nil)
+	addSession(t, db, id, "", workRepo, "Long chat", 1700000009000, nil)
 	addMessage(t, db, id, "msg_00", "user", 1700000000000, "text:opening prompt")
 	for i := 1; i <= 6; i++ {
 		addMessage(t, db, id, fmt.Sprintf("msg_%02da", i), "assistant", int64(1700000000000+i*10+1), fmt.Sprintf("text:answer %d %s", i, strings.Repeat("x", 12)))

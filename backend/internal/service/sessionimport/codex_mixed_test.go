@@ -15,7 +15,7 @@ import (
 // reply written as a response item.
 func TestCodexMixedFormatsKeepEveryTurn(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"cli"}}
+	path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"cli"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/repo"}]}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first prompt, response only"}]}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"first answer, event only"}}
@@ -37,7 +37,7 @@ func TestCodexMixedFormatsKeepEveryTurn(t *testing.T) {
 
 func TestCodexRollbackAcrossSegmentsRetractsMixedRepresentations(t *testing.T) {
 	root := t.TempDir()
-	first := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"/work/repo","source":"cli"}}
+	first := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), `{"type":"session_meta","payload":{"id":"`+codexThread+`","cwd":"`+workRepoJSON+`","source":"cli"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":"keep prompt"}}
 {"type":"event_msg","payload":{"type":"user_message","message":"keep prompt"}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"keep reply"}}
@@ -70,7 +70,7 @@ func TestCodexRollbackCountsUserTurnsWithoutReplies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), fmt.Sprintf(`{"type":"session_meta","payload":{"id":"%s","cwd":"/work/repo","source":"cli"}}
+			path := writeFile(t, filepath.Join(root, "sessions", "rollout-2026-09-01T00-00-00-"+codexThread+".jsonl"), fmt.Sprintf(`{"type":"session_meta","payload":{"id":"%s","cwd":"`+workRepoJSON+`","source":"cli"}}
 {"type":"event_msg","payload":{"type":"user_message","message":"first"}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"first reply"}}
 {"type":"event_msg","payload":{"type":"user_message","message":"pending"}}

@@ -18,7 +18,7 @@ func piPath(root, id string) string {
 // Shapes below are trimmed from real Pi session JSONL.
 func TestPiTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 {"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-10-08T09:11:28.742Z","provider":"zai-glm","modelId":"glm-4.5"}
 {"type":"thinking_level_change","id":"t1","parentId":"m1","timestamp":"2026-10-08T09:11:28.742Z","thinkingLevel":"high"}
 {"type":"message","id":"u1","parentId":"m1","timestamp":"2026-10-08T09:11:30.000Z","message":{"role":"user","content":[{"type":"text","text":"add a greeting to the hero section"}]}}
@@ -31,7 +31,7 @@ func TestPiTranscriptKeepsOnlyUserAndAssistantText(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTexts(t, got.messages, "user: add a greeting to the hero section", "assistant: I'll add it now.", "assistant: Done.")
-	if got.cwd != "/work/repo" {
+	if got.cwd != workRepo {
 		t.Fatalf("cwd = %q", got.cwd)
 	}
 	if got.nativeID != piSession {
@@ -49,7 +49,7 @@ func piMsg(id, parent, role, text string) string {
 
 func TestPiTranscriptKeepsLinearChatInOrder(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 `+piMsg("u1", piSession, "user", "first question")+`
 `+piMsg("a1", "u1", "assistant", "first answer")+`
 `+piMsg("u2", "a1", "user", "second question")+`
@@ -66,7 +66,7 @@ func TestPiTranscriptKeepsLinearChatInOrder(t *testing.T) {
 // in the file but must not appear beside their replacement.
 func TestPiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 `+piMsg("u1", piSession, "user", "first question")+`
 `+piMsg("a1", "u1", "assistant", "first answer")+`
 `+piMsg("u2a", "a1", "user", "abandoned followup")+`
@@ -85,7 +85,7 @@ func TestPiTranscriptFollowsActiveBranchAfterRewind(t *testing.T) {
 // belongs to.
 func TestPiTranscriptFollowsActiveBranchFromRoot(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 `+piMsg("u1a", piSession, "user", "abandoned opener")+`
 `+piMsg("a1a", "u1a", "assistant", "abandoned reply")+`
 `+piMsg("u1b", piSession, "user", "active opener")+`
@@ -101,7 +101,7 @@ func TestPiTranscriptFollowsActiveBranchFromRoot(t *testing.T) {
 // A record whose parent is missing must not hide the reachable branch.
 func TestPiTranscriptToleratesMissingParent(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 `+piMsg("u1", "ghost-parent", "user", "orphaned question")+`
 `+piMsg("a1", "u1", "assistant", "answer anyway")+`
 `)
@@ -114,7 +114,7 @@ func TestPiTranscriptToleratesMissingParent(t *testing.T) {
 
 func TestPiTranscriptRejectsNativeIDMismatch(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"01a00000-0000-7000-8000-000000000000","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"01a00000-0000-7000-8000-000000000000","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"u1","timestamp":"2026-10-08T09:11:30.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}
 `)
 	if _, err := readTranscript(context.Background(), domain.HarnessPi, root, path); err == nil {
@@ -124,7 +124,7 @@ func TestPiTranscriptRejectsNativeIDMismatch(t *testing.T) {
 
 func TestPiTranscriptRejectsToolOnlyConversation(t *testing.T) {
 	root := t.TempDir()
-	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	path := writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 {"type":"message","id":"a1","timestamp":"2026-10-08T09:11:40.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello there"}]}}
 `)
 	if _, err := readTranscript(context.Background(), domain.HarnessPi, root, path); err == nil {
@@ -134,7 +134,7 @@ func TestPiTranscriptRejectsToolOnlyConversation(t *testing.T) {
 
 func TestPiDiscoverGroupsEachFileByNativeID(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"/work/repo"}
+	writeFile(t, piPath(root, piSession), `{"type":"session","version":1,"id":"`+piSession+`","timestamp":"2026-10-08T09:11:21.828Z","cwd":"`+workRepoJSON+`"}
 `)
 	other := "01a11ac8-2222-7c7b-84ab-e32998fa4fb2"
 	writeFile(t, filepath.Join(root, "sessions", "--other--", "2026-10-09T09-11-21-828Z_"+other+".jsonl"), `{"type":"session","version":1,"id":"`+other+`","timestamp":"2026-10-09T09:11:21.828Z","cwd":"/work/other"}

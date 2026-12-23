@@ -14,10 +14,10 @@ import (
 func TestClaudeTranscriptKeepsForkedAncestorRecords(t *testing.T) {
 	parent := "1a842f77-b1fe-49f3-8585-8946df267bae"
 	id := "2b842f77-b1fe-49f3-8585-8946df267bae"
-	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + parent + `","cwd":"/work/repo","message":{"role":"user","content":"plan the migration"}}
+	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + parent + `","cwd":"`+workRepoJSON+`","message":{"role":"user","content":"plan the migration"}}
 {"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + parent + `","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Here is a plan."}]}}
 {"type":"custom-title","customTitle":"Parent's rename","sessionId":"` + parent + `"}
-{"type":"user","uuid":"u2","parentUuid":"a1","sessionId":"` + id + `","cwd":"/work/repo","message":{"role":"user","content":"now try the other approach"}}
+{"type":"user","uuid":"u2","parentUuid":"a1","sessionId":"` + id + `","cwd":"`+workRepoJSON+`","message":{"role":"user","content":"now try the other approach"}}
 {"type":"assistant","uuid":"a2","parentUuid":"u2","sessionId":"` + id + `","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Trying it."}]}}
 `
 	root := t.TempDir()
