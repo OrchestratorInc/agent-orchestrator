@@ -270,8 +270,25 @@ describe("subscribeCloudSessionEvents", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
 		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => "loading" });
+		// Another one's position says nothing about the chat's.
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 100 });
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(bridge.paths().at(-1)).toBe(EVENTS_PATH);
+	});
+
+	it("resumes a replay that dropped from where it got to", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 30 });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50));
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => 10 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=10`);
+		bridge.emit("stream-2", eventFrame(20));
+		bridge.emit("stream-2", { type: "end" });
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=20`);
 	});
 
 	it("keeps sessions apart", async () => {

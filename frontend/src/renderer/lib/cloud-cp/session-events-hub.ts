@@ -144,9 +144,9 @@ function resumePoint(hub: Hub, from: number | undefined, types: readonly string[
 		hub.waitingSince ??= Date.now();
 		if (Date.now() - hub.waitingSince < RESUME_WAIT_MAX_MS) return "wait";
 	}
-	if (known.length) return { after: Math.min(...known) };
-	// One still loading may hold less than a stream that skipped its types delivered.
-	return { after: loading ? undefined : hub.lastSequence };
+	// One still loading may hold less than the others, or than a stream that skipped its types delivered.
+	if (loading) return { after: undefined };
+	return { after: known.length ? Math.min(...known) : hub.lastSequence };
 }
 
 function connect(hub: Hub, from?: number): void {
@@ -173,6 +173,9 @@ function connect(hub: Hub, from?: number): void {
 			// Told to read again rather than sent the events in between, which can be a whole chat.
 			if ((resume.after ?? 0) > (hub.lastSequence ?? 0)) for (const subscriber of [...hub.subscribers]) subscriber.onSkip?.();
 			hub.lastSequence = resume.after;
+		} else if (from !== undefined) {
+			// A replay from here: a drop before it catches up resumes where it got to.
+			hub.lastSequence = from;
 		}
 		hub.lastTypes = types;
 	}
