@@ -59,6 +59,15 @@
          "headRepository": {
           "nameWithOwner": "acme/web"
          }
+        },
+        {
+         "number": 4,
+         "repository": {
+          "nameWithOwner": "acme/web"
+         },
+         "headRepository": {
+          "nameWithOwner": "acme/web"
+         }
         }
        ],
        "pageInfo": {
@@ -155,6 +164,35 @@
        "mergeStateStatus": "CLEAN",
        "isInMergeQueue": false,
        "reviewDecision": null,
+       "latestOpinionatedReviews": {
+        "nodes": []
+       },
+       "reviewThreads": {
+        "totalCount": 0,
+        "nodes": []
+       },
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "statusCheckRollup": null
+          }
+         }
+        ]
+       }
+      }
+     },
+     "p3": {
+      "pullRequest": {
+       "state": "OPEN",
+       "title": "Approved draft",
+       "url": "https://github.com/acme/web/pull/4",
+       "isDraft": true,
+       "updatedAt": "2026-03-01T15:00:00Z",
+       "mergeable": "MERGEABLE",
+       "mergeStateStatus": "CLEAN",
+       "isInMergeQueue": false,
+       "reviewDecision": "APPROVED",
        "latestOpinionatedReviews": {
         "nodes": []
        },
