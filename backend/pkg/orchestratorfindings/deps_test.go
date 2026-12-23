@@ -360,7 +360,10 @@ func TestDepsAsksTogether(t *testing.T) {
 		github := &depsGitHub{listed: listed, advisories: advisories, answer: func(context.Context, int) error {
 			now := running.Add(1)
 			defer running.Add(-1)
-			for seen := most.Load(); now > seen && !most.CompareAndSwap(seen, now); seen = most.Load() {
+			for seen := most.Load(); now > seen; seen = most.Load() {
+				if most.CompareAndSwap(seen, now) {
+					break
+				}
 			}
 			time.Sleep(rand.N(3 * time.Millisecond))
 			return nil

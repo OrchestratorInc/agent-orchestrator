@@ -34,12 +34,13 @@ func TestLockFileDetails(t *testing.T) {
 		"pnpm 9 in circles": {"pnpm-lock.yaml", "lockfileVersion: '9.0'\nimporters:\n  .:\n    optionalDependencies:\n      a:\n        specifier: npm:@acme/a\n        version: '@acme/a@1.0.0(b@1.0.0)'\n    devDependencies:\n      c:\n        specifier: ^1\n        version: 1.0.0\n" +
 			"packages:\n  '@acme/a@1.0.0':\n    resolution: {integrity: x}\n  b@1.0.0:\n    resolution: {integrity: x}\n  c@1.0.0:\n    resolution: {integrity: x}\nsnapshots:\n  '@acme/a@1.0.0(b@1.0.0)':\n    dependencies:\n      b: 1.0.0\n      ours: link:../ours\n  b@1.0.0:\n    optionalDependencies:\n      short: '@acme/a@1.0.0(b@1.0.0)'\n  c@1.0.0:\n    dependencies:\n      b: 1.0.0\n",
 			[]string{"@acme/a 1.0.0 RUNTIME", "b 1.0.0 RUNTIME indirect", "c 1.0.0 DEVELOPMENT"}, false},
-		"pnpm without packages": {"pnpm-lock.yaml", "lockfileVersion: '9.0'\r\n\r\nimporters:\r\n\r\n  .: {}\r\n", nil, false},
-		"npm without packages":  {"package-lock.json", `{"name":"web","lockfileVersion":3,"packages":{"":{"name":"web"}}}`, nil, false},
-		"the same twice":        {"package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0"},"node_modules/b/node_modules/a":{"version":"1.0.0"}}}`, []string{"a 1.0.0 RUNTIME"}, false},
-		"an alias of npm 6":     {"package-lock.json", `{"lockfileVersion":1,"dependencies":{"short":{"version":"npm:@acme/a@1.0.0"}}}`, []string{"@acme/a 1.0.0 RUNTIME"}, false},
-		"yarn on Windows":       {"yarn.lock", "# yarn lockfile v1\r\n\r\n\"a@>= 1.0.0, < 2\", a@^1.1.0:\r\n  version \"1.1.0\"\r\n", []string{"a 1.1.0"}, false},
-		"yarn's patched ones":   {"yarn.lock", "__metadata:\n  version: 8\n\n\"a@patch:a@npm%3A1.0.0#~/x.patch\":\n  version: 1.0.0\n\n\"ours@portal:../ours\":\n  version: 0.0.0-use.local\n", []string{"a 1.0.0"}, false},
+		"pnpm without packages":     {"pnpm-lock.yaml", "lockfileVersion: '9.0'\r\n\r\nimporters:\r\n\r\n  .: {}\r\n", nil, false},
+		"npm without packages":      {"package-lock.json", `{"name":"web","lockfileVersion":3,"packages":{"":{"name":"web"}}}`, nil, false},
+		"the same twice":            {"package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0"},"node_modules/b/node_modules/a":{"version":"1.0.0"}}}`, []string{"a 1.0.0 RUNTIME"}, false},
+		"an alias of npm 6":         {"package-lock.json", `{"lockfileVersion":1,"dependencies":{"short":{"version":"npm:@acme/a@1.0.0"}}}`, []string{"@acme/a 1.0.0 RUNTIME"}, false},
+		"yarn with a strange entry": {"yarn.lock", "# yarn lockfile v1\n\na@1:\n  version \"1.0.0\"\n\nstrange:\n  version \"2.0.0\"\n", []string{"a 1.0.0"}, false},
+		"yarn on Windows":           {"yarn.lock", "# yarn lockfile v1\r\n\r\n\"a@>= 1.0.0, < 2\", a@^1.1.0:\r\n  version \"1.1.0\"\r\n", []string{"a 1.1.0"}, false},
+		"yarn's patched ones":       {"yarn.lock", "__metadata:\n  version: 8\n\n\"a@patch:a@npm%3A1.0.0#~/x.patch\":\n  version: 1.0.0\n\n\"ours@portal:../ours\":\n  version: 0.0.0-use.local\n", []string{"a 1.0.0"}, false},
 		"go.mod replacements": {"go.mod", "module \"acme\" // the web\ngo 1.24\nrequire (\n\ta.test/a v1.0.0 // indirect; needed\n\ta.test/b v1.0.0\n\ta.test/c v1.0.0\n)\nreplace (\n\ta.test/b v0.9.0 => a.test/x v1.0.0\n\ta.test/c v1.0.0 => ../c\n)\nexclude a.test/a v0.1.0\n",
 			[]string{"a.test/a v1.0.0 indirect", "a.test/b v1.0.0"}, false},
 		"requirements in a folder":    {"requirements/base.txt", "a===1.0.0\nb[x,y] >= 1 , < 2\n-e ./ours\nhttps://a.test/c.whl\n./d.whl\nd==1.0,!=1.1 # why\n", []string{"a 1.0.0", "b >= 1 , < 2", "d ==1.0,!=1.1"}, true},
@@ -124,6 +125,10 @@ func FuzzLockFiles(f *testing.F) {
 }
 
 func TestFilesOfARepository(t *testing.T) {
+	var folder repoFile
+	if err := json.Unmarshal([]byte(`{"path":"go.mod","type":"tree"}`), &folder); err != nil || folder.Path != "" {
+		t.Errorf("a folder is a file: %+v, %v", folder, err)
+	}
 	for file, want := range map[string]bool{
 		"package-lock.json": true, "a/b/go.mod": true, "requirements-dev.txt": true, "a/requirements/dev.txt": true, "requirements.in": false, "docs/notes.txt": false,
 		"go.sum": false, "a/pom.xml": true, "app/build.gradle.kts": true, "Web.csproj": true, "package.json": true, "my-package.json": false, ".github/workflows/ci.yml": true,

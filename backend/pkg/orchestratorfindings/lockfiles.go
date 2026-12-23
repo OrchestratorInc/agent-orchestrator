@@ -374,7 +374,7 @@ func readRequirements(content string) ([]listedPackage, error) {
 		// A line can also be an option, a file or an address.
 		if m := requirement.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 			version := strings.TrimSpace(m[2])
-			if exact := strings.TrimSpace(strings.TrimLeft(version, "=")); strings.HasPrefix(version, "==") && exactVersion.MatchString(exact) {
+			if exact := strings.TrimSpace(strings.TrimLeft(version, "=")); exactVersion.MatchString(exact) {
 				version = exact
 			}
 			out = append(out, listedPackage{depPackage: depPackage{Name: m[1]}, version: version})

@@ -114,25 +114,28 @@ func (s *depScan) readFiles(ctx context.Context, why string) error {
 		Tree      []repoFile
 	}
 	_, err := s.GitHub.Get(ctx, "/repos/"+s.repo+"/git/trees/HEAD", url.Values{"recursive": {"1"}}, &tree)
-	if errors.Is(err, ErrRequestLimit) || endsScan(ctx, err) {
+	switch {
+	case errors.Is(err, ErrRequestLimit) || endsScan(ctx, err):
 		return err
-	}
-	if errors.Is(err, ErrTooLarge) {
+	case errors.Is(err, ErrTooLarge):
 		s.gap("The list of the files of " + s.repo + " is too large to check here.")
-		return nil
-	}
-	if err != nil {
+	case err != nil:
 		s.gap(why + ", and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. " + s.switchOn())
-		return nil
+	default:
+		return s.readTree(ctx, tree.Tree, tree.Truncated)
 	}
-	if tree.Truncated {
+	return nil
+}
+
+func (s *depScan) readTree(ctx context.Context, tree []repoFile, truncated bool) error {
+	if truncated {
 		s.gap(s.repo + " has more files than GitHub lists at once, so some of its lock files may have been missed.")
 	}
 	s.listed, s.fromFiles = []listedPackage{}, true
 	var broken, large, unpinned, left []repoFile
 	var partial []string
 	leftWhy := ""
-	files := s.lockFiles(tree.Tree)
+	files := s.lockFiles(tree)
 	for i, file := range files {
 		deadline, limited := ctx.Deadline()
 		if i == maxLockFiles {
@@ -187,7 +190,7 @@ func (s *depScan) switchOn() string {
 
 // gapForFiles adds one sentence about files, for each of their ecosystems.
 func (s *depScan) gapForFiles(files []repoFile, what string) {
-	var names, ecosystems []string
+	names, ecosystems := make([]string, 0, len(files)), make([]string, 0, len(files))
 	for _, file := range files {
 		names = append(names, CleanText(file.Path, 80))
 		ecosystem := manifests[path.Base(file.Path)]

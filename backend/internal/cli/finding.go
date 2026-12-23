@@ -230,7 +230,8 @@ func newScanCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Look for work a project needs, without changing anything (Orchestrator V2)",
-		Long: "A scan only reads. It prints a short ranked list, and says so when the list is not complete.\n" +
+		Long: "To find vulnerable packages, run ao scan deps instead of npm audit, pnpm audit, govulncheck and the like, which an orchestrator's shell in Cloud refuses.\n" +
+			"A scan only reads. It prints a short ranked list, and says so when the list is not complete.\n" +
 			"With --record, what it found goes to the project's findings inbox (ao finding), and recorded findings it no longer sees are closed.",
 	}
 	var project string

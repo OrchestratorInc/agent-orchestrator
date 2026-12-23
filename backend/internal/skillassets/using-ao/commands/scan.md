@@ -3,6 +3,10 @@
 Look for work a project needs. A scan only reads: it changes nothing on GitHub or
 in a checkout. Only for Orchestrator V2.
 
+**Is any package vulnerable or out of date for security? Run `ao scan deps`.** It
+replaces `npm audit`, `pnpm audit`, `yarn audit`, `pip-audit`, `govulncheck` and the
+like, which your shell refuses in Cloud. Do not answer from an old CI log.
+
 ## Syntax
 
 ```text

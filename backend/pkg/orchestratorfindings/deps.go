@@ -14,8 +14,9 @@ import (
 
 var depsScan = Scan{
 	Name:  "deps",
-	Short: "Dependencies with known vulnerabilities, the most urgent first",
-	Long: "Reads the open Dependabot alerts of the project's GitHub repositories. Where those are off or not for this account to see, it\n" +
+	Short: "Vulnerable packages, the most urgent first: use it instead of npm audit, pnpm audit, govulncheck and the like",
+	Long: "Use it instead of npm audit, pnpm audit, yarn audit, pip-audit, govulncheck and the like, which an orchestrator's shell in Cloud refuses.\n" +
+		"Reads the open Dependabot alerts of the project's GitHub repositories. Where those are off or not for this account to see, it\n" +
 		"compares the packages in the repository with GitHub's public advisories: those in GitHub's own list, or else in the lock files.\n" +
 		"Every package with a critical or high vulnerability is one finding per repository, with its advisories and the smallest version\n" +
 		"that fixes them all. The packages with only medium or low ones are one finding together.",
@@ -463,7 +464,7 @@ func (p vulnerablePackage) report() Report {
 	if p.scan.listed == nil {
 		out.URL = p.scan.page("security/dependabot?q=" + url.QueryEscape("is:open package:"+worst.SecurityVulnerability.Package.Name))
 	}
-	var ids []string
+	ids := make([]string, 0, len(advisories))
 	for _, a := range advisories {
 		ids = append(ids, a.SecurityAdvisory.GhsaID)
 	}
@@ -531,8 +532,9 @@ func (p vulnerablePackage) transitive() bool {
 }
 
 func (p vulnerablePackage) describe(advisories []depAlert) string {
-	var lines []string
-	for _, a := range advisories[:min(len(advisories), 3)] {
+	named := advisories[:min(len(advisories), 3)]
+	lines := make([]string, 0, len(named))
+	for _, a := range named {
 		line := a.SecurityAdvisory.GhsaID + " " + string(a.advisorySeverity())
 		if a.exploited() && !a.malware() {
 			line += fmt.Sprintf(", %.0f%% likely to be exploited within 30 days", 100*a.epss())
@@ -611,7 +613,7 @@ func reportOthers(packages []vulnerablePackage) Report {
 	if len(packages) == 1 {
 		noun = "package has"
 	}
-	var updates []string
+	updates := make([]string, 0, len(packages))
 	for _, p := range packages {
 		updates = append(updates, p.updateText())
 	}
