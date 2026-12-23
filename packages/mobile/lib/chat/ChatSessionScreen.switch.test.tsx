@@ -125,8 +125,11 @@ vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), He
 vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
+vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }), useShownOrchestratorModes: () => () => "v1" }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -178,6 +181,7 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("../orchestrator/SettingUpOrchestrator", () => ({ SettingUpOrchestrator: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));

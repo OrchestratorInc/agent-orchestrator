@@ -54,6 +54,11 @@ describe("notificationTarget", () => {
 			.toBe("/session/abc?hostId=host-a");
 	});
 
+	it("opens the orchestrator's chat for its own message", () => {
+		expect(notificationTarget({ type: "orchestrator_message", sessionId: "orch-1", hostId: "host-a" }, "host-a"))
+			.toBe("/session/orch-1?hostId=host-a");
+	});
+
 	it("sends legacy and other-machine pushes to the board", () => {
 		expect(notificationTarget({ type: "needs_input", sessionId: "abc" }, "host-b")).toBe("/");
 		expect(notificationTarget({ type: "needs_input", sessionId: "abc", hostId: "host-a" }, "host-b")).toBe("/");

@@ -96,6 +96,7 @@ export type BrowserIpcContext = {
     operation: BrowserDevToolsInput["operation"],
     placement?: BrowserDevToolsPlacement,
   ) => Promise<unknown>;
+  openPersonAgentPage: (session: BrowserSessionEntry, url: string) => Promise<BrowserEntry>;
   openAgentTab: (
     session: BrowserSessionEntry,
     url: string,
@@ -168,6 +169,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     withBrowserOperation,
     devtoolsAction,
     openAgentTab,
+    openPersonAgentPage,
     navigateEntry,
     openUserTab,
     setAnnotationMode,
@@ -498,6 +500,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     if (entry.agentTab === undefined) entry.view.webContents.setAudioMuted(input.muted);
     return listTabs(session);
   });
+  on("browser:newTabsInCloud", (event, input: { viewId: string; enabled: boolean }) => {
+    const session = isRendererOwned(event, input.viewId) ? entries.get(input.viewId) : undefined;
+    if (session) session.newTabsInCloud = input.enabled === true;
+  });
   on("browser:panelUsed", (event, viewId: string) => {
     if (isRendererOwned(event, viewId) && entries.has(viewId))
       ctx.setLastUsedViewId(viewId);
@@ -548,6 +554,12 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     // page, without the viewer's script): that one loads again.
     if (url && options.isAgentBrowserUrl?.(url)) {
       const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
+      if (input.show) {
+        const entry = await openPersonAgentPage(session, url);
+        const { address } = input;
+        if (address) await withBrowserOperation(session, () => navigateEntry(entry, address));
+        return listTabs(session);
+      }
       if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
       for (const tab of agentTabs) {
         const moved = new URL(url);

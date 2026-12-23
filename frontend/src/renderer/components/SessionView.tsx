@@ -3901,7 +3901,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				!(pendingResume && transferState.data?.pending) ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}
-					{pendingResume ? <Button size="sm" variant="ghost" onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
+					{pendingResume ? <Button size="sm" variant="ghost" style={noDragStyle} onClick={() => void transferState.refetch()}>{t("moveSession.retry")}</Button> : null}
 				</p>
 			) : null}
 			<div
