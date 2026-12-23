@@ -158,7 +158,6 @@ export function TitlebarNav({
   }, [isFullScreen, showBrand, zoomFactor]);
 
   if (!isMac && !isLinux) return null;
-  if (inlineSidebarToggle && isSidebarOpen) return null;
 
   const toggle = (
     <TitlebarButton
@@ -175,6 +174,7 @@ export function TitlebarNav({
   return (
     <nav
       aria-label={t("shell.titlebarNavLabel")}
+      style={inlineSidebarToggle && isSidebarOpen ? { display: "none" } : undefined}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
       data-sidebar-titlebar={sidebarV2 ? "" : undefined}
       data-sidebar-controls={splitControls ? (isMac && !isFullScreen ? "traffic-lights" : "plain") : undefined}
