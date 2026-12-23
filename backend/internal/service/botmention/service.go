@@ -232,12 +232,13 @@ func (s *Service) deliver(ctx context.Context, mention domain.BotMention, text s
 		}
 		return
 	}
+	if errors.Is(relay.Err(), context.DeadlineExceeded) {
+		// The relay may still land, so check() settles it from the target's chat.
+		s.log.Warn("bot mention not confirmed", "session", mention.TargetSessionID, "error", err)
+		return
+	}
 	s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
 	reply := domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: notDelivered(mention)}
-	if errors.Is(relay.Err(), context.DeadlineExceeded) {
-		reply.Reason = domain.BotReplyUnconfirmed
-		reply.Text = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
-	}
 	if err := s.settle(ctx, mention, domain.BotMentionFailed, reply); err != nil {
 		s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
 	}
@@ -350,7 +351,8 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 		if s.now().Sub(m.CreatedAt) < deliveryGrace {
 			return nil
 		}
-		return s.fail(ctx, m, "Your message to "+m.TargetName+" is no longer in its chat, so it will not answer.")
+		return s.settle(ctx, m, domain.BotMentionFailed, domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyUnconfirmed,
+			Text: "Your message is not in " + m.TargetName + "'s chat, so it will not answer. Check its chat before sending it again."})
 	}
 	state, text, err := s.store.WakeTurnReply(ctx, turnID)
 	if err != nil {

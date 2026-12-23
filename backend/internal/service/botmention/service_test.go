@@ -39,7 +39,7 @@ type fakeChat struct {
 func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, _ string) error {
 	if c.locked != nil {
 		<-c.locked
-		return ctx.Err()
+		ctx = context.WithoutCancel(ctx)
 	}
 	if c.silent {
 		<-ctx.Done()
@@ -211,7 +211,12 @@ func TestUnansweredMentionIsNeverSilent(t *testing.T) {
 		f.chat.silent = true
 		f.service = f.newService(50 * time.Millisecond)
 		f.share(t, "m1")
-		if len(f.chat.replies) != 1 || f.chat.replies[0].Status != domain.BotReplyFailed || !strings.Contains(f.chat.replies[0].Text, "in time") {
+		if len(f.chat.replies) != 0 {
+			t.Fatalf("settled before the grace period: %+v", f.chat.replies)
+		}
+		f.now = f.now.Add(time.Hour)
+		f.service.RunPending(context.Background())
+		if len(f.chat.replies) != 1 || f.chat.replies[0].Reason != domain.BotReplyUnconfirmed {
 			t.Fatalf("replies = %+v", f.chat.replies)
 		}
 	})
@@ -283,10 +288,9 @@ func TestUnreachableBotRefusesTheWholeMessage(t *testing.T) {
 	refused(botmention.Mention{ProjectID: "web"}, "Bo is paused")
 }
 
-func TestDeliveryDeadlineCoversAHeldSendLock(t *testing.T) {
+func TestALateDeliveryIsStillAnswered(t *testing.T) {
 	f := newFixture(t)
 	f.chat.locked = make(chan struct{})
-	defer close(f.chat.locked)
 	f.service = f.newService(50 * time.Millisecond)
 	done := make(chan struct{})
 	go func() {
@@ -298,7 +302,18 @@ func TestDeliveryDeadlineCoversAHeldSendLock(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("delivery waited for the lock past its deadline")
 	}
-	if len(f.chat.replies) != 1 || !strings.Contains(f.chat.replies[0].Text, "did not confirm") {
+	if len(f.chat.replies) != 0 {
+		t.Fatalf("settled at the deadline: %+v", f.chat.replies)
+	}
+	close(f.chat.locked)
+	for delivered := false; !delivered; time.Sleep(10 * time.Millisecond) {
+		f.chat.mu.Lock()
+		delivered = f.chat.turns[f.target] != ""
+		f.chat.mu.Unlock()
+	}
+	f.chat.finish(f.target, domain.TurnStateCompleted, "Landed late.")
+	f.service.RunPending(context.Background())
+	if len(f.chat.replies) != 1 || f.chat.replies[0].Text != "Landed late." {
 		t.Fatalf("replies = %+v", f.chat.replies)
 	}
 }
