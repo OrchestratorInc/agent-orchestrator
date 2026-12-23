@@ -39,7 +39,7 @@ describe("OrchestratorListRow", () => {
 		const button = tree.root.findByProps({ testID: "orchestrator-row-release" });
 		expect(button.props.accessibilityLabel).toBe("Release Captain. on Mac Studio. 3 unread. Needs you. Ship 2.6 tonight. Updated 5 minutes ago");
 		expect(tree.root.findAllByProps({ testID: "orchestrator-row-unread" }).length).toBeGreaterThan(0);
-		expect(tree.root.findAllByProps({ testID: "orchestrator-row-dot" }).length).toBeGreaterThan(0);
+		expect(tree.root.findAllByProps({ testID: "orchestrator-row-question" }).length).toBeGreaterThan(0);
 		act(() => button.props.onPress());
 		expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "Release Captain" }));
 	});

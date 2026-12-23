@@ -20,6 +20,7 @@ import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 import { orchestratorListState } from "./orchestrator/orchestratorList";
+import { QuestionMark } from "./orchestrator/QuestionMark";
 import { squareMachines } from "./orchestrator/squareMachines";
 import { UnreadCount } from "./orchestrator/UnreadCount";
 import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
@@ -42,9 +43,6 @@ const LIFT_AFTER = 300;
 /** How near either end a dragged square scrolls the strip, and how fast. */
 const EDGE = 44;
 const EDGE_SPEED = 6;
-/** One bright amber in both schemes: the light theme's own is a text colour, too brown to catch the eye. */
-const NEEDS_YOU = "#ffb900";
-const ON_NEEDS_YOU = "#1f1600";
 const SETTLE = { damping: 22, stiffness: 260, mass: 0.8 };
 /** The row's inset from the strip's edges: the squares line up with the board's gutter. */
 const ROW_INSET = gutter - (SLOT - SQUARE) / 2;
@@ -653,7 +651,6 @@ export function OrchestratorSquare({ row, machine, symbol, picture, busy, select
 							styles.square,
 							face && styles.faceSquare,
 							selected && (face ? styles.faceSelected : styles.squareSelected),
-							needsYou && styles.faceNeedsYou,
 							pressed && (face ? styles.facePressed : styles.squarePressed),
 						]}
 					>
@@ -694,11 +691,7 @@ export function OrchestratorSquare({ row, machine, symbol, picture, busy, select
 								style={[styles.logo, !running && !selected && styles.logoIdle]}
 							/>
 						) : null}
-						{needsYou ? (
-							<View testID="orchestrator-needs-you" style={styles.needsYou}>
-								<Text maxFontSizeMultiplier={1} numberOfLines={1} style={styles.needsYouText}>Needs you</Text>
-							</View>
-						) : cloud ? (
+						{cloud ? (
 							// A Cloud project's mark, opposite the state dot.
 							<View style={styles.cloudMark}>
 								<CloudMark size={18} color={t.textSecondary} halo={t.bgBase} />
@@ -708,7 +701,11 @@ export function OrchestratorSquare({ row, machine, symbol, picture, busy, select
 								<AppSymbol name={machineSymbolNames[symbol]} size={11} color={t.textPrimary} />
 							</View>
 						) : null}
-						{needsYou && !unread ? null : (
+						{needsYou ? (
+							<View style={styles.question}>
+								<QuestionMark size={28} halo={t.bgBase} testID="orchestrator-needs-you" />
+							</View>
+						) : (
 							<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
 								{unread ? (
 									<UnreadCount label={unread} />
@@ -766,10 +763,6 @@ const makeStyles = (t: Theme) =>
 		faceSquare: { backgroundColor: "transparent" },
 		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		facePressed: { transform: [{ scale: 0.96 }] },
-		faceNeedsYou: { borderWidth: 2, borderColor: NEEDS_YOU, borderCurve: "continuous" },
-		// Over the ring's bottom edge, clear of the name, so nothing moves when it comes.
-		needsYou: { position: "absolute", bottom: -8, left: -8, right: -8, alignItems: "center" },
-		needsYouText: { fontFamily: "DMSans_700Bold", fontWeight: "700", fontSize: 10, lineHeight: 14, paddingHorizontal: 5, borderRadius: radius.pill, overflow: "hidden", backgroundColor: NEEDS_YOU, color: ON_NEEDS_YOU },
 		machineMark: { position: "absolute", bottom: -4, right: -4, width: 20, height: 20, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: t.bgBase, backgroundColor: t.bgElevatedHover },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
@@ -784,6 +777,7 @@ const makeStyles = (t: Theme) =>
 			borderRadius: radius.pill,
 			backgroundColor: t.bgBase,
 		},
+		question: { position: "absolute", top: -9, right: -11 },
 		unreadSlot: { top: -6, right: -6 },
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
