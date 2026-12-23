@@ -38,7 +38,7 @@ import { imageSourceForPlatform } from "../../lib/imageSource";
 import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { MermaidDiagram } from "../../lib/MermaidDiagram";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
@@ -94,11 +94,12 @@ function ArtifactViewerContent() {
 	const path = String(rawPath ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const app = useApp();
-	const { currentHostId } = app;
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
+	const machine = !backend && !cloud ? appMachine : "ok";
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { artifacts, loading } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
@@ -259,7 +260,6 @@ function ArtifactViewerContent() {
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifact unavailable" message={unavailable} /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
-	const machine = !backend && !cloud ? machineState(app) : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="The artifact loads once the app reconnects." /></View>;
 	if (!backend || (!artifacts && loading)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
@@ -605,7 +605,8 @@ function NoPreview({ artifact, cloud }: { artifact: Pick<SessionArtifact, "path"
  * for a Cloud session, which has no machine, from its artifacts in the app.
  */
 function useOpenOnMachineHint(cloud: boolean): string {
-	const { currentHostId, hostStates } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const fallbackHostName = useAppSelector((state) => state.hostStates.find((item) => item.hostId === currentHostId)?.name);
 	const [host, setHost] = useState<{ id: string; name: string; platform: string }>();
 	useEffect(() => {
 		if (cloud || !currentHostId) return;
@@ -617,7 +618,7 @@ function useOpenOnMachineHint(cloud: boolean): string {
 	}, [cloud, currentHostId]);
 	if (cloud) return OPEN_CLOUD_FILE_HINT;
 	const saved = host?.id === currentHostId ? host : undefined;
-	const name = saved?.name || hostStates.find((state) => state.hostId === currentHostId)?.name;
+	const name = saved?.name || fallbackHostName;
 	return openOnMachineHint(name, saved?.platform);
 }
 
