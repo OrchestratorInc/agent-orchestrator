@@ -843,7 +843,7 @@ const api = {
 			ipcRenderer.invoke("browser:detachAgentTabs", viewId) as Promise<BrowserTabsState>,
 		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
 			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
-		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
+		openTab: (input: { viewId: string; url?: string; preview?: boolean; show?: boolean; address?: string }) =>
 			ipcRenderer.invoke("browser:openTab", input) as Promise<BrowserTabsState>,
 		getProfile: (viewId: string) =>
 			ipcRenderer.invoke("browser:profile:get", viewId) as Promise<BrowserProfileViewState>,
@@ -874,6 +874,15 @@ const api = {
 			ipcRenderer.on("browser:findOpen", wrapped);
 			return () => {
 				ipcRenderer.off("browser:findOpen", wrapped);
+			};
+		},
+		setNewTabsInCloud: (viewId: string, enabled: boolean) =>
+			ipcRenderer.send("browser:newTabsInCloud", { viewId, enabled }),
+		onNewTab: (listener: (viewId: string) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
+			ipcRenderer.on("browser:newTab", wrapped);
+			return () => {
+				ipcRenderer.off("browser:newTab", wrapped);
 			};
 		},
 		onReopenClosedTab: (listener: (viewId: string) => void) => {
@@ -1347,8 +1356,8 @@ const api = {
 			ipcRenderer.send("cloudCp:closeStream", streamId);
 		},
 		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
+		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string, startBrowser?: boolean) =>
+			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId, startBrowser === true) as Promise<string>,
 		/** Loopback HTTP/WS endpoints for a cloud session's isolated virtual desktop. */
 		desktopEndpoint: (baseUrl: string, orgId: string, sessionId: string) =>
 			ipcRenderer.invoke("cloudCp:desktopEndpoint", baseUrl, orgId, sessionId) as Promise<{ httpUrl: string; wsUrl: string } | null>,

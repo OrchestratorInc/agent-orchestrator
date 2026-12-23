@@ -170,6 +170,9 @@ jobs:
       - name: Typecheck project
         run: npm run typecheck
 
+      - name: Type-aware lint
+        run: npm run lint:types
+
       - name: Typecheck E2E suite
         run: npm run typecheck:e2e
 
@@ -181,6 +184,9 @@ jobs:
       # warnings on the PR and do not fail. Drop the flag to make it blocking.
       - name: Design lint
         run: npm run lint:design -- --warn-only
+
+      - name: Undeclared packages
+        run: npm run lint:deps
 
   vitest:
     if: contains(fromJSON(inputs.lanes), 'frontend')
