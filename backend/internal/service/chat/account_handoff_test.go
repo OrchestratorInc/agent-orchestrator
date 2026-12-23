@@ -1035,6 +1035,7 @@ type fallbackHarness struct {
 	resumes  int
 	failSave atomic.Bool
 	onStart  func()
+	started  ports.ChatStartConfig
 	source   ports.ChatConversation
 	returned *fakeConversation
 }
@@ -1112,8 +1113,9 @@ func (fh *fallbackHarness) startSource(ports.ChatStartConfig) (ports.ChatConvers
 	return fh.returned, nil
 }
 
-func (fh *fallbackHarness) start(ports.ChatStartConfig) (ports.ChatConversation, error) {
+func (fh *fallbackHarness) start(cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	fh.mu.Lock()
+	fh.started = cfg
 	onStart := fh.onStart
 	fh.mu.Unlock()
 	if onStart != nil {
@@ -1290,7 +1292,7 @@ func TestAgentFallbackRetriesAFailedCapabilityCheck(t *testing.T) {
 	}
 }
 
-func TestAgentFallbackLeavesASendThatFailedAfterTheSwitchForTheUserToRetry(t *testing.T) {
+func TestAgentFallbackLeavesASendThatFailedAfterTheSwitchForTheUsersNextMessage(t *testing.T) {
 	fh := newFallbackHarness(t)
 	fh.enabled.Store(false)
 	limited := fh.limit(t)
@@ -1319,6 +1321,18 @@ func TestAgentFallbackLeavesASendThatFailedAfterTheSwitchForTheUserToRetry(t *te
 	}
 	if fh.autoResume(t, limited.ID) {
 		t.Fatal("armed the reset resume although the request moved to another agent")
+	}
+
+	if _, err := fh.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "carry on", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("the user's next message was refused: %v", err)
+	}
+	if got := fh.target.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "carry on") {
+		t.Fatalf("the new agent received %q, want the user's next message", got)
+	}
+	fh.mu.Lock()
+	defer fh.mu.Unlock()
+	if !strings.Contains(fh.started.SystemPrompt, "finish this task") {
+		t.Fatalf("the new agent was not given the unfinished request: %q", fh.started.SystemPrompt)
 	}
 }
 
