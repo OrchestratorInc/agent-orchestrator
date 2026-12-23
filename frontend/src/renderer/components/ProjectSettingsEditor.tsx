@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionToggles, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectDefaultBranchPushToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
@@ -38,6 +38,7 @@ export type ProjectSettingsDraft = {
 	digestEnabled?: boolean;
 	/** Cloud-only: agent commits name the AO GitHub App as a co-author. */
 	coAuthorCommits?: boolean;
+	allowDefaultBranchPush?: boolean;
 	/** Local-only, Orchestrator attribution beta: add the Co-authored-by trailer to commits. */
 	attributionCommitTrailer?: boolean;
 	/** Local-only, Orchestrator attribution beta: end PR bodies with the Orchestrator line. */
@@ -75,6 +76,7 @@ type Capabilities = {
 	 */
 	orchestrator?: boolean;
 	coAuthorCommits?: boolean;
+	allowDefaultBranchPush?: boolean;
 	/** Shown while the Orchestrator attribution beta is on (Settings, Advanced). */
 	attribution?: boolean;
 	nameLimit?: number;
@@ -270,6 +272,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
+			{capabilities.allowDefaultBranchPush && settingRow("allowDefaultBranchPush", ["allowDefaultBranchPush"], <ProjectDefaultBranchPushToggle checked={draft.allowDefaultBranchPush ?? false} onCheckedChange={(allowDefaultBranchPush) => patch({ allowDefaultBranchPush })} />)}
 		</ProjectSettingsSection>
 		{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>
 			{settingRow("attribution", ["attributionCommitTrailer", "attributionPRFooter"], <ProjectAttributionToggles commitTrailer={draft.attributionCommitTrailer ?? true} prFooter={draft.attributionPRFooter ?? true} onChange={patch} />)}

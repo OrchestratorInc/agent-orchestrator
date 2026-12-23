@@ -102,10 +102,11 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		if (!asOrchestrator || Object.keys(patch).length > 0) try {
 			updated = (await client.updateProjectSettings(project.orgId, project.id, patch)).project;
 		} catch (error) {
-			// A control plane from before the co-author setting or the intake label
-			// rejects it. Save the rest and put the setting back, so later saves do
+			// A control plane from before the co-author or default-branch setting or
+			// the intake label rejects it. Save the rest and put the setting back, so later saves do
 			// not keep failing on it.
 			const unsupported = patch.config?.coAuthorCommits !== undefined && coAuthorCommitsUnsupported(error) ? "coAuthorCommits" as const
+				: patch.config?.allowDefaultBranchPush !== undefined && configKeyUnsupported(error, "config.allowDefaultBranchPush") ? "allowDefaultBranchPush" as const
 				: patch.config?.trackerIntake?.label !== undefined && configKeyUnsupported(error, "trackerIntake.label") ? "trackerIntake" as const
 				: undefined;
 			if (!unsupported || !patch.config) throw error;
@@ -114,7 +115,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 			if (Object.keys(config).length > 0) rest.config = config;
 			else delete rest.config;
 			if (Object.keys(rest).length > 0) updated = (await client.updateProjectSettings(project.orgId, project.id, rest)).project;
-			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
+			showGlobalToast(t(unsupported === "coAuthorCommits" ? "settings.cloudProject.coAuthorCommitsUnsupported" : unsupported === "allowDefaultBranchPush" ? "settings.cloudProject.defaultBranchPushUnsupported" : "settings.cloudProject.intakeLabelUnsupported"), undefined, "error");
 		}
 		if (updated) {
 			saved.current = cloudProjectSettingsDraft(updated);
@@ -130,7 +131,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
 		// A standalone project has no repository, so no branches or pull requests to configure.
-		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
+		capabilities={{ workflow: hasRepository, sessionPrefix: true, intake: intakeVisible, reviewer: true, requiredAgents: true, workersRequestReview: hasRepository, coAuthorCommits: hasRepository, allowDefaultBranchPush: hasRepository, orchestrator: asOrchestrator, nameLimit: 120, requiredBranch: true, runtimeDefaults: true }}
 		repository={standalone ? undefined : project.repositoryUrl}
 		details={[
 			{ label: t("settings.project.id"), value: project.id },
@@ -515,7 +516,7 @@ function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAge
 function toEditorDraft(values: CloudProjectSettingsDraft): ProjectSettingsDraft {
 	return {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, autoReview: values.autoReview,
-		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, digestEnabled: values.digestEnabled,
+		sessionPrefix: values.sessionPrefix, workersRequestReview: values.workersRequestReview, coAuthorCommits: values.coAuthorCommits, allowDefaultBranchPush: values.allowDefaultBranchPush, digestEnabled: values.digestEnabled,
 		intakeEnabled: values.intake.enabled, intakeRepo: values.intake.repo, intakeAssignee: values.intake.assignee, intakeLabel: values.intake.label,
 		workerAgent: values.worker.agent, orchestratorAgent: values.orchestrator.agent, reviewerHarness: values.reviewer.agent,
 		workerModel: values.worker.agentConfig.model, orchestratorModel: values.orchestrator.agentConfig.model, reviewerModel: values.reviewer.agentConfig.model,
@@ -543,6 +544,7 @@ function toCloudDraft(values: ProjectSettingsDraft): CloudProjectSettingsDraft {
 		displayName: values.displayName, defaultBranch: values.defaultBranch, sessionPrefix: values.sessionPrefix, autoReview: values.autoReview,
 		workersRequestReview: values.workersRequestReview ?? false,
 		coAuthorCommits: values.coAuthorCommits ?? true,
+		allowDefaultBranchPush: values.allowDefaultBranchPush ?? false,
 		digestEnabled: values.digestEnabled ?? false,
 		intake: { enabled: values.intakeEnabled, repo: values.intakeRepo, assignee: values.intakeAssignee, label: values.intakeLabel ?? "" },
 		worker: role("worker"), orchestrator: role("orchestrator"), reviewer: role("reviewer"),

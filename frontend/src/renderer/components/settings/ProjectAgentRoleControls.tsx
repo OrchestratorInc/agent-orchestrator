@@ -340,6 +340,11 @@ export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { che
 	return <ProjectToggleRow id="project-co-author-commits" label={t("settings.project.coAuthorCommitsToggle")} description={t("settings.project.coAuthorCommitsDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
+export function ProjectDefaultBranchPushToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-default-branch-push" label={t("settings.project.defaultBranchPush")} description={t("settings.project.defaultBranchPushDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
 /** The Orchestrator attribution beta's per-project switches. Both are on by default. */
 export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }: { commitTrailer: boolean; prFooter: boolean; onChange: (values: { attributionCommitTrailer?: boolean; attributionPRFooter?: boolean }) => void }) {
 	const { t } = useTranslation();

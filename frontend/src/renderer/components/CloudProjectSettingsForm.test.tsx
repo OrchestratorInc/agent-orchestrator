@@ -532,6 +532,20 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
 	});
 
+	it("keeps default branch pushes off until someone turns them on, and off when the control plane lacks the setting", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null config.allowDefaultBranchPush", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		const toggle = await screen.findByRole("switch", { name: "Allow agents to push to the default branch" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { allowDefaultBranchPush: true } }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support this setting yet, so it stays off.", tone: "error",
+		}));
+		await waitFor(() => expect(toggle).not.toBeChecked());
+	});
+
 	it("puts issue intake back when the control plane does not support the label yet", async () => {
 		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
