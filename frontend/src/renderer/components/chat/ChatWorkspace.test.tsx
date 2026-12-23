@@ -2271,7 +2271,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a saved bot reaction on the original bubble when worker reports follow the emoji", () => {
+	it("keeps a saved bot reaction on the original bubble when worker reports follow the emoji", async () => {
 		const turnId = "reaction-history";
 		const createdAt = "2026-08-11T10:01:00Z";
 		const text = "Ready";
@@ -2302,16 +2302,25 @@ describe("ChatWorkspace timeline", () => {
 				},
 			],
 		};
-		render(
+		const onSend = vi.fn();
+		const chat = (
 			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
 				<BubbleReplies.Provider value>
-					<ChatWorkspace snapshot={snapshot} />
+					<ChatWorkspace snapshot={snapshot} excerptsEnabled onSend={onSend} />
 				</BubbleReplies.Provider>
-			</ChatBotIdentity.Provider>,
+			</ChatBotIdentity.Provider>
 		);
+		const { unmount } = render(chat);
 		expect(screen.getByText("😂").closest("[data-bubble-row]")).toHaveTextContent("Ready");
 		expect(document.querySelectorAll("[data-bubble-user]")).toHaveLength(1);
 		expect(screen.getByText("👍").closest("[data-bubble-user]")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Remove 😂 reaction" }));
+		expect(screen.queryByText("😂")).toBeNull();
+		unmount();
+		render(chat);
+		expect(screen.queryByText("😂")).toBeNull();
+		expect(screen.getByText("👍")).toBeInTheDocument();
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {

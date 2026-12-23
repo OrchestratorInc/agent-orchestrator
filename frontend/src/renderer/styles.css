@@ -4992,7 +4992,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	z-index: 1;
 }
 
-.chat-bot-reaction > span {
+.chat-bot-reaction > button {
 	display: grid;
 	place-items: center;
 	width: 30px;
@@ -5005,7 +5005,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	user-select: none;
 }
 
-[data-bubble-row] > .chat-bot-reaction > span {
+[data-bubble-row] > .chat-bot-reaction > button {
 	position: absolute;
 	top: 0;
 	left: 0;
@@ -5021,7 +5021,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		transition: padding-bottom var(--duration-moderate) var(--ease-out);
 	}
 
-	.chat-bot-reaction > span {
+	.chat-bot-reaction > button {
 		animation: chat-reaction-in var(--duration-moderate) var(--ease-out);
 	}
 }

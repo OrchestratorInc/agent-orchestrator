@@ -6907,6 +6907,7 @@
 	"chat.botYou": "Вы",
 	"chat.cancelReply": "Отменить ответ",
 	"chat.botReply": "Ответить",
+	"chat.removeReaction": "Удалить реакцию {{emoji}}",
 	"chat.botReact": "Добавить реакцию",
 	"chat.newMessages": "Новые сообщения",
 	"orchestratorView.pageTitle": "Чем займётся этот оркестратор?",

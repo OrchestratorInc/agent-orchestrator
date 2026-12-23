@@ -6586,6 +6586,7 @@
 	"chat.botYou": "나",
 	"chat.cancelReply": "답장 취소",
 	"chat.botReply": "답장",
+	"chat.removeReaction": "{{emoji}} 반응 삭제",
 	"chat.botReact": "반응 추가",
 	"chat.newMessages": "새 메시지",
 	"orchestratorView.pageTitle": "이 오케스트레이터에게 무엇을 맡길까요?",

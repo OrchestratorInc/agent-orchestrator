@@ -203,7 +203,7 @@ import {
 	FirstNewMessage,
 	TimeStampedMessages,
 } from "./ChatTimelineItems";
-import { BotMessageAction, BotReactions, botTranscript, reactionKey, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
+import { BotMessageAction, BotReactions, botTranscript, reactionKey, readRemovedReactions, type BotReaction, REACTION_PREFIX, REPLY_PREFIX, type BotMessageTarget } from "./BotMessageActions";
 import { useFirstNewMessageId } from "./chatReadThrough";
 import { TimelineStartTime, timeStampedMessageIds } from "./chatTimeStamps";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -2930,14 +2930,30 @@ function ChatWorkspaceContent({
 	);
 
 	const [botActionError, setBotActionError] = useState<string>();
-	const [pendingReaction, setPendingReaction] = useState<{ key: string; emoji: string }>();
+	const [pendingReaction, setPendingReaction] = useState<BotReaction & { key: string }>();
+	const removedReactionKey = "ao.chat.removedReactions." + draftScopeKey;
+	const [removedReactions, setRemovedReactions] = useState(() => bot ? readRemovedReactions(removedReactionKey) : new Set<string>());
 	const stableReactions = useStableList(reactionEntries, entry => entry[0], sameContent);
 	const visibleReactions = useMemo(() => {
 		if (!pendingReaction && !stableReactions.length) return undefined;
-		const reactions = new Map(stableReactions);
-		if (pendingReaction) reactions.set(pendingReaction.key, pendingReaction.emoji);
-		return reactions;
-	}, [pendingReaction, stableReactions]);
+		const entries = new Map(stableReactions);
+		if (pendingReaction) entries.set(pendingReaction.key, pendingReaction);
+		for (const [key, reaction] of entries) {
+			if (removedReactions.has(reaction.id)) entries.delete(key);
+		}
+		return {
+			entries,
+			remove(id: string) {
+				const next = new Set(removedReactions).add(id);
+				setRemovedReactions(next);
+				try {
+					localStorage.setItem(removedReactionKey, JSON.stringify([...next]));
+				} catch {
+					setBotActionError("chat.draft.saveFailed");
+				}
+			},
+		};
+	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
 	const translateBotError = useChatDraftTranslation();
 	const botActionsEnabled = Boolean(bot && onSend && excerptsEnabled && draftPersistenceAvailable &&
 		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
@@ -2972,8 +2988,8 @@ function ChatWorkspaceContent({
 		if (sizeError) return setBotActionError(sizeError);
 		if (emoji) {
 			const key = reactionKey(message.id, message.revision, start);
-			if (pendingReaction || message.role !== "assistant" || visibleReactions?.get(key) === emoji) return;
-			setPendingReaction({ key, emoji });
+			if (pendingReaction || message.role !== "assistant" || visibleReactions?.entries.get(key)?.emoji === emoji) return;
+			setPendingReaction({ key, emoji, id: excerpt.id });
 			try {
 				await onSend(emoji, undefined, crypto.randomUUID(), excerpts);
 			} catch {

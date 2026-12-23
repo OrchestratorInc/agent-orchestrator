@@ -6586,6 +6586,7 @@
 	"chat.botYou": "Du",
 	"chat.cancelReply": "Antwort abbrechen",
 	"chat.botReply": "Antworten",
+	"chat.removeReaction": "Reaktion {{emoji}} entfernen",
 	"chat.botReact": "Reaktion hinzufügen",
 	"chat.newMessages": "Neue Nachrichten",
 	"orchestratorView.pageTitle": "Was soll dieser Orchestrator übernehmen?",

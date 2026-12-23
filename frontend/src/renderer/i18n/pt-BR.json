@@ -6792,6 +6792,7 @@
 	"chat.botYou": "Você",
 	"chat.cancelReply": "Cancelar resposta",
 	"chat.botReply": "Responder",
+	"chat.removeReaction": "Remover reação {{emoji}}",
 	"chat.botReact": "Adicionar reação",
 	"chat.newMessages": "Novas mensagens",
 	"orchestratorView.pageTitle": "Do que este orquestrador deve cuidar?",

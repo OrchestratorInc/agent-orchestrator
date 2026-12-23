@@ -6568,6 +6568,7 @@
 	"chat.botYou": "你",
 	"chat.cancelReply": "取消回复",
 	"chat.botReply": "回复",
+	"chat.removeReaction": "移除 {{emoji}} 回应",
 	"chat.botReact": "添加表情回应",
 	"chat.newMessages": "新消息",
 	"orchestratorView.pageTitle": "这个编排器要负责什么？",

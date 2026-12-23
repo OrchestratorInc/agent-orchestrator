@@ -58,7 +58,25 @@ export interface BotMessageTarget {
 
 export const BotMessageAction = createContext<((target: BotMessageTarget, emoji?: string) => void) | undefined>(undefined);
 
-export const BotReactions = createContext<ReadonlyMap<string, string> | undefined>(undefined);
+export interface BotReaction {
+	id: string;
+	emoji: string;
+}
+
+export const BotReactions = createContext<{
+	entries: ReadonlyMap<string, BotReaction>;
+	remove: (id: string) => void;
+} | undefined>(undefined);
+
+export function readRemovedReactions(storageKey: string): Set<string> {
+	try {
+		const ids: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+		if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === "string"));
+	} catch {
+		return new Set();
+	}
+	return new Set();
+}
 
 export const REACTION_PREFIX = "bot-reaction:";
 
@@ -67,31 +85,31 @@ export function reactionKey(messageId: string, revision: number, start: number) 
 }
 
 export function botTranscript(source: ConversationSnapshot, echoes?: ConversationLocalEcho[]) {
-	const reactions = new Map<string, string>();
-	function recordReaction(text: string, messageId?: string, revision = 0, start?: number) {
+	const reactions = new Map<string, BotReaction>();
+	function recordReaction(id: string, text: string, messageId?: string, revision = 0, start?: number) {
 		const emoji = REACTIONS.find(value => text.startsWith(value));
 		if (emoji && messageId && start !== undefined) {
-			reactions.set(reactionKey(messageId, revision, start), emoji);
+			reactions.set(reactionKey(messageId, revision, start), { id, emoji });
 		}
 	}
 
 	const items = source.items.filter(item => {
 		if (item.kind === "activity" && item.detail?.event === "steer") {
 			const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
-			if (!ref) return true;
-			recordReaction(item.detail.text ?? item.summary, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
+			if (!ref?.id) return true;
+			recordReaction(ref.id, item.detail.text ?? item.summary, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
 			return false;
 		}
 		if (item.kind !== "message" || item.role !== "user") return true;
 		const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
-		if (!ref) return true;
-		recordReaction(item.text, ref.sourceMessageId, ref.sourceRevision, ref.snapshot?.sourceRange?.start);
+		if (!ref?.annotationId) return true;
+		recordReaction(ref.annotationId, item.text, ref.sourceMessageId, ref.sourceRevision, ref.snapshot?.sourceRange?.start);
 		return false;
 	});
 	const localEchos = echoes?.filter(echo => {
 		const ref = echo.excerpts?.find(block => block.id?.startsWith(REACTION_PREFIX));
-		if (!ref) return true;
-		recordReaction(echo.text, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
+		if (!ref?.id) return true;
+		recordReaction(ref.id, echo.text, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
 		return false;
 	});
 	return {
@@ -103,12 +121,25 @@ export function botTranscript(source: ConversationSnapshot, echoes?: Conversatio
 
 export function BotReactionMarker({ message, start }: Pick<BotMessageTarget, "message" | "start">) {
 	const reactions = useContext(BotReactions);
-	const emoji = reactions?.get(reactionKey(message.id, message.revision, start));
-	return emoji ? (
+	const { t } = useTranslation();
+	const reaction = reactions?.entries.get(reactionKey(message.id, message.revision, start));
+	if (!reactions || !reaction) return null;
+	const label = t("chat.removeReaction", { emoji: reaction.emoji });
+	return (
 		<span className="chat-bot-reaction" data-bot-reaction="" contentEditable={false}>
-			<span key={emoji}>{emoji}</span>
+			<Button
+				key={reaction.id}
+				type="button"
+				variant="quiet"
+				size="icon-sm"
+				aria-label={label}
+				title={label}
+				onClick={() => reactions.remove(reaction.id)}
+			>
+				{reaction.emoji}
+			</Button>
 		</span>
-	) : null;
+	);
 }
 
 export function BotMessageActions(target: BotMessageTarget) {

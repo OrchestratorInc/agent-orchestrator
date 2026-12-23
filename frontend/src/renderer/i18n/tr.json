@@ -7320,6 +7320,7 @@
 	"chat.botYou": "Sen",
 	"chat.cancelReply": "Yanıtı iptal et",
 	"chat.botReply": "Yanıtla",
+	"chat.removeReaction": "{{emoji}} tepkisini kaldır",
 	"chat.botReact": "Tepki ekle",
 	"chat.newMessages": "Yeni mesajlar",
 	"orchestratorView.pageTitle": "Bu orkestratör neyi üstlensin?",

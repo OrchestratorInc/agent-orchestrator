@@ -6655,6 +6655,7 @@
 	"chat.botYou": "You",
 	"chat.cancelReply": "Cancel reply",
 	"chat.botReply": "Reply",
+	"chat.removeReaction": "Remove {{emoji}} reaction",
 	"chat.botReact": "Add reaction",
 	"chat.newMessages": "New messages",
 	"orchestratorView.pageTitle": "What should this orchestrator take on?",
