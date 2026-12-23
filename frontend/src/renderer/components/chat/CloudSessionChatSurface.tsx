@@ -2279,6 +2279,7 @@ export function CloudSessionChatSurface({
 	openDocked,
 	hideComposer,
 	sideChatContainer,
+	sideChatsHosted = true,
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
@@ -2303,6 +2304,7 @@ export function CloudSessionChatSurface({
 	hideComposer?: boolean;
 	/** Where the inspector's Side chat tab shows this session's side chats. */
 	sideChatContainer?: HTMLDivElement | null;
+	sideChatsHosted?: boolean;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
 	subagentContainer?: HTMLDivElement | null;
@@ -3613,7 +3615,8 @@ export function CloudSessionChatSurface({
 	useCloudSubagentStarts(session, snapshot.items);
 	// Side chats: a person's own conversations with a second copy of the agent,
 	// run in this session's sandbox and kept by the control plane.
-	const sideEnabled = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideAvailable = useSideChatsAvailable(session) && Boolean(cloud && ready) && !readOnly;
+	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideSnapshotRef = useRef(snapshot);
 	sideSnapshotRef.current = snapshot;
 	const btwExtras = useRef(new Map<string, { attachmentIds: string[]; fileReferences: ChatFileReference[] }>());
@@ -4168,6 +4171,9 @@ export function CloudSessionChatSurface({
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, clientMessageId, excerpts, fileReferences, displayText, mentions) => {
 				// /btw opens a side chat and asks it there; the main chat keeps its place.
+				if (sideAvailable && sideBackend && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(displayText ?? text)) {
+					throw new AoError("CHAT_SIDE_NEEDS_SESSION_PAGE", appI18n.t("sideChat.needsSessionPage"));
+				}
 				const btw = sideEnabled && sideBackend && !mentions?.length ? /^\/btw(?:\s+|$)/i.exec(displayText ?? text) : null;
 				if (btw) {
 					const { displayText: shown, attachmentIds } = cloudMessageAttachments(text, displayText, []);

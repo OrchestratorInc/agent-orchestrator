@@ -2,11 +2,13 @@ import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { sessionPreviewUnavailable } from "../../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../../lib/artifact-requests";
 import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
+import { sessionReadKey, useSessionReadStore } from "../../stores/session-read-store";
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
@@ -110,21 +112,21 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [uiKey]);
 	const revealSubagents = useCallback(() => openView("subagents"), [openView]);
 	// A session with a chat opens beside the bot's own; a terminal needs its page.
+	const panelSessions = useMemo(() => botSessions.filter((session) => session.cloud || session.mode === "chat"), [botSessions]);
 	const openSessionInPanel = useCallback((sessionId: string) => {
-		const session = botSessions.find((candidate) => candidate.id === sessionId);
-		if (!session || (!session.cloud && session.mode !== "chat")) return false;
+		if (!panelSessions.some((session) => session.id === sessionId)) return false;
 		openView(sessionTabView(sessionId));
 		return true;
-	}, [botSessions, openView]);
+	}, [openView, panelSessions]);
 	const openSession = useCallback((sessionId: string) => {
 		if (!openSessionInPanel(sessionId)) openSessionPage(sessionId);
 	}, [openSessionInPanel, openSessionPage]);
 	const sessionTabs = useMemo(() => ({
-		sessions: botSessions,
+		sessions: panelSessions,
 		pending: sessionsPending,
 		render: (session: WorkspaceSession) => <SessionTabChat hostId={hostId} key={session.id} session={session} />,
 		onOpenPage: (session: WorkspaceSession) => openSessionPage(session.id),
-	}), [botSessions, hostId, openSessionPage, sessionsPending]);
+	}), [hostId, openSessionPage, panelSessions, sessionsPending]);
 	// The chat's Changes card opens Files on what changed.
 	const openFiles = useCallback(() => {
 		useUiStore.getState().setFilesChangedOnly(uiKey, true);
@@ -313,9 +315,15 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 /** One of the bot's sessions, its chat drawn in the rail as it is on its own page. */
 function SessionTabChat({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
 	const { baseUrl: hostBase } = useHostConnection(hostId);
+	useCloudSessionPresence(session.cloud?.orgId, session.cloud ? session.id : undefined, Boolean(session.cloud));
+	const markRead = useSessionReadStore((state) => state.markRead);
+	useEffect(() => {
+		const updated = Date.parse(session.updatedAt);
+		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
+	}, [markRead, session]);
 	return session.cloud ? (
-		<CloudSessionChatSurface session={session} />
+		<CloudSessionChatSurface session={session} sideChatsHosted={false} />
 	) : (
-		<SessionChatSurface session={session} hostId={hostId} assetBaseUrl={hostBase} daemonReady={hostId ? Boolean(hostBase) : undefined} />
+		<SessionChatSurface session={session} hostId={hostId} assetBaseUrl={hostBase} daemonReady={hostId ? Boolean(hostBase) : undefined} sideChatsHosted={false} />
 	);
 }

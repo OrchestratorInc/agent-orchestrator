@@ -62,7 +62,7 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 /** The kinds of panel the inspector can show. */
 export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests" | "session";
 /** A tab's id: a panel, one pull request's own tab (`pr:<url>`), one browser tab (`browser:<tabId>`), or one worker session's chat (`session:<id>`). */
-export type InspectorView = InspectorPanel | `pr:${string}` | `browser:${string}` | `session:${string}`;
+export type InspectorView = Exclude<InspectorPanel, "session"> | `pr:${string}` | `browser:${string}` | `session:${string}`;
 
 /** The panel a tab shows: `pr:<url>` is a "pr" panel, `browser:<tabId>` a "browser" panel and `session:<id>` a "session" panel. */
 export function inspectorViewKind(view: InspectorView): InspectorPanel {

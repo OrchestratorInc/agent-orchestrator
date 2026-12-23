@@ -108,6 +108,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
+	sideChatsHosted = true,
 	onSideChatsChange,
 	connectorsContainer,
 	subagentContainer,
@@ -194,6 +195,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	connectorsContainer?: HTMLDivElement | null;
 	sideChatContainer?: HTMLDivElement | null;
+	/** False where the chat is drawn with no Side chat tab to open, so /btw asks for the session's own page. */
+	sideChatsHosted?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
@@ -690,7 +693,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		revealPending();
 		return subscribeSessionSearchReveal(uiSessionId, revealPending);
 	}, [onSelectChat, uiSessionId]);
-	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideAvailable = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideEnabled = sideAvailable && sideChatsHosted;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
 	const composerSkills = useMemo(
 		() => sideCreationEnabled ? [BTW_SKILL, ...skills.filter((skill) => skill.name !== "btw")] : skills,
@@ -1174,6 +1178,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
+					if (sideAvailable && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(text)) {
+						throw new AoError("CHAT_SIDE_NEEDS_SESSION_PAGE", t("sideChat.needsSessionPage"));
+					}
 					if (startupHold && sideEnabled && /^\/btw(?:\s+|$)/i.test(text)) {
 						throw new AoError("CHAT_SIDE_NOT_READY", "Side chats aren't ready yet. Try /btw again in a moment.");
 					}

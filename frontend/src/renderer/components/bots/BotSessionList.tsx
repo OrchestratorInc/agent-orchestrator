@@ -74,13 +74,13 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	// Only the last click opens, and only while the user is still where they clicked: a read that
 	// finishes after another click, or after they went to another bot or page, must not take them back.
 	const open = (session: WorkspaceSession) => {
+		const click = ++latestClick.current;
 		if (openInPanel?.(session.id)) return;
 		const target = sessionNavigateTarget(undefined, session.id, session.hostId ?? LOCAL_HOST);
 		if (session.hostId || session.cloud) {
 			void navigate(target);
 			return;
 		}
-		const click = ++latestClick.current;
 		const from = router.state.location.pathname;
 		void readBotSessionAhead(queryClient, session.id, session).then(() => {
 			if (click === latestClick.current && router.state.location.pathname === from) void navigate(target);
