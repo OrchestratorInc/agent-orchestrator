@@ -153,6 +153,8 @@ type Service struct {
 	// launchStops are sessions stopped so a changed launch setting applies;
 	// their background start owns the queue until the provider runs again.
 	launchStops map[domain.SessionID]bool
+	// promptStops are sessions stopped to start again on a new prompt.
+	promptStops map[domain.SessionID]bool
 	otherWriter func(context.Context, domain.SessionRecord, time.Time) (bool, bool)
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)

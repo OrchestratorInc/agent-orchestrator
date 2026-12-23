@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useEffect, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -515,6 +515,11 @@ export function TurnSettingsBar({
 				? { thinking: optionIsEnabled(thinkingOption), onToggleThinking: (on: boolean) => setConfigToggle(thinkingOption, on, applyOption) }
 				: {}),
 		};
+	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
+	const liveKey = `${harness}:${settings.model ?? ""}`;
+	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
+	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
+	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
 	// Plan and on/off settings live in the add menu; here is anything past the first model and effort.
 	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (grouped.extra.length > 0 ||
 		(!nativeModelMenu && (grouped.model.length > 1 || grouped.effort.length > 1)));
@@ -557,13 +562,13 @@ export function TurnSettingsBar({
 							{beforePicker}
 							<AgentModelPicker
 								currentHarness={harness}
-								current={current}
+								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
 								loading={configPending && !nativeModelMenu}
-								loadingModels={modelsLoading}
+								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
 								extras={pickerExtras}
