@@ -223,11 +223,11 @@ test("an account near its limit warns before the chat is refused @P0", async ({ 
 	await expect(warning).toHaveCount(0);
 });
 
-test("with a fallback list, the warning names where the chat goes @P0", async ({ page }) => {
+test("with a fallback list, the warning lists the agents AO will try @P0", async ({ page }) => {
 	await installChat(page, { limited: false, fallbacks: ["claude-code"], usedPercent: 94 });
 	const warning = page.getByTestId("nudge-composer-band");
 	await expect(warning).toContainText("Codex has used 94% of its usage limit");
-	await expect(warning).toContainText("If it runs out, this chat switches to Claude Code and carries on.");
+	await expect(warning).toContainText("If it runs out, AO tries your fallback agents in order: Claude Code.");
 	await capture(page, "7-near-limit-with-fallback");
 });
 

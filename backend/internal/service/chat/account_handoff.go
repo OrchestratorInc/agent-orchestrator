@@ -578,6 +578,13 @@ func (s *Service) switchToFallbackAgent(ctx context.Context, deps accountHandoff
 	if err != nil {
 		return false, err
 	}
+	handoff, err := s.resumeHandoff(ctx, record.ID, source.ID)
+	if err != nil {
+		return false, err
+	}
+	if handoff.sent {
+		return true, nil
+	}
 	chain, err := s.fallbackChain(ctx, record.ID, source.ID)
 	if err != nil {
 		return false, err
@@ -618,9 +625,11 @@ func (s *Service) switchToAgent(ctx context.Context, record domain.SessionRecord
 	request := domain.ProviderSwitchRequest{TargetHarness: target, IdempotencyKey: key, ResumeTurnID: source.ID}
 	msg := ports.ChatUserMessage{Text: limitAgentFallbackPrompt, ClientMessageID: key}
 	if result, err := s.SwitchProviderAndSend(ctx, record.ID, request, msg); err != nil {
-		// A send that failed after the switch went through stays on the new
-		// agent's timeline as a failed message, which the user can retry.
-		if recorded, readErr := s.messageDelivered(ctx, record.ID, key); !result.Switched || readErr != nil || !recorded {
+		// A send that failed after the switch stays on the new agent's timeline as
+		// a failed message. It is not sent again, by AO or by Retry: the agent may
+		// have received it. Any next message carries on, as the agent has the
+		// request in its handoff note.
+		if handoff, readErr := s.resumeHandoff(ctx, record.ID, source.ID); !result.Switched || readErr != nil || !handoff.sent {
 			return false, err
 		}
 		s.log.Warn("agent fallback: switched agent but the request failed to send", "session", record.ID, "turn", source.ID, "to", target, "error", err)
@@ -648,9 +657,9 @@ type agentFallbackChain struct {
 	// pending is set when the fallback already switched the chat for this
 	// refusal but its request was not sent yet, so sending it again is due.
 	pending bool
-	// limited are the agents the chat just left for their usage limits: the
-	// sources of the unbroken run of fallback switches that brought in its
-	// current agent. A switch the user made ends the run.
+	// limited are the agents the chat just left for usage limits that have not
+	// reset: the sources of the unbroken run of fallback switches that brought
+	// in its current agent. A switch the user made ends the run.
 	limited map[domain.AgentHarness]bool
 }
 
@@ -684,9 +693,22 @@ func (s *Service) fallbackChain(ctx context.Context, id domain.SessionID, turnID
 		if marker.Event != "provider_switch" || !strings.HasPrefix(activity.RequestID, limitAgentFallbackKeyPrefix) || s.now().Sub(activity.CreatedAt) > fallbackChainWindow {
 			break
 		}
-		chain.limited[marker.SourceHarness] = true
+		refused, err := s.store.TurnByID(ctx, marker.ResumeTurnID)
+		if err != nil {
+			return chain, err
+		}
+		if !limitResetSince(refused.UsageLimit, activity.CreatedAt, s.now()) {
+			chain.limited[marker.SourceHarness] = true
+		}
 	}
 	return chain, nil
+}
+
+// limitResetSince reports whether a limit the chat left at left has reset by
+// now. A reset already past when the chat left says nothing about the limit,
+// and trusting it would let two limited agents hand a request back and forth.
+func limitResetSince(limit *domain.ConversationUsageLimit, left, now time.Time) bool {
+	return limit != nil && limit.ResetsAt != nil && limit.ResetsAt.After(left) && !limit.ResetsAt.After(now)
 }
 
 // retryAgentFallback reports whether a failed agent fallback should be tried

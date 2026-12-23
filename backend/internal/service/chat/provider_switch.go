@@ -118,6 +118,9 @@ type providerSwitchActivityDetail struct {
 	// current agent for permission-mode restoration.
 	Silent       bool   `json:"silent,omitempty"`
 	ResumeTurnID string `json:"resumeTurnId,omitempty"`
+	// ResumeMessageID is the client message id the resumed request goes out
+	// under, so every path that finishes this switch sends the same message.
+	ResumeMessageID string `json:"resumeMessageId,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
@@ -220,6 +223,22 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		return ProviderSwitchSendResult{}, err
 	}
 	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
+	if request.ResumeTurnID != "" && !delivered {
+		// The user's Resume and the agent fallback can both take up one refused
+		// turn, each under its own message id. The first to switch sends it.
+		handoff, err := s.resumeHandoff(ctx, id, request.ResumeTurnID)
+		if err != nil {
+			return ProviderSwitchSendResult{}, err
+		}
+		if handoff.sent && handoff.turn.RolledBackAt == nil && handoff.turn.State != domain.TurnStateCancelled {
+			return s.acceptedSwitchSend(ctx, id, ProviderSwitchSendResult{Turn: handoff.turn, Switched: true}), nil
+		}
+		if !handoff.sent && handoff.marker.ResumeMessageID != "" {
+			msg.ClientMessageID = handoff.marker.ResumeMessageID
+		}
+		msg.ClientMessageID = cmp.Or(msg.ClientMessageID, s.newID())
+		request.ResumeMessageID = msg.ClientMessageID
+	}
 	if request.ResumeTurnID != "" {
 		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
 		if err != nil {
@@ -266,6 +285,11 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return result, err
 	}
+	return s.acceptedSwitchSend(ctx, id, result), nil
+}
+
+// acceptedSwitchSend adds the chat's position to the result of an accepted send.
+func (s *Service) acceptedSwitchSend(ctx context.Context, id domain.SessionID, result ProviderSwitchSendResult) ProviderSwitchSendResult {
 	// Read the position before another switch can commit. A metadata read failure
 	// cannot change the outcome of a message the daemon has already accepted.
 	record, sessionErr := s.requireChatSession(ctx, id)
@@ -278,7 +302,7 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
 		}
 	}
-	return result, nil
+	return result
 }
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.

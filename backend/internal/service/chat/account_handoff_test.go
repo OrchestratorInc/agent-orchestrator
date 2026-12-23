@@ -1033,6 +1033,24 @@ type fallbackHarness struct {
 	startErr error
 	probeErr error
 	resumes  int
+	failSave atomic.Bool
+	onStart  func()
+	source   ports.ChatConversation
+	returned *fakeConversation
+}
+
+// failingSaveStore fails to record one message when armed, as a crash between
+// a committed switch and its message would.
+type failingSaveStore struct {
+	*sqlite.Store
+	fail *atomic.Bool
+}
+
+func (s failingSaveStore) AppendUserMessage(ctx context.Context, conversationID string, id domain.SessionID, generation string, message domain.ConversationMessage, turnID string, now time.Time) (bool, error) {
+	if s.fail.Swap(false) {
+		return false, errors.New("the message was not saved")
+	}
+	return s.Store.AppendUserMessage(ctx, conversationID, id, generation, message, turnID, now)
 }
 
 func newFallbackHarness(t *testing.T) *fallbackHarness {
@@ -1040,10 +1058,11 @@ func newFallbackHarness(t *testing.T) *fallbackHarness {
 	fh := &fallbackHarness{t: t, target: newFakeConversation()}
 	fh.target.providerConversationID = "fallback-thread"
 	fh.target.turnSeq = 1000 // keep its turn ids apart from the source agent's
-	h := newHarnessWithDrivers(t, nil, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex, t.TempDir(),
+	h := newHarnessWithDrivers(t, nil, func(st *sqlite.Store) chatsvc.Store { return failingSaveStore{Store: st, fail: &fh.failSave} }, domain.HarnessCodex, t.TempDir(),
 		func(conv ports.ChatConversation) ports.ChatDriverRegistry {
+			fh.source = conv
 			return harnessRegistry{
-				domain.HarnessCodex:      fakeDriver{conv: conv, resume: fh.resumeSource},
+				domain.HarnessCodex:      fakeDriver{conv: conv, resume: fh.resumeSource, start: fh.startSource},
 				domain.HarnessClaudeCode: fakeDriver{conv: fh.target, probe: fh.probe, start: fh.start},
 			}
 		})
@@ -1079,7 +1098,27 @@ func (fh *fallbackHarness) resumeSource(cfg ports.ChatResumeConfig) (ports.ChatC
 	return conv, nil
 }
 
+// startSource starts the source agent the first time, and as a new process on
+// a new conversation when the fallback returns to it.
+func (fh *fallbackHarness) startSource(ports.ChatStartConfig) (ports.ChatConversation, error) {
+	fh.mu.Lock()
+	defer fh.mu.Unlock()
+	if fh.handoffHarness == nil {
+		return fh.source, nil
+	}
+	fh.returned = newFakeConversation()
+	fh.returned.providerConversationID = "returned-thread"
+	fh.returned.turnSeq = 5000
+	return fh.returned, nil
+}
+
 func (fh *fallbackHarness) start(ports.ChatStartConfig) (ports.ChatConversation, error) {
+	fh.mu.Lock()
+	onStart := fh.onStart
+	fh.mu.Unlock()
+	if onStart != nil {
+		onStart()
+	}
 	fh.mu.Lock()
 	defer fh.mu.Unlock()
 	if fh.startErr != nil {
@@ -1333,6 +1372,100 @@ func TestAgentFallbackClearedMidRetryArmsTheResetResume(t *testing.T) {
 	}
 }
 
+// manualResume presses Resume on Claude Code for the refused turn.
+func (fh *fallbackHarness) manualResume(limited domain.ConversationTurn) (domain.ConversationTurn, error) {
+	result, err := fh.svc.SwitchProviderAndSend(context.Background(), testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: uuid.NewString(), ResumeTurnID: limited.ID},
+		ports.ChatUserMessage{Text: "Please carry on.", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman})
+	return result.Turn, err
+}
+
+// requireSentOnce checks that the refused request reached the new agent once
+// and that no second copy waits behind it.
+func (fh *fallbackHarness) requireSentOnce(t *testing.T) {
+	t.Helper()
+	if got := fh.handedOver(t); got != 1 {
+		t.Fatalf("unfinished request delivered %d times, want once", got)
+	}
+	snapshot := fh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) >= 2 })
+	if len(snapshot.Turns) != 2 {
+		t.Fatalf("chat has %d turns, want the refused one and one resume: %+v", len(snapshot.Turns), snapshot.Turns)
+	}
+}
+
+func TestAgentFallbackAndManualResumeSendARefusedRequestOnce(t *testing.T) {
+	t.Run("fallback waits behind a manual resume whose turn stays open", func(t *testing.T) {
+		fh := newFallbackHarness(t)
+		fh.enabled.Store(false)
+		limited := fh.limit(t)
+		starting, release := make(chan struct{}), make(chan struct{})
+		fh.mu.Lock()
+		fh.onStart = sync.OnceFunc(func() {
+			close(starting)
+			<-release
+		})
+		fh.mu.Unlock()
+		manual := make(chan error, 1)
+		go func() { _, err := fh.manualResume(limited); manual <- err }()
+		<-starting
+		fallback := make(chan bool, 1)
+		go func() { fallback <- fh.step() }()
+		time.Sleep(200 * time.Millisecond) // let the fallback pick the refusal up and wait for the switch
+		close(release)
+		if err := <-manual; err != nil {
+			t.Fatal(err)
+		}
+		if <-fallback {
+			t.Fatal("the fallback failed instead of finding the request resumed")
+		}
+		fh.requireSentOnce(t)
+	})
+	t.Run("fallback and manual resume start together", func(t *testing.T) {
+		fh := newFallbackHarness(t)
+		fh.enabled.Store(false)
+		limited := fh.limit(t)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; _, _ = fh.manualResume(limited) }()
+		go func() { defer wg.Done(); <-start; fh.step() }()
+		close(start)
+		wg.Wait()
+		fh.afterBackoff()
+		fh.requireSentOnce(t)
+	})
+	t.Run("manual resume after the fallback", func(t *testing.T) {
+		fh := newFallbackHarness(t)
+		fh.enabled.Store(false)
+		limited := fh.limit(t)
+		if fh.step() {
+			t.Fatal("the fallback switch failed")
+		}
+		turn, err := fh.manualResume(limited)
+		if err != nil || turn.ID == "" || turn.ID == limited.ID {
+			t.Fatalf("manual resume = turn %q, %v, want the turn the fallback sent", turn.ID, err)
+		}
+		fh.requireSentOnce(t)
+	})
+	t.Run("fallback finishes a manual switch that never sent", func(t *testing.T) {
+		fh := newFallbackHarness(t)
+		fh.enabled.Store(false)
+		limited := fh.limit(t)
+		fh.failSave.Store(true)
+		if _, err := fh.manualResume(limited); err == nil || fh.agent(t) != domain.HarnessClaudeCode {
+			t.Fatalf("manual resume = %v on %s, want a committed switch without its message", err, fh.agent(t))
+		}
+		if got := fh.target.sentTexts(); len(got) != 0 {
+			t.Fatalf("sent %q before recovery", got)
+		}
+		fh.step()
+		if _, err := fh.manualResume(limited); err != nil {
+			t.Fatal(err)
+		}
+		fh.requireSentOnce(t)
+	})
+}
+
 func TestAgentFallbackTriesTheListInOrderPastAgentsThatCannotTakeTheChat(t *testing.T) {
 	fh := newFallbackHarness(t)
 	fh.enabled.Store(false)
@@ -1378,5 +1511,55 @@ func TestAgentFallbackDoesNotSwitchBackToAnAgentItJustLeftForItsLimit(t *testing
 	fh.afterBackoff()
 	if got := fh.agent(t); got != domain.HarnessClaudeCode {
 		t.Fatalf("session agent = %s, want it left on Claude Code rather than back on the limited Codex", got)
+	}
+}
+
+func TestAgentFallbackReturnsToAnAgentOnceItsLimitReset(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset time.Duration
+		wait  time.Duration
+		want  domain.AgentHarness
+	}{
+		{name: "limit reset since", reset: time.Hour, wait: 2 * time.Hour, want: domain.HarnessCodex},
+		{name: "limit still running", reset: 3 * time.Hour, wait: 2 * time.Hour, want: domain.HarnessClaudeCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFallbackHarness(t)
+			fh.enabled.Store(false)
+			fh.fallback.Store([]domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex})
+			refusal := "You've hit your usage limit. Please try again later."
+			failUsageLimitedTurnAt(t, fh.harness, refusal, fh.now().Add(tc.reset))
+			if fh.step() || fh.agent(t) != domain.HarnessClaudeCode || fh.handedOver(t) != 1 {
+				t.Fatalf("the first fallback did not move the request to Claude Code: %s", fh.agent(t))
+			}
+			fh.target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1001", TurnState: domain.TurnStateCompleted})
+			fh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return s.Turns[len(s.Turns)-1].State == domain.TurnStateCompleted
+			})
+
+			fh.advance(tc.wait)
+			fresh, err := fh.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "a new request", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fh.target.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: fresh.ProviderTurnID,
+				TurnState: domain.TurnStateFailed, Err: errors.New(refusal), UsageLimitResetsAt: fh.now().Add(5 * time.Hour)})
+			fh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return s.Turns[len(s.Turns)-1].UsageLimit != nil
+			})
+			if fh.step() {
+				t.Fatal("the handoff pass failed")
+			}
+			if got := fh.agent(t); got != tc.want {
+				t.Fatalf("session agent = %s, want %s", got, tc.want)
+			}
+			if tc.want != domain.HarnessCodex {
+				return
+			}
+			if got := fh.returned.sentTexts(); len(got) != 1 || !strings.Contains(got[0], "Full unfinished request:\na new request") {
+				t.Fatalf("Codex received %q, want the new request once", got)
+			}
+		})
 	}
 }
