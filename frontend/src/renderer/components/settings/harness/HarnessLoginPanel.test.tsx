@@ -6,10 +6,14 @@ import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, startAgentUILog
 import { isAgentLoginPending } from "../../../lib/agent-login-lifecycle";
 import { checkProviderKey, removeProviderKey } from "../../../hooks/useProviderKeys";
 import { aoBridge } from "../../../lib/bridge";
+import { SettingsBrowserLinkContext } from "../SettingsBrowserOverlay";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 
 vi.mock("../../../hooks/useProviderKeys", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../../hooks/useProviderKeys")>()), checkProviderKey: vi.fn(), removeProviderKey: vi.fn() }));
 vi.mock("../../../hooks/useAgentAuth", () => ({ startAgentUILogin: vi.fn(), startCatalogKeyLogin: vi.fn(), fetchCatalogProviders: vi.fn(), getAgentUILogin: vi.fn(), cancelAgentUILogin: vi.fn(), actOnAgentUILogin: vi.fn(), submitAgentUILoginCode: vi.fn() }));
+
+const reach = vi.hoisted(() => ({ value: undefined as boolean | undefined }));
+vi.mock("../../../hooks/useHostLoopback", () => ({ useLoopbackReach: () => reach.value }));
 
 const methods = [
 	{ id: "browser", label: "ChatGPT in browser", secret: false },
@@ -640,6 +644,36 @@ describe("HarnessLoginPanel", () => {
 		expect(await screen.findByText("Complete sign-in in your browser. Waiting for approval…")).toBeVisible();
 		expect(open).not.toHaveBeenCalled();
 		expect(screen.queryByRole("button", { name: "Open sign-in page" })).toBeNull();
+	});
+
+	it("finishes a remote browser sign-in in the host's Browser and keeps the code as a fallback", async () => {
+		reach.value = true;
+		vi.stubGlobal("ao", { ...window.ao, browser: {} });
+		const callbackUrl = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback";
+		const pasteUrl = "https://claude.ai/oauth/authorize?opaque";
+		const claude: AgentLoginSnapshot = { ...snapshot, agentId: "claude-code", method: "browser", deviceCode: undefined, acceptsCode: true, loginUrl: pasteUrl };
+		// The paste-code link arrives a poll before the localhost one.
+		vi.mocked(startAgentUILogin).mockResolvedValue(claude);
+		vi.mocked(getAgentUILogin).mockResolvedValue({ ...claude, callbackUrl });
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const closeBrowser = vi.fn();
+		const openBrowser = vi.fn(() => closeBrowser);
+		const onClose = vi.fn();
+		try {
+			render(<SettingsBrowserLinkContext.Provider value={openBrowser}><HarnessLoginPanel agentId="claude-code" methods={[{ id: "browser", label: "Claude", secret: false }]} hostId="remote-1" onVerify={vi.fn().mockResolvedValue(true)} onClose={onClose} /></SettingsBrowserLinkContext.Provider>);
+			const user = userEvent.setup();
+			await user.click(document.querySelector<HTMLElement>("[data-login-method]")!);
+			await waitFor(() => expect(openBrowser).toHaveBeenCalledExactlyOnceWith(callbackUrl, "remote-1"), { timeout: 3_000 });
+			expect(external).not.toHaveBeenCalled();
+			await user.click(screen.getByRole("button", { name: "Sign in with a code instead" }));
+			expect(external).toHaveBeenCalledExactlyOnceWith(pasteUrl);
+			vi.mocked(getAgentUILogin).mockResolvedValue({ ...claude, status: "succeeded", acceptsCode: false, loginUrl: undefined });
+			await waitFor(() => expect(closeBrowser).toHaveBeenCalledOnce(), { timeout: 3_000 });
+			await waitFor(() => expect(onClose).toHaveBeenCalledWith(true));
+		} finally {
+			reach.value = undefined;
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("ends a verified sign-in before closing, and stays open when that fails", async () => {

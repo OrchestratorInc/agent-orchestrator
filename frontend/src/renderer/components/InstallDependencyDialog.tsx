@@ -8,6 +8,7 @@ import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { stripAnsi } from "../lib/ansi";
 import { aoBridge } from "../lib/bridge";
+import { clientForSessionHost } from "../lib/host-clients";
 import { installerProgress } from "../lib/installer-progress";
 import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
@@ -75,7 +76,7 @@ export type InstallTelemetry = { action: Extract<OnboardingAction, "dependency_i
  *  interval while running. One target is ever in flight at a time — this
  *  gate only ever needs one, and serializing keeps the UI unambiguous about
  *  which command is running. `telemetry` is read as each install starts. */
-export function useInstallRunner(onSucceeded: () => void, telemetry?: () => InstallTelemetry | undefined) {
+export function useInstallRunner(onSucceeded: () => void, telemetry?: () => InstallTelemetry | undefined, hostId?: string) {
 	const [target, setTarget] = useState<InstallTarget | null>(null);
 	const [job, setJob] = useState<InstallJobWithNotice | undefined>(undefined);
 	const [previews, setPreviews] = useState<Partial<Record<InstallTarget, InstallJobWithNotice>>>({});
@@ -122,7 +123,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		const generation = generationRef.current;
 		pollRef.current = window.setInterval(() => {
 			void (async () => {
-				const { data, error } = await apiClient.GET("/api/v1/system/install/{target}", {
+				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
 					params: { path: { target: polledTarget } },
 				});
 				if (generation !== generationRef.current) return;
@@ -143,7 +144,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		if (inspectedRef.current.has(nextTarget)) return;
 		inspectedRef.current.add(nextTarget);
 		try {
-			const { data, error } = await apiClient.GET("/api/v1/system/install/{target}", {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) return;
@@ -154,7 +155,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		} finally {
 			setInspectedTargets((current) => ({ ...current, [nextTarget]: true }));
 		}
-	}, []);
+	}, [hostId]);
 
 	const startingRef = useRef(false);
 	const start = async (nextTarget: InstallTarget) => {
@@ -171,7 +172,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		reportingRef.current = reporting;
 		if (reporting) startOnboardingAction(reporting.action, { target: nextTarget, step: reporting.step });
 		try {
-			const { data, error } = await apiClient.POST("/api/v1/system/install/{target}", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/system/install/{target}", {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) {

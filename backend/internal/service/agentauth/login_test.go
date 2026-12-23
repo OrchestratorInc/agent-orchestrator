@@ -683,6 +683,12 @@ func TestUILoginHelper(t *testing.T) {
 			os.Exit(5)
 		}
 		fmt.Println("https://platform.claude.com/oauth/authorize?code=one-time-code#state")
+	case "claude-code-browser":
+		if err := exec.Command(os.Getenv("BROWSER"), "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback").Run(); err != nil {
+			os.Exit(6)
+		}
+		fmt.Print("If the browser didn't open, visit: https://claude.ai/oauth/authorize?opaque\n\n")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	case "secret":
 		data, _ := io.ReadAll(os.Stdin)
 		if string(data) != "test-secret\n" {
@@ -1046,6 +1052,9 @@ func TestClaudeFallbackURLsFromNativeCLIOutput(t *testing.T) {
 		"https://claude.com/cai/oauth/authorize?code=true&client_id=redacted&state=redacted",
 		"https://claude.com/cai/oauth/authorize?code=true&state=redacted&login_method=sso",
 		"https://platform.claude.com/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback",
+		// Claude Code 2.1.357 prints a short link without either parameter.
+		"https://claude.ai/oauth/authorize?opaque",
+		"https://platform.claude.com/oauth/authorize?opaque",
 	} {
 		svc := New(nil, nil)
 		op := &loginOperation{snapshot: LoginSnapshot{AgentID: "claude-code", Status: "running"}}
@@ -1068,6 +1077,39 @@ func TestClaudeFallbackURLsFromNativeCLIOutput(t *testing.T) {
 		if safeLoginURL("claude-code", raw) {
 			t.Fatalf("accepted unsafe URL %q", raw)
 		}
+	}
+}
+
+func TestRemoteSignInCapturesTheBrowserLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the capture needs a named pipe")
+	}
+	svc := loginTestService(t, "claude-code-browser")
+	svc.executables = executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil })
+	svc.dataDir = t.TempDir()
+	started, err := svc.StartLogin(WithRemoteBrowser(t.Context()), "claude-code", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot LoginSnapshot
+	for deadline := time.Now().Add(10 * time.Second); snapshot.CallbackURL == "" || snapshot.LoginURL == ""; time.Sleep(10 * time.Millisecond) {
+		if snapshot, err = svc.Login(t.Context(), "claude-code", started.ID); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no links: %+v", snapshot)
+		}
+	}
+	if !strings.Contains(snapshot.CallbackURL, "localhost%3A1234") || snapshot.LoginURL != "https://claude.ai/oauth/authorize?opaque" || !snapshot.AcceptsCode {
+		t.Fatalf("snapshot=%+v", snapshot)
+	}
+	cancelled, err := svc.CancelLogin(t.Context(), "claude-code", started.ID)
+	if err != nil || cancelled.CallbackURL != "" {
+		t.Fatalf("cancelled=%+v err=%v", cancelled, err)
+	}
+	left, err := filepath.Glob(filepath.Join(svc.dataDir, authWorkspaceRootName, "ui-claude-code", "browser-*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("left behind %v, err=%v", left, err)
 	}
 }
 

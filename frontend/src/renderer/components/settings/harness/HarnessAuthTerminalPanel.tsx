@@ -5,10 +5,9 @@ import type { components } from "../../../../api/schema";
 import { closeShellTerminal } from "../../../hooks/useShellTerminals";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
 import type { AgentId } from "../../../lib/agent-options";
-import { apiErrorCode, getApiBaseUrl } from "../../../lib/api-client";
-import { baseUrlForHost } from "../../../lib/host-clients";
+import { apiErrorCode } from "../../../lib/api-client";
+import { createHostTerminalMux } from "../../../lib/host-terminal-mux";
 import { useShellMaybe } from "../../../lib/shell-context";
-import { createTerminalMux, muxUrlFromApiBase } from "../../../lib/terminal-mux";
 import { useResolvedTheme } from "../../../stores/ui-store";
 import { SettingsBrowserLinkContext } from "../SettingsBrowserOverlay";
 import { TerminalPane } from "../../TerminalPane";
@@ -44,14 +43,12 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 	const { t } = useTranslation();
 	const theme = useResolvedTheme();
 	const shell = useShellMaybe();
-	const openLoginLink = useContext(SettingsBrowserLinkContext);
+	const openSettingsBrowser = useContext(SettingsBrowserLinkContext);
+	const openHostLoginLink = useCallback((url: string) => void openSettingsBrowser?.(url, hostId), [openSettingsBrowser, hostId]);
+	const openLoginLink = hostId && openSettingsBrowser ? openHostLoginLink : openSettingsBrowser;
 	// Logout can exit before attachment. Own its mux so a shell-list refresh
 	// cannot prune the retained cache entry before we receive the exit event.
-	const createMux = useCallback(() => {
-		const base = hostId ? baseUrlForHost(hostId) : getApiBaseUrl();
-		if (hostId && !base) throw new Error("Remote host disconnected");
-		return createTerminalMux(muxUrlFromApiBase(base ?? ""));
-	}, [hostId]);
+	const createMux = useCallback(() => createHostTerminalMux(hostId), [hostId]);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const inputRequestIdRef = useRef(0);
 	const activeInputRequestIdRef = useRef<number | null>(null);

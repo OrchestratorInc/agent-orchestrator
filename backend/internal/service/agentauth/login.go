@@ -119,11 +119,15 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 // LoginSnapshot contains only recognized prompts and process state. A successful
 // process must still be checked through the harness's authentication probe.
 type LoginSnapshot struct {
-	ID             string   `json:"id"`
-	AgentID        string   `json:"agentId"`
-	Method         string   `json:"method"`
-	Status         string   `json:"status" enum:"running,succeeded,failed,cancelled,timed_out"`
-	LoginURL       string   `json:"loginUrl,omitempty"`
+	ID       string `json:"id"`
+	AgentID  string `json:"agentId"`
+	Method   string `json:"method"`
+	Status   string `json:"status" enum:"running,succeeded,failed,cancelled,timed_out"`
+	LoginURL string `json:"loginUrl,omitempty"`
+	// CallbackURL is a sign-in link that returns to a server on this
+	// computer's localhost, so another computer can finish it only in a
+	// browser that reaches that localhost.
+	CallbackURL    string   `json:"callbackUrl,omitempty"`
 	DeviceCode     string   `json:"deviceCode,omitempty"`
 	AcceptsCode    bool     `json:"acceptsCode,omitempty"`
 	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required"`
@@ -405,6 +409,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		overrides[key] = value
 	}
 	cmd.Env = providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), overrides)
+	stopCapture := func() {}
 	if needsSecret {
 		cmd.Stdin = strings.NewReader(secret + "\n")
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
@@ -419,9 +424,21 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		}
 		output := &loginOutput{service: s, operation: op}
 		cmd.Stdout, cmd.Stderr = output, output
+		if hasRemoteBrowser(ctx) && cmd.Dir != "" {
+			// Without the capture the CLI's paste-code or device-code link still works.
+			if browser, stop, err := captureBrowser(cmd.Dir, func(link string) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				op.publishLink(link)
+			}); err == nil {
+				cmd.Env = append(cmd.Env, "BROWSER="+browser)
+				stopCapture = stop
+			}
+		}
 	}
 	if err := cmd.Start(); err != nil {
 		cancel()
+		stopCapture()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
 		}
@@ -434,6 +451,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	afterLogin := context.WithoutCancel(ctx)
 	go func() {
 		err := cmd.Wait()
+		stopCapture()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
 		}
@@ -478,7 +496,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 				}
 			}
 		}
-		op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
+		op.snapshot.LoginURL, op.snapshot.CallbackURL, op.snapshot.DeviceCode = "", "", ""
 		op.snapshot.AcceptsCode = false
 		s.mu.Unlock()
 		cancel()
@@ -1541,7 +1559,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 	if op.snapshot.Status == "running" && op.snapshot.AcceptsCode && op.terminalID != "" && len(planByAgentID[agentID].codePrompts) > 0 {
 		op.snapshot.AcceptsCode = false
 		op.codeSubmitted = true
-		op.snapshot.LoginURL = ""
+		op.snapshot.LoginURL, op.snapshot.CallbackURL = "", ""
 		snapshot, terminalID := op.snapshot, op.terminalID
 		s.mu.Unlock()
 		return snapshot, s.typeLoginCode(ctx, op, terminalID, code)
@@ -1554,7 +1572,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 	// now as a native CLI could echo the submitted code.
 	op.snapshot.AcceptsCode = false
 	op.codeSubmitted = true
-	op.snapshot.LoginURL = ""
+	op.snapshot.LoginURL, op.snapshot.CallbackURL = "", ""
 	s.mu.Unlock()
 	writeCtx, cancelWrite := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWrite()
@@ -1576,7 +1594,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 		s.mu.Lock()
 		if op.snapshot.Status == "running" {
 			op.snapshot.Status = "failed"
-			op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
+			op.snapshot.LoginURL, op.snapshot.CallbackURL, op.snapshot.DeviceCode = "", "", ""
 		}
 		s.mu.Unlock()
 		op.cancel()
@@ -1872,7 +1890,7 @@ func (s *Service) CancelLogin(ctx context.Context, agentID, id string) (LoginSna
 	}
 	if op.snapshot.Status == "running" {
 		op.snapshot.Status = "cancelled"
-		op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
+		op.snapshot.LoginURL, op.snapshot.CallbackURL, op.snapshot.DeviceCode = "", "", ""
 		op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
 		op.snapshot.AcceptsCode = false
 		if op.cancel != nil {
@@ -1899,7 +1917,7 @@ func (s *Service) Close() {
 	for _, op := range s.operations {
 		if op.snapshot.Status == "running" {
 			op.snapshot.Status = "cancelled"
-			op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
+			op.snapshot.LoginURL, op.snapshot.CallbackURL, op.snapshot.DeviceCode = "", "", ""
 			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
 			op.snapshot.AcceptsCode = false
 		}
@@ -1956,18 +1974,7 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 			continue
 		}
 		match := output[indices[0]:indices[1]]
-		if safeLoginURL(w.operation.snapshot.AgentID, match) {
-			if w.operation.snapshot.AgentID == "claude-code" {
-				parsed, _ := url.Parse(match)
-				// Only publish the manual-code fallback. A localhost callback
-				// belongs to the CLI's host and cannot be reopened remotely.
-				if parsed.Query().Get("code") != "true" {
-					continue
-				}
-				w.operation.snapshot.AcceptsCode = true
-			}
-			w.operation.snapshot.LoginURL = match
-		}
+		w.operation.publishLink(match)
 	}
 	if strings.HasPrefix(w.operation.snapshot.Method, "device_code") {
 		if code := deviceCodePattern.FindString(output); code != "" {

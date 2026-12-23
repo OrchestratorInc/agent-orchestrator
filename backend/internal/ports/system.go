@@ -95,7 +95,15 @@ type ManagedBinaryDownload struct {
 	ArchiveMember string
 	// Name is the file name under the bin directory, e.g. "cloudflared.exe".
 	Name string
+	// Dir is a folder under the bin directory to install into; empty means the
+	// bin directory itself.
+	Dir string
 }
+
+// ManagedToolsDir is the folder under AO's bin directory for tools that agent
+// sessions run too. The daemon puts it last on its PATH, so the user's own
+// copy of a tool wins.
+const ManagedToolsDir = "tools"
 
 // ManagedBinaryInstaller downloads a pinned release executable into AO's bin
 // directory and returns where it landed. An unverified file never becomes

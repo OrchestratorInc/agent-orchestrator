@@ -66,6 +66,14 @@ If `ao` is missing from your Mac's PATH or points to an old install, use the cur
 
 On macOS, **Quit / Cmd+Q** closes the desktop window and removes Orchestrator from the Dock while its tray, daemon, and enabled remote access keep running. Use the tray's **Quit Orchestrator Completely** to stop the app-owned server. The host must stay awake and reachable; closing the window does not enable remote access by itself.
 
+### Set up a connected computer from the desktop
+
+Once a computer is connected, you can finish its setup from the desktop app, without a terminal on it:
+
+- **GitHub:** in **Settings → Remote hosts**, choose the GitHub button beside the computer. Orchestrator installs the GitHub CLI there if it is missing, then signs it in. On Linux it downloads a pinned release into `~/.ao/data/bin/tools` and checks its SHA-256; macOS needs Homebrew there, and Windows needs winget. New project offers the same step when a folder still needs a GitHub repository.
+- **Projects:** choose **New project**, pick the computer, then open a folder, clone a repository, or create a folder with **New folder**.
+- **Harness sign-in:** in **Settings → Agents**, pick the computer and sign in to a harness. The page of a sign-in that returns to `localhost`, such as Claude Code's or Codex's, opens in Orchestrator's Browser, which sends the result to that computer, and the sign-in is kept there. If that page does not work, use a sign-in code for Claude Code or **Device code** for Codex.
+
 ## Tailscale
 
 By default phones and other computers reach this computer through Orchestrator's tunnel. To keep them on your tailnet instead, turn on **Use Tailscale** under **Settings → Mobile → Advanced** or **Settings → Remote hosts → This computer**; both show the same switch. Orchestrator checks that Tailscale is installed and signed in on this computer, that MagicDNS and HTTPS certificates are on for your tailnet, and that no other app serves Tailscale's HTTPS port. It then points `tailscale serve` at the authenticated mobile listener, confirms `https://<computer>.<tailnet>.ts.net` reaches it, and only then stops the tunnel. The pairing code carries that HTTPS address, which iPhones accept. Install Tailscale on the phone and sign in to the same tailnet. On the same Wi-Fi, devices still connect directly over the LAN address. Turning the switch off brings the tunnel back.

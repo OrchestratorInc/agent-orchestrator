@@ -1,8 +1,9 @@
 import { Building2, Check, ChevronDown, ChevronRight, ChevronUp, Copy, ExternalLink, KeyRound, LoaderCircle, Smartphone, Terminal, UserRound } from "@/components/app-icons";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { actOnAgentUILogin, cancelAgentUILogin, fetchCatalogProviders, getAgentUILogin, startAgentUILogin, startCatalogKeyLogin, submitAgentUILoginCode, type AgentLoginSnapshot, type CatalogProvider } from "../../../hooks/useAgentAuth";
+import { useLoopbackReach } from "../../../hooks/useHostLoopback";
 import { checkProviderKey, providerKeyName, removeProviderKey, type ProviderKey } from "../../../hooks/useProviderKeys";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { apiErrorCode } from "../../../lib/api-client";
@@ -13,6 +14,7 @@ import { Button } from "../../ui/button";
 import type { AgentAccountColor } from "../../../hooks/useAgentAccounts";
 import { AccountColorPicker } from "../AccountColorPicker";
 import { Input } from "../../ui/input";
+import { SettingsBrowserLinkContext } from "../SettingsBrowserOverlay";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
@@ -25,6 +27,9 @@ const CATALOG_METHOD = "provider_key";
 // A native screen AO cannot read stays "waiting"; after this long the panel
 // offers the terminal instead of a silent spinner.
 const NATIVE_STALL_MS = 12_000;
+// How long a remote sign-in waits for its localhost link before its paste-code
+// link opens instead; the CLI may print that one first.
+const CALLBACK_WAIT_MS = 2_500;
 // Crush providers whose stored sign-in Crush itself removes when a key is
 // saved for them (backend crushSignInFields).
 const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
@@ -80,7 +85,11 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
+	const openSettingsBrowser = useContext(SettingsBrowserLinkContext);
+	const loopbackReach = useLoopbackReach(remote ? hostId : undefined);
+	// Orchestrator's own Browser sends a page's localhost callback to the host.
+	const hostBrowser = remote && loopbackReach === true && Boolean(openSettingsBrowser) && Boolean(window.ao?.browser);
+	const availableMethods = remote && !hostBrowser && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
 	const [methodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
 	// The base URL row is not one of the harness's methods, so it opens on its
 	// own; opening it or a method closes the other.
@@ -151,6 +160,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);
 	const running = operation?.status === "running";
 	const locked = busy || running || verifying;
+	// A host that does not send callbackUrl still prints Codex's localhost link.
+	const callbackUrl = hostBrowser && running ? operation.callbackUrl ?? (agentId === "codex" && operation.method === "browser" ? operation.loginUrl : undefined) : undefined;
+	const closeHostBrowser = useRef<() => void>(undefined);
+	const openHostBrowser = useCallback((url: string) => { closeHostBrowser.current = openSettingsBrowser?.(url, hostId); }, [openSettingsBrowser, hostId]);
+	useEffect(() => {
+		if (!running) return;
+		return () => { closeHostBrowser.current?.(); closeHostBrowser.current = undefined; };
+	}, [operation?.id, running]);
 	const updateOperation = (next: AgentLoginSnapshot | undefined) => {
 		operationRef.current = next;
 		setOperation(next);
@@ -243,6 +260,11 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// daemon ran without a browser (panelOpensLink) has nothing else to open
 	// it, so open the link.
 	useEffect(() => {
+		if (callbackUrl && openedOperation.current !== operation?.id) {
+			openedOperation.current = operation?.id;
+			openHostBrowser(callbackUrl);
+			return;
+		}
 		const url = operation?.loginUrl;
 		if (!url || operation.status !== "running" || openedOperation.current === operation.id) return;
 		if (!remote && operation.method !== "device_code" && !operation.panelOpensLink) return;
@@ -250,9 +272,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		// A recovered remote Codex browser login redirects to a localhost callback
 		// on the remote host, which this computer's browser cannot reach.
 		if (remote && agentId === "codex" && operation.method === "browser") return;
-		openedOperation.current = operation.id;
-		void aoBridge.app.openExternal(url).catch(() => undefined);
-	}, [agentId, remote, operation?.id, operation?.status, operation?.loginUrl, operation?.method, operation?.acceptsCode, operation?.panelOpensLink]);
+		const open = () => {
+			openedOperation.current = operation.id;
+			void aoBridge.app.openExternal(url).catch(() => undefined);
+		};
+		if (!remote || !openSettingsBrowser || loopbackReach === false || operation.method.startsWith("device_code")) return open();
+		const timer = window.setTimeout(open, CALLBACK_WAIT_MS);
+		return () => window.clearTimeout(timer);
+	}, [agentId, callbackUrl, loopbackReach, openHostBrowser, openSettingsBrowser, remote, operation?.id, operation?.status, operation?.loginUrl, operation?.method, operation?.acceptsCode, operation?.panelOpensLink]);
 
 	const start = async (target = method) => {
 		const targetNeedsModel = providerKeyNeedsModel(agentId, target?.id);
@@ -588,7 +615,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		<div className={offersMethods && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agentId) })}</h4>
 			{!connected && !locked && (!offersMethods || methodGroups.length < 2) && <p className="text-xs leading-4 text-settings-muted">{offersMethods ? t("settings.harness.loginUi.method") : t("settings.harness.loginUi.nativeInteractive")}</p>}
-			{remote && !connected && <p className="max-w-prose text-xs leading-4 text-settings-muted">{t(agentId === "codex" ? "settings.harness.loginUi.remoteCodex" : "settings.harness.loginUi.remoteClaude")}</p>}
+			{remote && !connected && <p className="max-w-prose text-xs leading-4 text-settings-muted">{t(hostBrowser ? "settings.harness.loginUi.remoteBrowser" : agentId === "codex" ? "settings.harness.loginUi.remoteCodex" : "settings.harness.loginUi.remoteClaude")}</p>}
 		</div>
 		{offersMethods && !connected && !running && !verifying && <form id={titleId + "-form"} className="space-y-3" onSubmit={(event) => { event.preventDefault(); void start(); }}>
 			<fieldset disabled={locked} className="space-y-3">
@@ -741,7 +768,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			{onTerminal && !connected && (availableMethods.length === 0 || !needsTerminal) && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 			{!onTerminal && documentationUrl && !connected && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => act(() => aoBridge.app.openExternal(documentationUrl))}><ExternalLink aria-hidden="true" />{t("settings.harness.viewDocumentation")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
-				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
+				{callbackUrl && operation?.acceptsCode && operation.loginUrl && <Button variant="outline" size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.useCode")}</Button>}
+				{callbackUrl && <Button size="sm" onClick={() => openHostBrowser(callbackUrl)}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
+				{!callbackUrl && operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
 				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
 				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>

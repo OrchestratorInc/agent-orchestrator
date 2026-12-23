@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 )
 
@@ -183,6 +184,15 @@ func (c *AgentAuthController) submitUILoginCode(w http.ResponseWriter, r *http.R
 	envelope.WriteJSON(w, http.StatusAccepted, result)
 }
 
+// signInContext marks a sign-in started from another computer, whose browser is
+// the one that must open the login page.
+func signInContext(r *http.Request) context.Context {
+	if requestscope.IsLAN(r.Context()) {
+		return agentauth.WithRemoteBrowser(r.Context())
+	}
+	return r.Context()
+}
+
 func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	svc, ok := c.Svc.(AgentUILoginService)
@@ -201,22 +211,23 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_JSON", "Expected one login request.", nil))
 		return
 	}
+	ctx := signInContext(r)
 	var result agentauth.LoginSnapshot
 	var err error
 	if req.Model != "" || req.Device != nil || req.Provider != "" {
 		if withOptions, ok := c.Svc.(interface {
 			StartLoginWithOptions(context.Context, string, string, string, agentauth.LoginOptions) (agentauth.LoginSnapshot, error)
 		}); ok {
-			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider})
+			result, err = withOptions.StartLoginWithOptions(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Model: req.Model, Device: req.Device, Provider: req.Provider})
 		} else if withModel, ok := c.Svc.(interface {
 			StartLoginWithModel(context.Context, string, string, string, string) (agentauth.LoginSnapshot, error)
 		}); ok && (req.Device == nil || !*req.Device) && req.Provider == "" {
-			result, err = withModel.StartLoginWithModel(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
+			result, err = withModel.StartLoginWithModel(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret, req.Model)
 		} else {
 			err = apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept these options.", nil)
 		}
 	} else {
-		result, err = svc.StartLogin(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret)
+		result, err = svc.StartLogin(ctx, chi.URLParam(r, "agent"), req.Method, req.Secret)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)

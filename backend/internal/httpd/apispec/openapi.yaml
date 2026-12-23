@@ -6898,6 +6898,54 @@ paths:
       summary: List the subdirectories of a directory on the daemon host
       tags:
       - fs
+    post:
+      operationId: createDir
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDirRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateDirResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Create one directory on the daemon host
+      tags:
+      - fs
   /api/v1/github/pat:
     delete:
       operationId: deleteGitHubPAT
@@ -25740,6 +25788,8 @@ components:
           type: boolean
         agentId:
           type: string
+        callbackUrl:
+          type: string
         deviceCode:
           type: string
         expiresAt:
@@ -32315,6 +32365,29 @@ components:
           $ref: '#/components/schemas/SideConversation'
       required:
       - side
+      type: object
+    CreateDirRequest:
+      properties:
+        name:
+          description: 'Name of the folder to create there: one path segment without
+            a leading dot.'
+          minLength: 1
+          type: string
+        parent:
+          description: Absolute path of an existing directory on the daemon host.
+          minLength: 1
+          type: string
+      required:
+      - parent
+      - name
+      type: object
+    CreateDirResponse:
+      properties:
+        path:
+          description: Absolute path of the created folder.
+          type: string
+      required:
+      - path
       type: object
     CreateFollowUpRequest:
       properties:

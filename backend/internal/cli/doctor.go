@@ -356,6 +356,8 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		binaryutil.SetManagedBinDir(filepath.Join(cfg.DataDir, "harnesses", "bin"))
 		defer binaryutil.SetManagedBinDir("")
 	}
+	// The daemon finds a GitHub CLI it installed here, so doctor must too.
+	_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Join(cfg.DataDir, "bin", ports.ManagedToolsDir))
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
 	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks

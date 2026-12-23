@@ -218,7 +218,7 @@ type Plan struct {
 	// managedPin is the release a managed reinstall installs again.
 	managedPin string
 	// download is a pinned release binary AO installs itself; see
-	// planCloudflared.
+	// planCloudflared and planGH.
 	download *ports.ManagedBinaryDownload
 	// sourceMethod/sourcePackage identify the existing owner during a planned
 	// migration. Method and Package always describe what the operation runs.
@@ -516,6 +516,9 @@ type Service struct {
 	// starts, to the package-manager fallback once a download failed every
 	// try. The automatic download still tries again.
 	cloudflaredDownloadFailed atomic.Bool
+	// ghDownloadRejected turns planGH to the package manager after a download
+	// with the wrong bytes.
+	ghDownloadRejected atomic.Bool
 	// downloadWaits spaces a failing download's tries; see
 	// cloudflaredDownloadWaits.
 	downloadWaits []time.Duration
@@ -767,6 +770,10 @@ func (s *Service) startPlanLocked(target Target, plan Plan) Job {
 
 	go func() { //nolint:gosec // bounded daemon-owned worker intentionally outlives the request.
 		defer s.workers.Done()
+		if plan.download != nil && target == TargetGH {
+			s.runGHDownload(s.backgroundContext, *plan.download, job)
+			return
+		}
 		if plan.download != nil {
 			s.runCloudflaredDownload(s.backgroundContext, *plan.download, job)
 			return
@@ -1991,6 +1998,9 @@ func (s *Service) planFor(target Target) Plan {
 }
 
 func (s *Service) planGH() Plan {
+	if plan, ok := s.ghDownloadPlan(); ok {
+		return plan
+	}
 	switch s.goos {
 	case "windows":
 		return s.planWinget(TargetGH, "GitHub.cli")
