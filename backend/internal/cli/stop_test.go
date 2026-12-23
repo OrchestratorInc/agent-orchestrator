@@ -2,7 +2,13 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,5 +148,49 @@ func TestWaitForStoppedReportsStoppedWhenRunFileGoneButProcessLingers(t *testing
 	}
 	if st.State != stateStopped {
 		t.Fatalf("state = %q, want stopped", st.State)
+	}
+}
+
+func TestRequestShutdownActiveWorkersRefusalAndForce(t *testing.T) {
+	var lastBody struct {
+		CheckActiveWorkers bool `json:"checkActiveWorkers"`
+		Force              bool `json:"force"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&lastBody); err != nil {
+			t.Fatalf("decode shutdown body: %v", err)
+		}
+		if !lastBody.Force {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"ACTIVE_WORKERS_RUNNING","message":"cannot stop daemon while worker sessions are active: demo-1 (re-run with --force to terminate them)"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := &commandContext{deps: Deps{HTTPClient: srv.Client()}.withDefaults()}
+	err = c.requestShutdown(context.Background(), port, false)
+	if err == nil || !strings.Contains(err.Error(), "demo-1") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("non-force err = %v, want active session refusal naming demo-1", err)
+	}
+	if !lastBody.CheckActiveWorkers || lastBody.Force {
+		t.Fatalf("non-force payload = %+v, want CheckActiveWorkers=true Force=false", lastBody)
+	}
+
+	if err := c.requestShutdown(context.Background(), port, true); err != nil {
+		t.Fatalf("force shutdown err = %v, want nil", err)
+	}
+	if !lastBody.CheckActiveWorkers || !lastBody.Force {
+		t.Fatalf("force payload = %+v, want CheckActiveWorkers=true Force=true", lastBody)
 	}
 }
