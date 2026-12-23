@@ -131,7 +131,7 @@
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"docx-preview": "0.4.1",
-		"dompurify": "3.4.17",
+		"dompurify": "3.5.1",
 		"echarts": "6.1.0",
 		"electron-updater": "^6.8.9",
 		"exceljs": "4.4.0",
