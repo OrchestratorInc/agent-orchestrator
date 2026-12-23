@@ -10,7 +10,7 @@ import { hostedRowKey } from "./hostedRows";
 import { useApp } from "./store";
 import { isCloudHost } from "./cloud/mapping";
 import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
-import { useOrchestratorModes } from "./orchestratorMode";
+import { useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 
 function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
 	return "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : fallback ?? "";
@@ -31,7 +31,7 @@ export function useOrchestratorLauncher() {
 	// A ref as well as state: state is a render behind, and a fast double tap must
 	// not slip a second launch in before the first one has re-rendered.
 	const launching = useRef(new Set<string>());
-	const modeOf = useOrchestratorModes();
+	const modeOf = useShownOrchestratorModes();
 
 	const setBusy = useCallback((projectId: string, busy: boolean) => {
 		setBusyProjects((current) => {

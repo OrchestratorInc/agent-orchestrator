@@ -108,7 +108,6 @@ import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
-import { useOrchestratorMode } from "../orchestratorMode";
 import { useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
@@ -184,8 +183,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
-	// A V2 orchestrator's chat reads as its messages, not its working turns.
-	const orchestratorMode = useOrchestratorMode(currentHostId);
+	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
 	const orchestratorLink = "projectName" in session ? session : undefined;
 	// Its own name and face, with the Orchestrator V2 experiment on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
@@ -197,10 +196,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const ownerOf = useWorkerOwners(currentHostId);
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
 	const orchestratorChat = useMemo(() => ({
-		v2: Boolean(orchestratorLink) && orchestratorMode === "v2",
+		v2: Boolean(orchestratorLink) && orchestratorV2,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
-	}), [orchestratorLink, orchestratorMode, faceName, faceLook, faceCharacter, scheme]);
+	}), [orchestratorLink, orchestratorV2, faceName, faceLook, faceCharacter, scheme]);
 	const hasProjectWorkers = useAppSelector((state) => "projectName" in session && state.sessions.some((worker) => worker.projectId === session.projectId));
 	const refreshBoard = useCallback(() => getAppState().refresh(), [getAppState]);
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
