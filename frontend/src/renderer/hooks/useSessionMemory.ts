@@ -224,7 +224,10 @@ export type GPUSample = { host: number; ao?: number };
 
 export function gpuSampleOf(system?: SystemMemoryReading, app?: AppMemoryReading): GPUSample | undefined {
 	if (!system?.gpuSupported) return undefined;
-	return { host: system.gpuPercent, ao: app?.gpuMeasured ? app.gpuPercent : undefined };
+	// Where per-process utilization is measurable, no reading for AO's tree
+	// means it used none of the GPU: a measured zero, not an unknown.
+	const measured = app?.gpuMeasured === true || (app !== undefined && system.gpuPerProcessSupported);
+	return { host: system.gpuPercent, ao: measured && app ? app.gpuPercent : undefined };
 }
 
 const gpuHistory = { samples: [] as GPUSample[], listeners: new Set<() => void>() };

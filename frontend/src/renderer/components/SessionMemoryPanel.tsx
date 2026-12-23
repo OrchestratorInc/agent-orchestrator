@@ -1218,10 +1218,11 @@ function graphX0(count: number): number {
 }
 
 /** The graph's top: the first of 10, 25, 50 and 100% that clears every
- * sample, so a quiet machine still draws a shape. */
+ * sample, so a quiet machine still draws a shape. Above 100% (a multi-GPU
+ * machine sums device shares) it rounds up to the next hundred. */
 export function graphCeiling(values: readonly (number | undefined)[]): number {
 	const peak = Math.max(0, ...values.filter((v): v is number => v !== undefined));
-	return [10, 25, 50].find((step) => peak <= step) ?? 100;
+	return [10, 25, 50, 100].find((step) => peak <= step) ?? Math.ceil(peak / 100) * 100;
 }
 
 /** Each sample as an "x,y" point in graph units, `ceiling` at the top. A missing sample is null: a gap, not a zero. */

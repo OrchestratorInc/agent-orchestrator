@@ -506,10 +506,11 @@ func TestListMemoryAttachesGPUReadings(t *testing.T) {
 		CacheTTL: 2 * time.Second,
 		ReadGPU: func(context.Context) procmem.GPUSample {
 			return procmem.GPUSample{
-				Supported:   true,
-				UtilPercent: 61,
-				UsedBytes:   700 * 1024 * 1024,
-				TotalBytes:  8000 * 1024 * 1024,
+				Supported:           true,
+				PerProcessSupported: true,
+				UtilPercent:         61,
+				UsedBytes:           700 * 1024 * 1024,
+				TotalBytes:          8000 * 1024 * 1024,
 				PerProcess: map[int]procmem.ProcessGPU{
 					300: {UtilPercent: 40, UtilMeasured: true, MemoryBytes: 100 * 1024 * 1024},
 				},
@@ -546,8 +547,81 @@ func TestListMemoryAttachesGPUReadings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !system.GPUSupported || system.GPUPercent != 61 || system.GPUUsedBytes != 700*1024*1024 || system.GPUTotalBytes != 8000*1024*1024 {
+	if !system.GPUSupported || !system.GPUPerProcessSupported || system.GPUPercent != 61 || system.GPUUsedBytes != 700*1024*1024 || system.GPUTotalBytes != 8000*1024*1024 {
 		t.Fatalf("system gpu = %+v", system)
+	}
+}
+
+// TestPerProcessGPUCapabilityMarksEmptyAOReadingMeasured covers a GPU host
+// whose per-process probe works while no AO process is using the GPU: the
+// Orchestrator figure is a measured zero, not "not measured on this platform".
+func TestPerProcessGPUCapabilityMarksEmptyAOReadingMeasured(t *testing.T) {
+	newReader := func(t *testing.T, sample procmem.GPUSample) *MemoryReader {
+		t.Helper()
+		var snapshots int
+		reader := newTestMemoryReader(t, []domain.SessionRecord{
+			{ID: "s-a", Metadata: domain.SessionMetadata{RuntimeHandleID: "a"}},
+		}, &snapshots)
+		reader.deps.AppRootPIDs = func() []int { return []int{100} }
+		reader.deps.ReadGPU = func(context.Context) procmem.GPUSample { return sample }
+		reader.ReadSystem = func() (procmem.System, error) {
+			return procmem.System{TotalBytes: 1000, AvailableBytes: 400, CPUCount: 4, PressureSource: "available_pct"}, nil
+		}
+		return reader
+	}
+	empty := procmem.GPUSample{
+		Supported: true, PerProcessSupported: true, UtilPercent: 44,
+		UsedBytes: 700 << 20, TotalBytes: 8000 << 20, PerProcess: map[int]procmem.ProcessGPU{},
+	}
+	reader := newReader(t, empty)
+	items, err := reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !items[0].GPUMeasured || items[0].GPUPercent != 0 || items[0].GPUMemoryBytes != 0 {
+		t.Fatalf("session gpu = %+v, want measured zero on a per-process-capable host", items)
+	}
+	app, err := reader.AppMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !app.GPUMeasured || app.GPUPercent != 0 || app.GPUMemoryBytes != 0 {
+		t.Fatalf("app gpu = %+v, want measured zero with no AO process on the GPU", app)
+	}
+	system, err := reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !system.GPUSupported || !system.GPUPerProcessSupported || system.GPUPercent != 44 {
+		t.Fatalf("system gpu = %+v, want machine reading with per-process capability", system)
+	}
+
+	// macOS ioreg reports the device only: with no readings the zero stays unknown.
+	deviceOnly := procmem.GPUSample{
+		Supported: true, PerProcessSupported: false, UtilPercent: 44,
+		UsedBytes: 700 << 20, TotalBytes: 8000 << 20, PerProcess: map[int]procmem.ProcessGPU{},
+	}
+	reader = newReader(t, deviceOnly)
+	items, err = reader.ListMemory(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].GPUMeasured || items[0].GPUPercent != 0 {
+		t.Fatalf("session gpu = %+v, want unmeasured on a device-only host", items)
+	}
+	app, err = reader.AppMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.GPUMeasured {
+		t.Fatalf("app gpu = %+v, want unmeasured on a device-only host", app)
+	}
+	system, err = reader.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system.GPUPerProcessSupported {
+		t.Fatalf("system gpu = %+v, want per-process unsupported on a device-only host", system)
 	}
 }
 

@@ -131,7 +131,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 		if len(tree.Processes) == 0 {
 			continue
 		}
-		reading := treeReading(tree, prev, elapsed, gpu.PerProcess)
+		reading := treeReading(tree, prev, elapsed, gpu.PerProcess, gpu.PerProcessSupported)
 		reading.SessionID, reading.SampledAt = rec.ID, sampledAt
 		out = append(out, reading)
 	}
@@ -163,11 +163,11 @@ func (r *MemoryReader) gpuSample(ctx context.Context) procmem.GPUSample {
 }
 
 // treeReading costs one process tree against the previous snapshot.
-func treeReading(tree procmem.Tree, prev *procmem.Table, elapsed float64, gpu map[int]procmem.ProcessGPU) domain.SessionMemory {
+func treeReading(tree procmem.Tree, prev *procmem.Table, elapsed float64, gpu map[int]procmem.ProcessGPU, perProcessSupported bool) domain.SessionMemory {
 	procs := make([]domain.SessionMemoryProcess, 0, len(tree.Processes))
 	var gpuPercent float64
 	var gpuMemory uint64
-	gpuMeasured := false
+	gpuMeasured := perProcessSupported
 	for _, p := range tree.Processes {
 		entry := domain.SessionMemoryProcess{
 			PID: p.PID, PPID: p.PPID, RSSBytes: p.RSSBytes, Command: p.Command,
@@ -192,7 +192,8 @@ func treeReading(tree procmem.Tree, prev *procmem.Table, elapsed float64, gpu ma
 	}
 }
 
-func gpuTotals(processes []procmem.Process, gpu map[int]procmem.ProcessGPU) (percent float64, measured bool, memory uint64) {
+func gpuTotals(processes []procmem.Process, gpu map[int]procmem.ProcessGPU, perProcessSupported bool) (percent float64, measured bool, memory uint64) {
+	measured = perProcessSupported
 	for _, p := range processes {
 		sample, ok := gpu[p.PID]
 		if !ok {
@@ -270,6 +271,7 @@ func (r *MemoryReader) readSystemMemory(ctx context.Context) (domain.SystemMemor
 	}
 	if gpu := r.gpuSample(ctx); gpu.Supported {
 		out.GPUSupported = true
+		out.GPUPerProcessSupported = gpu.PerProcessSupported
 		out.GPUPercent = gpu.UtilPercent
 		out.GPUUsedBytes = gpu.UsedBytes
 		out.GPUTotalBytes = gpu.TotalBytes
@@ -356,7 +358,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 			for _, p := range reviewerTree.Processes {
 				inReviewer[p.PID] = true
 			}
-			reading := treeReading(reviewerTree, prev, elapsed, gpu.PerProcess)
+			reading := treeReading(reviewerTree, prev, elapsed, gpu.PerProcess, gpu.PerProcessSupported)
 			reading.SampledAt = r.deps.Now()
 			reviewers = append(reviewers, domain.ReviewerMemory{
 				ReviewID: h.ReviewID, SessionID: h.SessionID, Harness: h.Harness, Memory: reading,
@@ -380,9 +382,9 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 		ownOnly.CPUSeconds += p.CPUSeconds
 		ownOnly.Processes = append(ownOnly.Processes, p)
 	}
-	ownReading := treeReading(ownOnly, prev, elapsed, gpu.PerProcess)
+	ownReading := treeReading(ownOnly, prev, elapsed, gpu.PerProcess, gpu.PerProcessSupported)
 	ownReading.SampledAt = r.deps.Now()
-	gpuPercent, gpuMeasured, gpuMemory := gpuTotals(tree.Processes, gpu.PerProcess)
+	gpuPercent, gpuMeasured, gpuMemory := gpuTotals(tree.Processes, gpu.PerProcess, gpu.PerProcessSupported)
 	return domain.AppMemory{
 		RSSBytes: tree.RSSBytes, ProcessCount: len(tree.Processes),
 		CPUPercent: procmem.CPUPercent(tree.Processes, prev, elapsed), CPUMeasured: prev != nil && elapsed > 0,

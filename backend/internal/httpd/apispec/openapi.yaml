@@ -24916,7 +24916,8 @@ components:
           minimum: 0
           type: number
         gpuMeasured:
-          description: False where the platform reports no per-process GPU utilization.
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
           type: boolean
         gpuMemoryBytes:
           minimum: 0
@@ -36451,7 +36452,8 @@ components:
           minimum: 0
           type: number
         gpuMeasured:
-          description: False where the platform reports no per-process GPU utilization.
+          description: True where a per-process GPU utilization reading was reported
+            for this process.
           type: boolean
         gpuMemoryBytes:
           description: Device memory attributed to this process where reported.
@@ -36491,7 +36493,8 @@ components:
           minimum: 0
           type: number
         gpuMeasured:
-          description: False where the platform reports no per-process GPU utilization.
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
           type: boolean
         gpuMemoryBytes:
           description: Device memory summed over measured processes in the tree.
@@ -39153,6 +39156,10 @@ components:
         gpuName:
           description: Device name where the platform reports one.
           type: string
+        gpuPerProcessSupported:
+          description: True where the platform can attribute GPU utilization to processes;
+            false where it reports only the device.
+          type: boolean
         gpuPercent:
           format: double
           minimum: 0
@@ -39204,6 +39211,7 @@ components:
       - cpuPercent
       - cpuMeasured
       - gpuSupported
+      - gpuPerProcessSupported
       - gpuPercent
       - gpuUsedBytes
       - gpuTotalBytes

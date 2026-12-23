@@ -16,15 +16,18 @@ type ProcessGPU struct {
 }
 
 // GPUSample is one machine-wide GPU reading. Supported is false where the
-// platform offers no reading this process may take; PerProcess may be empty
-// even when Supported (macOS reports the device, not its clients).
+// platform offers no reading this process may take. PerProcessSupported says
+// the collector can attribute utilization to processes; PerProcess may still
+// be empty when no process is using the GPU, or on platforms that report only
+// the device (macOS ioreg).
 type GPUSample struct {
-	Supported   bool
-	UtilPercent float64
-	UsedBytes   uint64
-	TotalBytes  uint64
-	Name        string
-	PerProcess  map[int]ProcessGPU
+	Supported           bool
+	PerProcessSupported bool
+	UtilPercent         float64
+	UsedBytes           uint64
+	TotalBytes          uint64
+	Name                string
+	PerProcess          map[int]ProcessGPU
 }
 
 // CollectGPU reads one GPU sample on this platform. A nil runner uses exec.
@@ -64,8 +67,12 @@ func parseIOAccelerator(out string) (util float64, used uint64, ok bool) {
 	return util, used, ok
 }
 
-// parseNvidiaGPU reads one `nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,name` row.
+// parseNvidiaGPU reads every `nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,name`
+// row. Multi-device machines sum utilization and memory across all devices, the
+// same way per-process pmon and compute-app rows are summed per PID, so AO's
+// share can never exceed the machine's.
 func parseNvidiaGPU(out string) (util float64, used, total uint64, name string, ok bool) {
+	var names []string
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Split(line, ",")
 		if len(fields) < 4 {
@@ -80,13 +87,51 @@ func parseNvidiaGPU(out string) (util float64, used, total uint64, name string, 
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		name = strings.TrimSpace(strings.Join(fields[3:], ","))
-		if name == "N/A" {
-			name = ""
+		rowName := strings.TrimSpace(strings.Join(fields[3:], ","))
+		if rowName != "" && rowName != "N/A" {
+			names = append(names, rowName)
 		}
-		return utilValue, uint64(usedMiB * 1024 * 1024), uint64(totalMiB * 1024 * 1024), name, true
+		util += utilValue
+		used += uint64(usedMiB * 1024 * 1024)
+		total += uint64(totalMiB * 1024 * 1024)
+		ok = true
 	}
-	return 0, 0, 0, "", false
+	if !ok {
+		return 0, 0, 0, "", false
+	}
+	return util, used, total, nvidiaDeviceName(names), true
+}
+
+// nvidiaDeviceName names the devices in driver order. Repeated models fold
+// into "name × N"; mixed machines name each model once, in first-seen order.
+func nvidiaDeviceName(names []string) string {
+	type device struct {
+		name  string
+		count int
+	}
+	var devices []device
+	for _, name := range names {
+		found := false
+		for i := range devices {
+			if devices[i].name == name {
+				devices[i].count++
+				found = true
+				break
+			}
+		}
+		if !found {
+			devices = append(devices, device{name: name, count: 1})
+		}
+	}
+	parts := make([]string, 0, len(devices))
+	for _, d := range devices {
+		if d.count > 1 {
+			parts = append(parts, d.name+" × "+strconv.Itoa(d.count))
+		} else {
+			parts = append(parts, d.name)
+		}
+	}
+	return strings.Join(parts, " + ")
 }
 
 // parseNvidiaComputeApps reads `nvidia-smi --query-compute-apps=pid,used_memory` rows.
@@ -158,6 +203,9 @@ func collectNvidia(ctx context.Context, run Runner, lookPath lookPathFunc) GPUSa
 		}
 	}
 	if pmonOut, err := run(ctx, path, "pmon", "-c", "1", "-s", "u"); err == nil {
+		// pmon answered, even if empty: this platform measures per-process use,
+		// so a process absent from it used none rather than being unmeasured.
+		sample.PerProcessSupported = true
 		for pid, processUtil := range parseNvidiaPmon(string(pmonOut)) {
 			entry := sample.PerProcess[pid]
 			entry.UtilPercent = processUtil

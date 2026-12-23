@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toKanbanColumn } from "@aoagents/product-ui";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import type { SessionMemoryReading } from "../hooks/useSessionMemory";
-import { AppMemoryIndicator, linePath } from "./SessionMemoryPanel";
+import { AppMemoryIndicator, graphCeiling, linePath } from "./SessionMemoryPanel";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { appMemoryMock, clipboardMock, memoryQueryMock, postMock, usageQueryMock, workspaceQueryMock } = vi.hoisted(() => ({
@@ -96,6 +96,7 @@ function host(availableGiB: number, pressureRaw = 0, cpuPercent = 0, load1 = 0.5
 		cpuCount: 8,
 		load1,
 		gpuSupported: false,
+		gpuPerProcessSupported: false,
 		gpuPercent: 0,
 		gpuUsedBytes: 0,
 		gpuTotalBytes: 0,
@@ -721,9 +722,53 @@ describe("GPU column and section", () => {
 		expect(report).toContain("GPU      44%");
 		expect(report).toContain("GPU 30%");
 	});
+
+	it("shows a measured 0% for Orchestrator when the platform measures per-process GPU use but AO uses none", async () => {
+		const base = appReading(20);
+		appMemoryMock.mockReturnValue({
+			...base,
+			data: {
+				...base.data,
+				system: {
+					...base.data.system, gpuSupported: true, gpuPerProcessSupported: true, gpuPercent: 100,
+					gpuUsedBytes: 3 * GIB, gpuTotalBytes: 16 * GIB, gpuName: "NVIDIA RTX A × 2",
+				},
+				app: { ...base.data.app, gpuPercent: 0, gpuMeasured: false, gpuMemoryBytes: 0 },
+			},
+		});
+		renderButton();
+		await userEvent.click(screen.getByTestId("app-memory-indicator"));
+		await screen.findByTestId("session-gpu-graph");
+		expect(screen.getByTestId("session-gpu-machine")).toHaveTextContent(/Machine GPU\s*100%/);
+		expect(within(screen.getByTestId("session-gpu-ao")).getByText("0%")).toBeInTheDocument();
+		expect(screen.queryByText("Not measured on this platform")).not.toBeInTheDocument();
+	});
+
+	it("keeps the unmeasured card where the platform cannot measure per-process GPU use", async () => {
+		const base = appReading(20);
+		appMemoryMock.mockReturnValue({
+			...base,
+			data: {
+				...base.data,
+				system: { ...base.data.system, gpuSupported: true, gpuPerProcessSupported: false, gpuPercent: 44 },
+				app: { ...base.data.app, gpuPercent: 0, gpuMeasured: false, gpuMemoryBytes: 0 },
+			},
+		});
+		renderButton();
+		await userEvent.click(screen.getByTestId("app-memory-indicator"));
+		await screen.findByTestId("session-gpu-graph");
+		expect(screen.getByTestId("session-gpu-ao")).toHaveTextContent("Not measured on this platform");
+	});
 });
 
 describe("graph gaps", () => {
+	it("scales the ceiling above 100% for summed multi-GPU machine readings", () => {
+		expect(graphCeiling([10, 50, 100])).toBe(100);
+		expect(graphCeiling([100, 150])).toBe(200);
+		expect(graphCeiling([200])).toBe(200);
+		expect(graphCeiling([350])).toBe(400);
+	});
+
 	it("breaks the line at missing samples and dots lone samples", () => {
 		const dotted = linePath([20, undefined, 30], 100);
 		expect(dotted.match(/M/g)).toHaveLength(2);

@@ -2777,7 +2777,7 @@ type SessionMemoryProcessResponse struct {
 	Command    string  `json:"command"`
 	// GPUPercent is this process's GPU share where the platform measures it.
 	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"GPU utilization share where measured; unmeasured reads as zero with gpuMeasured false."`
-	GPUMeasured    bool    `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"True where a per-process GPU utilization reading was reported for this process."`
 	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0" description:"Device memory attributed to this process where reported."`
 }
 
@@ -2789,7 +2789,7 @@ type SessionMemoryResponse struct {
 	ProcessCount   int                            `json:"processCount" minimum:"0"`
 	CPUPercent     float64                        `json:"cpuPercent" minimum:"0" description:"Share of one core the whole tree used since the previous sample; zero on the first."`
 	GPUPercent     float64                        `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares in the tree."`
-	GPUMeasured    bool                           `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMeasured    bool                           `json:"gpuMeasured" description:"True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot."`
 	GPUMemoryBytes uint64                         `json:"gpuMemoryBytes" minimum:"0" description:"Device memory summed over measured processes in the tree."`
 	SampledAt      time.Time                      `json:"sampledAt"`
 	Processes      []SessionMemoryProcessResponse `json:"processes"`
@@ -2833,7 +2833,7 @@ type AppMemoryResponse struct {
 	CPUPercent     float64 `json:"cpuPercent" minimum:"0"`
 	CPUMeasured    bool    `json:"cpuMeasured" description:"False when there was no earlier sample to measure against: cpuPercent is unknown, not zero."`
 	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares across everything AO runs."`
-	GPUMeasured    bool    `json:"gpuMeasured" description:"False where the platform reports no per-process GPU utilization."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot."`
 	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0"`
 	// Own is the daemon and desktop shell alone, without any session.
 	Own *SessionMemoryResponse `json:"own,omitempty"`
@@ -2876,7 +2876,10 @@ type SystemMemoryResponse struct {
 	CPUMeasured bool `json:"cpuMeasured"`
 	// GPUSupported reports a machine-wide GPU reading on this platform.
 	GPUSupported bool `json:"gpuSupported" description:"False where no machine-wide GPU reading is available on this platform."`
-	// GPUPercent is the GPU's busy share at sample time, 0..100.
+	// GPUPerProcessSupported reports the platform can attribute GPU
+	// utilization to individual processes.
+	GPUPerProcessSupported bool `json:"gpuPerProcessSupported" description:"True where the platform can attribute GPU utilization to processes; false where it reports only the device."`
+	// GPUPercent is the GPU's busy share at sample time, summed across devices where the host has more than one (0..100 per device).
 	GPUPercent float64 `json:"gpuPercent" minimum:"0"`
 	// GPUUsedBytes and GPUTotalBytes are device memory where reported;
 	// a zero total means unknown, not a deviceless machine.

@@ -440,6 +440,8 @@ type SessionMemory struct {
 	CPUPercent float64
 	// GPUPercent sums the tree's measured per-process GPU shares; zero and
 	// GPUMeasured false where the platform reports no per-process GPU use.
+	// GPUMeasured stays true with a zero share where per-process utilization
+	// is measurable and the tree simply used none of the GPU.
 	GPUPercent     float64
 	GPUMeasured    bool
 	GPUMemoryBytes uint64
@@ -473,7 +475,12 @@ type SystemMemory struct {
 	// GPUSupported reports a machine-wide GPU reading from this platform;
 	// per-process GPU use may still be unavailable (GPUMeasured on rows).
 	GPUSupported bool
-	// GPUPercent is the GPU's busy share at sample time, 0..100.
+	// GPUPerProcessSupported reports the collector can attribute GPU
+	// utilization to processes; false where it reports only the device
+	// (macOS ioreg) or the collector is unavailable.
+	GPUPerProcessSupported bool
+	// GPUPercent is the GPU's busy share at sample time, 0..100; summed
+	// across devices where the host has more than one.
 	GPUPercent float64
 	// GPUUsedBytes and GPUTotalBytes are device memory where the platform
 	// reports them; zero total means unknown, not a deviceless machine.
@@ -499,7 +506,9 @@ type AppMemory struct {
 	// against, so CPUPercent's zero means "unknown", not "idle".
 	CPUMeasured bool
 	// GPUPercent sums measured per-process GPU shares across everything AO
-	// runs; GPUMeasured is false where no per-process GPU reading exists.
+	// runs; GPUMeasured is false where no per-process GPU reading exists,
+	// and true with a zero share where per-process utilization is measurable
+	// even though no AO process is using the GPU.
 	GPUPercent     float64
 	GPUMeasured    bool
 	GPUMemoryBytes uint64

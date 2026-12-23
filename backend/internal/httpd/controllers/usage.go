@@ -342,7 +342,8 @@ func (c *UsageController) listMemory(w http.ResponseWriter, r *http.Request) {
 			TotalBytes: sys.TotalBytes, AvailableBytes: sys.AvailableBytes,
 			SwapTotalBytes: sys.SwapTotalBytes, SwapUsedBytes: sys.SwapUsedBytes, SwapBytesPerSec: sys.SwapBytesPerSec,
 			CPUCount: sys.CPUCount, Load1: sys.Load1, CPUPercent: sys.CPUPercent, CPUMeasured: sys.CPUMeasured,
-			GPUSupported: sys.GPUSupported, GPUPercent: sys.GPUPercent, GPUUsedBytes: sys.GPUUsedBytes, GPUTotalBytes: sys.GPUTotalBytes, GPUName: sys.GPUName,
+			GPUSupported: sys.GPUSupported, GPUPerProcessSupported: sys.GPUPerProcessSupported,
+			GPUPercent: sys.GPUPercent, GPUUsedBytes: sys.GPUUsedBytes, GPUTotalBytes: sys.GPUTotalBytes, GPUName: sys.GPUName,
 			PressureRaw: sys.PressureRaw, PressureSource: sys.PressureSource,
 		}
 	}
