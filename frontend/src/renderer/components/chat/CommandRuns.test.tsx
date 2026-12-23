@@ -7,7 +7,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { AssistantMessage, BubbleReplies } from "./ChatTimelineItems";
-import { CommandRunsContext, CommandSourceContext, commandOutputMessage, useCommandRuns } from "./CommandRuns";
+import { CommandRunOutput, CommandRunsContext, CommandSourceContext, commandOutputMessage, useCommandRuns } from "./CommandRuns";
 
 const cloud = vi.hoisted(() => ({ listCommandRuns: vi.fn(), runCommand: vi.fn(), getCommandRun: vi.fn(), stopCommandRun: vi.fn() }));
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -88,6 +88,21 @@ describe("running a command from chat", () => {
 		expect(cloud.getCommandRun).toHaveBeenCalledWith("org", "s", "run-1", expect.anything());
 		expect(cloud.listCommandRuns).toHaveBeenCalledTimes(1);
 		expect(screen.queryByText(/Me/)).not.toBeInTheDocument();
+	});
+
+	it("shows the end of a new run after the reader scrolled up in the last one", () => {
+		const show = (current: CloudCpCommandRun) => (
+			<TooltipProvider><CommandRunsContext.Provider value={{ runs: [current], canRun: true, start: vi.fn(), stop: vi.fn() }}><CommandRunOutput command={COMMAND} sourceId="m1:11" /></CommandRunsContext.Provider></TooltipProvider>
+		);
+		const view = render(show(run({ output: "first" })));
+		const box = screen.getByText("first");
+		Object.defineProperties(box, { scrollHeight: { value: 900 }, clientHeight: { value: 200 } });
+		box.scrollTop = 0;
+		fireEvent.scroll(box);
+		view.rerender(show(run({ output: "first, longer" })));
+		expect(box.scrollTop).toBe(0);
+		view.rerender(show(run({ id: "run-2", output: "second" })));
+		expect(box.scrollTop).toBe(900);
 	});
 
 	it("asks again, saying why, before a serious command and before waking the computer", async () => {

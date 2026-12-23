@@ -198,10 +198,12 @@ export function CommandRunOutput({ command, sourceId }: { command: string; sourc
 	const [sentRun, setSentRun] = useState<string>();
 	const [error, setError] = useState("");
 	const output = run?.output ?? "";
+	const runId = run?.id;
+	useEffect(() => { atEnd.current = true; }, [runId]);
 	useEffect(() => {
 		const node = pre.current;
 		if (node && atEnd.current) node.scrollTop = node.scrollHeight;
-	}, [output]);
+	}, [output, runId]);
 	if (!controls || !run) return null;
 
 	const active = isActive(run);
