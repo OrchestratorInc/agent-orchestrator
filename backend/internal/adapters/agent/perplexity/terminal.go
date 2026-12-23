@@ -15,6 +15,7 @@ const (
 	freshPlaceholder    = "Ask anything · / for commands"
 	followUpPlaceholder = "Follow up · / for commands"
 	shellHint           = " · ! for shell"
+	emptyComposerHint   = "← for sessions"
 	suggestionHint      = " · Tab to use"
 	cardHint            = "Esc back to the prompt"
 	bottomScan          = 40
@@ -79,9 +80,24 @@ func readScreen(output string) (screen, bool) {
 	return screen{body: rows[:last], status: rows[last]}, true
 }
 
+// composerEmpty needs the whole placeholder, because a draft can begin or end with the same words.
+// A narrow terminal cuts the placeholder short with "…", while a draft wraps.
 func (s screen) composerEmpty() bool {
+	if strings.Contains(s.status, "Enter ") {
+		return false
+	}
 	row := strings.TrimSpace(s.body[len(s.body)-1])
-	return strings.HasPrefix(row, freshPlaceholder) || strings.HasPrefix(row, followUpPlaceholder) || strings.HasSuffix(row, suggestionHint)
+	if strings.HasSuffix(row, suggestionHint) {
+		return strings.Contains(s.status, emptyComposerHint)
+	}
+	shown, cut := strings.CutSuffix(row, "…")
+	for _, placeholder := range []string{freshPlaceholder, followUpPlaceholder} {
+		full := placeholder + shellHint
+		if row == full || cut && strings.HasPrefix(shown, placeholder) && strings.HasPrefix(full, shown) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s screen) decisionCard() bool {
@@ -90,17 +106,10 @@ func (s screen) decisionCard() bool {
 		last > 0 && cardBottom.MatchString(s.body[last]) && cardAnswer.MatchString(s.body[last-1])
 }
 
-// noDraft is stricter than composerEmpty, because a draft can begin with the placeholder's words.
-func (s screen) noDraft() bool {
-	row := strings.TrimSpace(s.body[len(s.body)-1])
-	placeholder := row == freshPlaceholder+shellHint || row == followUpPlaceholder+shellHint || strings.HasSuffix(row, suggestionHint)
-	return placeholder && !strings.Contains(s.status, "Enter ")
-}
-
 // ComposerIsEmpty reports a composer that holds no human draft.
 func (*Plugin) ComposerIsEmpty(output string) bool {
 	s, ok := readScreen(output)
-	return ok && !s.decisionCard() && s.noDraft()
+	return ok && !s.decisionCard() && s.composerEmpty()
 }
 
 // DetectTerminalActivity reads the rows around the composer.
