@@ -70,3 +70,9 @@ it.each(["bubbles", "full"] as const)("never shows a turn's changed files in a l
 	render(<BotChatReader style={style} bot={bot} home={{ ...home, id: "p1-cloud", cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} />);
 	expect(hidesChanges).toHaveBeenLastCalledWith("cloud", true);
 });
+
+it.each([["local", undefined, surface], ["Cloud", { orgId: "org" }, cloudSurface]] as const)("draws a %s chat's side chats and subagents in the page's own panel", (_name, cloud, shown) => {
+	const panel = { subagentContainer: document.createElement("div"), onRevealSubagents: vi.fn(), sideChatContainer: document.createElement("div"), onSideChatsChange: vi.fn() };
+	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, cloud } as WorkspaceSession} setupActive={false} hideStartup={false} {...panel} />);
+	expect(shown).toHaveBeenLastCalledWith(expect.objectContaining(panel));
+});
