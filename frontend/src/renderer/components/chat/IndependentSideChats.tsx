@@ -1041,9 +1041,13 @@ export function useIndependentSideChats(
 		});
 		void refreshCloseState();
 		void refreshList();
+		let listReadAt = Date.now();
 		const poll = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshCloseState();
+			const quiet = inventoryKnown.current && !activeIdRef.current && !sidesRef.current.some((side) => side.hasWork);
+			if (quiet && Date.now() - listReadAt < (backend.quietListPollMs ?? 0)) return;
+			listReadAt = Date.now();
 			void refreshList();
 		};
 		const onVisibilityChange = () => {
