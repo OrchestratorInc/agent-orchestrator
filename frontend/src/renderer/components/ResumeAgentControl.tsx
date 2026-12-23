@@ -1,4 +1,3 @@
-import { apiErrorException } from "../lib/api-error-exception";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Play } from "@/components/app-icons";
@@ -6,7 +5,13 @@ import { aoBridge } from "../lib/bridge";
 import { clientForSessionHost } from "../lib/host-clients";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useCanResumeAgent } from "../hooks/useCanResumeAgent";
+import {
+	resumeAgentError,
+	resumeAgentRequestBody,
+	resumeCanStopHost,
+	type ResumeAgentRequestOptions,
+	useCanResumeAgent,
+} from "../hooks/useCanResumeAgent";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
 import { sessionAgentExited, type WorkspaceSession } from "../types/workspace";
@@ -39,7 +44,7 @@ export function ResumeAgentControl({
 	const resuming = useIsMutating({ mutationKey: ["resume-agent", hostId ?? "local", session.id] }) > 0;
 	const resume = useMutation({
 		mutationKey: ["resume-agent", hostId ?? "local", session.id],
-		mutationFn: async () => {
+		mutationFn: async (options: ResumeAgentRequestOptions) => {
 			if (usePreviewData) return;
 			if (session.cloud) {
 				const restarted = await cloudClient.restartSessionAgent(session.cloud.orgId, session.id);
@@ -48,8 +53,9 @@ export function ResumeAgentControl({
 			}
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", {
 				params: { path: { sessionId: session.id } },
+				body: resumeAgentRequestBody(options),
 			});
-			if (error) throw apiErrorException(error, `Failed to resume agent (${response.status})`);
+			if (error) throw resumeAgentError(error, response.status);
 			return data;
 		},
 		onSuccess: async (data) => {
@@ -74,12 +80,15 @@ export function ResumeAgentControl({
 	if (!canResume && !canResumeCloud) return null;
 
 	const error = resume.error instanceof Error ? resume.error.message : null;
+	// The principal chooses to stop an old chat process that accepts no
+	// connections; the turn that was in progress can be lost.
+	const offerStopHost = Boolean(error) && !session.cloud && resumeCanStopHost(resume.error);
 	const control = (
 		<>
 			<Button
 				className={cn("shrink-0", className)}
 				disabled={resuming}
-				onClick={() => resume.mutate()}
+				onClick={() => resume.mutate({})}
 				size="sm"
 				type="button"
 				variant="secondary"
@@ -91,6 +100,21 @@ export function ResumeAgentControl({
 				<p className="mt-2 text-xs leading-normal text-error" role="status">
 					{error}
 				</p>
+			) : null}
+			{offerStopHost ? (
+				<div className="mt-2 flex flex-col items-start gap-1.5">
+					<p className="text-xs leading-normal text-muted-foreground">{t("chat.controller.stopHostWarning")}</p>
+					<Button
+						className="shrink-0"
+						disabled={resuming}
+						onClick={() => resume.mutate({ stopUnreachableHost: true })}
+						size="sm"
+						type="button"
+						variant="secondary"
+					>
+						{t("chat.controller.stopHostAndResume")}
+					</Button>
+				</div>
 			) : null}
 		</>
 	);
