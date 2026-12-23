@@ -455,7 +455,7 @@ describe("the cloud session list follows the organization's stream", () => {
 		expect(stream.opens).toBe(3);
 	});
 
-	it("keeps the slow timer when the stream fails for another reason, or the control plane asks for slower than 60 s", async () => {
+	it("reads slower than every 5 s from a control plane without the stream that asks for more than 60 s", async () => {
 		stream.mode = "missing";
 		cp.hint = "120";
 		await mount();
