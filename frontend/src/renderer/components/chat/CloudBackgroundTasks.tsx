@@ -14,7 +14,7 @@ export function CloudBackgroundTasks({ client, orgId, sessionId, live }: {
 }) {
 	const tasks = live?.backgroundTasks;
 	const reading = useMemo<BackgroundTaskReading | undefined>(
-		() => (Array.isArray(tasks) ? { sessionId, availability: "ready", tasks } : undefined),
+		() => (Array.isArray(tasks) ? { sessionId, controllerGeneration: "", availability: "ready", tasks } : undefined),
 		[sessionId, tasks],
 	);
 	const stopTask = useCallback(async (taskId: string) => {
