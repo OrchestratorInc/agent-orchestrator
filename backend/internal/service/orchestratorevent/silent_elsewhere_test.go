@@ -177,6 +177,15 @@ func TestASilentNoteWaitsUntilTheLastReportWasFetched(t *testing.T) {
 	if got := r.silentReports(worker); len(got) != 1 {
 		t.Fatalf("silent reports = %+v, want one once Studio has the report", got)
 	}
+	r.unfetched = true
+	if _, err := r.store.RecordSessionLatestUserPrompt(r.ctx, worker, "go on", r.now); err != nil {
+		t.Fatal(err)
+	}
+	r.turn(worker, r.now, r.now.Add(time.Minute))
+	r.pass(30 * time.Minute)
+	if got := r.silentReports(worker); len(got) != 2 {
+		t.Fatalf("silent reports = %+v, want the later note without waiting for the first", got)
+	}
 }
 
 func TestAnOrchestratorThatEndedElsewhereLeavesTheWorkerToThisOne(t *testing.T) {
