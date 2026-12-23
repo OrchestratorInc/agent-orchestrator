@@ -11680,6 +11680,8 @@ export interface components {
             defaultBranch?: string;
             /** @description Files in the folder that holds the session's repositories, in none of them. They stay on this computer. */
             looseFiles?: string[];
+            /** @description The repository the session has, or the first of several it would push, as lower-case github.com/<owner>/<name>. */
+            repoKey: string;
             /** @description Every repository of a session that has them side by side in one folder. Paths in changes and withheld then start with the repository's folder. Absent for a session with one checkout. */
             repos?: components["schemas"]["MoveRepo"][];
             transcript: components["schemas"]["ControllersMoveTranscriptInfo"];

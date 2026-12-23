@@ -5960,6 +5960,7 @@ type BrowserRemoteCommandResponse struct {
 type MovePreviewResponse struct {
 	Branch        string                `json:"branch"`
 	DefaultBranch string                `json:"defaultBranch,omitempty" description:"The repository's default branch: the project's configured one, else origin's. Absent when neither is known."`
+	RepoKey       string                `json:"repoKey" description:"The repository the session has, or the first of several it would push, as lower-case github.com/<owner>/<name>."`
 	Changes       []MoveChange          `json:"changes"`
 	Withheld      []string              `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Repos         []sessionsvc.MoveRepo `json:"repos,omitempty" description:"Every repository of a session that has them side by side in one folder. Paths in changes and withheld then start with the repository's folder. Absent for a session with one checkout."`

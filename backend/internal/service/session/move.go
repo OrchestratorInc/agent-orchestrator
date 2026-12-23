@@ -222,6 +222,8 @@ type MovePreview struct {
 	// the move creates gets; "" when it cannot be resolved.
 	DefaultBranch string
 	Changes       []sessionmove.Change
+	// RepoKey is the repository the session has, or the first it would push.
+	RepoKey string
 	// Repos lists every repository of a session that has them side by side.
 	Repos []MoveRepo
 	// LooseFiles are the files in the folder that holds the repositories, in none of them. They stay on this computer.
@@ -301,7 +303,7 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 	}
 	primary := primaryMovingRepo(repos)
 	out := MovePreview{
-		Branch: primary.capture.Branch, DefaultBranch: primary.defaultBranch, Repos: manifestRepos(repos),
+		Branch: primary.capture.Branch, DefaultBranch: primary.defaultBranch, RepoKey: primary.repoKey, Repos: manifestRepos(repos),
 		Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec),
 	}
 	if !primary.push && rec.Metadata.Branch != "" {

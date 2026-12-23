@@ -65,7 +65,7 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	}
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Withheld: out.Withheld,
-		Repos: out.Repos, LooseFiles: out.LooseFiles,
+		RepoKey: out.RepoKey, Repos: out.Repos, LooseFiles: out.LooseFiles,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
 		Artifacts:  out.Artifacts,
 	})

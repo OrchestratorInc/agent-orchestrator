@@ -33743,6 +33743,10 @@ components:
           items:
             type: string
           type: array
+        repoKey:
+          description: The repository the session has, or the first of several it
+            would push, as lower-case github.com/<owner>/<name>.
+          type: string
         repos:
           description: Every repository of a session that has them side by side in
             one folder. Paths in changes and withheld then start with the repository's
@@ -33761,6 +33765,7 @@ components:
           type: array
       required:
       - branch
+      - repoKey
       - changes
       - transcript
       type: object
