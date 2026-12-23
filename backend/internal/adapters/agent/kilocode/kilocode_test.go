@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestManifestIDIsKilocode(t *testing.T) {
@@ -25,10 +26,7 @@ func TestManifestIDIsKilocode(t *testing.T) {
 
 func TestResolveKilocodeBinaryFindsOfficialKiloCommand(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "kilo")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	path := testenv.WriteScript(t, filepath.Join(dir, "kilo"), "#!/bin/sh\nexit 0\n", "@exit /b 0\n")
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))

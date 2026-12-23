@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestManifest(t *testing.T) {
@@ -336,10 +337,7 @@ func TestUninstallHooksRemovesOnlyAOHooks(t *testing.T) {
 
 func TestResolveBinaryFindsCommandCodeOnPath(t *testing.T) {
 	dir := t.TempDir()
-	binPath := filepath.Join(dir, "command-code")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
-		t.Fatalf("write fake binary: %v", err)
-	}
+	binPath := testenv.WriteScript(t, filepath.Join(dir, "command-code"), "#!/bin/sh\nexit 0\n", "@exit /b 0\n")
 	t.Setenv("PATH", dir)
 
 	path, err := (&Plugin{}).ResolveBinary(context.Background())
