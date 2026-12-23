@@ -188,7 +188,9 @@ run: |
     expect(builder).toContain("uses: ./.github/workflows/linux-arm64-host.yml");
     expect(builder).toContain("needs: [build, host-linux-arm64, host-packages]");
     expect(host).toContain("workflow_call:");
-    expect(host).toContain("runs-on: ubuntu-22.04-arm");
+    expect(host).toContain("runs-on: ubuntu-24.04-arm");
+    expect(host).toContain("FROM ubuntu:22.04@sha256:");
+    expect(host).toContain("scripts/check-linux-abi.mjs");
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     expect(host).not.toContain("${{ secrets.");
     // setup-self-hosted.sh downloads this exact asset name.
@@ -207,9 +209,11 @@ run: |
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     // Unsigned here, like the app: the release conductor signs the macOS ones.
     expect(host).not.toContain("${{ secrets.");
-    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-22.04", "linux-x64"]]) {
+    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-24.04", "linux-x64"]]) {
       expect(host).toContain(`- os: ${os}\n            target: ${target}`);
     }
+    expect(host).toContain("FROM ubuntu:22.04@sha256:");
+    expect(host).toContain("scripts/check-linux-abi.mjs");
     // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
     expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
     expect(host).toContain("name: digest-${{ matrix.target }}-host");
@@ -232,5 +236,19 @@ run: |
     const contents = await readFile(artifactBuilder, "utf8");
 
     expect(contents).toContain("npm run make -- --targets @electron-forge/maker-zip");
+  });
+
+  it("keeps Linux release and benchmark runners off retired ubuntu-22.04 while holding the 22.04 build container and ABI check", async () => {
+    const workflows = await readWorkflows();
+    for (const { name, contents } of workflows) {
+      expect(contents, `${name} still runs on ubuntu-22.04`).not.toMatch(
+        /(?:runs-on:\s*ubuntu-22\.04(?:-arm)?\b|\bos:\s*ubuntu-22\.04(?:-arm)?\b|"os"\s*:\s*"ubuntu-22\.04(?:-arm)?"|\[\s*[^\]]*\bubuntu-22\.04(?:-arm)?\b[^\]]*\])/,
+      );
+    }
+
+    const builder = await readFile(artifactBuilder, "utf8");
+    expect(builder).toContain('{"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}');
+    expect(builder).toContain("FROM ubuntu:22.04@sha256:");
+    expect(builder).toContain("scripts/check-linux-abi.mjs");
   });
 });

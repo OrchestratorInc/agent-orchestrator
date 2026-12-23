@@ -81,13 +81,14 @@ jobs:
       - id: resolve
         shell: bash
         run: |
-          # Linux tmux links glibc dynamically (#4616); build on the oldest
-          # supported glibc baseline so the bundle also runs on Ubuntu 22.04.
+          # Linux tmux links glibc dynamically (#4616); the Linux job runs on
+          # ubuntu-24.04 and builds inside a pinned ubuntu:22.04 container so
+          # the bundle keeps the Ubuntu 22.04 / glibc 2.34 compatibility floor.
           include='[
             {"os":"macos-latest","platform":"darwin-arm64","artifact":"mac-arm64"},
             {"os":"macos-15-intel","platform":"darwin-x64","artifact":"mac-x64"},
             {"os":"windows-latest","platform":"win32-x64","artifact":"win"},
-            {"os":"ubuntu-22.04","platform":"linux-x64","artifact":"linux"}
+            {"os":"ubuntu-24.04","platform":"linux-x64","artifact":"linux"}
           ]'
           win32_arm64=false
           if [ -f frontend/scripts/prepare-agent-browser.mjs ] &&
@@ -199,19 +200,34 @@ jobs:
             echo "VITE_AO_OFFICIAL_BUILD=true"
           } >> "$GITHUB_ENV"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
-      # Electron 44's V8 headers put [[deprecated]] before __attribute__ in a
-      # class head, which Ubuntu 22.04's GCC 11 rejects when node-gyp rebuilds
-      # better-sqlite3, and need std::source_location, which 22.04's libstdc++
-      # offers only to a compiler with __builtin_source_location (clang 15+;
-      # the runner's default clang is 14). Only C++ changes, so tmux and every
-      # C build keep GCC, and the 22.04 libstdc++ and glibc baseline stays.
-      - name: Use clang++-15 for native modules
+      # Build Linux native modules, tmux, and the daemon inside a pinned
+      # ubuntu:22.04 container on ubuntu-24.04 so every shipped ELF keeps the
+      # glibc 2.34 / Ubuntu 22.04 libstdc++ floor after GitHub retires
+      # ubuntu-22.04 runners. clang++-15 is required inside 22.04 because
+      # Electron 44's V8 headers reject 22.04's GCC 11 and need
+      # __builtin_source_location; C builds (tmux) keep GCC.
+      - name: Build Ubuntu 22.04 baseline container
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          command -v clang++-15
-          echo "CXX=clang++-15" >> "$GITHUB_ENV"
+          set -euo pipefail
+          docker build \
+            --build-arg UID="$(id -u)" \
+            --build-arg GID="$(id -g)" \
+            --build-arg HOME="$HOME" \
+            -t ao-ubuntu-2204-desktop - <<'EOF'
+          FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          ARG UID
+          ARG GID
+          ARG HOME
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+            build-essential bison bzip2 ca-certificates clang-15 dpkg-dev fakeroot file git pkg-config python3 rpm xz-utils \
+            && rm -rf /var/lib/apt/lists/*
+          RUN groupadd -g "${GID}" -o builder && useradd -u "${UID}" -g "${GID}" -o -M -d "${HOME}" builder
+          EOF
       - name: Build (unsigned, no publish)
+        if: matrix.platform != 'linux-x64'
         shell: bash
         env:
           # Bake the update feed's owner/repo from the repo this build runs in.
@@ -236,6 +252,52 @@ jobs:
           else
             npm run make
           fi
+      - name: Build Linux (unsigned, no publish)
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        env:
+          AO_RELEASE_REPO: ${{ github.repository }}
+          AO_PUBLISHED_BUILD: "1"
+        run: |
+          set -euo pipefail
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          go_root="$(go env GOROOT)"
+          case "$node_root" in /|/usr|/usr/local) echo "::error::unexpected node_root $node_root" >&2; exit 1 ;; esac
+          case "$go_root" in /|/usr|/usr/local) echo "::error::unexpected go_root $go_root" >&2; exit 1 ;; esac
+          go_path="$(go env GOPATH)"
+          go_cache="$(go env GOCACHE)"
+          mkdir -p "$go_path" "$go_cache"
+          mounts=(
+            -v "$HOME:$HOME"
+            -v "$node_root:$node_root:ro"
+            -v "$go_root:$go_root:ro"
+          )
+          for extra in "$GITHUB_WORKSPACE" "$go_path" "$go_cache" "${RUNNER_TEMP:-}"; do
+            [ -n "$extra" ] || continue
+            case "$extra" in "$HOME"/*|"$HOME") ;; *) mounts+=(-v "$extra:$extra") ;; esac
+          done
+          docker run --rm --user "$(id -u):$(id -g)" \
+            "${mounts[@]}" \
+            -w "$GITHUB_WORKSPACE/frontend" \
+            -e HOME="$HOME" \
+            -e PATH="$node_root/bin:$go_root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            -e GOPATH="$go_path" \
+            -e GOCACHE="$go_cache" \
+            -e CXX=clang++-15 \
+            -e CI \
+            -e GITHUB_REPOSITORY \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0="*" \
+            -e AO_RELEASE_REPO \
+            -e AO_PUBLISHED_BUILD \
+            -e AO_RELEASE_POSTHOG_KEY \
+            -e VITE_WORKOS_CLIENT_ID \
+            -e VITE_AO_TEAMS \
+            -e VITE_AO_POSTHOG_KEY \
+            -e VITE_AO_OFFICIAL_BUILD \
+            ao-ubuntu-2204-desktop \
+            bash -euo pipefail -c 'command -v clang++-15 && npm run make'
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
         run: node scripts/verify-release-telemetry.mjs
@@ -291,6 +353,18 @@ jobs:
           jq -n --arg f "$name" --arg h "$hash" \
             '{($f): $h}' > "dist-artifact/$PLATFORM.digest.json"
           echo "$PLATFORM: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify Linux ELF ABI ceiling
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/check-linux-abi.mjs ]; then exit 0; fi
+          work=abi-extract
+          rm -rf "$work" && mkdir -p "$work"
+          trap 'rm -rf "$work"' EXIT
+          chmod +x dist-artifact/agent-orchestrator-linux-x64.AppImage
+          (cd "$work" && ../dist-artifact/agent-orchestrator-linux-x64.AppImage --appimage-extract > /dev/null)
+          node scripts/check-linux-abi.mjs "$work/squashfs-root"
       # The receipt tool comes from this workflow's own pinned commit, never from
       # inputs.ref: a release candidate built from an older stable source ref
       # predates the tool and must still get receipts.
@@ -392,7 +466,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       # Same story for the rpm maker (Fedora/RHEL/openSUSE, issue #3405). It
-      # already runs here (ubuntu-22.04 ships rpmbuild), its output was just
+      # already runs here (the Ubuntu 22.04 build container ships rpmbuild), its output was just
       # never collected. Own dir for the same reason as the deb: keep it out of
       # the `linux` artifact's agent-orchestrator-linux-x64.* glob.
       - name: Collect Linux .rpm and compute digest
