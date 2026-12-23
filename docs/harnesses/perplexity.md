@@ -54,7 +54,7 @@ perplexity computer --resume <session id>
   Perplexity left running in the session's folder. A command carries
   `PERPLEXITY_TASK_ID`, but that is not the session id, so AO matches the folder
   and leaves commands alone while another Perplexity terminal or
-  `computer exec` run uses the same folder. When Perplexity cannot be reached
+  `computer exec` run uses the same folder, or one above or below it. When Perplexity cannot be reached
   (offline, signed out, CLI removed), AO logs that and still removes the session;
   it may keep working on Perplexity's side. A stop Perplexity refuses fails Kill.
 

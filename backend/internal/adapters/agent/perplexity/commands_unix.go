@@ -31,10 +31,6 @@ func stopSessionCommands(ctx context.Context, id, workspace string) error {
 	if workspace == "" {
 		return nil
 	}
-	shared, err := otherTerminalIn(id, workspace)
-	if err != nil || shared {
-		return err
-	}
 	processes, err := localProcesses()
 	if err != nil {
 		return err
@@ -42,6 +38,11 @@ func stopSessionCommands(ctx context.Context, id, workspace string) error {
 	pids, shared := folderCommands(processes, workspace)
 	if shared {
 		return nil
+	}
+	// Checked after the listing: a terminal registers itself before it runs a command, so every listed command's terminal shows here.
+	shared, err = otherTerminalIn(id, workspace)
+	if err != nil || shared {
+		return err
 	}
 	seen := map[int]bool{syscall.Getpgrp(): true}
 	var stopErr error
@@ -72,7 +73,7 @@ func otherTerminalIn(id, workspace string) (bool, error) {
 			} `json:"task"`
 			Cwd string `json:"cwd"`
 		}
-		if json.Unmarshal(data, &live) == nil && live.Task.ID != id && inFolder(canonicalPath(live.Cwd), canonicalPath(workspace)) &&
+		if json.Unmarshal(data, &live) == nil && live.Task.ID != id && foldersOverlap(canonicalPath(live.Cwd), canonicalPath(workspace)) &&
 			lockHeld(strings.TrimSuffix(file, ".json")+".lock") {
 			return true, nil
 		}
@@ -112,14 +113,14 @@ func nulFields(data []byte) []string {
 func folderCommands(processes []localProcess, workspace string) (pids []int, shared bool) {
 	folders := []string{filepath.Clean(workspace), canonicalPath(workspace)}
 	for _, item := range processes {
-		if !slices.ContainsFunc(folders, func(folder string) bool { return startedIn(item.environ, folder) }) {
-			continue
-		}
+		started := slices.ContainsFunc(folders, func(folder string) bool { return startedIn(item.environ, folder) })
 		switch {
 		case slices.ContainsFunc(item.environ, isCommandMarker):
-			pids = append(pids, item.pid)
+			if started {
+				pids = append(pids, item.pid)
+			}
 		case strings.Contains(strings.Join(item.args, " "), " computer exec "):
-			shared = true
+			shared = shared || started || slices.ContainsFunc(folders, func(folder string) bool { return startedAbove(item.environ, folder) })
 		}
 	}
 	return pids, shared
@@ -137,6 +138,16 @@ func startedIn(environ []string, folder string) bool {
 	})
 }
 
+func startedAbove(environ []string, folder string) bool {
+	return slices.ContainsFunc(environ, func(entry string) bool {
+		dir, ok := strings.CutPrefix(entry, "PWD=")
+		return ok && dir != "" && inFolder(folder, dir)
+	})
+}
+
+// foldersOverlap is also true for a folder above: a session there can run commands in the one below.
+func foldersOverlap(a, b string) bool { return inFolder(a, b) || inFolder(b, a) }
+
 func inFolder(path, folder string) bool {
-	return path == folder || strings.HasPrefix(path, folder+"/")
+	return path == folder || strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/")
 }

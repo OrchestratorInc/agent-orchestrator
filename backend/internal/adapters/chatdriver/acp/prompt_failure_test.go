@@ -633,6 +633,13 @@ func TestFinishPromptClassifiesCancelledRequestAsInterrupted(t *testing.T) {
 			wantErr:   true,
 			stopped:   true,
 		},
+		{
+			name:      "unconfirmed stop wrapped by the persistent host",
+			err:       acpsdk.NewInternalError(map[string]any{"providerData": map[string]any{"details": StopUnconfirmedDetail}}),
+			wantState: domain.TurnStateFailed,
+			wantErr:   true,
+			stopped:   true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := &conversation{

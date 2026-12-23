@@ -2087,6 +2087,9 @@ func isACPStopUnconfirmed(err error) bool {
 		return false
 	}
 	data, _ := requestErr.Data.(map[string]any)
+	if provider, ok := data["providerData"].(map[string]any); ok {
+		data = provider
+	}
 	return data["details"] == StopUnconfirmedDetail
 }
 

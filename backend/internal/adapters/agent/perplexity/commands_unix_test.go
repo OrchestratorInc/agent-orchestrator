@@ -59,7 +59,11 @@ func TestStopSessionCommandsLeavesASharedFolderAlone(t *testing.T) {
 	if err := os.MkdirAll(live, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	entry := `{"task":{"id":"` + secondID + `"},"cwd":"` + workspace + `"}`
+	workspace = filepath.Join(workspace, "sub")
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := `{"task":{"id":"` + secondID + `"},"cwd":"` + filepath.Dir(workspace) + `"}`
 	if err := os.WriteFile(filepath.Join(live, secondID+".json"), []byte(entry), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +111,9 @@ func TestFolderCommandsComparesWholeFolders(t *testing.T) {
 		t.Fatalf("pids = %v, shared = %v", pids, shared)
 	}
 	running := localProcess{pid: 9, args: []string{"perplexity", "computer", "exec", "--json"}, environ: []string{"PWD=/ws"}}
-	if _, shared := folderCommands(append(processes, running), "/ws"); !shared {
-		t.Fatal("a running exec in the folder was missed")
+	for folder, want := range map[string]bool{"/ws": true, "/ws/sub": true, "/ws2": false} {
+		if _, shared := folderCommands(append(processes, running), folder); shared != want {
+			t.Fatalf("exec in /ws shares %s = %v, want %v", folder, shared, want)
+		}
 	}
 }
