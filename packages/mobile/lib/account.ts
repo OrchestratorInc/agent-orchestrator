@@ -507,7 +507,8 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		if (unread) {
 			const stored = coldStart ? await readStored().catch(() => null) : null;
 			// Never report it over a valid session, to an idle app, or to a newer sign-in.
-			if (coldStart ? waiter || (stored && !stored.expired) : !waiter && state.kind !== "signing-in") return null;
+			const signedIn = state.kind === "signed-in" || state.kind === "refreshing" || (stored && !stored.expired);
+			if (coldStart ? waiter || signedIn : !waiter && state.kind !== "signing-in") return null;
 			if (stored && state.kind === "loading") setState(stateFrom(stored));
 		}
 		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: unread });
