@@ -77,7 +77,7 @@ function remoteAvatar(url: string) {
 
 const REPO_ROW_CLASS = "flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-control";
 
-/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus. */
+/** One repo: its avatar, name and where it is. The whole row ticks it; while it clones or uploads, a spinner and what is happening. One that can't join carries a mark that says why on hover or focus, and no tick. */
 function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle }: {
 	tile: ReactNode;
 	name: string;
@@ -88,7 +88,7 @@ function RepoRow({ tile, name, detail, busy, warning, blocked, checked, onToggle
 	checked?: boolean;
 	onToggle?: (checked: boolean) => void;
 }) {
-	const toggleable = !busy && Boolean(onToggle);
+	const toggleable = !busy && !blocked && Boolean(onToggle);
 	const body = (
 		<>
 			{busy ? <RepoSlot><LoaderCircle className="size-icon-sm animate-spin text-success motion-reduce:animate-none" /></RepoSlot> : tile}
@@ -288,6 +288,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			},
 		);
 	};
+	// A refused folder has no tick to check it again with: fixed on disk, it is read again when the window comes back.
+	useEffect(() => {
+		const paths = Object.keys(blocked);
+		if (cloud || paths.length === 0) return;
+		const recheck = () => paths.forEach((path) => checkFolder(path));
+		window.addEventListener("focus", recheck);
+		return () => window.removeEventListener("focus", recheck);
+	});
 	const toggleLocal = (key: string, on: boolean) => {
 		update({ localPicked: on ? [...localPicked.filter((item) => item !== key), key] : localPicked.filter((item) => item !== key) });
 		if (on && !key.startsWith("clone:")) checkFolder(key);
@@ -366,9 +374,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const agentMissing = !made && connections.data !== undefined && !selectCloudOrchestratorHarness(connections.data);
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : !cloudOrchestrators ? "upgrade" : connections.isLoading ? "loading" : agentMissing ? "agent" : "ready";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
-	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
+	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key) && !(row.path && blocked[row.path]));
 	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
-	const pickedBlocked = cloud ? Boolean(cloudProblem) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
+	const pickedBlocked = Boolean(cloudProblem);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {

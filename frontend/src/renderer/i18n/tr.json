@@ -6371,6 +6371,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "Orchestrator'ın istemine eklenir.",
 	"settings.project.kind.cloudStandalone": "Cloud, deposuz",
 	"settings.cloudProject.noRepository": "Depo yok",
+	"settings.cloudProject.repositoriesUnavailable": "Bu orkestratörün depoları yüklenemedi.",
 	"settings.cloudProject.additionalRepositoryN": "Ek depo {{number}}",
 	"createProject.chooseAgent": "Aracı seç",
 	"createProject.cloudHarnessLoginNeeded": "Bulut için henüz hiçbir aracıda oturum açılmadı. Bu projenin oturumlarını çalıştırmak için Claude Code, Codex, Cursor veya OpenCode oturumu açın.",

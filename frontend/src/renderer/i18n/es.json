@@ -6698,6 +6698,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "Se añaden al prompt del orquestador.",
 	"settings.project.kind.cloudStandalone": "Cloud, sin repositorio",
 	"settings.cloudProject.noRepository": "Sin repositorio",
+	"settings.cloudProject.repositoriesUnavailable": "No se pudieron cargar los repositorios de este orquestador.",
 	"settings.cloudProject.additionalRepositoryN": "Repositorio adicional {{number}}",
 	"createProject.chooseAgent": "Elige un agente",
 	"createProject.cloudHarnessLoginNeeded": "Todavía no hay ningún harness con sesión iniciada para la nube. Inicia sesión en Claude Code, Codex, Cursor u OpenCode para ejecutar las sesiones de este proyecto.",

@@ -6820,6 +6820,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "Добавляются в промпт оркестратора.",
 	"settings.project.kind.cloudStandalone": "Облако, без репозитория",
 	"settings.cloudProject.noRepository": "Без репозитория",
+	"settings.cloudProject.repositoriesUnavailable": "Не удалось загрузить репозитории этого оркестратора.",
 	"settings.cloudProject.additionalRepositoryN": "Дополнительный репозиторий {{number}}",
 	"createProject.chooseAgent": "Выберите агента",
 	"createProject.cloudHarnessLoginNeeded": "Ни один агент ещё не авторизован для облака. Войдите в Claude Code, Codex, Cursor или OpenCode, чтобы запускать сессии этого проекта.",

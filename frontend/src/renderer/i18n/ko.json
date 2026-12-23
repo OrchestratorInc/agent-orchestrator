@@ -6485,6 +6485,7 @@
 	"settings.cloudProject.orchestratorInstructionsHint": "오케스트레이터의 프롬프트에 추가됩니다.",
 	"settings.project.kind.cloudStandalone": "클라우드, 저장소 없음",
 	"settings.cloudProject.noRepository": "저장소 없음",
+	"settings.cloudProject.repositoriesUnavailable": "이 오케스트레이터의 저장소를 불러오지 못했습니다.",
 	"settings.cloudProject.additionalRepositoryN": "추가 저장소 {{number}}",
 	"createProject.chooseAgent": "에이전트 선택",
 	"createProject.cloudHarnessLoginNeeded": "아직 클라우드에 로그인된 하네스가 없습니다. 이 프로젝트의 세션을 실행하려면 Claude Code, Codex, Cursor 또는 OpenCode에 로그인하세요.",

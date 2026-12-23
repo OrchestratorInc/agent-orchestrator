@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
@@ -390,11 +390,17 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(screen.getByRole("alert")).toHaveClass("sr-only");
 		expect(screen.getByRole("alert")).toHaveTextContent("It holds other repos.");
 		expect(screen.getAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label"))).toEqual(["api", "api", "web-app"]);
+		expect(screen.queryByRole("checkbox", { name: "nested" })).toBeNull();
+		await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+		check.mockRejectedValue({ code: "REPO_FOLDER_NESTED_REPOS", message: "It holds other repos." });
+		await userEvent.click(screen.getByRole("checkbox", { name: "web-app" }));
+		await waitFor(() => expect(screen.queryByRole("checkbox", { name: "web-app" })).toBeNull());
+		check.mockResolvedValue(undefined);
 		// Cancelling the folder dialog changes nothing.
 		chooseDirectories.mockResolvedValue([]);
 		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
 		await next();
-		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/a/api", "/b/api"]);
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/a/api", "/b/api"]);
 	});
 
 	it("asks to authorize GitHub in place of Add repositories, only for Cloud", async () => {
