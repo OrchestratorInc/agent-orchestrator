@@ -30008,6 +30008,15 @@ components:
       - summary
       - createdAt
       type: object
+    ConversationBotMentionRequest:
+      properties:
+        name:
+          type: string
+        projectId:
+          type: string
+      required:
+      - projectId
+      type: object
     ConversationBranchMaterializationResponse:
       properties:
         replayTruncated:
@@ -36355,6 +36364,11 @@ components:
         attachments:
           items:
             $ref: '#/components/schemas/ConversationImageContentRequest'
+          type: array
+        botMentions:
+          items:
+            $ref: '#/components/schemas/ConversationBotMentionRequest'
+          maxItems: 5
           type: array
         clientMessageId:
           type: string
