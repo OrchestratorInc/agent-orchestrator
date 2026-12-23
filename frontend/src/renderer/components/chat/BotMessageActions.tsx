@@ -89,9 +89,10 @@ export function botReactionOf(item: ConversationItem) {
 		const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
 		if (ref?.id) return { id: ref.id, text: item.detail.text ?? item.summary, messageId: ref.messageId, revision: ref.revision, start: ref.snapshot?.sourceRange?.start };
 	}
-	if (item.kind !== "message" || item.role !== "user") return;
+	if (item.kind !== "message" || item.role !== "user") return undefined;
 	const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
 	if (ref?.annotationId) return { id: ref.annotationId, text: item.text, messageId: ref.sourceMessageId, revision: ref.sourceRevision, start: ref.snapshot?.sourceRange?.start };
+	return undefined;
 }
 
 export function botTranscript(source: ConversationSnapshot, echoes: ConversationLocalEcho[] | undefined, carriesReports: (item: ConversationItem) => boolean) {
