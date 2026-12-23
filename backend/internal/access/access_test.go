@@ -137,6 +137,9 @@ func TestGrantCheck(t *testing.T) {
 		"operate may message its chat":             {grant: operateAPI, action: "chat.message.send", project: "api", known: true},
 		"read may see a task's status":             {grant: readAPI, action: "session.task", project: "api", known: true},
 		"task status in another project":           {grant: readAPI, action: "session.task", project: "web", known: true, want: ReasonProject},
+		"read may see the budget":                  {grant: readAPI, action: "budget.get", project: "api", known: true},
+		"budget of another project":                {grant: readAPI, action: "budget.get", project: "web", known: true, want: ReasonProject},
+		"budget of every project":                  {grant: readAPI, action: "budget.get", want: ReasonProject},
 	} {
 		refusal := tc.grant.Check(mustAction(t, tc.action), tc.project, tc.known)
 		got := ""

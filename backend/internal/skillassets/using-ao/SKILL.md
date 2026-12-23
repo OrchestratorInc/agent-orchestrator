@@ -30,6 +30,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
 | `report` | Persist a meaningful worker report | Completion, blockers, waits and outputs (V2: done, blocked, waiting; V1 also checkpoints) | [commands/report.md](commands/report.md) |
 | `follow-up` | Be woken later, when a worker reports or when a PR changes (V2 orchestrators) | Checking back on a worker at a set time, or watching a PR for replies, commits, CI or merge | [commands/follow-up.md](commands/follow-up.md) |
+| `budget` | See what is left of the user's agent logins and Cloud plan, and what uses it (V2 orchestrators) | Before starting several workers or a long task | [commands/budget.md](commands/budget.md) |
 | `routine` | Add, list or remove scheduled orchestrator wakes (V2) | Only when the user asks for a recurring check, such as a morning brief | [commands/routine.md](commands/routine.md) |
 | `scan` | Look for work a project needs, such as pull requests that wait for something (V2 orchestrators) | Finding out what needs attention, without changing anything | [commands/scan.md](commands/scan.md) |
 | `finding` | The inbox of problems found in a project, and what the user said to each (V2 orchestrators) | Recording a problem you noticed, or reading what is open | [commands/finding.md](commands/finding.md) |

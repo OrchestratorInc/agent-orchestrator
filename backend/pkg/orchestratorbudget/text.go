@@ -184,7 +184,7 @@ func (p *printer) cloud(c Cloud) {
 	case ProblemSignInExpired:
 		p.line("  The ao login sign-in expired: run ao login again.")
 	case ProblemUnreachable:
-		p.line("  Orchestrator Cloud could not be reached.")
+		p.line("  The plan could not be read with the ao login sign-in.")
 	}
 	switch c.Status {
 	case CloudKnown:

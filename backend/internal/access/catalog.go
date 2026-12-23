@@ -166,6 +166,7 @@ var catalog = []Action{
 	machine("system.github-auth", LevelRead, http.MethodGet, "/api/v1/system/github-auth"),
 	machine("account.list", LevelRead, http.MethodGet, "/api/v1/agents/accounts"),
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
+	{ID: "budget.get", Level: LevelRead, Method: http.MethodPost, Path: "/api/v1/budget", Project: ProjectBody, Key: "projectId"},
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
 	everyProject("account.set-default", LevelManage, http.MethodPost, "/api/v1/agents/accounts/{accountId}/default"),
 	{ID: "account.move-session", Level: LevelManage, Method: http.MethodPut, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
