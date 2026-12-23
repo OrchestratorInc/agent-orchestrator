@@ -12,7 +12,7 @@ func freed(info fs.FileInfo) int64 {
 	if !ok {
 		return info.Size()
 	}
-	if stat.Nlink > 1 {
+	if stat.Nlink > 1 && !info.IsDir() {
 		return 0
 	}
 	return stat.Blocks * 512

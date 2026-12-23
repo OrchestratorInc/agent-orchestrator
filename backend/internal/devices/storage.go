@@ -136,7 +136,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 	// running now, or someone building by hand in a quiet session's worktree.
 	recent := s.cfg.Now().Add(-staleBuildsAfter)
 	for _, worktree := range targets.trees {
-		for _, dir := range buildOutputDirs(worktree) {
+		for _, dir := range buildOutputDirs(ctx, worktree) {
 			if ctx.Err() != nil {
 				return swept
 			}
@@ -343,9 +343,12 @@ const buildOutputSearchDepth = 4
 // buildOutputDirs finds the build output folders of the Android and iOS
 // projects in a worktree. A platform folder counts only when it holds a
 // project: Gradle settings for Android, a Podfile or an Xcode project for iOS.
-func buildOutputDirs(worktree string) []string {
+func buildOutputDirs(ctx context.Context, worktree string) []string {
 	var dirs []string
 	_ = filepath.WalkDir(worktree, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable folder holds nothing this sweep can delete
 		}

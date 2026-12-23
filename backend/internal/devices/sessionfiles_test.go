@@ -79,7 +79,7 @@ func TestSessionFilesCountsPackagesAndBuilds(t *testing.T) {
 			t.Errorf("%s is still there", gone)
 		}
 	}
-	if !exists(lab.app("ios", "Podfile")) || !exists(filepath.Join(mine, "node_modules", "x")) || exists(filepath.Join(svc.sweptDir(), "x")) {
+	if !exists(lab.app("ios", "Podfile")) || !exists(filepath.Join(mine, "node_modules", "x")) || exists(svc.sweptDir()) {
 		t.Error("deleted something else, or left the moved folders")
 	}
 	if left := measured(t, svc); len(left) != 0 {
@@ -244,5 +244,103 @@ func TestDeleteSessionFilesStopsWhenTheRenameFails(t *testing.T) {
 	}
 	if !exists(lab.app("node_modules", "lib", "android", "build", "x")) {
 		t.Fatal("deleted in place")
+	}
+}
+
+func TestDeleteSessionFilesLeavesAFolderThatLinksOutside(t *testing.T) {
+	lab := filesLab(t)
+	mine := filepath.Join(filepath.Dir(lab.dataDir), "my-project")
+	mkfile(t, filepath.Join(mine, "node_modules", "x"), "x")
+	link := filepath.Join(lab.dataDir, "worktrees", "proj", "s-2")
+	if err := os.Symlink(mine, link); err != nil {
+		t.Skip("symlinks are not allowed here")
+	}
+	lab.spaces = []WorkspaceInfo{{Path: link, LastActive: storageNow.Add(-time.Hour), Session: "s-2"}}
+	svc := lab.service()
+	if files := measured(t, svc); len(files) != 0 {
+		t.Errorf("listed %+v, want nothing outside the worktrees", files)
+	}
+	if err := deleteFiles(svc, "s-2"); errorCode(err) != "STORAGE_ITEM_NOT_FOUND" || !exists(filepath.Join(mine, "node_modules", "x")) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDeleteSessionFilesRefusesAFileWrittenJustNow(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	written := lab.app("ios", "build", "App.app", "App")
+	mkfile(t, written, "new")
+	for path, at := range map[string]time.Time{written: storageNow, filepath.Dir(written): storageNow.Add(-time.Hour), lab.app("ios", "build"): storageNow.Add(-time.Hour)} {
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" || !exists(written) || !exists(lab.app("node_modules")) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDeleteSessionFilesAsksGitAgainBeforeEachFolder(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	asked := map[string]int{}
+	holdsWork = func(_ context.Context, _, dir string) bool {
+		asked[dir]++
+		return filepath.Base(filepath.Dir(dir)) == "ios" && asked[dir] > 1
+	}
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(lab.app("ios", "build")) || exists(filepath.Join(lab.worktree, "node_modules")) {
+		t.Fatal("deleted a folder that came to hold tracked files, or kept the others")
+	}
+}
+
+func TestDeleteSessionFilesSaysWhenTheMovedFolderStays(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a folder that cannot be emptied")
+	}
+	lab := filesLab(t)
+	svc := lab.service()
+	locked := filepath.Join(lab.worktree, "node_modules", "locked")
+	mkfile(t, filepath.Join(locked, "x"), "x")
+	old := storageNow.Add(-time.Hour)
+	for _, path := range []string{filepath.Join(locked, "x"), locked, filepath.Dir(locked)} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(svc.sweptDir(), func(path string, d os.DirEntry, _ error) error {
+			if d != nil && d.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_DELETE_FAILED" {
+		t.Fatalf("err = %v, want the bytes that stay reported", err)
+	}
+}
+
+func TestSessionFilesFindsPackagesInstalledAfterMeasuring(t *testing.T) {
+	lab := filesLab(t)
+	svc := lab.service()
+	measured(t, svc)
+	later := filepath.Join(lab.dataDir, "worktrees", "proj", "s-2")
+	mkfile(t, filepath.Join(later, "node_modules", "x"), "x")
+	lab.spaces = append(lab.spaces, WorkspaceInfo{Path: later, Session: "s-2"})
+	if files := measured(t, svc); len(files) != 2 {
+		t.Fatalf("listed %+v, want the new session too", files)
+	}
+	if err := deleteFiles(svc, "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	mkfile(t, filepath.Join(lab.worktree, "node_modules", "again"), "x")
+	if files := measured(t, svc); len(files) != 2 {
+		t.Fatalf("listed %+v, want the packages installed again", files)
 	}
 }
