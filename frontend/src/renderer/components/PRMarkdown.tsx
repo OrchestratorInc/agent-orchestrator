@@ -14,7 +14,7 @@ import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
  */
 export const githubHtmlClass = cn(
 	"[&_details]:my-3 [&_details[open]>summary]:mb-2 [&_details_details]:ml-3",
-	"[&_summary]:cursor-pointer [&_summary]:font-semibold [&_summary]:text-foreground [&_summary]:select-none",
+	"[&_summary]:font-semibold [&_summary]:text-foreground [&_summary]:select-none",
 	"[&_summary>*]:inline [&_summary_p]:my-0",
 	"[&_dl]:my-1 [&_dd]:ml-0 [&_dt]:font-semibold [&_dt]:text-foreground",
 	"[&_hr]:my-2 [&_hr]:border-border/70",
