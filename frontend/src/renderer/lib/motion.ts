@@ -56,6 +56,9 @@ export function cssEase(curve: readonly [number, number, number, number]): strin
 // so a sweep is 98% of the way there (ωt ≈ 5.8) at about 200ms.
 export const SHELL_SPRING = { stiffness: 850, damping: 58.3, mass: 1 } as const;
 
+/** The classic layout's inspector sweep: critically damped, settling in about MOTION_MS.panel. */
+export const CLASSIC_INSPECTOR_SPRING = { stiffness: 430, damping: 41.5, mass: 1 } as const;
+
 export type SpringState = { x: number; v: number };
 
 /** Advances `state` toward `target` by `dt` seconds. Returns true once it has landed (and snaps it there). */
