@@ -194,7 +194,7 @@ func opencodeErrorDetail(stderr []byte) string {
 		if trimmed == "" || opencodeStackLine(trimmed) {
 			continue
 		}
-		indented := len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t')
+		indented := raw != "" && (raw[0] == ' ' || raw[0] == '\t')
 		if strings.EqualFold(trimmed, "error") {
 			if !indented {
 				for _, next := range lines[i+1:] {
