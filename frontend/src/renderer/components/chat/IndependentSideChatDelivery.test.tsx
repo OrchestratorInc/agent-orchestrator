@@ -6,6 +6,8 @@ import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { daemonSideChatBackend } from "./sideChatBackend";
+import { emptySideChatDraft } from "./sideChatDraft";
+import { saveSideChatDraft } from "./sideChatDraftWriter";
 import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import { useUiStore } from "../../stores/ui-store";
 import { createSideCloser } from "../../lib/side-close";
@@ -141,6 +143,22 @@ describe("side delivery draft ownership", () => {
 		put.mockResolvedValue({});
 		expect(await settleWindowChatDraftRisks()).toEqual([]);
 		expect(savedTexts().at(-1)).toBe("words left behind");
+	});
+
+	it("does not bring back a left draft after a newer save with the same text as before", async () => {
+		const open = () => renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
+		const first = open();
+		await waitFor(() => expect(first.result.current.activeId).toBe("side"));
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		put.mockRejectedValue(new Error("offline"));
+		act(() => first.result.current.setQuestionDraft("side", "sent later"));
+		first.unmount();
+		expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+		put.mockClear();
+		put.mockResolvedValue({});
+		await saveSideChatDraft("session", "side", JSON.stringify(emptySideChatDraft()));
+		expect(await settleWindowChatDraftRisks()).toEqual([]);
+		expect(savedTexts()).toEqual([""]);
 	});
 
 	it("reports the unsaved draft of a tab that was left until it is saved", async () => {

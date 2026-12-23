@@ -48,15 +48,19 @@ export function sideDeliveryHoldsPath(draft: SideChatDraft | undefined, path: st
 		.some((receipt) => receipt?.submitted.attachments.some((file) => file.path === path));
 }
 
-const savedDrafts = new Map<string, string>();
+const savedDrafts = new Map<string, { contentJson: string }>();
 
-/** The draft this window last saved for a side chat. */
-export function savedSideChatDraft(sessionId: string, sideId: string): string | undefined {
+/** The draft this window last saved for a side chat. Every save makes a new object. */
+export function savedSideChatDraft(sessionId: string, sideId: string): { contentJson: string } | undefined {
 	return savedDrafts.get(JSON.stringify([sessionId, sideId]));
 }
 
 export function noteSavedSideChatDraft(sessionId: string, sideId: string, contentJson: string): void {
-	savedDrafts.set(JSON.stringify([sessionId, sideId]), contentJson);
+	savedDrafts.set(JSON.stringify([sessionId, sideId]), { contentJson });
+}
+
+export function forgetSavedSideChatDraft(sessionId: string, sideId: string): void {
+	savedDrafts.delete(JSON.stringify([sessionId, sideId]));
 }
 
 export function emptySideChatDraft(): SideChatDraft {

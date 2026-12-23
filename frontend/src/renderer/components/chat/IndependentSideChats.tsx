@@ -26,7 +26,7 @@ import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
-import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, savedSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import { emptySideChatDraft, forgetSavedSideChatDraft, mergeSideChatDraft, parseSideChatDraft, savedSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import { sideChatChoices } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -552,7 +552,7 @@ function tooManyAttachments(max: number) {
 // Tries again at quit until the draft is saved, the side chat is gone, or a newer draft was saved.
 function saveLeftSideDraft(backend: SideChatBackend, sessionId: string, sideId: string, contentJson: string): void {
 	let before = savedSideChatDraft(sessionId, sideId);
-	if (before === contentJson) return;
+	if (before?.contentJson === contentJson) return;
 	const save = async () => {
 		if (savedSideChatDraft(sessionId, sideId) === before) {
 			const { error, response } = await backend.saveDraft(sessionId, sideId, contentJson).catch((cause): SideChatResult<unknown> => ({ error: cause }));
@@ -939,6 +939,7 @@ export function useIndependentSideChats(
 
 	const removeSide = useCallback((sideId: string) => {
 		lifecycleRevision.current++;
+		forgetSavedSideChatDraft(sessionId, sideId);
 		localCreates.current.delete(sideId);
 		acceptedDeliveries.delete(sideId);
 		closePlaceholders.current.delete(sideId);
@@ -970,7 +971,7 @@ export function useIndependentSideChats(
 			const header = tabRowRef.current;
 			(header?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [data-tab-strip-action] button:not(:disabled)') ?? header)?.focus();
 		}, 0);
-	}, [setSides, clearSideError, setConfirmClose, acceptedDeliveries]);
+	}, [sessionId, setSides, clearSideError, setConfirmClose, acceptedDeliveries]);
 
 	const reconcileCloseSummary = useCallback((summary: SideCloseState, adoptEpoch = false) => {
 		const previous = closeProjection.current;
@@ -1482,7 +1483,7 @@ export function useIndependentSideChats(
 		};
 		const flush = async () => {
 			for (let waited = 0; available() && (sending() || !loaded()); waited += 25) {
-				if (waited >= 500) return savedSideChatDraft(sessionId, activeId) === JSON.stringify(draftsRef.current[activeId] ?? draft);
+				if (waited >= 500) return savedSideChatDraft(sessionId, activeId)?.contentJson === JSON.stringify(draftsRef.current[activeId] ?? draft);
 				await new Promise((resolve) => window.setTimeout(resolve, 25));
 			}
 			return (await save()) ?? true;
