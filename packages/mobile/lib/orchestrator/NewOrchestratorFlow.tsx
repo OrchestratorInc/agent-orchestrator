@@ -27,17 +27,12 @@ import { SettingUpOrchestrator } from "./SettingUpOrchestrator";
 type Step = "objective" | "meet" | "repos" | "creating";
 type Made = { name: string; look: string; objective: string };
 /** A Create whose answer never came: the machine may have made it all the same. */
-type LostCreate = Made & { known: ReadonlySet<string> };
+type LostCreate = Made & { known: ReadonlySet<string>; projectId?: string };
 
-/** The orchestrator a lost Create made, brought up to what is entered now; undefined when it made none. */
-async function recoverCreated(config: ServerConfig, lost: LostCreate, wanted: Made): Promise<string | undefined> {
-	const made = (await getProjects(config)).find((project) => project.rootManaged && !lost.known.has(project.id) &&
-		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective);
-	if (!made) return undefined;
-	if (wanted.name !== lost.name || wanted.look !== lost.look || wanted.objective !== lost.objective) {
-		await setOrchestratorIdentity(config, made.id, { name: wanted.name, color: wanted.look, objective: wanted.objective });
-	}
-	return made.id;
+/** The orchestrator a lost Create made; undefined when it made none. */
+async function findCreated(config: ServerConfig, lost: LostCreate): Promise<string | undefined> {
+	return (await getProjects(config)).find((project) => project.rootManaged && !lost.known.has(project.id) &&
+		(project.identity?.name || project.name) === lost.name && project.identity?.color === lost.look && (project.identity?.objective ?? "") === lost.objective)?.id;
 }
 
 export function NewOrchestratorFlow({ config, connected, machineName, places, projects, onCreated, onSetUpFailed }: {
@@ -56,7 +51,8 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const taken = useMemo(() => projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean), [projects]);
+	const [lost, setLost] = useState<LostCreate>();
+	const taken = useMemo(() => projects.flatMap((project) => (project.id === lost?.projectId ? [] : [project.name, project.identity?.name ?? ""])).filter(Boolean), [lost?.projectId, projects]);
 	const usedLooks = useMemo(() => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : [])), [projects]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
@@ -68,7 +64,6 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 	const look = botLookToken(color, character);
 	const trimmedName = name.trim();
 	const tooLong = objectiveTooLong(objectiveText);
-	const [lost, setLost] = useState<LostCreate>();
 	// The name a lost Create may have taken is its own.
 	const nameTaken = trimmedName !== lost?.name && taken.some((item) => item.trim().toLowerCase() === trimmedName.toLowerCase());
 
@@ -107,7 +102,14 @@ export function NewOrchestratorFlow({ config, connected, machineName, places, pr
 		try {
 			if (!projectId) {
 				const wanted = { name: trimmedName, look, objective: objectiveText.trim() };
-				projectId = lost ? await recoverCreated(config, lost, wanted) : undefined;
+				if (lost) {
+					projectId = lost.projectId ?? await findCreated(config, lost);
+					if (projectId && (lost.projectId || wanted.name !== lost.name || wanted.look !== lost.look || wanted.objective !== lost.objective)) {
+						// Kept first: this answer can be lost too, and then its old look no longer finds it.
+						setLost({ ...lost, projectId });
+						await setOrchestratorIdentity(config, projectId, { name: wanted.name, color: wanted.look, objective: wanted.objective });
+					}
+				}
 				if (!projectId) {
 					try {
 						projectId = await createOrchestratorProject(config, { name: trimmedName, color: look, objective: objectiveText, ...(objective ? { objectiveTemplate: objective.id } : {}) });

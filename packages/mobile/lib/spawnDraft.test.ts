@@ -314,9 +314,14 @@ describe("the New task draft", () => {
 		expect((await loadSpawnDraft())?.prompt).toBe("Next task");
 		expect(draftFiles()).toHaveLength(1);
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [log], request });
-		await clearStartedSpawnDraft("req-1", "Ship it now");
+		await clearStartedSpawnDraft("req-1", { prompt: "Ship it now" });
 		expect((await loadSpawnDraft())?.prompt).toBe("Ship it");
-		await clearStartedSpawnDraft("req-1");
+		const sent = { prompt: "Ship it", selections: { projectId: "p1", mode: "chat" } };
+		await saveSpawnDraft({ ...sent, attachments: [log], request, selections: { ...sent.selections, startWorker: true } });
+		await clearStartedSpawnDraft("req-1", sent);
+		expect((await loadSpawnDraft())?.selections?.startWorker).toBe(true);
+		await saveSpawnDraft({ ...sent, attachments: [log], request });
+		await clearStartedSpawnDraft("req-1", sent);
 		expect(await loadSpawnDraft()).toBeNull();
 		expect(draftFiles()).toEqual([]);
 	});

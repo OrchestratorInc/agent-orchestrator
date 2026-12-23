@@ -129,6 +129,10 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 		}
 	}
 	wake("1", "[digest] A merged the schema change.")
+	expect("Orchestrator V1 hides nothing", "[digest] A merged the schema change.")
+	if err := s.SetOrchestratorMode(ctx, domain.OrchestratorModeV2, at); err != nil {
+		t.Fatal(err)
+	}
 	expect("digest pending or dropped", "You're welcome.")
 	wake("2", "[digest] B is green.")
 	deliver("2", "While you were away", `{"kind":"digest","text":"While you were away","items":["B is green.","C started."]}`)

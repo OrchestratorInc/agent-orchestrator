@@ -325,13 +325,19 @@ export function clearSpawnDraft(): Promise<void> {
  * Clears the draft a Start began a task with, `requestId` the id it was saved
  * with before the request left: only while the phone still holds it. A draft
  * another open New task page saved meanwhile is someone's next task, and stays.
- * So does one restored with this id and then reworded, where `prompt` is given.
+ * So does one restored with this id and then changed, where `sent` is given: the
+ * id says which request can be sent again, not which draft was saved.
  */
-export function clearStartedSpawnDraft(requestId: string, prompt?: string): Promise<void> {
+export function clearStartedSpawnDraft(requestId: string, sent?: Pick<SpawnDraft, "prompt" | "owner" | "selections">): Promise<void> {
 	return inDraftQueue(async () => {
 		const stored = readStoredOrNull(await AsyncStorage.getItem(SPAWN_DRAFT_KEY));
-		if (stored?.request?.id === requestId && (prompt === undefined || stored.prompt === prompt)) await removeDraft();
+		if (stored?.request?.id === requestId && (!sent || draftKey(stored) === draftKey(sent))) await removeDraft();
 	});
+}
+
+function draftKey({ prompt, owner, selections = {} }: Pick<SpawnDraft, "prompt" | "owner" | "selections">): string {
+	const picked = Object.entries(selections).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+	return JSON.stringify([prompt, owner?.hostId ?? null, owner?.accountId ?? null, picked]);
 }
 
 function readStoredOrNull(raw: string | null): StoredDraft | null {

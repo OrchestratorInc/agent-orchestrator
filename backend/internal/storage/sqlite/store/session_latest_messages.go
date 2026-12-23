@@ -13,9 +13,11 @@ import (
 // user's, and did not fail on their account. What such a turn has for the user
 // arrives as an orchestrator_message activity. The chat views apply the same
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
-// from a stretch the chat spent in Orchestrator V1 is never hidden.
+// from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
+// while this machine is set to V1.
 const hiddenWakeReplySQL = `(
-  COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
+  COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
+  AND COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
     ORDER BY l.sequence LIMIT 1), 0)

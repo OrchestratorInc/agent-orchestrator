@@ -1353,7 +1353,7 @@ function SpawnPage() {
 				return;
 			}
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
-			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id, prompt)).catch(() => {});
+			void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id, draft)).catch(() => {});
 			rememberLastProject(selectedHostId, projectId);
 			if (!navigation.isFocused()) {
 				setBusy(false);
