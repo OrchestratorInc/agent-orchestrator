@@ -333,7 +333,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			return installFailed(switchFailed, errors.Errorf("prepare release switch: %w", err))
 		}
 	}
-	if err := s.switchManagedCurrent(ctx, targetDir, name); err != nil {
+	if err := s.switchManagedCurrent(context.WithoutCancel(ctx), targetDir, name); err != nil {
 		if s.currentManagedRelease(targetDir) == previous {
 			settle()
 		} else {
