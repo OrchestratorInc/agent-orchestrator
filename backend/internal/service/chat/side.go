@@ -164,19 +164,24 @@ func (s *Service) sideSessionOpen(ctx context.Context, side domain.SideConversat
 }
 
 // resume reconnects a running answer to its live provider and sends questions
-// that were waiting. Questions behind a failed answer wait for the user.
+// that were waiting. Questions behind a failed answer wait for the user. A
+// provider that may have a question it never confirmed is stopped, so that a
+// retry cannot run the question twice.
 func (m *sideManager) resume(ctx context.Context, side domain.SideConversation) bool {
 	turns, _, err := m.store.SideTurns(ctx, side.ID, time.Time{}, 0)
-	running, queued, held := false, false, false
+	running, queued, held, unconfirmed := false, false, false, false
 	for _, turn := range turns {
 		running = running || turn.State == "running"
 		queued = queued || turn.State == "queued"
 		if turn.State != "queued" {
 			held = turn.State == "failed"
+			unconfirmed = held && turn.ProviderTurnID == "" && turn.ErrorMessage == sideAnswerInterrupted
 		}
 	}
 	switch {
 	case err != nil:
+	case unconfirmed:
+		err = m.stopSideHost(ctx, side)
 	case running:
 		err = m.startRestore(side, true)
 	case !queued || held || side.State == "failed" && side.ErrorMessage != sideOpeningInterrupted:

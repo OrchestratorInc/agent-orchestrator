@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -103,4 +104,84 @@ func hasSideText(snap domain.SideSnapshot, text string) bool {
 		}
 	}
 	return false
+}
+
+type busySideConversation struct{ liveSideConversation }
+
+func (busySideConversation) CanHibernate(context.Context) (bool, error) { return false, nil }
+func (busySideConversation) Hibernate() error                          { return nil }
+
+type liveACPSideConversation struct{ liveSideConversation }
+
+func (liveACPSideConversation) ActivateLiveReconnect(context.Context, string) error {
+	return ports.ErrChatRecoveryInconclusive
+}
+
+func TestSideQuestionInterruptedAtHandoverIsNotSentTwice(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(map[bool]string{false: "taken by the provider but not recorded", true: "recorded but never started"}[stored], func(t *testing.T) {
+			h := newSideWorkflow(t, "")
+			h.source(t)
+			ctx := t.Context()
+			side := h.startedSide(t, "handover")
+			first := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].ProviderTurnID != "" }).Turns[0]
+			entered, release := make(chan struct{}), make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			if !stored {
+				h.provider(0).onSend = func(string) { close(entered); <-release }
+			}
+			h.provider(0).emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+			if _, err := h.svc.SendSideQuestion(ctx, testSession, side.ID, ports.ChatUserMessage{Text: "second question", ClientMessageID: "second"}); err != nil {
+				t.Fatal(err)
+			}
+			if stored {
+				h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[1].ProviderTurnID != "" })
+			} else {
+				<-entered
+			}
+
+			resumed := newFakeConversation()
+			driver := &connectedSideForkDriver{}
+			driver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) { return newFakeConversation(), nil }
+			driver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+				if cfg.SessionID == testSession {
+					return newFakeConversation(), nil
+				}
+				return resumed, nil
+			}
+			old := liveSideConversation{newFakeConversation()}
+			drivers := reconnectingSideDriver{connectedSideForkDriver: driver, reconnect: func() (ports.ChatConversation, error) {
+				if stored {
+					return liveACPSideConversation{old}, nil
+				}
+				return busySideConversation{old}, nil
+			}}
+			stopped := make(chan domain.SessionID, 4)
+			replacement := chatsvc.New(chatsvc.Options{Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st, Drivers: fakeRegistry{driver: drivers}, NewID: uuid.NewString,
+				StopProviderHost: func(_ context.Context, host domain.SessionID) error { stopped <- host; return nil }})
+			t.Cleanup(func() { replacement.StopAll(context.Background()) })
+			replacement.InitializeSideChats()
+			startMain(t, h, replacement)
+			if err := replacement.ResumeSideChats(ctx, []string{side.ProviderHostID}); err != nil {
+				t.Fatal(err)
+			}
+			h.svc = replacement
+			snap := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[1].State == "failed" })
+			select {
+			case host := <-stopped:
+				if host != domain.SessionID(side.ProviderHostID) {
+					t.Fatalf("stopped %s", host)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("a provider with an unknown question kept running")
+			}
+			if err := replacement.RetrySideQuestion(ctx, testSession, side.ID, snap.Turns[1].ID); err != nil {
+				t.Fatal(err)
+			}
+			h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[1].ProviderTurnID != "" })
+			if sent := resumed.sentTexts(); len(sent) != 1 || !strings.Contains(sent[0], "second question") || len(old.sentTexts()) != 0 {
+				t.Fatalf("retry sent %v, old provider got %v", sent, old.sentTexts())
+			}
+		})
+	}
 }
