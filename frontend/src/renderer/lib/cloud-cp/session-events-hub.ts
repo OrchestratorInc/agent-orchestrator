@@ -39,6 +39,8 @@ export interface CloudSessionEventsSubscriber {
 	onEvent?: (event: CloudCpClientEvent) => void;
 	/** The only event types `onEvent` needs; every type when left out. */
 	types?: readonly string[];
+	/** Events of `types` may have been skipped: the stream moved on to what another subscriber holds. */
+	onSkip?: () => void;
 	/** Lists this person as a viewer of the session while subscribed, and fills the state's `live`. */
 	live?: boolean;
 	/** Read when the stream (re)connects with nothing to resume from yet. */
@@ -161,12 +163,17 @@ function connect(hub: Hub, from?: number): void {
 	const types = events ? wantedTypes(hub) : ["session.live"];
 	const resume = events ? resumePoint(hub, from, types) : { after: undefined };
 	if (resume === "wait") {
+		publish(hub, { open: false, live: hub.state.live });
 		hub.timer = setTimeout(() => connect(hub), RESUME_WAIT_STEP_MS);
 		return;
 	}
 	hub.waitingSince = undefined;
 	if (events) {
-		if (!covers(hub.lastTypes, types)) hub.lastSequence = resume.after;
+		if (!covers(hub.lastTypes, types)) {
+			// Told to read again rather than sent the events in between, which can be a whole chat.
+			if ((resume.after ?? 0) > (hub.lastSequence ?? 0)) for (const subscriber of [...hub.subscribers]) subscriber.onSkip?.();
+			hub.lastSequence = resume.after;
+		}
 		hub.lastTypes = types;
 	}
 	// Counted from the connect, so one that hangs before the control plane answers reconnects too.

@@ -167,6 +167,7 @@ export function useSessionScmSummary(
 		onEvent: (event) => {
 			if (PULL_REQUEST_EVENT_TYPES.includes(event.type)) scheduleCloudScmRefresh(queryClient, queryKey);
 		},
+		onSkip: () => scheduleCloudScmRefresh(queryClient, queryKey),
 	});
 	return useQuery({
 		queryKey,

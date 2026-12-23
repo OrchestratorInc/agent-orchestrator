@@ -243,6 +243,26 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(bridge.paths()).toHaveLength(opened);
 	});
 
+	it("has a listener read again when a chat that holds more joins its stream, closed while the chat loads", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		const onSkip = vi.fn();
+		subscribe(bridge, { onEvent: vi.fn(), types: ["scm.updated"], onSkip });
+		await vi.advanceTimersByTimeAsync(0);
+		bridge.emit("stream-1", eventFrame(50, "scm.updated"));
+		expect(cloudSessionEventsState(TARGET).open).toBe(true);
+
+		let holds: number | "loading" = "loading";
+		subscribe(bridge, { onEvent: vi.fn(), resumeAfter: () => holds });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(cloudSessionEventsState(TARGET).open).toBe(false);
+		expect(onSkip).not.toHaveBeenCalled();
+		holds = 100;
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(bridge.paths().at(-1)).toBe(`${EVENTS_PATH}?after=100`);
+		expect(onSkip).toHaveBeenCalledTimes(1);
+	});
+
 	it("reads from the start for a chat that never says what it holds, not from what a narrower stream delivered", async () => {
 		vi.useFakeTimers();
 		const bridge = fakeBridge();

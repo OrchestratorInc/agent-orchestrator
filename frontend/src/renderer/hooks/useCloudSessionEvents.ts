@@ -16,6 +16,8 @@ export interface CloudSessionEventsOptions {
 	onEvent?: (event: CloudCpClientEvent) => void;
 	/** The only event types `onEvent` needs, so the stream sends and replays no others. Pass a constant. */
 	types?: readonly string[];
+	/** Events of `types` may have been skipped; read again what they announce. */
+	onSkip?: () => void;
 	/** Where this subscriber's events start; see CloudSessionEventsResume. */
 	resumeAfter?: () => CloudSessionEventsResume;
 }
@@ -31,8 +33,9 @@ function useLatest<T>(value: T) {
  * Listens on a Cloud session's event stream while mounted and enabled. Every
  * listener on one session shares one stream (session-events-hub).
  */
-export function useCloudSessionEventListener({ baseUrl, orgId, sessionId, enabled, onEvent, types, resumeAfter }: CloudSessionEventsOptions): void {
+export function useCloudSessionEventListener({ baseUrl, orgId, sessionId, enabled, onEvent, types, onSkip, resumeAfter }: CloudSessionEventsOptions): void {
 	const onEventRef = useLatest(onEvent);
+	const onSkipRef = useLatest(onSkip);
 	const resumeRef = useLatest(resumeAfter);
 	const active = Boolean(enabled && baseUrl && orgId && sessionId);
 	useEffect(() => {
@@ -40,9 +43,10 @@ export function useCloudSessionEventListener({ baseUrl, orgId, sessionId, enable
 		return subscribeCloudSessionEvents({ baseUrl, orgId: orgId!, sessionId: sessionId! }, {
 			onEvent: (event) => onEventRef.current?.(event),
 			types,
+			onSkip: () => onSkipRef.current?.(),
 			resumeAfter: () => resumeRef.current?.(),
 		});
-	}, [active, baseUrl, onEventRef, orgId, resumeRef, sessionId, types]);
+	}, [active, baseUrl, onEventRef, onSkipRef, orgId, resumeRef, sessionId, types]);
 }
 
 function useCloudSessionEventsSnapshot<T>(
