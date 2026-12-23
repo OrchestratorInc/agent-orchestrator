@@ -10,17 +10,21 @@ import { orchestratorStatus, type OrchestratorProjectRow } from "./orchestratorV
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
+import { AppSymbol } from "./AppSymbol";
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
+import { useExperiment } from "./experiments/store";
+import { machineSymbolNames, type MachineSymbol } from "./machineAppearance";
 import { Dot } from "./ui";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 import { orchestratorListState } from "./orchestrator/orchestratorList";
+import { squareMachines } from "./orchestrator/squareMachines";
 import { UnreadCount } from "./orchestrator/UnreadCount";
 import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
 import { useLatestMessage } from "./orchestrator/useLatestMessages";
-import { useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
@@ -38,6 +42,9 @@ const LIFT_AFTER = 300;
 /** How near either end a dragged square scrolls the strip, and how fast. */
 const EDGE = 44;
 const EDGE_SPEED = 6;
+/** One bright amber in both schemes: the light theme's own is a text colour, too brown to catch the eye. */
+const NEEDS_YOU = "#ffb900";
+const ON_NEEDS_YOU = "#1f1600";
 const SETTLE = { damping: 22, stiffness: 260, mass: 0.8 };
 /** The row's inset from the strip's edges: the squares line up with the board's gutter. */
 const ROW_INSET = gutter - (SLOT - SQUARE) / 2;
@@ -176,6 +183,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
 	}, [nameOf, rows]);
+	const v2 = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const machines = useMemo(() => squareMachines(v2 ? rows.map((row) => row.project) : []), [rows, v2]);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -194,6 +203,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const translation = useSharedValue(0);
 	const finger = useSharedValue(0);
 	const [dragging, setDragging] = useState(false);
+	// The one that needs the user, kept in view as squares load around it until the strip is touched.
+	const reveal = useRef<{ key?: string; needing: string }>({ needing: "" });
 	// The squares drawn with the strip don't fade in; only ones that come later
 	// do, and not ones a new scope brought.
 	const drawn = useRef(false);
@@ -249,6 +260,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 
 	const lift = useCallback(() => {
 		haptics.press();
+		reveal.current.key = undefined;
 		setDragging(true);
 		edgeScroll.setActive(true);
 	}, [edgeScroll]);
@@ -293,6 +305,28 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		save(next);
 	}, [keys, save]);
 
+	// The squares keep the user's order, so one that starts needing them may be past either end.
+	const needing = keys.filter((key) => {
+		const row = rowsByKey.get(key);
+		return v2 && row?.project.identity && orchestratorListState(row.link) === "needs-you";
+	}).join("\n");
+	const stripShown = loaded && rows.length > 0;
+	const showNeeding = useCallback((animated: boolean) => {
+		const index = reveal.current.key ? keys.indexOf(reveal.current.key) : -1;
+		if (index < 0) return;
+		const end = 2 * ROW_INSET + keys.length * SLOT - windowWidth;
+		scrollRef.current?.scrollTo({ x: Math.max(0, Math.min(ROW_INSET + (index + 0.5) * SLOT - windowWidth / 2, end)), animated });
+	}, [keys, scrollRef, windowWidth]);
+	const touched = useCallback(() => { reveal.current.key = undefined; }, []);
+	useEffect(() => {
+		if (!stripShown || dragging) return;
+		const now = needing.split("\n").filter(Boolean);
+		const before = new Set(reveal.current.needing.split("\n"));
+		const kept = reveal.current.key && now.includes(reveal.current.key) ? reveal.current.key : undefined;
+		reveal.current = { key: now.find((key) => !before.has(key)) ?? kept, needing };
+		showNeeding(!reduceMotion);
+	}, [dragging, needing, reduceMotion, showNeeding, stripShown]);
+
 	// A drag's release is not a tap, wherever the platform leaves the press.
 	const open = useCallback((row: OrchestratorProjectRow) => {
 		if (dragKey.value || Date.now() - droppedAt.current < 400) return;
@@ -306,7 +340,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
-					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
+					machine={machines.get(row.project.hostId)?.name ?? (twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined)}
+					symbol={machines.get(row.project.hostId)?.symbol}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}
@@ -317,7 +352,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			</SortableSquare>
 		);
 	});
-	const shown = loaded && rows.length > 0;
+	const shown = stripShown;
 	useEffect(() => {
 		drawn.current = shown;
 		shownScope.current = scope;
@@ -338,7 +373,11 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				onScroll={onScroll}
 				scrollEventThrottle={16}
 				onLayout={(event) => { viewWidth.value = event.nativeEvent.layout.width; }}
-				onContentSizeChange={(width) => { contentWidth.value = width; }}
+				onScrollBeginDrag={touched}
+				onContentSizeChange={(width) => {
+					contentWidth.value = width;
+					showNeeding(!reduceMotion);
+				}}
 				contentContainerStyle={styles.content}
 				// The board under it keeps the status bar's scroll to top: iOS gives
 				// it to no list when two on screen want it.
@@ -553,10 +592,12 @@ function SortableSquare({ id, index, drag, fade, children }: {
 	);
 }
 
-export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
+export function OrchestratorSquare({ row, machine, symbol, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: {
 	row: HostedProjectRow;
-	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
+	/** Its machine's name, when the squares shown run in more than one place. */
 	machine?: string;
+	/** Its machine's glyph, for the square's corner. */
+	symbol?: MachineSymbol;
 	/** The owner picture's file once kept on disk, else its URL. */
 	picture?: string;
 	busy: boolean;
@@ -578,6 +619,8 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	const presentation = useOrchestratorPresentation(row.project.hostId, row.project.name, row.project.identity);
 	const face = presentation.kind === "orchestrator" ? presentation : undefined;
 	const name = presentation.name;
+	const state = face && orchestratorListState(row.link);
+	const needsYou = state === "needs-you" && !busy;
 	const replies = unreadReplies(row, useLatestMessage(row.project.hostId, face ? row.link?.id : undefined), useCloudReadMarks());
 	const unread = face && replies.count ? unreadLabel(replies) : undefined;
 	// Per source, as the picture moves from its URL to its kept file: once any
@@ -610,6 +653,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 							styles.square,
 							face && styles.faceSquare,
 							selected && (face ? styles.faceSelected : styles.squareSelected),
+							needsYou && styles.faceNeedsYou,
 							pressed && (face ? styles.facePressed : styles.squarePressed),
 						]}
 					>
@@ -618,7 +662,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						) : face ? (
 							// A stopped or never-started orchestrator rests dimmed, as a logo does.
 							<View style={!running && !selected && styles.logoIdle}>
-								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && orchestratorListState(row.link) === "working"} />
+								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && state === "working"} />
 							</View>
 						) : logo && loadedUri ? null : (
 							<Text
@@ -650,21 +694,31 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 								style={[styles.logo, !running && !selected && styles.logoIdle]}
 							/>
 						) : null}
-						{cloud ? (
+						{needsYou ? (
+							<View testID="orchestrator-needs-you" style={styles.needsYou}>
+								<Text maxFontSizeMultiplier={1} numberOfLines={1} style={styles.needsYouText}>Needs you</Text>
+							</View>
+						) : cloud ? (
 							// A Cloud project's mark, opposite the state dot.
 							<View style={styles.cloudMark}>
 								<CloudMark size={18} color={t.textSecondary} halo={t.bgBase} />
 							</View>
+						) : symbol ? (
+							<View testID="orchestrator-machine" style={styles.machineMark}>
+								<AppSymbol name={machineSymbolNames[symbol]} size={11} color={t.textPrimary} />
+							</View>
 						) : null}
-						<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
-							{unread ? (
-								<UnreadCount label={unread} />
-							) : running ? (
-								<Dot color={status.color} size={8} breathing={status.breathing} />
-							) : (
-								<View style={styles.hollowDot} />
-							)}
-						</View>
+						{needsYou && !unread ? null : (
+							<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
+								{unread ? (
+									<UnreadCount label={unread} />
+								) : running ? (
+									<Dot color={status.color} size={8} breathing={status.breathing} />
+								) : (
+									<View style={styles.hollowDot} />
+								)}
+							</View>
+						)}
 					</View>
 					<Text
 						maxFontSizeMultiplier={fontScaleCap.chrome}
@@ -712,6 +766,11 @@ const makeStyles = (t: Theme) =>
 		faceSquare: { backgroundColor: "transparent" },
 		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		facePressed: { transform: [{ scale: 0.96 }] },
+		faceNeedsYou: { borderWidth: 2, borderColor: NEEDS_YOU, borderCurve: "continuous" },
+		// Over the ring's bottom edge, clear of the name, so nothing moves when it comes.
+		needsYou: { position: "absolute", bottom: -8, left: -8, right: -8, alignItems: "center" },
+		needsYouText: { fontFamily: "DMSans_700Bold", fontWeight: "700", fontSize: 10, lineHeight: 14, paddingHorizontal: 5, borderRadius: radius.pill, overflow: "hidden", backgroundColor: NEEDS_YOU, color: ON_NEEDS_YOU },
+		machineMark: { position: "absolute", bottom: -4, right: -4, width: 20, height: 20, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: t.bgBase, backgroundColor: t.bgElevatedHover },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
@@ -729,6 +788,6 @@ const makeStyles = (t: Theme) =>
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
 		// Under the name, closer than the tile's gap: one label in two lines.
-		machine: { ...type.caption2, color: t.textTertiary, marginTop: -space.xs },
+		machine: { ...type.caption2, color: t.textTertiary, marginTop: -space.xs, marginHorizontal: -space.xxs },
 		nameSelected: { color: t.textPrimary },
 	});
