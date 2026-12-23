@@ -18,6 +18,7 @@ tags:
   - name: Agents
   - name: Projects
   - name: Secrets
+  - name: Tool sign-ins
   - name: Sessions
   - name: GitHub
   - name: Pull Requests
@@ -2736,6 +2737,169 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecretUseList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listProjectToolConnections
+      tags: [Tool sign-ins]
+      description: >-
+        The command-line tools the project is signed in to, never their
+        tokens. A session's agent uses one with ao sign-in run, which gives
+        the tool its credential for one command. Sessions an issue, an
+        automation or an API key started, forks, and sessions someone outside
+        the organization may write in get none. Answers 404 not_found unless
+        offering.features lists toolSignIns.
+      responses:
+        "200":
+          description: The project's tool sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolConnectionList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createProjectToolConnection
+      tags: [Tool sign-ins]
+      description: >-
+        Sign the whole project in to a tool with a token, replacing the
+        project's sign-in to that tool. Organization owners and admins only.
+        The token is checked with the tool first (422 TOOL_TOKEN_REFUSED when
+        it does not take it), then sealed with the organization's content key
+        and never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateToolConnectionInput"
+      responses:
+        "201":
+          description: The sign-in, without its token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolConnection"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections/{connectionId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/ToolConnectionId"
+    delete:
+      operationId: deleteProjectToolConnection
+      tags: [Tool sign-ins]
+      description: >-
+        Sign the project out of a tool. Organization owners and admins only.
+        No session gets its credential any more. A token a session already
+        used stays valid at the tool until it is revoked there.
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/tool-connections:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listMyToolConnections
+      tags: [Tool sign-ins]
+      description: >-
+        The tools the caller is signed in to in the organization. Only
+        sessions the caller started, and where nobody else has asked for
+        anything, use them; there they win over the project's.
+      responses:
+        "200":
+          description: The caller's tool sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolConnectionList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createMyToolConnection
+      tags: [Tool sign-ins]
+      description: >-
+        Sign the caller's own sessions in to a tool with a token, as
+        createProjectToolConnection does for a project. Service keys are
+        refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateToolConnectionInput"
+      responses:
+        "201":
+          description: The sign-in, without its token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolConnection"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/tool-connections/{connectionId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ToolConnectionId"
+    delete:
+      operationId: deleteMyToolConnection
+      tags: [Tool sign-ins]
+      responses:
+        "204":
+          description: Removed.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/tool-sign-ins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: startMyToolSignIn
+      tags: [Tool sign-ins]
+      description: >-
+        Start signing the caller in to a tool on the tool's own page (AWS IAM
+        Identity Center). AO runs the sign-in and keeps it renewed; the
+        caller opens verificationUrl and checks that it shows userCode. The
+        caller's sessions then get keys that last as long as the AWS role's
+        session, never the sign-in itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartToolSignInInput"
+      responses:
+        "201":
+          description: The sign-in, waiting for the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/tool-sign-ins/{signInId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ToolSignInId"
+    get:
+      operationId: getMyToolSignIn
+      tags: [Tool sign-ins]
+      description: >-
+        Whether the caller finished signing in. Ask no more often than every
+        pollSeconds. Only the person who started a sign-in can read it.
+      responses:
+        "200":
+          description: The sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolSignIn"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/me/secrets:
@@ -8127,6 +8291,40 @@ paths:
                 type: string
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listToolSignInRequests
+      tags: [Tool sign-ins]
+      description: >-
+        The tools the session's agent asked a person to sign in to and still
+        waits for. SessionLiveState.toolSignInRequestsVersion changes when one
+        is made or answered.
+      responses:
+        "200":
+          description: The open requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolSignInRequestList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests/{requestId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/ToolSignInRequestId"
+    post:
+      operationId: declineToolSignInRequest
+      tags: [Tool sign-ins]
+      description: Tell the agent the person will not sign in now.
+      responses:
+        "204":
+          description: Declined.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11528,6 +11726,27 @@ components:
       schema:
         type: string
         format: uuid
+    ToolConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ToolSignInId:
+      name: signInId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ToolSignInRequestId:
+      name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     CommandRunId:
       name: runId
       in: path
@@ -13597,7 +13816,9 @@ components:
             API keys (createServiceKey), secrets when projects and people keep write-only
             secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
             when a person can run a command the agent wrote on a session's
-            computer (runSessionCommand), orchestrator-on-coder when a project
+            computer (runSessionCommand), toolSignIns when a project or a person
+            can be signed in to command-line tools (listProjectToolConnections,
+            listMyToolConnections), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -22933,6 +23154,166 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
+    ToolName:
+      type: string
+      maxLength: 32
+      description: >-
+        aws, vercel, supabase, stripe, terraform or npm. A later version may
+        add more, so a client shows an unknown one by its name.
+    ToolConnection:
+      type: object
+      additionalProperties: false
+      required: [id, tool, kind, scope, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tool:
+          $ref: "#/components/schemas/ToolName"
+        kind:
+          type: string
+          enum: [token, sso]
+        scope:
+          type: string
+          enum: [project, personal]
+        status:
+          type: string
+          enum: [connected, sign_in_needed]
+          description: sign_in_needed once the token or the sign-in has ended.
+        account:
+          type: string
+          description: The account the tool says it is, when it says.
+        aws:
+          $ref: "#/components/schemas/AwsSignInTarget"
+        expiresAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: The display name of who signed in, when known.
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+    ToolConnectionList:
+      type: object
+      additionalProperties: false
+      required: [connections, editable]
+      properties:
+        connections:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolConnection"
+        editable:
+          type: boolean
+          description: Whether the caller may sign in and out of tools here.
+    CreateToolConnectionInput:
+      type: object
+      additionalProperties: false
+      required: [tool, token]
+      properties:
+        tool:
+          $ref: "#/components/schemas/ToolName"
+        token:
+          type: string
+          minLength: 8
+          maxLength: 4096
+          writeOnly: true
+          description: A token made for AO at the tool. Stripe takes test-mode keys only.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the token ends, as the person set it at the tool.
+    AwsSignInTarget:
+      type: object
+      additionalProperties: false
+      required: [startUrl, region, accountId, roleName]
+      properties:
+        startUrl:
+          type: string
+          maxLength: 300
+          description: The AWS access portal's address, https://<name>.awsapps.com/start.
+        region:
+          type: string
+          maxLength: 32
+          description: The region IAM Identity Center is in.
+        accountId:
+          type: string
+          pattern: "^[0-9]{12}$"
+        roleName:
+          type: string
+          maxLength: 64
+          description: The permission set.
+    StartToolSignInInput:
+      type: object
+      additionalProperties: false
+      required: [tool, aws]
+      properties:
+        tool:
+          type: string
+          enum: [aws]
+        aws:
+          $ref: "#/components/schemas/AwsSignInTarget"
+    ToolSignIn:
+      type: object
+      additionalProperties: false
+      required: [id, tool, state, userCode, verificationUrl, pollSeconds, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tool:
+          $ref: "#/components/schemas/ToolName"
+        state:
+          type: string
+          enum: [pending, connected, declined, expired]
+        userCode:
+          type: string
+        verificationUrl:
+          type: string
+          format: uri
+          description: The tool's own page, always on an address of the tool's.
+        pollSeconds:
+          type: integer
+        expiresAt:
+          type: string
+          format: date-time
+        connection:
+          $ref: "#/components/schemas/ToolConnection"
+    ToolSignInRequest:
+      type: object
+      additionalProperties: false
+      required: [id, tool, reason, canSignIn, canShareWithProject, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tool:
+          $ref: "#/components/schemas/ToolName"
+        reason:
+          type: string
+          maxLength: 300
+          description: What the agent says it needs the tool for. The agent's words, not checked.
+        canSignIn:
+          type: boolean
+          description: Whether this session would use the caller's own sign-in.
+        canShareWithProject:
+          type: boolean
+          description: Whether the caller may sign the whole project in.
+        createdAt:
+          type: string
+          format: date-time
+    ToolSignInRequestList:
+      type: object
+      additionalProperties: false
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolSignInRequest"
     SessionCommandRunState:
       type: string
       enum: [running, stopping, exited, stopped, failed]
@@ -23042,6 +23423,9 @@ components:
         repositoryRequestsVersion:
           type: string
           description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
+        toolSignInRequestsVersion:
+          type: string
+          description: Changes whenever the session's agent asks for a tool sign-in or one is answered (listToolSignInRequests). Absent while the session has none.
         you:
           type: string
           format: uuid

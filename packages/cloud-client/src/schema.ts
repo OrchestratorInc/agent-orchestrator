@@ -1112,6 +1112,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The command-line tools the project is signed in to, never their tokens. A session's agent uses one with ao sign-in run, which gives the tool its credential for one command. Sessions an issue, an automation or an API key started, forks, and sessions someone outside the organization may write in get none. Answers 404 not_found unless offering.features lists toolSignIns. */
+        get: operations["listProjectToolConnections"];
+        put?: never;
+        /** @description Sign the whole project in to a tool with a token, replacing the project's sign-in to that tool. Organization owners and admins only. The token is checked with the tool first (422 TOOL_TOKEN_REFUSED when it does not take it), then sealed with the organization's content key and never returned. */
+        post: operations["createProjectToolConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                connectionId: components["parameters"]["ToolConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Sign the project out of a tool. Organization owners and admins only. No session gets its credential any more. A token a session already used stays valid at the tool until it is revoked there. */
+        delete: operations["deleteProjectToolConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/me/tool-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The tools the caller is signed in to in the organization. Only sessions the caller started, and where nobody else has asked for anything, use them; there they win over the project's. */
+        get: operations["listMyToolConnections"];
+        put?: never;
+        /** @description Sign the caller's own sessions in to a tool with a token, as createProjectToolConnection does for a project. Service keys are refused. */
+        post: operations["createMyToolConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/me/tool-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["ToolConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteMyToolConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/me/tool-sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start signing the caller in to a tool on the tool's own page (AWS IAM Identity Center). AO runs the sign-in and keeps it renewed; the caller opens verificationUrl and checks that it shows userCode. The caller's sessions then get keys that last as long as the AWS role's session, never the sign-in itself. */
+        post: operations["startMyToolSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/me/tool-sign-ins/{signInId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                signInId: components["parameters"]["ToolSignInId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller finished signing in. Ask no more often than every pollSeconds. Only the person who started a sign-in can read it. */
+        get: operations["getMyToolSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/me/secrets": {
         parameters: {
             query?: never;
@@ -3899,6 +4019,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The tools the session's agent asked a person to sign in to and still waits for. SessionLiveState.toolSignInRequestsVersion changes when one is made or answered. */
+        get: operations["listToolSignInRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests/{requestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: components["parameters"]["ToolSignInRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Tell the agent the person will not sign in now. */
+        post: operations["declineToolSignInRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs": {
         parameters: {
             query?: never;
@@ -6554,7 +6715,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), toolSignIns when a project or a person can be signed in to command-line tools (listProjectToolConnections, listMyToolConnections), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -10783,6 +10944,95 @@ export interface components {
              */
             role: "member" | "editor" | "viewer";
         };
+        /** @description aws, vercel, supabase, stripe, terraform or npm. A later version may add more, so a client shows an unknown one by its name. */
+        ToolName: string;
+        ToolConnection: {
+            /** Format: uuid */
+            id: string;
+            tool: components["schemas"]["ToolName"];
+            /** @enum {string} */
+            kind: "token" | "sso";
+            /** @enum {string} */
+            scope: "project" | "personal";
+            /**
+             * @description sign_in_needed once the token or the sign-in has ended.
+             * @enum {string}
+             */
+            status: "connected" | "sign_in_needed";
+            /** @description The account the tool says it is, when it says. */
+            account?: string;
+            aws?: components["schemas"]["AwsSignInTarget"];
+            /** Format: date-time */
+            expiresAt?: string;
+            /** @description The display name of who signed in, when known. */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt?: string;
+        };
+        ToolConnectionList: {
+            connections: components["schemas"]["ToolConnection"][];
+            /** @description Whether the caller may sign in and out of tools here. */
+            editable: boolean;
+        };
+        CreateToolConnectionInput: {
+            tool: components["schemas"]["ToolName"];
+            /** @description A token made for AO at the tool. Stripe takes test-mode keys only. */
+            token: string;
+            /**
+             * Format: date-time
+             * @description When the token ends, as the person set it at the tool.
+             */
+            expiresAt?: string;
+        };
+        AwsSignInTarget: {
+            /** @description The AWS access portal's address, https://<name>.awsapps.com/start. */
+            startUrl: string;
+            /** @description The region IAM Identity Center is in. */
+            region: string;
+            accountId: string;
+            /** @description The permission set. */
+            roleName: string;
+        };
+        StartToolSignInInput: {
+            /** @enum {string} */
+            tool: "aws";
+            aws: components["schemas"]["AwsSignInTarget"];
+        };
+        ToolSignIn: {
+            /** Format: uuid */
+            id: string;
+            tool: components["schemas"]["ToolName"];
+            /** @enum {string} */
+            state: "pending" | "connected" | "declined" | "expired";
+            userCode: string;
+            /**
+             * Format: uri
+             * @description The tool's own page, always on an address of the tool's.
+             */
+            verificationUrl: string;
+            pollSeconds: number;
+            /** Format: date-time */
+            expiresAt: string;
+            connection?: components["schemas"]["ToolConnection"];
+        };
+        ToolSignInRequest: {
+            /** Format: uuid */
+            id: string;
+            tool: components["schemas"]["ToolName"];
+            /** @description What the agent says it needs the tool for. The agent's words, not checked. */
+            reason: string;
+            /** @description Whether this session would use the caller's own sign-in. */
+            canSignIn: boolean;
+            /** @description Whether the caller may sign the whole project in. */
+            canShareWithProject: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ToolSignInRequestList: {
+            requests: components["schemas"]["ToolSignInRequest"][];
+        };
         /**
          * @description exited: the command ended by itself, with exitCode. stopped: someone stopped it, or it ran past its time limit. failed: it could not be started, or its computer went away while it ran.
          * @enum {string}
@@ -10842,6 +11092,8 @@ export interface components {
             mergeRequestsVersion?: string;
             /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */
             repositoryRequestsVersion?: string;
+            /** @description Changes whenever the session's agent asks for a tool sign-in or one is answered (listToolSignInRequests). Absent while the session has none. */
+            toolSignInRequestsVersion?: string;
             /**
              * Format: uuid
              * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
@@ -12292,6 +12544,9 @@ export interface components {
         SecretName: string;
         ProjectId: string;
         SessionId: string;
+        ToolConnectionId: string;
+        ToolSignInId: string;
+        ToolSignInRequestId: string;
         CommandRunId: string;
         /** @description A chat render's id, from its thread row (render.id). */
         RenderId: string;
@@ -14901,6 +15156,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecretUseList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectToolConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's tool sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolConnectionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProjectToolConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateToolConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, without its token. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolConnection"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectToolConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                connectionId: components["parameters"]["ToolConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyToolConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's tool sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolConnectionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createMyToolConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateToolConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, without its token. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolConnection"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyToolConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["ToolConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startMyToolSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartToolSignInInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, waiting for the caller. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyToolSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                signInId: components["parameters"]["ToolSignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolSignIn"];
                 };
             };
             default: components["responses"]["Error"];
@@ -20093,6 +20546,53 @@ export interface operations {
                 content: {
                     "text/event-stream": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listToolSignInRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolSignInRequestList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    declineToolSignInRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                requestId: components["parameters"]["ToolSignInRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
