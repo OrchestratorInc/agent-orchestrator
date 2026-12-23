@@ -6078,4 +6078,35 @@ describe("useTaskLaunch untouched effort defaults across model and project switc
 			},
 		});
 	});
+
+	it("offers unverified effort choices in New Task for a gateway provider catalog", async () => {
+		h.post.mockResolvedValue({ data: { taskPreparation: "" } });
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], agent: "codex" } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: "codex",
+						source: "provider",
+						customEndpoint: true,
+						selectionMode: "catalog",
+						allowCustom: true,
+						models: [{ id: "gateway-model", label: "Gateway Model", isDefault: true }],
+					},
+				};
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex" } } } } };
+		});
+
+		let launched!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launched = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(launched.effort.options).toEqual(["low", "medium", "high"]));
+		expect(launched.showEffort).toBe(true);
+		expect(launched.catalogSource).toBe("provider");
+		expect(launched.customEndpointCatalog).toBe(true);
+	});
 });
