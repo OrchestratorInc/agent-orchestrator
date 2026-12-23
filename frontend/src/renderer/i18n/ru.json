@@ -375,6 +375,7 @@
 	"scriptRun.announce.failed": "{{phase}}: ошибка на шаге {{step}}",
 	"scriptRun.announce.timedOut": "{{phase}}: время ожидания шага {{step}} истекло",
 	"chat.usageLimit.title": "Достигнут лимит использования",
+	"chat.usageLimit.botSaid": "Я достиг лимита использования и пока не могу ответить.",
 	"chat.usageLimit.scheduled": "Автоматическое возобновление запланировано.",
 	"chat.usageLimit.scheduledAt": "Автовозобновление в {{time}}.",
 	"chat.usageLimit.resetsAt": "Сброс в {{time}}.",

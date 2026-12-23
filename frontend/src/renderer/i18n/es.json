@@ -376,6 +376,7 @@
 	"scriptRun.announce.failed": "Paso {{step}} de {{phase}} fallido",
 	"scriptRun.announce.timedOut": "Paso {{step}} de {{phase}}: tiempo agotado",
 	"chat.usageLimit.title": "Límite de uso alcanzado",
+	"chat.usageLimit.botSaid": "He alcanzado mi límite de uso, así que ahora no puedo responder.",
 	"chat.usageLimit.scheduled": "La reanudación automática está programada.",
 	"chat.usageLimit.scheduledAt": "Se reanudará automáticamente a las {{time}}.",
 	"chat.usageLimit.resetsAt": "Se restablece a las {{time}}.",

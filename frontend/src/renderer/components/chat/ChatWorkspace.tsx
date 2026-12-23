@@ -2717,7 +2717,7 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && !limitedTurn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -7390,7 +7390,7 @@ export function Timeline({
 	// With older pages to read, the list stays: its "Load earlier messages" and
 	// the fill that reads them live here, even before a row has loaded. So does
 	// what is shown before the first message (a bot's setup answers).
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
+	if (timelineItems.length === 0 && groups.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
 		return null;
 	}
 
@@ -9926,6 +9926,27 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			items: [item],
 		};
 		groupForTurn.set(turnId, group);
+		groups.push(group);
+	}
+
+	// A turn held at a usage limit closes on its outcome even when a view hides all it holds.
+	const lastSequence = snapshot.items.at(-1)?.sequence ?? 0;
+	for (const [index, turn] of snapshot.turns.entries()) {
+		if (turn.state !== "failed" || !turn.usageLimit || turn.rolledBack || turn.hasRetryAttempt || groupForTurn.has(turn.id)) continue;
+		if (snapshot.turns.some((entry) => entry.retryOfTurnId === turn.id)) continue;
+		const next = snapshot.turns.slice(index + 1).map((entry) => groupForTurn.get(entry.id)).find(Boolean);
+		const sequence = turn.anchorSequence ?? (next ? next.anchor - 0.5 : lastSequence + 0.5);
+		const group: TimelineGroup = {
+			key: turn.groupKey ?? `${turn.id}-limit`,
+			turnId: turn.id,
+			anchor: sequence,
+			items: [{
+				kind: "message", id: `usage-limit:${turn.id}`, turnId: turn.id, sequence, revision: 0,
+				role: "assistant", origin: "daemon", text: "", streaming: false,
+				createdAt: turn.completedAt ?? turn.requestedAt,
+			}],
+		};
+		groupForTurn.set(turn.id, group);
 		groups.push(group);
 	}
 

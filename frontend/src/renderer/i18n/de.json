@@ -369,6 +369,7 @@
 	"scriptRun.announce.failed": "{{phase}}-Schritt {{step}} fehlgeschlagen",
 	"scriptRun.announce.timedOut": "{{phase}}-Schritt {{step}}: Zeitlimit überschritten",
 	"chat.usageLimit.title": "Nutzungslimit erreicht",
+	"chat.usageLimit.botSaid": "Ich habe mein Nutzungslimit erreicht und kann gerade nicht antworten.",
 	"chat.usageLimit.scheduled": "Die automatische Fortsetzung ist geplant.",
 	"chat.usageLimit.scheduledAt": "Wird um {{time}} automatisch fortgesetzt.",
 	"chat.usageLimit.resetsAt": "Wird um {{time}} zurückgesetzt.",
