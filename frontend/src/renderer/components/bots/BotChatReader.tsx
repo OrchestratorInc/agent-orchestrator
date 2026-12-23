@@ -38,6 +38,7 @@ export type BotChatReaderProps = {
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
+	onOpenArtifact?: (target: { path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 };
@@ -48,7 +49,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
@@ -68,6 +69,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 		// No composer while the setup questions are open; it comes back once they are answered.
 		hideComposer: setupActive,
 		onOpenFiles,
+		onOpenArtifact,
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
