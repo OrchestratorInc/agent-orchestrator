@@ -140,6 +140,19 @@ describe("Chat draft destructive-boundary state", () => {
 		}
 	});
 
+	it("also flushes an edit made while the first save runs", async () => {
+		const later = vi.fn(async () => true);
+		let unregisterLater = () => {};
+		const unregister = registerChatDraftFlusher(async () => { unregisterLater = registerChatDraftFlusher(later); return true; });
+		try {
+			expect(await settleWindowChatDraftRisks()).toEqual([]);
+			expect(later).toHaveBeenCalled();
+		} finally {
+			unregister();
+			unregisterLater();
+		}
+	});
+
 	it("keeps retained window risks in the close snapshot until a retained flusher clears them", () => {
 		let canSave = false;
 		const unregister = registerRetainedChatDraftFlusher(() => {

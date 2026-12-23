@@ -140,11 +140,26 @@ export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKin
 	return getWindowChatDraftRisks();
 }
 
+// Below the time the main process waits before it quits.
+const DRAFT_SETTLE_LIMIT_MS = 800;
+
 export async function settleWindowChatDraftRisks(): Promise<readonly ChatDraftBoundaryKind[]> {
-	const saved = await Promise.all(Array.from(draftFlushers, (flush) => flush()));
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const limit = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), DRAFT_SETTLE_LIMIT_MS);
+	});
+	let flushing: Set<ChatDraftFlusher>;
+	let saved: false | (void | boolean)[];
+	do {
+		flushing = new Set(draftFlushers);
+		saved = await Promise.race([limit, Promise.all(Array.from(flushing, (flush) => flush()))]);
+		// An edit during the wait registers a new flusher.
+	} while (saved && Array.from(draftFlushers).some((flush) => !flushing.has(flush)));
+	clearTimeout(timer);
 	for (const flush of Array.from(retainedDraftFlushers)) flush();
 	const risks = getWindowChatDraftRisks();
-	return saved.includes(false) && !risks.includes("persistence-failed") ? [...risks, "persistence-failed"] : risks;
+	const unsaved = !saved || saved.includes(false);
+	return unsaved && !risks.includes("persistence-failed") ? [...risks, "persistence-failed"] : risks;
 }
 
 export function confirmDiscardChatDraft(

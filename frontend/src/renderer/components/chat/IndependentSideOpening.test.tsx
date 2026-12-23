@@ -500,7 +500,7 @@ describe("deferred side opening", () => {
 		put.mockImplementation(async (_path, options) => { draft = JSON.parse(options.body.contentJson); return {}; });
 		render(<Harness />);
 		await waitFor(() => expect(draft.pendingDelivery).toBeUndefined());
-		expect(draft.text).toBe(repair ? "Saved next question" : "Keep newer edits");
+		expect(draft.text).toBe(repair ? "Saved next question" : "Editable next question");
 		expect(post).not.toHaveBeenCalled();
 	});
 

@@ -26,7 +26,7 @@ import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
-import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, sideDraftWasSubmitted, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import { sideChatChoices } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -1434,15 +1434,27 @@ export function useIndependentSideChats(
 		if (!activeId || drafts[activeId] === undefined || closingSidesRef.current.has(activeId)) return;
 		const available = operationCurrent(activeId);
 		const draft = drafts[activeId];
-		const save = () => {
-			if (!available() || (sendingRef.current.has(activeId) && activeIdRef.current === activeId && sessionRef.current === sessionId)) return;
+		const loaded = () => {
 			const load = draftLoads.current.get(activeId);
-			if (!load?.ready || load.scope !== creationScopeRef.current) return;
+			return Boolean(load?.ready && load.scope === creationScopeRef.current);
+		};
+		const sending = () => sendingRef.current.has(activeId) && activeIdRef.current === activeId && sessionRef.current === sessionId;
+		const loadedHere = loaded();
+		let saveDue = true;
+		let left = false;
+		const save = () => {
+			if (!available()) {
+				if (left) unregister();
+				return;
+			}
+			if (sending() || !loaded()) return;
+			saveDue = false;
 			const currentDraft = draftsRef.current[activeId] ?? draft;
 			return backend.saveDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
 				.then(({ error: requestError }) => {
 					if (requestError) throw requestError;
 					if (available() && draftsRef.current[activeId] === currentDraft) clearSideError(activeId, "draft-save");
+					if (left) unregister();
 					return true;
 				})
 				.catch((cause) => {
@@ -1451,16 +1463,27 @@ export function useIndependentSideChats(
 					return !available();
 				});
 		};
-		const unregister = registerChatDraftFlusher(save);
+		// A send saves the draft itself; only words typed since then are unsaved.
+		const flush = async () => {
+			for (let waited = 0; available() && (sending() || !loaded()); waited += 25) {
+				if (waited >= 500) return sideDraftWasSubmitted(draftsRef.current[activeId]);
+				await new Promise((resolve) => window.setTimeout(resolve, 25));
+			}
+			return (await save()) ?? true;
+		};
+		const unregister = registerChatDraftFlusher(flush);
 		const timer = window.setTimeout(() => void save(), 350);
 		return () => {
-			unregister();
 			window.clearTimeout(timer);
-			if (
-				!closedSidesRef.current.has(activeId) &&
-				(activeIdRef.current !== activeId || sessionRef.current !== sessionId)
-			)
+			const leftSession = sessionRef.current !== sessionId;
+			left = !leftSession && activeIdRef.current !== activeId && !closedSidesRef.current.has(activeId);
+			if (left) {
 				void save();
+				return;
+			}
+			unregister();
+			if (leftSession && saveDue && loadedHere && !sideDraftWasSubmitted(draft))
+				void backend.saveDraft(sessionId, activeId, JSON.stringify(draft)).catch(() => undefined);
 		};
 	}, [sessionId, activeId, drafts, sendingRevision, closeRevision, operationCurrent, clearSideError, backend]);
 

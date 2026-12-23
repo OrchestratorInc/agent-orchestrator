@@ -9,6 +9,7 @@ import { daemonSideChatBackend } from "./sideChatBackend";
 import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import { useUiStore } from "../../stores/ui-store";
 import { createSideCloser } from "../../lib/side-close";
+import { settleWindowChatDraftRisks } from "../../lib/chat-draft-boundary";
 
 const { get, post, put, remove, patch } = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -116,6 +117,44 @@ describe("side delivery draft ownership", () => {
 		await waitFor(() => expect(hook.result.current.sides.find((side) => side.id === "side")?.label).toBe(label));
 		expect(hook.result.current.activeId).toBe("other");
 		expect(post).toHaveBeenCalledOnce();
+	});
+
+	const savedTexts = () => put.mock.calls.map(([, options]) => JSON.parse(options.body.contentJson).text);
+
+	it("saves the last words typed before the session is left", async () => {
+		const hook = renderHook(({ session }) => useIndependentSideChats(session, [], [], async () => [], false), { initialProps: { session: "session" } });
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		act(() => hook.result.current.setQuestionDraft("side", "last words"));
+		hook.rerender({ session: "other-session" });
+		await waitFor(() => expect(savedTexts()).toContain("last words"));
+		expect(put.mock.calls.at(-1)?.[1].params.path.sessionId).toBe("session");
+	});
+
+	it("reports the unsaved draft of a tab that was left until it is saved", async () => {
+		const originalGet = get.getMockImplementation()!;
+		get.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/side-chats")
+			? { data: { sides: [{ id: "other", sessionId: "session", state: "ready" }, { id: "side", sessionId: "session", state: "ready" }] } }
+			: originalGet(path, ...args));
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
+		await waitFor(() => expect(hook.result.current.sides).toHaveLength(2));
+		act(() => hook.result.current.show("side"));
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		put.mockImplementation(async (_path, options) => options.params.path.sideId === "side" ? { error: { code: "FAILED" } } : {});
+		act(() => hook.result.current.setQuestionDraft("side", "unsaved"));
+		act(() => hook.result.current.show("other"));
+		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]); });
+		put.mockResolvedValue({});
+		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual([]); });
+		expect(savedTexts()).toContain("unsaved");
+	});
+
+	it("reports words typed during a stalled send, not the question being sent", async () => {
+		const hook = await beginSend();
+		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual([]); });
+		act(() => hook.result.current.setQuestionDraft("side", "next question"));
+		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]); });
+		await act(async () => { accept({}); await hook.sending; });
 	});
 
 	it("does not fail an accepted send when refreshing its title fails", async () => {
