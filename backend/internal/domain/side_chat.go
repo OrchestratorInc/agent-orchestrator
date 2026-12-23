@@ -160,6 +160,7 @@ type SideChatRecord struct {
 // SideChatItemKind names what a saved side chat item holds.
 type SideChatItemKind string
 
+// The kinds of saved side chat items.
 const (
 	SideChatItemTurn     SideChatItemKind = "turn"
 	SideChatItemMessage  SideChatItemKind = "message"

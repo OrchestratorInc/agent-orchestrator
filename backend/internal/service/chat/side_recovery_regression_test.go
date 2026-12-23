@@ -109,7 +109,7 @@ func hasSideText(snap domain.SideSnapshot, text string) bool {
 type busySideConversation struct{ liveSideConversation }
 
 func (busySideConversation) CanHibernate(context.Context) (bool, error) { return false, nil }
-func (busySideConversation) Hibernate() error                          { return nil }
+func (busySideConversation) Hibernate() error                           { return nil }
 
 type liveACPSideConversation struct{ liveSideConversation }
 

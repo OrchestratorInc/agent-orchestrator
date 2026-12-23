@@ -1026,7 +1026,7 @@ func (m *sideManager) attach(connecting context.Context, side domain.SideConvers
 			}
 		})
 	}
-	go m.consumeEvents(ctx, runtime)
+	go m.consumeEvents(ctx, runtime) //nolint:gosec // the events outlive the connect attempt.
 	if running {
 		go func() {
 			m.awaitSideTurn(ctx, runtime, side, active, active.ProviderTurnID)

@@ -21,12 +21,12 @@ type persistentChatSessionStore interface {
 // reconcilePersistentChatHosts removes hosts only when durable state proves
 // there is no live Chat session to adopt. An unreadable session set is not
 // evidence that any host is orphaned.
-func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store persistentChatSessionStore) error {
-	records, err := store.ListAllSessions(ctx)
+func reconcilePersistentChatHosts(ctx context.Context, dataDir string, sessions persistentChatSessionStore) error {
+	records, err := sessions.ListAllSessions(ctx)
 	if err != nil {
 		return errors.Errorf("list sessions for persistent chat hosts: %w", err)
 	}
-	reviews, err := store.ListRecoverableChatReviews(ctx)
+	reviews, err := sessions.ListRecoverableChatReviews(ctx)
 	if err != nil {
 		return errors.Errorf("list reviews for persistent chat hosts: %w", err)
 	}
