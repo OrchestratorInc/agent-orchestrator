@@ -1971,6 +1971,7 @@ func (s *Service) Send(
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, msg.AgentNote)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a

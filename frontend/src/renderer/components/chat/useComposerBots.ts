@@ -1,0 +1,24 @@
+import { useCallback } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../../types/workspace";
+import { isProjectBotWorkspace } from "../projectbots/ProjectBotsSidebar";
+import type { ComposerBot } from "./botMentions";
+
+const NO_BOTS: ComposerBot[] = [];
+
+/** The other orchestrators on this computer that an orchestrator chat can mention. */
+export function useComposerBots(projectId: string, enabled: boolean): ComposerBot[] | undefined {
+	const select = useCallback(
+		(projects: WorkspaceSummary[]) => projects
+			.filter((project) => project.id !== projectId && !project.hostId && !project.cloudOrgId && project.kind !== CLOUD_PROJECT_KIND && isProjectBotWorkspace(project))
+			.map((project) => ({ id: project.id, name: project.identity!.name, look: project.identity!.color })),
+		[projectId],
+	);
+	const { data = NO_BOTS } = useQuery<WorkspaceSummary[], Error, ComposerBot[]>({
+		queryKey: workspaceQueryKeyForHost(undefined),
+		enabled: false,
+		select,
+	});
+	return enabled && data.length > 0 ? data : undefined;
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 )
@@ -98,6 +99,8 @@ type turnAutoResumeService interface {
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
 	Svc ConversationService
+	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
+	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil
 	// counts nothing.
 	UserMessages UserMessageRecorder
@@ -1176,10 +1179,23 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 		message.Text, _ = relayed(r, message.Text)
 		message.Origin = domain.MessageOriginAutomation
 	}
+	var shared botmention.Plan
+	if len(req.BotMentions) > 0 {
+		var err error
+		if shared, err = c.prepareBotMentions(r, req); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		message.AgentNote = shared.OriginNote
+		message.MentionedProjectIDs = mentionedProjects(req.BotMentions)
+	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
+	}
+	if len(req.BotMentions) > 0 {
+		c.BotMentions.Deliver(context.WithoutCancel(r.Context()), shared, req.Text)
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, sendConversationMessageResponse(turn))
 }

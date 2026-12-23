@@ -87,6 +87,8 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
+		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
+		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
 		!(item.activityKind === "plan" && item.detail?.superseded) &&
