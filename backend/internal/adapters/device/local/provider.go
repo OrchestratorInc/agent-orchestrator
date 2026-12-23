@@ -281,7 +281,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(agentDeviceDir), agentState); err != nil {
 		return err
 	}
-	p.stopStaleHub(hubTool.home(root) + string(filepath.Separator))
+	p.stopStaleHub()
 	// Read before the hub starts: its helpers are made for these boots or
 	// later ones, so a reboot from here on reads as a change (at worst one
 	// restart too many, never one missed).
