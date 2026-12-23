@@ -954,14 +954,23 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation,
 			resume = reconnector.Reconnect
 		}
 	}
-	conv, err := resume(ctx, ports.ChatResumeConfig{
+	resumeConfig := ports.ChatResumeConfig{
 		SessionID: domain.SessionID(side.ProviderHostID), SkillSessionID: side.SessionID, ProviderConversationID: side.ProviderForkID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
 		Model: side.Model, Effort: side.Effort, Permissions: cfg.Permissions,
 		ReadOnly: cfg.ReadOnly, NoFileEdits: cfg.NoFileEdits, SystemPrompt: sideIdentityPrompt(cfg.SystemPrompt),
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 		ProviderScopeID: side.ID, ProviderIDsScoped: true,
-	})
+	}
+	conv, err := resume(ctx, resumeConfig)
+	// A busy provider may not answer in time; its answer goes on meanwhile.
+	for reconnectOnly && errors.Is(err, ports.ErrChatRecoveryInconclusive) && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			conv, err = resume(ctx, resumeConfig)
+		}
+	}
 	if reconnectOnly && errors.Is(err, ports.ErrChatHostNotRunning) {
 		m.disconnected(ctx, side)
 		connected = true

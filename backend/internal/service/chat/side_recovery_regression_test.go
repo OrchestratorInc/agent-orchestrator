@@ -45,9 +45,14 @@ func TestSideRunningAnswerAfterRestart(t *testing.T) {
 				}
 				return conv, nil
 			}
+			busy := true
 			var drivers ports.ChatDriver = reconnectingSideDriver{connectedSideForkDriver: driver, reconnect: func() (ports.ChatConversation, error) {
 				if !live {
 					return nil, ports.ErrChatHostNotRunning
+				}
+				if busy {
+					busy = false
+					return nil, ports.ErrChatRecoveryInconclusive
 				}
 				return liveSideConversation{conv}, nil
 			}}
