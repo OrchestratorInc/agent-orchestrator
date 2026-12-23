@@ -806,6 +806,7 @@ function draftProviderOptions(options: ChatConfigOption[], harness: string, mode
 	if (!modelValue) return undefined;
 	out.push({ ...model, choices: modelChoices, currentValue: modelValue });
 	const effort = grouped.effort[0];
+	if (!effort && chosen?.efforts?.some((value) => value !== "default")) return undefined;
 	if (effort) {
 		// Efforts belong to a model; the template's list must match the chosen one's.
 		const offered = new Set(chosen?.efforts ?? []);
