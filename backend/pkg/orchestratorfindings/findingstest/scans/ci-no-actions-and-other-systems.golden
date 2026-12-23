@@ -1,0 +1,23 @@
+0 findings in acme/web, acme/api, acme/old, lab.
+Left out: acme/web (no finished GitHub Actions runs since 2026-01-31), acme/api (no finished GitHub Actions runs since 2026-01-31, checked by Buildkite, ci/circleci: build, ci/circleci: test and 1 more), acme/old (archived), lab (not on GitHub).
+
+== json
+{
+  "scan": "ci",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web",
+    "acme/api",
+    "acme/old",
+    "lab"
+  ],
+  "skipped": [
+    "acme/web (no finished GitHub Actions runs since 2026-01-31)",
+    "acme/api (no finished GitHub Actions runs since 2026-01-31, checked by Buildkite, ci/circleci: build, ci/circleci: test and 1 more)",
+    "acme/old (archived)",
+    "lab (not on GitHub)"
+  ],
+  "findings": [],
+  "complete": true,
+  "gaps": []
+}

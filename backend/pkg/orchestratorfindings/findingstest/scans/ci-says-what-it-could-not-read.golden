@@ -1,0 +1,43 @@
+0 findings in acme/web, acme/secret, acme/api, acme/lib.
+Read acme/lib: 0 of 1 push run.
+This list is NOT complete:
+  - The Actions runs of acme/web could not be read. The GitHub account has no access to them, or Actions are turned off there.
+  - The Actions runs of acme/secret could not be read. The GitHub account has no access to them, or Actions are turned off there.
+  - The Actions runs of acme/api could not be read. The GitHub account has no access to them, or Actions are turned off there.
+  - The jobs of 1 run of acme/lib could not be read.
+
+== json
+{
+  "scan": "ci",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web",
+    "acme/secret",
+    "acme/api",
+    "acme/lib"
+  ],
+  "skipped": [],
+  "read": [
+    "acme/lib: 0 of 1 push run"
+  ],
+  "findings": [],
+  "complete": false,
+  "gaps": [
+    {
+      "keyPrefix": "acme/web#",
+      "why": "The Actions runs of acme/web could not be read. The GitHub account has no access to them, or Actions are turned off there."
+    },
+    {
+      "keyPrefix": "acme/secret#",
+      "why": "The Actions runs of acme/secret could not be read. The GitHub account has no access to them, or Actions are turned off there."
+    },
+    {
+      "keyPrefix": "acme/api#",
+      "why": "The Actions runs of acme/api could not be read. The GitHub account has no access to them, or Actions are turned off there."
+    },
+    {
+      "keyPrefix": "acme/lib#",
+      "why": "The jobs of 1 run of acme/lib could not be read."
+    }
+  ]
+}

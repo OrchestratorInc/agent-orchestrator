@@ -13,7 +13,7 @@ import (
 // Scans are the scans of `ao scan`, in the order its help lists them.
 //
 // To add one: write it in a file of its own, add it here, and add recorded cases under findingstest/scans.
-var Scans = []Scan{prsScan}
+var Scans = []Scan{prsScan, ciScan}
 
 // maxScanFindings is the most findings one scan reports.
 const maxScanFindings = 200
@@ -82,6 +82,9 @@ type Result struct {
 	// Skipped are repositories the scan is not for, each with the reason, such as "lab (not on GitHub)". Unlike a gap,
 	// that does not make the list incomplete.
 	Skipped []string
+	// Read says how much was read of each repository that has too much to read it all, such as "acme/web: 200 pull
+	// request runs since 2026-03-01".
+	Read []string
 }
 
 // ScanRequest starts a scan.
@@ -95,6 +98,7 @@ type ScanReport struct {
 	At      time.Time `json:"at" description:"When the scan started."`
 	Repos   []string  `json:"repos"`
 	Skipped []string  `json:"skipped" description:"Repositories the scan is not for, and why."`
+	Read    []string  `json:"read,omitempty" description:"How much was read of repositories that have too much to read it all."`
 	// Findings are ranked, the worst first.
 	Findings []ScanFinding `json:"findings" description:"The worst first."`
 	Complete bool          `json:"complete" description:"False when something could not be read; gaps say what."`
@@ -136,7 +140,7 @@ func (s Scan) run(ctx context.Context, env Env) (ScanReport, error) {
 	if err != nil {
 		return ScanReport{}, scanError(ctx, env, err)
 	}
-	out := ScanReport{Scan: s.Name, At: env.Now, Repos: []string{}, Findings: []ScanFinding{}, Gaps: append([]Gap{}, result.Gaps...), Skipped: append([]string{}, result.Skipped...)}
+	out := ScanReport{Scan: s.Name, At: env.Now, Repos: []string{}, Findings: []ScanFinding{}, Gaps: append([]Gap{}, result.Gaps...), Skipped: append([]string{}, result.Skipped...), Read: result.Read}
 	for _, repo := range env.Repos {
 		if repo.GitHub != "" {
 			out.Repos = append(out.Repos, repo.GitHub)

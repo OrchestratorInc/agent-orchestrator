@@ -1,0 +1,18 @@
+0 findings in acme/web.
+Read acme/web: 2 pull request runs since 2026-02-28, 1 push run since 2026-03-01.
+
+== json
+{
+  "scan": "ci",
+  "at": "2026-03-02T09:00:00Z",
+  "repos": [
+    "acme/web"
+  ],
+  "skipped": [],
+  "read": [
+    "acme/web: 2 pull request runs since 2026-02-28, 1 push run since 2026-03-01"
+  ],
+  "findings": [],
+  "complete": true,
+  "gaps": []
+}

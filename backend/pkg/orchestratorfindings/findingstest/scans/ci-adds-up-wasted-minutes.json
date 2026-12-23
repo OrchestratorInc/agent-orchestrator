@@ -1,0 +1,212 @@
+{
+ "scan": "ci",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [{"name": "web", "gitHub": "acme/web"}],
+ "answers": [
+  {"on": "GET /repos/acme/web", "body": {"full_name": "acme/web", "html_url": "https://github.com/acme/web", "default_branch": "main", "archived": false}},
+  {
+   "on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=pull_request&exclude_pull_requests=true&page=1&per_page=100",
+   "body": {
+    "workflow_runs": [
+     {"id": 1041, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d8", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1041", "html_url": "https://github.com/acme/web/actions/runs/1041", "created_at": "2026-02-27T09:00:00Z"},
+     {"id": 1044, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d8", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1044", "html_url": "https://github.com/acme/web/actions/runs/1044", "created_at": "2026-02-27T09:00:00Z"},
+     {"id": 1036, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d7", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1036", "html_url": "https://github.com/acme/web/actions/runs/1036", "created_at": "2026-02-27T08:00:00Z"},
+     {"id": 1039, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d7", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1039", "html_url": "https://github.com/acme/web/actions/runs/1039", "created_at": "2026-02-27T08:00:00Z"},
+     {"id": 1031, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d6", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1031", "html_url": "https://github.com/acme/web/actions/runs/1031", "created_at": "2026-02-27T07:00:00Z"},
+     {"id": 1034, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d6", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1034", "html_url": "https://github.com/acme/web/actions/runs/1034", "created_at": "2026-02-27T07:00:00Z"},
+     {"id": 1026, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d5", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1026", "html_url": "https://github.com/acme/web/actions/runs/1026", "created_at": "2026-02-27T06:00:00Z"},
+     {"id": 1029, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d5", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1029", "html_url": "https://github.com/acme/web/actions/runs/1029", "created_at": "2026-02-27T06:00:00Z"},
+     {"id": 1021, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d4", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1021", "html_url": "https://github.com/acme/web/actions/runs/1021", "created_at": "2026-02-27T05:00:00Z"},
+     {"id": 1024, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d4", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1024", "html_url": "https://github.com/acme/web/actions/runs/1024", "created_at": "2026-02-27T05:00:00Z"},
+     {"id": 1016, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d3", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1016", "html_url": "https://github.com/acme/web/actions/runs/1016", "created_at": "2026-02-27T04:00:00Z"},
+     {"id": 1019, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d3", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1019", "html_url": "https://github.com/acme/web/actions/runs/1019", "created_at": "2026-02-27T04:00:00Z"},
+     {"id": 1011, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d2", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1011", "html_url": "https://github.com/acme/web/actions/runs/1011", "created_at": "2026-02-27T03:00:00Z"},
+     {"id": 1014, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d2", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1014", "html_url": "https://github.com/acme/web/actions/runs/1014", "created_at": "2026-02-27T03:00:00Z"},
+     {"id": 1006, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d1", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1006", "html_url": "https://github.com/acme/web/actions/runs/1006", "created_at": "2026-02-27T02:00:00Z"},
+     {"id": 1009, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d1", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1009", "html_url": "https://github.com/acme/web/actions/runs/1009", "created_at": "2026-02-27T02:00:00Z"},
+     {"id": 1001, "path": ".github/workflows/site.yml", "event": "pull_request", "status": "completed", "conclusion": "cancelled", "head_sha": "d0", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1001", "html_url": "https://github.com/acme/web/actions/runs/1001", "created_at": "2026-02-27T01:00:00Z"},
+     {"id": 1004, "path": ".github/workflows/docs.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "d0", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1004", "html_url": "https://github.com/acme/web/actions/runs/1004", "created_at": "2026-02-27T01:00:00Z"},
+     {"id": 1040, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c8", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1040", "html_url": "https://github.com/acme/web/actions/runs/1040", "created_at": "2026-02-26T17:00:00Z"},
+     {"id": 1035, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c7", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1035", "html_url": "https://github.com/acme/web/actions/runs/1035", "created_at": "2026-02-26T16:45:00Z"},
+     {"id": 1030, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c6", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1030", "html_url": "https://github.com/acme/web/actions/runs/1030", "created_at": "2026-02-26T16:30:00Z"},
+     {"id": 1025, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c5", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1025", "html_url": "https://github.com/acme/web/actions/runs/1025", "created_at": "2026-02-26T16:15:00Z"},
+     {"id": 1020, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c4", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1020", "html_url": "https://github.com/acme/web/actions/runs/1020", "created_at": "2026-02-26T16:00:00Z"},
+     {"id": 1015, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c3", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1015", "html_url": "https://github.com/acme/web/actions/runs/1015", "created_at": "2026-02-26T15:45:00Z"},
+     {"id": 1010, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c2", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1010", "html_url": "https://github.com/acme/web/actions/runs/1010", "created_at": "2026-02-26T15:30:00Z"},
+     {"id": 1005, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c1", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1005", "html_url": "https://github.com/acme/web/actions/runs/1005", "created_at": "2026-02-26T15:15:00Z"},
+     {"id": 1000, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": "c0", "head_branch": "change", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1000", "html_url": "https://github.com/acme/web/actions/runs/1000", "created_at": "2026-02-26T15:00:00Z"}
+    ]
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=push&exclude_pull_requests=true&page=1&per_page=100",
+   "body": {
+    "workflow_runs": [
+     {"id": 1042, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m8", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1042", "html_url": "https://github.com/acme/web/actions/runs/1042", "created_at": "2026-02-28T05:00:00Z"},
+     {"id": 1037, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m7", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1037", "html_url": "https://github.com/acme/web/actions/runs/1037", "created_at": "2026-02-28T04:00:00Z"},
+     {"id": 1032, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m6", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1032", "html_url": "https://github.com/acme/web/actions/runs/1032", "created_at": "2026-02-28T03:00:00Z"},
+     {"id": 1027, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m5", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1027", "html_url": "https://github.com/acme/web/actions/runs/1027", "created_at": "2026-02-28T02:00:00Z"},
+     {"id": 1022, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m4", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1022", "html_url": "https://github.com/acme/web/actions/runs/1022", "created_at": "2026-02-28T01:00:00Z"},
+     {"id": 1017, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m3", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1017", "html_url": "https://github.com/acme/web/actions/runs/1017", "created_at": "2026-02-28T00:00:00Z"},
+     {"id": 1012, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m2", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1012", "html_url": "https://github.com/acme/web/actions/runs/1012", "created_at": "2026-02-27T23:00:00Z"},
+     {"id": 1007, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m1", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1007", "html_url": "https://github.com/acme/web/actions/runs/1007", "created_at": "2026-02-27T22:00:00Z"},
+     {"id": 1002, "path": ".github/workflows/site.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "m0", "head_branch": "main", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1002", "html_url": "https://github.com/acme/web/actions/runs/1002", "created_at": "2026-02-27T21:00:00Z"},
+     {"id": 1043, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d8", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1043", "html_url": "https://github.com/acme/web/actions/runs/1043", "created_at": "2026-02-27T09:00:00Z"},
+     {"id": 1038, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d7", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1038", "html_url": "https://github.com/acme/web/actions/runs/1038", "created_at": "2026-02-27T08:00:00Z"},
+     {"id": 1033, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d6", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1033", "html_url": "https://github.com/acme/web/actions/runs/1033", "created_at": "2026-02-27T07:00:00Z"},
+     {"id": 1028, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d5", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1028", "html_url": "https://github.com/acme/web/actions/runs/1028", "created_at": "2026-02-27T06:00:00Z"},
+     {"id": 1023, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d4", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1023", "html_url": "https://github.com/acme/web/actions/runs/1023", "created_at": "2026-02-27T05:00:00Z"},
+     {"id": 1018, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d3", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1018", "html_url": "https://github.com/acme/web/actions/runs/1018", "created_at": "2026-02-27T04:00:00Z"},
+     {"id": 1013, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d2", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1013", "html_url": "https://github.com/acme/web/actions/runs/1013", "created_at": "2026-02-27T03:00:00Z"},
+     {"id": 1008, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d1", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1008", "html_url": "https://github.com/acme/web/actions/runs/1008", "created_at": "2026-02-27T02:00:00Z"},
+     {"id": 1003, "path": ".github/workflows/docs.yml", "event": "push", "status": "completed", "conclusion": "success", "head_sha": "d0", "head_branch": "other", "head_repository": {"id": 1}, "run_attempt": 1, "check_suite_node_id": "CS_1003", "html_url": "https://github.com/acme/web/actions/runs/1003", "created_at": "2026-02-27T01:00:00Z"}
+    ]
+   }
+  },
+  {"on": "GET /repos/acme/web/actions/runs?created=%3E%3D2026-01-31&event=merge_group&exclude_pull_requests=true&page=1&per_page=100", "body": {"workflow_runs": []}},
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1042\")",
+   "body": {
+    "data": {
+     "r0": {"checkRuns": {"nodes": [{"databaseId": 104200, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T05:00:00Z", "completedAt": "2026-02-28T05:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1042/job/104200"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r1": {"checkRuns": {"nodes": [{"databaseId": 103700, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T04:00:00Z", "completedAt": "2026-02-28T04:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1037/job/103700"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r2": {"checkRuns": {"nodes": [{"databaseId": 103200, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T03:00:00Z", "completedAt": "2026-02-28T03:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1032/job/103200"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r3": {"checkRuns": {"nodes": [{"databaseId": 102700, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T02:00:00Z", "completedAt": "2026-02-28T02:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1027/job/102700"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r4": {"checkRuns": {"nodes": [{"databaseId": 102200, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T01:00:00Z", "completedAt": "2026-02-28T01:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1022/job/102200"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r5": {"checkRuns": {"nodes": [{"databaseId": 101700, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-28T00:00:00Z", "completedAt": "2026-02-28T00:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1017/job/101700"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r6": {"checkRuns": {"nodes": [{"databaseId": 101200, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-27T23:00:00Z", "completedAt": "2026-02-27T23:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1012/job/101200"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r7": {"checkRuns": {"nodes": [{"databaseId": 100700, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-27T22:00:00Z", "completedAt": "2026-02-27T22:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1007/job/100700"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r8": {"checkRuns": {"nodes": [{"databaseId": 100200, "name": "site", "conclusion": "SUCCESS", "startedAt": "2026-02-27T21:00:00Z", "completedAt": "2026-02-27T21:05:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1002/job/100200"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r9": {"checkRuns": {"nodes": [{"databaseId": 104100, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T09:00:00Z", "completedAt": "2026-02-27T09:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1041/job/104100"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r10": {"checkRuns": {"nodes": [{"databaseId": 104400, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T09:00:00Z", "completedAt": "2026-02-27T09:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1044/job/104400"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r11": {"checkRuns": {"nodes": [{"databaseId": 104300, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T09:00:00Z", "completedAt": "2026-02-27T09:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1043/job/104300"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r12": {"checkRuns": {"nodes": [{"databaseId": 103600, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T08:00:00Z", "completedAt": "2026-02-27T08:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1036/job/103600"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r13": {"checkRuns": {"nodes": [{"databaseId": 103900, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T08:00:00Z", "completedAt": "2026-02-27T08:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1039/job/103900"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r14": {"checkRuns": {"nodes": [{"databaseId": 103800, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T08:00:00Z", "completedAt": "2026-02-27T08:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1038/job/103800"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r15": {"checkRuns": {"nodes": [{"databaseId": 103100, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T07:00:00Z", "completedAt": "2026-02-27T07:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1031/job/103100"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r16": {"checkRuns": {"nodes": [{"databaseId": 103400, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T07:00:00Z", "completedAt": "2026-02-27T07:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1034/job/103400"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r17": {"checkRuns": {"nodes": [{"databaseId": 103300, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T07:00:00Z", "completedAt": "2026-02-27T07:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1033/job/103300"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r18": {"checkRuns": {"nodes": [{"databaseId": 102600, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T06:00:00Z", "completedAt": "2026-02-27T06:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1026/job/102600"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r19": {"checkRuns": {"nodes": [{"databaseId": 102900, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T06:00:00Z", "completedAt": "2026-02-27T06:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1029/job/102900"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}}
+    }
+   }
+  },
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1028\")",
+   "body": {
+    "data": {
+     "r0": {"checkRuns": {"nodes": [{"databaseId": 102800, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T06:00:00Z", "completedAt": "2026-02-27T06:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1028/job/102800"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r1": {"checkRuns": {"nodes": [{"databaseId": 102100, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T05:00:00Z", "completedAt": "2026-02-27T05:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1021/job/102100"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r2": {"checkRuns": {"nodes": [{"databaseId": 102400, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T05:00:00Z", "completedAt": "2026-02-27T05:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1024/job/102400"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r3": {"checkRuns": {"nodes": [{"databaseId": 102300, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T05:00:00Z", "completedAt": "2026-02-27T05:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1023/job/102300"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r4": {"checkRuns": {"nodes": [{"databaseId": 101600, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T04:00:00Z", "completedAt": "2026-02-27T04:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1016/job/101600"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r5": {"checkRuns": {"nodes": [{"databaseId": 101900, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T04:00:00Z", "completedAt": "2026-02-27T04:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1019/job/101900"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r6": {"checkRuns": {"nodes": [{"databaseId": 101800, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T04:00:00Z", "completedAt": "2026-02-27T04:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1018/job/101800"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r7": {"checkRuns": {"nodes": [{"databaseId": 101100, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T03:00:00Z", "completedAt": "2026-02-27T03:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1011/job/101100"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r8": {"checkRuns": {"nodes": [{"databaseId": 101400, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T03:00:00Z", "completedAt": "2026-02-27T03:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1014/job/101400"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r9": {"checkRuns": {"nodes": [{"databaseId": 101300, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T03:00:00Z", "completedAt": "2026-02-27T03:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1013/job/101300"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r10": {"checkRuns": {"nodes": [{"databaseId": 100600, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T02:00:00Z", "completedAt": "2026-02-27T02:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1006/job/100600"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r11": {"checkRuns": {"nodes": [{"databaseId": 100900, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T02:00:00Z", "completedAt": "2026-02-27T02:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1009/job/100900"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r12": {"checkRuns": {"nodes": [{"databaseId": 100800, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T02:00:00Z", "completedAt": "2026-02-27T02:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1008/job/100800"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r13": {"checkRuns": {"nodes": [{"databaseId": 100100, "name": "site", "conclusion": "CANCELLED", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:20:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1001/job/100100"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r14": {"checkRuns": {"nodes": [{"databaseId": 100400, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1004/job/100400"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r15": {"checkRuns": {"nodes": [{"databaseId": 100300, "name": "docs", "conclusion": "SUCCESS", "startedAt": "2026-02-27T01:00:00Z", "completedAt": "2026-02-27T01:09:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1003/job/100300"}], "pageInfo": {"hasNextPage": false, "endCursor": null}}},
+     "r16": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 104000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T17:00:00Z", "completedAt": "2026-02-26T17:10:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104000"},
+        {"databaseId": 104001, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T17:10:00Z", "completedAt": "2026-02-26T17:40:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1040/job/104001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r17": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:45:00Z", "completedAt": "2026-02-26T16:55:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1035/job/103500"},
+        {"databaseId": 103501, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:55:00Z", "completedAt": "2026-02-26T17:25:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1035/job/103501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r18": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 103000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:30:00Z", "completedAt": "2026-02-26T16:40:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103000"},
+        {"databaseId": 103001, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:40:00Z", "completedAt": "2026-02-26T17:10:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1030/job/103001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r19": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:15:00Z", "completedAt": "2026-02-26T16:25:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102500"},
+        {"databaseId": 102501, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:25:00Z", "completedAt": "2026-02-26T16:55:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1025/job/102501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanJobs",
+   "owner": "acme",
+   "with": "node(id: \"CS_1020\")",
+   "body": {
+    "data": {
+     "r0": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 102000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:00:00Z", "completedAt": "2026-02-26T16:10:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1020/job/102000"},
+        {"databaseId": 102001, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T16:10:00Z", "completedAt": "2026-02-26T16:40:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1020/job/102001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r1": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:45:00Z", "completedAt": "2026-02-26T15:55:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101500"},
+        {"databaseId": 101501, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:55:00Z", "completedAt": "2026-02-26T16:25:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1015/job/101501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r2": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 101000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:30:00Z", "completedAt": "2026-02-26T15:40:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101000"},
+        {"databaseId": 101001, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:40:00Z", "completedAt": "2026-02-26T16:10:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1010/job/101001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r3": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100500, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:15:00Z", "completedAt": "2026-02-26T15:25:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1005/job/100500"},
+        {"databaseId": 100501, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:25:00Z", "completedAt": "2026-02-26T15:55:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1005/job/100501"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     },
+     "r4": {
+      "checkRuns": {
+       "nodes": [
+        {"databaseId": 100000, "name": "build", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:00:00Z", "completedAt": "2026-02-26T15:10:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100000"},
+        {"databaseId": 100001, "name": "e2e", "conclusion": "SUCCESS", "startedAt": "2026-02-26T15:10:00Z", "completedAt": "2026-02-26T15:40:00Z", "detailsUrl": "https://github.com/acme/web/actions/runs/1000/job/100001"}
+       ],
+       "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+     }
+    }
+   }
+  }
+ ]
+}
