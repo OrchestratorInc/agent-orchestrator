@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canSymlink } from "./test-fixtures/can-symlink";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1") }));
@@ -81,6 +82,10 @@ function deps(overrides: Partial<PushFolderDeps> = {}): PushFolderDeps & { calls
 		...overrides,
 	};
 }
+
+
+// The user may not make symbolic links on Windows; see can-symlink.ts.
+const itSymlink = canSymlink ? it : it.skip;
 
 describe("resolvePushUrl", () => {
 	it("joins a repository's push path with the configured control plane", () => {
@@ -837,7 +842,7 @@ describe("secret-looking files", () => {
 		expect(await fs.readFile(path.join(folder, ".env"), "utf8")).toContain(FAKE);
 	});
 
-	it("uploads a link into ~/.ssh as a link, never the key it points at", async () => {
+	itSymlink("uploads a link into ~/.ssh as a link, never the key it points at", async () => {
 		const home = path.join(root, "home");
 		await fs.mkdir(path.join(home, ".ssh"), { recursive: true });
 		await fs.writeFile(path.join(home, ".ssh", "deploy_key"), FAKE);

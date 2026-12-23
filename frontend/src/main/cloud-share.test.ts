@@ -4,6 +4,7 @@ import { openSync, closeSync, writeSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canSymlink } from "./test-fixtures/can-symlink";
 
 const token = { value: "token-1" as string | null };
 vi.mock("electron", () => ({ ipcMain: {} }));
@@ -43,6 +44,10 @@ afterEach(async () => {
 	await fs.rm(dataDir, { recursive: true, force: true });
 });
 
+
+// The user may not make symbolic links on Windows; see can-symlink.ts.
+const itSymlink = canSymlink ? it : it.skip;
+
 describe("resolveShareFile", () => {
 	it("resolves a file inside the session's artifacts folder", async () => {
 		const file = await resolveShareFile(dataDir, "sess-1", "docs/report.html");
@@ -50,7 +55,7 @@ describe("resolveShareFile", () => {
 		expect(file.realPath).toBe(await fs.realpath(path.join(artifacts, "docs", "report.html")));
 	});
 
-	it("refuses anything outside it, the version history and non-files", async () => {
+	itSymlink("refuses anything outside it, the version history and non-files", async () => {
 		await fs.symlink(path.join(dataDir, "secret.txt"), path.join(artifacts, "link.txt"));
 		await fs.symlink(dataDir, path.join(artifacts, "up"));
 		for (const [sessionId, relPath] of [
@@ -98,10 +103,11 @@ describe("snapshotShareFile", () => {
 		const snapshot = await snapshotShareFile(file, path.join(dataDir, "snapshots"));
 		expect(await fs.readFile(snapshot.path, "utf8")).toBe("<h1>report</h1>");
 		expect(snapshot).toMatchObject({ size: 15, sha256: sha("<h1>report</h1>") });
-		expect((await fs.stat(snapshot.path)).mode & 0o777).toBe(0o600);
+		// Windows files have no POSIX permission bits.
+		if (process.platform !== "win32") expect((await fs.stat(snapshot.path)).mode & 0o777).toBe(0o600);
 	});
 
-	it("refuses a file swapped for a symlink after it resolved", async () => {
+	itSymlink("refuses a file swapped for a symlink after it resolved", async () => {
 		const file = await resolveShareFile(dataDir, "sess-1", "docs/report.html");
 		await fs.rm(file.realPath);
 		await fs.symlink(path.join(dataDir, "secret.txt"), file.realPath);
@@ -109,7 +115,7 @@ describe("snapshotShareFile", () => {
 		expect(await fs.readdir(path.join(dataDir, "snapshots")).catch(() => [])).toEqual([]);
 	});
 
-	it("refuses a folder on the way swapped for a symlink after the file resolved", async () => {
+	itSymlink("refuses a folder on the way swapped for a symlink after the file resolved", async () => {
 		const outside = path.join(dataDir, "outside");
 		await fs.mkdir(outside);
 		await fs.writeFile(path.join(outside, "report.html"), "private");
