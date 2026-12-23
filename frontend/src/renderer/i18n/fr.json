@@ -7626,7 +7626,7 @@
 	"projectBots.chat.waiting": "En attente de la fin de l'orchestrateur avant de le passer en Chat…",
 	"projectBots.chat.failed": "L'orchestrateur n'a pas pu passer en Chat.",
 	"projectBots.chat.retry": "Réessayer",
-	"projectBots.chat.settingUp": "Configuration de {{name}}…",
+	"projectBots.chat.settingUp": "Configuration de {{name}}",
 	"projectBots.objective.title": "Objectif",
 	"projectBots.objective.placeholder": "Vers quoi cet orchestrateur doit-il travailler ?",
 	"projectBots.routines.title": "Routines",
