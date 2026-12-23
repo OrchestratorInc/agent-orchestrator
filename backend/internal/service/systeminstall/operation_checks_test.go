@@ -537,7 +537,17 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 				_, owned := npmPrefixOwningBinary(binary, pkg)
 				return method == "npm" && owned, nil
 			}
-			s.jobs[TargetCodex] = &Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm", Output: "codex 1.2.0"}
+			started := time.Now()
+			installed := Job{Target: TargetCodex, Status: StatusSucceeded, Method: "npm", Output: "codex 1.2.0", StartedAt: &started}
+			s.jobs[TargetCodex] = &installed
+			s.jobStore = newInstallJobStoreFake()
+			if err := s.persistJob(context.Background(), installed); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.Readlink(link)
+			if err != nil {
+				t.Fatal(err)
+			}
 			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 				if tt.broken && installs == 0 {
 					return VerifyResult{ResolvedPath: script}, errors.New("codex does not start")
@@ -557,6 +567,20 @@ func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
 			changed := tt.replacement != ""
 			if job.Status != tt.want || !strings.Contains(job.Output, tt.note) || (installs == 0) != changed || (coordinator.stops == 0) != changed {
 				t.Fatalf("job = %+v, installs = %d, stops = %d", job, installs, coordinator.stops)
+			}
+			if !tt.broken || !changed {
+				return
+			}
+			tt.replacement = ""
+			if err := errors.Join(os.Remove(link), os.Symlink(original, link)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, ""); err != nil {
+				t.Fatalf("repair after restoring the install: %v", err)
+			}
+			s.workers.Wait()
+			if job, _ = s.Status(context.Background(), TargetCodex); job.Status != StatusSucceeded || installs != 1 {
+				t.Fatalf("repair job = %+v, installs = %d", job, installs)
 			}
 		})
 	}

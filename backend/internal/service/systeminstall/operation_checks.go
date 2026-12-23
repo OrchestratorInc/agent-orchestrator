@@ -208,7 +208,7 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		// method still owns the binary sessions resolve: the user may have
 		// installed another copy since. The update runs on the resolved path,
 		// never on whichever copy PATH finds first.
-		job, statusErr := s.Status(ctx, target)
+		job, statusErr := s.lastInstallerJob(ctx, target)
 		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.ownershipMethod() ||
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
 			return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
@@ -233,6 +233,19 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 	}
 	s.mu.Unlock()
 	return baseline, nil
+}
+
+// lastInstallerJob skips an update that ended while waiting for idle sessions: it ran no installer and is never stored.
+func (s *Service) lastInstallerJob(ctx context.Context, target Target) (Job, error) {
+	job, err := s.Status(ctx, target)
+	if err != nil || job.Status == StatusSucceeded || s.jobStore == nil {
+		return job, err
+	}
+	record, ok, err := s.jobStore.GetAgentInstallJob(ctx, string(target))
+	if err != nil || !ok {
+		return job, err
+	}
+	return jobFromRecord(record), nil
 }
 
 // recheckPlannedInstall reports whether plan still targets the installation it was made for, and refreshes its version.
