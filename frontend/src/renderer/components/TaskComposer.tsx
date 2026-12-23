@@ -13,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
-import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
+import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
+import { installJobsQueryOptions, isActiveInstallJob, isFailedInstallJob, useUpdateAgentForChat, versionLabel, type InstallJob } from "../hooks/useHarnessUpdates";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
@@ -69,6 +70,7 @@ import {
 } from "../lib/agent-select-options";
 import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
+	agentModelEffortsQueryOptions,
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
 	modelCatalogAuthIssue,
@@ -122,10 +124,14 @@ type CreateTaskInput = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 };
 
+/** How long a started agent update may go unseen before it reads as interrupted. */
+const UPDATE_JOB_LOST_MS = 30_000;
+
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
 	"CHAT_DRIVER_UNAVAILABLE",
 	"CHAT_DRIVER_INCOMPATIBLE",
+	"CHAT_AGENT_UPDATE_REQUIRED",
 	"CHAT_AUTH_REQUIRED",
 ]);
 
@@ -338,7 +344,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "update-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [agentUpdate, setAgentUpdate] = useState<{ agent: AgentId; starting: boolean }>();
+	// A late update result must not overwrite a newer launch, agent or project.
+	const composerGeneration = useRef(0);
+	const [watchedUpdate, setWatchedUpdate] = useState<{ agent: AgentId; generation: number; startedAt: number }>();
+	const watchedUpdateSeenAt = useRef(0);
+	const takeOverComposer = () => {
+		composerGeneration.current += 1;
+		setWatchedUpdate(undefined);
+	};
+	// A composer the user left neither reports a pending update nor opens Settings for it.
+	useEffect(() => () => {
+		composerGeneration.current += 1;
+	}, []);
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	const prevHostIdRef = useRef(hostId);
@@ -353,6 +372,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
 		if (prevBranchScopeRef.current === nextScope) return;
 		prevBranchScopeRef.current = nextScope;
+		takeOverComposer();
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -1239,12 +1259,43 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudEffortsUnknown = isCloudProject &&
 		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
+	// A cloud project's Chat-capable harnesses come from the control plane, as a
+	// local project's come from the daemon.
+	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
+	const requiresTuiFallback =
+		selectedAgent !== "" &&
+		settings?.defaultSessionMode === "chat" &&
+		!(chatHarnesses ?? []).includes(selectedAgent);
+	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
+	const effortNeedsChatLaunch = !isCloudProject &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2" || selectedAgent === "grok");
+	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
+		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
+	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
+	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
+	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
+		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
+		selectedCatalogModel !== undefined && !selectedCatalogModel.isDefault &&
+		selectedCatalogModel.efforts === undefined
+		? selectedModel
+		: "";
+	const modelEffortsQuery = useQuery({
+		...agentModelEffortsQueryOptions(selectedAgent, modelScope, effortProbeModel, hostId),
+		enabled: effortProbeModel !== "",
+	});
+	const effortCatalogModels = useMemo(() => {
+		const efforts = modelEffortsQuery.data;
+		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
+		return catalogModels.map((item) => item.id === effortProbeModel && item.efforts === undefined
+			? { ...item, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort }
+			: item);
+	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
 	const resetEffortForModel = useCallback(
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
 	);
 	const { selected: effortModel } = useModelTuning({
-		models: cloudEffortsUnknown ? undefined : catalogModels,
+		models: cloudEffortsUnknown ? undefined : effortCatalogModels,
 		model: selectedModel,
 		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
@@ -1275,14 +1326,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		config: isCloudProject ? undefined : projectQuery.data?.config,
 		catalog: localCatalog,
 	});
-	// A cloud project's Chat-capable harnesses come from the control plane, as a
-	// local project's come from the daemon.
-	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
-	const requiresTuiFallback =
-		selectedAgent !== "" &&
-		settings?.defaultSessionMode === "chat" &&
-		!(chatHarnesses ?? []).includes(selectedAgent);
-	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.modes.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
@@ -1313,7 +1356,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = listsModelVariants(selectedAgent)
+	const requestedEffort = listsModelVariants(selectedAgent) || effortBlockedForLaunch
 		? undefined
 		// Like the model, an untouched Settings effort is the daemon's to apply, but
 		// only with the model: the daemon applies a saved effort only to a request
@@ -1334,9 +1377,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// catalog default, or the daemon would put the Settings effort in its place.
 			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
-	const effortAvailability: EffortAvailability = requiresTuiFallback
+	const effortCatalogUnavailable = !effortModel || effortModel.efforts === undefined;
+	const effortAvailability: EffortAvailability = requiresTuiFallback || effortBlockedForLaunch
 		? "launch-unavailable"
-		: !effortModel || effortModel.efforts === undefined
+		: effortCatalogUnavailable
 			? "unknown"
 			: effortOptions.length > 0
 				? "supported"
@@ -1489,10 +1533,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;
+			const rememberedEffort = rememberedConfigForSelectedAgent?.effort;
+			// Keep the old effort for an unchanged model while its catalog cannot
+			// verify it: the blocked launch sends no effort, and dropping it here
+			// would erase the user's choice before the next Chat launch can use it.
+			const effortStillValid = rememberedEffort !== undefined && (
+				effortOptions.includes(rememberedEffort) ||
+				(effortCatalogUnavailable && !modelTouched)
+			);
+			const keptEffort = requestedEffort ?? (effortBlockedForLaunch && effortStillValid ? rememberedEffort : undefined);
 			return {
 				model: selectedModel && keepModel ? requestedModel ?? "" : "",
 				mode: selectedMode && keepModel ? requestedModel ?? "" : "",
-				...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
+				...(keptEffort ? { effort: keptEffort } : {}),
 			};
 		}
 		// A level the user picked, as the task sends it; one the task does not
@@ -1510,12 +1563,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 		};
 	};
 
+	// The effort a launch sends. An explicit TUI launch cannot send effort to an
+	// agent that needs a Chat launch for it, so the early agent selection and the
+	// delegate payload follow the same rule.
+	const launchEffort = (mode: TaskLaunchOptions["interfaceMode"]) =>
+		mode === "tui" && effortNeedsChatLaunch ? undefined : requestedEffort;
+
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) {
 			throw new Error(remoteLoadError ?? (cloudAgentSignedOut ? t("newTask.cloudAgentSignedOut", { agent: selectedAgentLabel }) : t("newTask.unableToStart")));
 		}
 
+		takeOverComposer();
 		setIsSubmitting(true);
 		setError(undefined);
 		setStatus(undefined);
@@ -1561,7 +1621,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
-					effort: requestedEffort,
+					effort: launchEffort(interfaceMode),
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
 					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
@@ -1663,6 +1723,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 						setEffortTouched(true);
 						message = t("newTask.savedEffortUnsupported", { defaultValue: "The saved effort is unavailable. The agent default is selected. Review it and start again." });
 					} else message = t("newTask.selectedEffortUnsupported", { defaultValue: "The selected effort is unavailable. Choose another level before starting." });
+				} else if (err.code === "CHAT_AGENT_UPDATE_REQUIRED") {
+					const agent = typeof err.details?.agent === "string" ? err.details.agent : "";
+					const version = typeof err.details?.minimumVersion === "string" ? err.details.minimumVersion : "";
+					// An update command means the agent's own update does not fix it (Pi's pi-acp); the daemon's message names it.
+					if (!err.details?.updateCommand && version && (AGENT_OPTIONS as readonly string[]).includes(agent)) {
+						setErrorAction("update-agent");
+						setAgentUpdate({ agent: agent as AgentId, starting: false });
+						message = t("newTask.agentUpdateRequired", { agent: agentLabel(agent), version: versionLabel(version) });
+					}
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
 					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agents settings to install it, then try again." });
@@ -1710,7 +1779,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? JSON.stringify(agentSelectionBody({
 			agent: selectedAgent as CreateTaskInput["agent"],
 			model: requestedModel,
-			effort: requestedEffort,
+			effort: launchEffort(submitMode),
 			mode: submitMode,
 			approvalMode: launchApproval,
 			accountId,
@@ -1734,6 +1803,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
+		takeOverComposer();
 		setError(undefined);
 		setStatus(undefined);
 		setErrorAction(undefined);
@@ -1805,7 +1875,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	// A cloud task shows the effort it sends.
 	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && !effortBlockedForLaunch && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -1814,20 +1884,20 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The project's off-catalog pin is listed here too, so /new can re-select it, but
 	// it is never the default and stays out of the catalog the automatic picks read.
 	const chatModels = useMemo<ChatModel[]>(() => [
-		...catalogModels.map((item) => ({
+		...effortCatalogModels.map((item) => ({
 			id: item.id,
 			displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 			default: Boolean(item.isDefault),
-			efforts: item.efforts,
-			defaultEffort: item.defaultEffort,
+			efforts: effortBlockedForLaunch ? undefined : item.efforts,
+			defaultEffort: effortBlockedForLaunch ? undefined : item.defaultEffort,
 			...(item.supportsFast && !isCloudProject ? { supportsFast: true } : {}),
 			...(isCloudProject && item.unavailableReason ? { unavailableReason: item.unavailableReason } : {}),
 			...(orchestratorModelHint?.id === item.id ? { hint: orchestratorModelHint.label } : {}),
 		})),
-		...(unlistedProjectModel !== "" && !catalogModels.some((item) => item.id === unlistedProjectModel)
+		...(unlistedProjectModel !== "" && !effortCatalogModels.some((item) => item.id === unlistedProjectModel)
 			? [{ id: unlistedProjectModel, displayName: unlistedProjectModel, default: false, hint: pinnedNote }]
 			: []),
-	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
+	], [effortBlockedForLaunch, effortCatalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
 		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
@@ -1856,6 +1926,61 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	// The free hour is used: Start the trial in Checkout (the plan the free hour
 	// ran on), or choose a plan when the org can no longer start a trial.
+	const updateAgentForChat = useUpdateAgentForChat(hostId);
+	// The started job is the selected host's; its end is reported here, since a remote host's job reaches no sidebar.
+	const watchedJobs = useQuery({ ...installJobsQueryOptions(hostId), enabled: Boolean(watchedUpdate), refetchInterval: watchedUpdate ? 1_000 : false });
+	const endWatchedUpdate = (watch: NonNullable<typeof watchedUpdate>, job?: InstallJob) => {
+		setWatchedUpdate(undefined);
+		if (composerGeneration.current !== watch.generation) return;
+		setStatus(undefined);
+		if (job?.status === "succeeded") {
+			setStatus(t("newTask.agentUpdated", { agent: agentLabel(watch.agent) }));
+			return;
+		}
+		setError(job?.error || (job ? t("settings.harness.updateFailed") : t("newTask.agentUpdateInterrupted", { agent: agentLabel(watch.agent) })));
+		setErrorAction("update-agent");
+		setAgentUpdate({ agent: watch.agent, starting: false });
+	};
+	useEffect(() => {
+		if (!watchedUpdate) return;
+		const job = watchedJobs.data?.find((candidate) => candidate.target === watchedUpdate.agent);
+		// An earlier run of the same target is not this update's outcome.
+		if (job && (Date.parse(job.startedAt ?? "") || 0) >= watchedUpdate.startedAt) {
+			if (!isActiveInstallJob(job)) {
+				endWatchedUpdate(watchedUpdate, job);
+				return;
+			}
+			// Stamped with the fetch's own time, so cached data after a failed poll is never a fresh sighting.
+			watchedUpdateSeenAt.current = Math.max(watchedUpdateSeenAt.current, watchedJobs.dataUpdatedAt);
+		}
+		// A run the daemon lost (a restart), or a daemon that stopped answering, never ends on its own.
+		// Judged only at a poll, so a hidden window, where polling pauses, never reads as a lost run.
+		if (Math.max(watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt) - watchedUpdateSeenAt.current >= UPDATE_JOB_LOST_MS) endWatchedUpdate(watchedUpdate);
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- endWatchedUpdate is rebuilt each render; it only reads refs and setters, so it must not re-run the poll check.
+	}, [watchedJobs.dataUpdatedAt, watchedJobs.errorUpdatedAt, watchedJobs.data, watchedUpdate]);
+	const startAgentUpdate = async (agent: AgentId) => {
+		if (agentUpdate?.starting) return;
+		const generation = composerGeneration.current;
+		setAgentUpdate({ agent, starting: true });
+		const result = await updateAgentForChat(agent);
+		if (composerGeneration.current !== generation) return;
+		setAgentUpdate({ agent, starting: false });
+		if (result.job && !isFailedInstallJob(result.job)) {
+			setError(undefined);
+			setErrorAction(undefined);
+			setStatus(t("newTask.agentUpdateStarted", { agent: agentLabel(agent) }));
+			if (isActiveInstallJob(result.job)) {
+				watchedUpdateSeenAt.current = Date.now();
+				setWatchedUpdate({ agent, generation, startedAt: Date.parse(result.job.startedAt ?? "") || 0 });
+			}
+			return;
+		}
+		if (result.noUpdate || result.inUse) {
+			openGlobalSettings("harness", { focusAgentId: agent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true });
+			return;
+		}
+		setError(result.job?.error || result.error || t("settings.harness.updateFailed"));
+	};
 	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
 		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
 		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
@@ -1910,7 +2035,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
-		errorAction: errorAction === "install-agent" ? {
+		errorAction: errorAction === "update-agent" && agentUpdate ? {
+			label: agentUpdate.starting ? t("newTask.updatingAgent") : t("newTask.updateAgent"),
+			onClick: () => void startAgentUpdate(agentUpdate.agent),
+		} : errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
 		} : errorAction === "open-compute" ? {

@@ -25,11 +25,13 @@ const (
 
 // WatchedPR is the little a PR watch needs to know of a pull request.
 type WatchedPR struct {
-	Read      WatchedPRRead
-	Merged    bool
-	Closed    bool
-	HeadSHA   string
-	CI        string
+	Read    WatchedPRRead
+	Merged  bool
+	Closed  bool
+	HeadSHA string
+	CI      string
+	// CIRun tells failed runs on one commit apart. Empty while a check still runs, and unless CI failed.
+	CIRun     string
 	UpdatedAt string
 	// ReviewRequestID is the open request for the account's own review, empty without one.
 	ReviewRequestID string

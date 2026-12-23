@@ -1,13 +1,50 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render as baseRender, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { createElement, useEffect, useRef, type ReactNode } from "react";
+import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { registerPdfDocumentText } from "../../lib/pdf-document-text";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { TableFileView } from "../TableFileView";
 import { TooltipProvider } from "../ui/tooltip";
-import { LocalArtifactCommentMarks, revealRange, stackPins, useDismissShown } from "./LocalArtifactComments";
+import { LocalArtifactCommentMarks, LocalArtifactCommentsButton, LocalUnplacedNote, revealRange, stackPins, useDismissShown } from "./LocalArtifactComments";
+
+const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function QueryWrapper({ children }: { children: ReactNode }) {
+	const [client] = useState(testQueryClient);
+	return createElement(QueryClientProvider, { client }, children);
+}
+const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) => baseRender(ui, { wrapper: QueryWrapper, ...options })) as typeof baseRender;
+
+
+const linkComments = vi.hoisted(() => ({ list: vi.fn() }));
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: { listArtifactShareComments: linkComments.list }, ready: true, baseUrl: "https://cp.test", userId: "u-1" }),
+}));
+
+/** A published code file as it is now, its lines drawn in a shadow tree; only those in `drawn` when given. */
+function PublishedCodeView({ drawn, lines }: { drawn?: readonly number[]; lines: readonly string[] }) {
+	const ref = useRef<HTMLDivElement>(null);
+	const codeRef = useRef<HTMLElement>(null);
+	const queue = useArtifactCommentQueue({ name: "report.pdf", path: "report.pdf", publishedSlug: "code-link", sessionId: "sess-pdf" });
+	useLayoutEffect(() => {
+		const root = codeRef.current!.shadowRoot ?? codeRef.current!.attachShadow({ mode: "open" });
+		root.replaceChildren(...lines.flatMap((text, index) => {
+			if (drawn && !drawn.includes(index + 1)) return [];
+			const row = document.createElement("div");
+			row.dataset.line = String(index + 1);
+			row.textContent = text;
+			return [row];
+		}));
+	}, [drawn, lines]);
+	return (
+		<TooltipProvider>
+			<div ref={ref}><div data-file-line-count={lines.length}>{createElement("diffs-container", { ref: codeRef })}</div></div>
+			<LocalArtifactCommentMarks containerRef={ref} queue={queue} />
+		</TooltipProvider>
+	);
+}
 
 const KEY = artifactCommentsKey("sess-pdf", "report.pdf");
 
@@ -56,10 +93,53 @@ function SortedTable() {
 
 const outdatedIds = () => useArtifactCommentsStore.getState().outdated[KEY] ?? [];
 
+/** A published file's comment box at the bottom of the view, on whichever thread is shown. */
+function PublishedNote() {
+	const queue = useArtifactCommentQueue({ name: "report.pdf", path: "report.pdf", publishedSlug: "code-link", sessionId: "sess-pdf" });
+	return (
+		<TooltipProvider>
+			<LocalArtifactCommentsButton queueKey={queue.key} slug="code-link" />
+			<LocalUnplacedNote queue={queue} />
+		</TooltipProvider>
+	);
+}
+
+describe("a published file's thread only on this computer", () => {
+	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], shown: null }));
+
+	it("opens marked as such while the link reads, and is replied to and deleted here", async () => {
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [{
+			id: "t1", version: 1, status: "open", anchor: { path: "body", tag: "body", textHash: "e3b0c44298fc1c14", excerpt: "" }, createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-2", name: "Sam" }, body: "On the page", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}] } });
+		render(<PublishedNote />);
+		let id = "";
+		act(() => { id = useArtifactCommentsStore.getState().addThread(KEY, { sessionId: "sess-pdf", path: "report.pdf", name: "report.pdf" }, { place: { kind: "file" }, body: "Note to self" }); });
+		// The button counts both.
+		await waitFor(() => expect(screen.getByTestId("local-artifact-comments-count")).toHaveTextContent("2"));
+
+		act(() => useArtifactCommentsStore.getState().setShown({ key: KEY, id: "t1" }));
+		expect(await screen.findByText("On the page")).toBeInTheDocument();
+		expect(screen.queryByText("Only on this computer")).not.toBeInTheDocument();
+
+		act(() => useArtifactCommentsStore.getState().setShown({ key: KEY, id }));
+		expect(await screen.findByText("Note to self")).toBeInTheDocument();
+		expect(screen.getByText("Only on this computer")).toBeInTheDocument();
+		await userEvent.type(screen.getByRole("textbox", { name: /^Reply/ }), "And the intro");
+		await userEvent.click(screen.getByRole("button", { name: "Send reply" }));
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.[0]?.comments.map((comment) => comment.body)).toEqual(["Note to self", "And the intro"]);
+
+		await userEvent.click(screen.getAllByRole("button", { name: "Comment actions" })[0]!);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+		await userEvent.click(within(await screen.findByRole("dialog", { name: "Delete this thread?" })).getByRole("button", { name: /^Delete/ }));
+		await waitFor(() => expect(useArtifactCommentsStore.getState().pending[KEY]?.threads ?? []).toEqual([]));
+	});
+});
+
 describe("LocalArtifactCommentMarks", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
-		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null, outdated: {} });
+		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null, outdated: {}, elements: {} });
 	});
 
 	it("marks a thread outdated once the view has settled without its text, not while it is still drawing", async () => {
@@ -80,6 +160,82 @@ describe("LocalArtifactCommentMarks", () => {
 		render(<TextView code shown="" />);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
 		expect(outdatedIds()).toEqual([]);
+	});
+
+	it("marks a line thread on the link's current version outdated once the file is edited, or loses the line, without being republished", async () => {
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [{
+			id: "t1", version: 1, status: "open", anchor: { path: "body>main:1>pre:1>code:1>span:3", tag: "span", textHash: "cb58067869305738", excerpt: "return total;", kind: "lines", lines: { start: 3, end: 3 } },
+			createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-2", name: "Sam" }, body: "Round it", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}] } });
+		const published = ["let total = 0;", "total += 1;", "return total;"];
+		const view = render(<PublishedCodeView lines={published} />);
+		const pins = () => document.querySelectorAll("[data-artifact-note-pin]").length;
+		await waitFor(() => expect(pins()).toBe(1));
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<PublishedCodeView lines={["// Adds one", ...published]} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
+		await waitFor(() => expect(pins()).toBe(0));
+		view.rerender(<PublishedCodeView lines={published} />);
+		await waitFor(() => expect(outdatedIds()).toEqual([]));
+		await waitFor(() => expect(pins()).toBe(1));
+		// Not drawn now, but still in the file.
+		view.rerender(<PublishedCodeView drawn={[1]} lines={published} />);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<PublishedCodeView drawn={[1]} lines={published.slice(0, 2)} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
+	});
+
+	it("marks a thread outdated once any of its lines this computer kept changes or is gone", async () => {
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [{
+			id: "t1", version: 1, status: "open", anchor: { path: "body>main:1>pre:1>code:1>span:1", tag: "span", textHash: "cb58067869305738", excerpt: "let total = 0;", kind: "lines", lines: { start: 1, end: 2 } },
+			createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-1", name: "Me" }, body: "Shorten", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}] } });
+		useArtifactCommentsStore.setState({ elements: { t1: { key: KEY, text: "let total = 0;\ntotal += 1;", at: Date.now() } } });
+		const published = ["let total = 0;", "total += 1;", "return total;"];
+		const view = render(<PublishedCodeView lines={published} />);
+		await screen.findByRole("button", { name: /1/ });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<PublishedCodeView lines={["let total = 0;", "return total;"]} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
+		view.rerender(<PublishedCodeView lines={published} />);
+		await waitFor(() => expect(outdatedIds()).toEqual([]));
+		view.rerender(<PublishedCodeView lines={published.slice(0, 1)} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
+	});
+
+	it("marks a thread outdated once the end of a long line this computer kept changes", async () => {
+		const line = `const names = [${"\"one name of many\", ".repeat(10)}];`;
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [{
+			id: "t1", version: 1, status: "open", anchor: { path: "body>main:1>pre:1>code:1>span:1", tag: "span", textHash: "cb58067869305738", excerpt: line.slice(0, 120), kind: "lines", lines: { start: 1, end: 1 } },
+			createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-1", name: "Me" }, body: "Shorten", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}] } });
+		useArtifactCommentsStore.setState({ elements: { t1: { key: KEY, text: line, at: Date.now() } } });
+		const view = render(<PublishedCodeView lines={[line]} />);
+		await screen.findByRole("button", { name: /1/ });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<PublishedCodeView lines={[line.replace("];", "].sort();")]} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
+	});
+
+	it("tells a thread on several lines by the first of them, which is where its pin is", async () => {
+		linkComments.list.mockResolvedValue({ notModified: false, etag: "\"r0-v1-all\"", snapshot: { version: 1, currentVersion: 1, revision: 0, you: { userId: "u-1", isOwner: true }, threads: [{
+			id: "t1", version: 1, status: "open", anchor: { path: "body>main:1>pre:1>code:1>span:1", tag: "span", textHash: "cb58067869305738", excerpt: "let total = 0;", kind: "lines", lines: { start: 1, end: 2 } },
+			createdAt: "2026-12-21T00:00:00Z", updatedAt: "2026-12-21T00:00:00Z", resolvedBy: null, resolvedAt: null, sentToAgentAt: null, sentToAgentCount: 0,
+			comments: [{ id: "c1", threadId: "t1", clientId: "k1", author: { id: "u-2", name: "Sam" }, body: "> let total = 0;\n> total += 1;\n\nShorten", createdAt: "2026-12-21T00:00:00Z", editedAt: null, deleted: false }],
+		}] } });
+		const published = ["let total = 0;", "total += 1;"];
+		const view = render(<PublishedCodeView lines={published} />);
+		await screen.findByRole("button", { name: /1/ });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(outdatedIds()).toEqual([]);
+		view.rerender(<PublishedCodeView lines={["let sum = 0;", "sum += 1;"]} />);
+		await waitFor(() => expect(outdatedIds()).toEqual(["t1"]));
 	});
 
 	it("does not mark a thread outdated because its table is sorted", async () => {

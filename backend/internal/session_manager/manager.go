@@ -1727,7 +1727,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					errors.Is(err, ports.ErrChatDriverUnavailable) ||
 					errors.Is(err, ports.ErrChatDriverIncompatible) ||
 					errors.Is(err, ports.ErrChatAuthRequired)
-				if modeExplicitlyRequested || !fallbackAllowed ||
+				// An agent too old for Chat is worth updating, so a task asks
+				// instead of quietly opening a terminal; an orchestrator keeps starting.
+				updateRequired := errors.Is(err, ports.ErrChatAgentUpdateRequired) && cfg.Kind != domain.KindOrchestrator
+				if modeExplicitlyRequested || updateRequired || !fallbackAllowed ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
 				}
@@ -2601,7 +2604,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
-			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -4387,10 +4390,14 @@ func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID
 }
 
 func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.SessionRecord) error {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || strings.TrimSpace(rec.Metadata.AgentSessionID) == "" {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
 		return nil
 	}
+	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
 	if m.agents == nil {
+		if nativeID == "" {
+			return nil
+		}
 		return errors.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
@@ -4401,12 +4408,23 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 	if !ok {
 		return nil
 	}
+	if nativeID == "" {
+		resolver, ok := agent.(ports.AgentNativeSessionResolver)
+		if !ok {
+			return nil
+		}
+		resolved, found, err := resolver.ResolveNativeSessionID(ctx, ports.NativeSessionResolveConfig{DataDir: m.dataDir, SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID})
+		if err != nil || !found {
+			return err
+		}
+		nativeID = resolved
+	}
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
 		DataDir:       m.dataDir,
 		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
 }
@@ -8554,7 +8572,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +
 			"Build with the project's own tools, then drive the device with the agent-device command `ao device open` prints; it is already bound to this session's device, so run it with a subcommand and nothing else. " +
-			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session."
+			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session. " +
+			"Do not create them either: `ao device open --own`, or `--model \"iPhone 17 Pro\"`, makes one for this session and Orchestrator deletes it after the session ends."
 	}
 	if !chat {
 		return pointer

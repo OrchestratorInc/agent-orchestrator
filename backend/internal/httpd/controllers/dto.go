@@ -850,7 +850,7 @@ type SpawnSessionRequest struct {
 	// AwaitResult says the sender reads the subagent's result itself, so it
 	// need not be able to receive it.
 	AwaitResult bool                `json:"awaitResult,omitempty"`
-	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
+	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity"`
 	Branch      string              `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
@@ -1750,7 +1750,7 @@ type DelegateTaskRequest struct {
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
-	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,fake"`
+	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,fake"`
 	Model      string              `json:"model,omitempty" maxLength:"256"`
 	// Effort is an explicit, provider-advertised model tuning override. Nil
 	// inherits the project default; an empty string selects the provider default.
@@ -2591,6 +2591,17 @@ type AgentModelsRefreshQuery struct {
 
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
+
+// AgentModelEffortsQuery selects one advertised model whose reasoning levels
+// to probe. The probe is independent from model discovery and never changes
+// the saved model list.
+type AgentModelEffortsQuery struct {
+	Model     string `query:"model" required:"true" description:"Model ID from the agent's catalog whose advertised reasoning levels to probe."`
+	ProjectID string `query:"projectId,omitempty" description:"Ignored: effort probes are device-local and never depend on a project or cloud credential scope."`
+}
+
+// AgentModelEffortsResponse is the reasoning levels one selected model advertised.
+type AgentModelEffortsResponse = ports.AgentModelEfforts
 
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.
@@ -4070,7 +4081,8 @@ type RegisterPushDeviceRequest struct {
 	Token      string `json:"token,omitempty" description:"Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet."`
 	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
-	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
+	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; shown in OS push notifications."`
+	OnlyHost   bool   `json:"onlyHost,omitempty" description:"This phone is paired with no other host, so its push notifications leave the host's name out."`
 }
 
 // PushDeviceResponse is the stored view of a registered push device.
@@ -4142,6 +4154,16 @@ type SendConversationMessageRequest struct {
 	FileReferences  []ConversationFileReferenceRequest    `json:"fileReferences,omitempty"`
 	// Continuation marks the user's request to continue an interrupted task.
 	Continuation bool `json:"continuation,omitempty"`
+	// BotMentions are the other orchestrators picked in the composer. The message
+	// is also sent to each. Only a picked mention goes here, never text naming one.
+	BotMentions []ConversationBotMentionRequest `json:"botMentions,omitempty" maxItems:"5"`
+}
+
+// ConversationBotMentionRequest names one mentioned orchestrator by its project.
+type ConversationBotMentionRequest struct {
+	ProjectID domain.ProjectID `json:"projectId"`
+	// Name is what the composer showed, used to say which orchestrator was removed.
+	Name string `json:"name,omitempty"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.
@@ -5754,10 +5776,12 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model, releases it, or cancels its installation.
+// DictationRequest changes a catalog model, releases it, cancels its installation, or sets the shared language.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
-	Model  string `json:"model,omitempty"`
+	Action   string `json:"action" enum:"install,select,delete,cancel,unload,language"`
+	Model    string `json:"model,omitempty"`
+	Language string `json:"language,omitempty"`
+	IfUnset  bool   `json:"ifUnset,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.
@@ -6087,6 +6111,7 @@ type DevicePlatformStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	Phones    bool   `json:"phones,omitempty" description:"Set when only connected phones can be used: adb is installed but the emulator tools are not."`
+	CanCreate bool   `json:"canCreate,omitempty" description:"Set when opening with own can make a new simulator or emulator of this platform."`
 }
 
 // DeviceSummary is one iOS Simulator, Android Emulator or connected phone.
@@ -6099,6 +6124,7 @@ type DeviceSummary struct {
 	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
 	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected,no_permission" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule)."`
 	Wireless bool   `json:"wireless,omitempty" description:"A connected phone reached over Wireless debugging rather than a cable."`
+	MadeFor  string `json:"madeFor,omitempty" description:"In the device list: the session Orchestrator made this simulator or emulator for. Opening with own answers that session with it."`
 }
 
 // WirelessPairingView is a QR code an Android phone scans to pair over Wireless
@@ -6182,13 +6208,15 @@ type DevicePlatformQuery struct {
 	Platform string `query:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices: ios or android."`
 }
 
-// OpenSessionDeviceRequest narrows the device a session wants. Both fields
-// are optional: the resolver picks from the project and this machine. A
+// OpenSessionDeviceRequest narrows the device a session wants. Every field
+// is optional: the resolver picks from the project and this machine. A
 // session holds one device per platform, so opening the other platform adds
 // one; with no platform named it reopens the session's only device.
 type OpenSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android"`
 	DeviceID string `json:"deviceId,omitempty" description:"Simulator UDID, emulator serial, or device name."`
+	Own      bool   `json:"own,omitempty" description:"Open a simulator or emulator made for this session, making it if there is none."`
+	Model    string `json:"model,omitempty" description:"Like own, for one of this model, such as iPhone 17 Pro or Pixel 9."`
 }
 
 // InstallSessionDeviceRequest installs a built app on the session's device.
