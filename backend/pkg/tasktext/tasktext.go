@@ -10,7 +10,11 @@ import (
 )
 
 const taskRedactedNamePattern = `(?:[A-Z_][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIAL)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIAL|AUTHORIZATION)`
-const taskRedactedValuePattern = `(?:"[^"]*"|'[^']*'|[^\s;&|"']+)`
+
+// The rest of a double-quoted value holding an escaped quote. If its end is
+// really the next value's opening quote ("C:\dir\" TOKEN="x"), that goes too.
+const taskEscapedQuoteTail = `(?:\\[^"]|[^"\\])*\\"(?:\\[\s\S]|[^"\\])*"(?:[^\s;&|"'][^"]*")?`
+const taskRedactedValuePattern = `(?:"` + taskEscapedQuoteTail + `|"[^"]*"|\\"(?:\\[^"]|[^"\\])*\\?"|'[^']*'|[^\s;&|"']+)`
 
 // Matches stay on one line: a command keeps its line breaks, and a bare
 // TOKEN= must not swallow the next line. Descriptions are already one line.
@@ -20,7 +24,7 @@ var taskCredentialFlag = regexp.MustCompile(`(?i)(--[a-z0-9_-]*(?:key|token|secr
 var taskBasicOrTokenCredential = regexp.MustCompile(`(?i)(\bAuthorization[ \t]*:[ \t]*(?:Basic|token)[ \t]+)[A-Za-z0-9._~+/=-]+`)
 var taskBearerCredential = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+`)
 var taskURLCredential = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]+@`)
-var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+|=))(?:"[^"]*:[^"]*"|'[^']*:[^']*'|[^\s;&|"']*:[^\s;&|"']*)`)
+var taskUserCredential = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user)(?:[ \t]+|=))(?:"[^"\\]*:` + taskEscapedQuoteTail + `|"[^"]*:[^"]*"|'[^']*:[^']*'|[^\s;&|"']*:[^\s;&|"']*)`)
 
 // SanitizeDescription bounds untrusted provider labels for compact UI and
 // tooltips. Redaction covers obvious credential forms, not arbitrary secrets.
