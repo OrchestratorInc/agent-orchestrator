@@ -149,6 +149,25 @@ func TestSessionFilesLockedByARunningProcess(t *testing.T) {
 	}
 }
 
+func TestSessionFilesLockedByAProcessNamingALinkedDataFolder(t *testing.T) {
+	lab := filesLab(t)
+	lab.service() // dates the files before the link, which it does not follow
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(lab.dataDir, linked); err != nil {
+		t.Skip("symlinks are not allowed here")
+	}
+	lab.dataDir = linked
+	lab.spaces[0].Path = filepath.Join(linked, "worktrees", "proj", "s-1")
+	running(t, "node "+filepath.Join(lab.spaces[0].Path, "node_modules", ".bin", "vite")+"\n", nil)
+	svc := lab.service()
+	if files := measured(t, svc); len(files) != 1 || !files[0].InUse {
+		t.Errorf("listed %+v, want it locked", files)
+	}
+	if err := deleteFiles(svc, "s-1"); errorCode(err) != "STORAGE_ITEM_IN_USE" || !exists(filepath.Join(lab.worktree, "node_modules")) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestDeleteSessionFilesKeepsCodeAndUntrackedWork(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
