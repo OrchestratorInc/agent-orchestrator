@@ -96,7 +96,7 @@
     }
   },
   "devDependencies": {
-    "@babel/core": "^7.29.7",
+    "@babel/core": "^8.1.8",
     "@expo-google-fonts/material-symbols": "^0.4.54",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "^26.2.0",
