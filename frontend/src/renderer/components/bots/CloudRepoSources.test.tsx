@@ -230,6 +230,20 @@ describe("a connection whose GitHub authorization ended", () => {
 		expect(connect).toHaveBeenCalledTimes(1);
 	});
 
+	it("refuses an upload whose repository would check out into the same folder as one the bot has, before creating it", async () => {
+		installations = [{ accountLogin: "personal" }];
+		chosen = ["/code/api"];
+		render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("personal/api would check out into the same folder as another repository (api).");
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeDisabled();
+		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Name" }), "api-copy");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+		expect(createGitHubRepository).not.toHaveBeenCalled();
+	});
+
 	it("asks for nothing while every authorization holds", () => {
 		installations = [{ accountLogin: "acme" }, { accountLogin: "personal" }];
 		render(<Sources />);

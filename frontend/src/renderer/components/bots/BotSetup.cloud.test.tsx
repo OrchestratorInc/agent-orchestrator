@@ -77,6 +77,19 @@ describe("BotSetup for a cloud orchestrator", () => {
 		expect(saveRepos).toHaveBeenCalledWith(["https://github.com/acme/api", "https://github.com/acme/web"]);
 	});
 
+	it("holds Continue while two picked repos would check out into the same folder", async () => {
+		sources.current = connected({ granted: [repo("acme/api"), repo("globex/api")] });
+		const user = userEvent.setup();
+		render(<Harness />);
+		await user.click(within(card()).getByRole("button", { name: "Add repositories" }));
+		await user.click(await screen.findByRole("option", { name: "acme/api" }));
+		await user.click(screen.getByRole("option", { name: "globex/api" }));
+		await user.keyboard("{Escape}");
+		expect(within(card()).getByLabelText(/globex\/api would check out into the same folder as another repository \(api\)/)).toBeInTheDocument();
+		expect(within(card()).getByRole("button", { name: "Continue" })).toBeDisabled();
+		expect(saveRepos).not.toHaveBeenCalled();
+	});
+
 	it("lets an attached repo that was unticked be picked again through its folder", async () => {
 		sources.current = connected();
 		const url = "https://github.com/acme/api";

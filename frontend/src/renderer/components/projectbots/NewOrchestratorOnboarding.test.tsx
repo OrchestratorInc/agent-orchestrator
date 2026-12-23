@@ -66,7 +66,8 @@ vi.mock("../../hooks/usePreparedClone", () => ({
 		current: () => null,
 	}),
 }));
-vi.mock("../bots/CloudRepoSources", () => ({
+vi.mock("../bots/CloudRepoSources", async (importOriginal) => ({
+	cloudReposProblem: (await importOriginal<typeof import("../bots/CloudRepoSources")>()).cloudReposProblem,
 	useCloudRepoSources: ({ onRepos }: { onRepos: (urls: string[]) => void }) => ({
 		granted: state.granted,
 		connected: state.connected,
@@ -326,6 +327,20 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(add.compareDocumentPosition(screen.getByRole("checkbox", { name: "api" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		await next();
 		expect(addRepos).toHaveBeenCalledWith("cloud-orchestrator", true, ["https://github.com/acme/api", "https://github.com/acme/web", "https://github.com/other/site"]);
+	});
+
+	it("holds Continue while two picked GitHub repos would check out into the same folder", async () => {
+		state.features = ["orchestrators"];
+		state.granted = ["acme/api", "globex/api"].map((fullName) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: false }));
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("radio", { name: "Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Add repositories" }));
+		await userEvent.keyboard("{Enter}{ArrowDown}{Enter}{Escape}");
+		expect(screen.getByText("globex/api would check out into the same folder as another repository (api).")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+		expect(addRepos).not.toHaveBeenCalled();
 	});
 
 	it("adds several folders at once, keeps the good ones, and says which can't join", async () => {

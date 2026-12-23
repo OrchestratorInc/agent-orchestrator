@@ -26,7 +26,7 @@ import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
-import { useCloudRepoSources } from "../bots/CloudRepoSources";
+import { cloudReposProblem, useCloudRepoSources } from "../bots/CloudRepoSources";
 import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
@@ -356,7 +356,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const cloudState = !cloud ? "local" : session.status !== "authenticated" ? "signIn" : offeringFailed ? "error" : offeringLoading ? "loading" : cloudOrchestrators ? "ready" : "upgrade";
 	const canMake = (cloudState === "local" && hostReady) || cloudState === "ready";
 	const pickedLocalRows = localRows.filter((row) => localPicked.includes(row.key));
-	const pickedBlocked = !cloud && pickedLocalRows.some((row) => row.path && blocked[row.path]);
+	const cloudProblem = cloud ? cloudReposProblem(t, draft.cloudPicked) : undefined;
+	const pickedBlocked = cloud ? Boolean(cloudProblem) : pickedLocalRows.some((row) => row.path && blocked[row.path]);
 	const nothingPicked = cloud ? draft.cloudPicked.length === 0 : pickedLocalRows.length === 0;
 
 	const cloneRow = async (row: (typeof localRows)[number]): Promise<string | undefined> => {
@@ -507,6 +508,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 							tile={<RepoAvatar seed={repoUrl} name={fullName.split("/").pop() ?? fullName} avatarUrl={remoteAvatar(repoUrl)} />}
 							name={fullName.split("/").pop() ?? fullName}
 							detail={fullName}
+							warning={cloudProblem && sameRepository(cloudProblem.url, repoUrl) ? cloudProblem.message : undefined}
 							checked
 							onToggle={busy ? undefined : (on) => {
 								if (!on) update({ cloudPicked: draft.cloudPicked.filter((item) => item !== repoUrl) });

@@ -33,7 +33,7 @@ import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
-import { type CloudRepoSources, useCloudRepoSources } from "./CloudRepoSources";
+import { type CloudRepoSources, cloudReposProblem, useCloudRepoSources } from "./CloudRepoSources";
 import { RepoMultiPicker } from "./RepoMultiPicker";
 import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
@@ -598,7 +598,9 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
 	};
-	const pickedBlocked = picked.some((path) => blocked[path]);
+	const cloudProblem = cloud ? cloudReposProblem(t, picked) : undefined;
+	const blockedOf = (path: string) => blocked[path] ?? (cloudProblem && sameRepository(cloudProblem.url, path) ? cloudProblem.message : undefined);
+	const pickedBlocked = picked.some((path) => blockedOf(path));
 	const adding = useBotRepoAdding({ onAdd: addRepo, onAddFolders: addRepos, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
@@ -641,7 +643,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			title: repo.path,
 			badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
 			checked: picked.includes(repo.path),
-			warning: picked.includes(repo.path) ? blocked[repo.path] : undefined,
+			warning: picked.includes(repo.path) ? blockedOf(repo.path) : undefined,
 			onChoose: () => togglePicked(repo.path),
 		}));
 		if (sources?.progress) {

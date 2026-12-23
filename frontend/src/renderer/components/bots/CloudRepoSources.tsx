@@ -1,4 +1,5 @@
 import { Check, FolderOpen, Search } from "@/components/app-icons";
+import type { TFunction } from "i18next";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -21,8 +22,9 @@ import {
 	pushFolderToCreatedRepository,
 	repositoryOwner,
 } from "../../lib/cloud-folder-upload";
-import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
+import { additionalReposProblem, canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
 import { suffixedName } from "../../lib/repo-add";
+import { additionalReposProblemMessage } from "../CloudAdditionalReposEditor";
 import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
 import { Badge } from "../ui/badge";
@@ -58,6 +60,13 @@ export function cloudRepoAccount(urls: readonly string[]): string | undefined {
 		if (fullName) return repositoryOwner(fullName).toLowerCase();
 	}
 	return undefined;
+}
+
+/** Why a cloud orchestrator can't hold these repos, its first being the main one, as the control plane would refuse them: which repo, and why. */
+export function cloudReposProblem(t: TFunction, urls: readonly string[]): { url: string; message: string } | undefined {
+	const problem = additionalReposProblem(urls[0], urls.slice(1));
+	const message = additionalReposProblemMessage(t, problem);
+	return problem && message ? { url: problem.url, message } : undefined;
 }
 
 const MAX_GITHUB_REPOSITORY_NAME_LENGTH = 100;
@@ -193,6 +202,11 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 			setError(folderPushErrorText(t, info.refusal, path));
 			return;
 		}
+		const clash = !uploaded && owner ? cloudReposProblem(t, [...latestExisting.current, canonicalGitHubUrl(`${owner}/${name.trim()}`)]) : undefined;
+		if (clash) {
+			setError({ message: clash.message });
+			return;
+		}
 		setStep({ kind: "uploading", path });
 		let url = uploaded;
 		try {
@@ -264,6 +278,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		const ownerChoices = accounts;
 		const owner = step.owner || defaultOwner;
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
+		const clash = owner && !nameInvalid ? cloudReposProblem(t, [...existing, step.created ?? canonicalGitHubUrl(`${owner}/${step.name.trim()}`)]) : undefined;
 		element = (
 			<div className={SETUP_CARD_CLASS} data-cloud-repo-step="review">
 				<div className="flex items-center gap-2 px-1">
@@ -292,7 +307,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 					</label>
 				</div>
 				{/* A failed upload says why under the fields it asks to change. */}
-				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : null}
+				{error ? <p role="alert" className="px-1 text-xs text-error" title={error.detail}>{error.message}</p> : clash ? <p role="alert" className="px-1 text-xs text-error">{clash.message}</p> : null}
 				{error && installationNeeded ? (
 					<CloudGitHubConnectCard
 						connection={{ ...github, connect: () => { setConnectedHere(true); return connectGitHub(); } }}
@@ -314,7 +329,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 						{t("bots.repoSetup.back")}
 					</Button>
 					<span className="flex-1" />
-					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !owner || github.busy} onClick={() => void upload(step.path, step.info, step.name, owner, step.created)}>
+					<Button type="button" size="sm" variant="primary" disabled={nameInvalid || !owner || Boolean(clash) || github.busy} onClick={() => void upload(step.path, step.info, step.name, owner, step.created)}>
 						{step.created ? t("createProject.retry") : t("projectBots.cloudRepos.createAndUpload")}
 					</Button>
 				</div>
@@ -388,6 +403,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	const shown = granted.filter((repo) =>
 		!existing.some((url) => sameRepository(url, repo.url)) && repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
 	const owners = [...new Set(shown.map((repo) => repo.owner))];
+	const problem = cloudReposProblem(t, [...existing, ...picked]);
 	const close = (next: boolean) => {
 		if (!next) {
 			setPicked([]);
@@ -448,13 +464,13 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 						);
 					})}
 				</div>
-				{error ? <p role="alert" className="whitespace-pre-line text-sm text-error">{error}</p> : null}
+				{error || problem ? <p role="alert" className="whitespace-pre-line text-sm text-error">{error ?? problem?.message}</p> : null}
 				<DialogFooter className="flex-row items-center justify-center">
 					<Button type="button" variant="secondary" size="sm" onClick={onGiveAccess}>
 						<GitHubIcon className="size-icon-sm" />
 						{t("projectBots.cloudRepos.giveAccessMore")}
 					</Button>
-					<Button type="button" variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void add()}>
+					<Button type="button" variant="primary" size="sm" disabled={busy || picked.length === 0 || Boolean(problem)} onClick={() => void add()}>
 						<Check aria-hidden="true" />
 						{t("projectBots.cloudRepos.add")}
 					</Button>

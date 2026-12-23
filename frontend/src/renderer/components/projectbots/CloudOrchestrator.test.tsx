@@ -79,6 +79,14 @@ describe("cloud orchestrators", () => {
 		expect(onAdd).toHaveBeenCalledWith(["https://github.com/acme/web", "https://github.com/other/lib"]);
 	});
 
+	it("holds Add while a picked repo would check out into the same folder as one the orchestrator has", async () => {
+		const granted = [cloudRepoChoice({ githubRepositoryId: "4", name: "api", fullName: "globex/api", htmlUrl: "https://github.com/globex/api", defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, access: "", grantedAt: "" })];
+		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} onAdd={vi.fn()} onGiveAccess={() => undefined} />);
+		await userEvent.click(screen.getByRole("checkbox"));
+		expect(screen.getByRole("alert")).toHaveTextContent("globex/api would check out into the same folder as another repository (api).");
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+	});
+
 	it("calls the control plane's orchestrator routes", async () => {
 		const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ project: { id: "p" }, repositories: [], state: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.test", getToken: async () => "token", fetchImpl: fetchMock as unknown as typeof fetch });
