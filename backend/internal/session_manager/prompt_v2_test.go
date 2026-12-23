@@ -173,7 +173,7 @@ func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
 func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
-	const only = "It blocks only publishing and changing files in a repo or your workspace"
+	const only = "Orchestrator, not the user, blocks only publishing and changing files in a repo or your workspace"
 	const merge = "Merge only when they ask and your rules allow it"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
 	if !strings.Contains(v2, "Never change code yourself") || !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
