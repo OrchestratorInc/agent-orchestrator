@@ -551,16 +551,13 @@ function tooManyAttachments(max: number) {
 
 // Tries again at quit until the draft is saved, the side chat is gone, or a newer draft was saved.
 function saveLeftSideDraft(backend: SideChatBackend, sessionId: string, sideId: string, contentJson: string): void {
-	let before = savedSideChatDraft(sessionId, sideId);
-	if (before?.contentJson === contentJson) return;
+	const saved = () => savedSideChatDraft(sessionId, sideId);
+	if (saved()?.contentJson === contentJson) return;
+	let first: { before: ReturnType<typeof saved> } | undefined;
+	const isCurrent = () => (first ??= { before: saved() }).before === saved();
 	const save = async () => {
-		if (savedSideChatDraft(sessionId, sideId) === before) {
-			const { error, response } = await backend.saveDraft(sessionId, sideId, contentJson).catch((cause): SideChatResult<unknown> => ({ error: cause }));
-			if (error && !(response && response.status < 500)) {
-				before = savedSideChatDraft(sessionId, sideId);
-				return false;
-			}
-		}
+		const { error, response } = await backend.saveDraft(sessionId, sideId, contentJson, isCurrent).catch((cause): SideChatResult<unknown> => ({ error: cause }));
+		if (error && !(response && response.status < 500)) return false;
 		unregister();
 		return true;
 	};

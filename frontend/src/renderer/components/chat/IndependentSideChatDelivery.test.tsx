@@ -132,6 +132,16 @@ describe("side delivery draft ownership", () => {
 		await waitFor(() => expect(savedTexts()).toContain("last words"));
 	});
 
+	it("saves the last words behind an autosave that is still running", async () => {
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		act(() => hook.result.current.setQuestionDraft("side", "last words"));
+		void saveSideChatDraft("session", "side", JSON.stringify({ ...emptySideChatDraft(), text: "last" }));
+		hook.unmount();
+		await waitFor(() => expect(savedTexts().slice(-2)).toEqual(["last", "last words"]));
+	});
+
 	it("reports the draft of a session that was left until it is saved", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
@@ -156,7 +166,7 @@ describe("side delivery draft ownership", () => {
 		expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]);
 		put.mockClear();
 		put.mockResolvedValue({});
-		await saveSideChatDraft("session", "side", JSON.stringify(emptySideChatDraft()));
+		void saveSideChatDraft("session", "side", JSON.stringify(emptySideChatDraft()));
 		expect(await settleWindowChatDraftRisks()).toEqual([]);
 		expect(savedTexts()).toEqual([""]);
 	});
