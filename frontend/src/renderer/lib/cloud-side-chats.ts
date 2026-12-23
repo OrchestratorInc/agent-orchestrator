@@ -1,4 +1,5 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { QueryClient } from "@tanstack/react-query";
 import { createSideCloser } from "./side-close";
 import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
@@ -217,6 +218,30 @@ const LIVE_POLL_MS = 10_000;
 
 const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new AoError("CLOUD_SIDE_CHAT_UNSUPPORTED", "Cloud side chats do not offer this yet.") });
 
+/** One session's side chats, kept past the view that read them. */
+export interface CloudSideChatsHeld {
+	sides: SideChatSide[];
+	activeId?: string;
+	/** `complete` once a first read has reached the end; later reads only extend the list, so it stays showable. */
+	events: Map<string, { list: CloudCpSideChatEvent[]; after: number; complete: boolean }>;
+	/** Closed here, so a view that restored one before its close was confirmed cannot keep it again. */
+	closed: Set<string>;
+}
+
+export function cloudSideChatsKey(orgId: string, sessionId: string) {
+	return ["cloud-side-chats", orgId, sessionId] as const;
+}
+
+/** The session's entry in the query cache, which the backend updates in place. */
+export function cloudSideChatsHeld(queryClient: QueryClient, orgId: string, sessionId: string): CloudSideChatsHeld {
+	const key = cloudSideChatsKey(orgId, sessionId);
+	const held = queryClient.getQueryData<CloudSideChatsHeld>(key);
+	if (held) return held;
+	const created: CloudSideChatsHeld = { sides: [], events: new Map(), closed: new Set() };
+	queryClient.setQueryData(key, created);
+	return created;
+}
+
 export interface CloudSideChatBackendOptions {
 	client: CloudSideChatClient;
 	orgId: string;
@@ -224,15 +249,25 @@ export interface CloudSideChatBackendOptions {
 	toMessage: (request: SideChatSendRequest) => CloudCpSideChatMessageRequest;
 	/** Where drafts are kept between launches; absent, they live only as long as the backend. */
 	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+	/** Where a session's side chats are kept between views; absent, they live only as long as the backend. */
+	held?: (sessionId: string) => CloudSideChatsHeld;
+}
+
+function heldInMemory() {
+	const sessions = new Map<string, CloudSideChatsHeld>();
+	return (sessionId: string) => {
+		const session = sessions.get(sessionId) ?? { sides: [], events: new Map(), closed: new Set() };
+		sessions.set(sessionId, session);
+		return session;
+	};
 }
 
 /**
  * Side chats of one Cloud session, kept by its control plane and run in the
  * session's own sandbox. The close state follows the control plane's answer.
  */
-export function cloudSideChatBackend({ client, orgId, toMessage, storage }: CloudSideChatBackendOptions): SideChatBackend {
+export function cloudSideChatBackend({ client, orgId, toMessage, storage, held = heldInMemory() }: CloudSideChatBackendOptions): SideChatBackend {
 	const sides = new Map<string, SideChatSide>();
-	const events = new Map<string, { list: CloudCpSideChatEvent[]; after: number }>();
 	const pushed = new Set<string>();
 	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
 	const drafts = new Map<string, string>();
@@ -244,24 +279,28 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 			if (!(error instanceof CloudCpError && error.status === 404)) throw error;
 		}
 		sides.delete(sideId);
-		events.delete(sideId);
+		const kept = held(sessionId);
+		kept.closed.add(sideId);
+		kept.events.delete(sideId);
+		kept.sides = kept.sides.filter((side) => side.id !== sideId);
 		const key = draftKey(sessionId, sideId);
 		drafts.delete(key);
 		try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
 	}, (sideId) => sides.get(sideId)?.label ?? "");
-	const cacheOf = (sideId: string) => {
-		const cache = events.get(sideId) ?? { list: [], after: 0 };
+	const cacheOf = (sessionId: string, sideId: string) => {
+		const { events } = held(sessionId);
+		const cache = events.get(sideId) ?? { list: [], after: 0, complete: false };
 		events.set(sideId, cache);
 		return cache;
 	};
 	const keep = (side: SideChatSide) => {
-		const held = sides.get(side.id);
-		const newest = held && Date.parse(held.updatedAt) > Date.parse(side.updatedAt) ? held : side;
+		const known = sides.get(side.id);
+		const newest = known && Date.parse(known.updatedAt) > Date.parse(side.updatedAt) ? known : side;
 		sides.set(side.id, newest);
 		return newest;
 	};
 	const readEvents = (sessionId: string, sideId: string) => {
-		const cache = cacheOf(sideId);
+		const cache = cacheOf(sessionId, sideId);
 		if (pushed.delete(sideId)) return Promise.resolve(cache.list);
 		const running = reads.get(sideId);
 		if (running) return running;
@@ -270,7 +309,10 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 				const page = await client.listSideChatEvents(orgId, sessionId, sideId, { after: cache.after, limit: 500 });
 				cache.list.push(...page.events.filter((event) => event.sequence > cache.after));
 				cache.after = Math.max(cache.after, page.nextAfter, ...page.events.map((event) => event.sequence));
-				if (!page.hasMore || page.events.length === 0) return cache.list;
+				if (!page.hasMore || page.events.length === 0) {
+					cache.complete = true;
+					return cache.list;
+				}
 			}
 		})().finally(() => reads.delete(sideId));
 		reads.set(sideId, read);
@@ -295,7 +337,7 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		const connect = async () => {
 			await reads.get(sideId)?.catch(() => undefined);
 			if (controller.signal.aborted) return;
-			const cache = cacheOf(sideId);
+			const cache = cacheOf(sessionId, sideId);
 			let openedAt: number | undefined;
 			let received = false;
 			await subscribe(orgId, sessionId, sideId, {
@@ -393,6 +435,24 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage }: Clou
 		},
 		...closer,
 		onConnectionChanged: () => () => undefined,
+		kept: (sessionId) => {
+			const kept = held(sessionId);
+			if (kept.sides.length === 0) return undefined;
+			const shown = kept.sides.map(keep);
+			return {
+				sides: shown, activeId: kept.activeId,
+				snapshots: shown.flatMap((side) => {
+					const cache = kept.events.get(side.id);
+					return cache?.complete ? [foldSideChatEvents(side, cache.list)] : [];
+				}),
+			};
+		},
+		keep: (sessionId, shown, activeId) => {
+			const kept = held(sessionId);
+			kept.sides = shown.filter((side) => !kept.closed.has(side.id));
+			kept.activeId = activeId;
+			for (const id of kept.events.keys()) if (!kept.sides.some((side) => side.id === id)) kept.events.delete(id);
+		},
 		supports: { compact: false, retry: false, recover: false, editQueued: false },
 		maxAttachments: CLOUD_SIDE_CHAT_MAX_ATTACHMENTS,
 	};

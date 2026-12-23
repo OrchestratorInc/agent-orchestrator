@@ -1049,6 +1049,9 @@ func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)  
 func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
 }
 func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+func (*fakeSessionLifecycle) RefreshOrchestratorPromptsAfterStart(context.Context) error {
+	return nil
+}
 
 func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
 	return nil

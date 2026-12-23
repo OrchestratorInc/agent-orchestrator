@@ -21,6 +21,13 @@ export interface SideChatWatch {
 	close(): void;
 }
 
+/** A session's side chats as last shown. */
+export interface SideChatsKept {
+	sides: SideChatSide[];
+	activeId?: string;
+	snapshots: SideChatSnapshot[];
+}
+
 /**
  * Where a session's side chats live: the local daemon or AO Cloud. The side
  * chat UI reads and writes through this alone.
@@ -54,6 +61,9 @@ export interface SideChatBackend {
 	requestClose(request: SideCloseRequest): Promise<SideCloseState>;
 	/** Calls back when the backend's connection changes identity, so in-flight work is dropped. */
 	onConnectionChanged(listener: () => void): () => void;
+	/** What `keep` last held for the session, to show while it is read again; absent when nothing is kept. */
+	kept?(sessionId: string): SideChatsKept | undefined;
+	keep?(sessionId: string, sides: SideChatSide[], activeId: string | undefined): void;
 	/** The actions this backend offers besides create, send, stop, approve, rename and close. */
 	supports: { compact: boolean; retry: boolean; recover: boolean; editQueued: boolean };
 	/** Most files one message may carry; unset when the backend sets no count limit. */
