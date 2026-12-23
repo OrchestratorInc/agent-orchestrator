@@ -182,3 +182,9 @@ it("lists Automatic for an agent whose catalog came back empty", async () => {
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex).toBeDefined();
 });
+
+it("builds each agent's full model list for the model picker beside the menu's", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+	expect(menu?.allModels?.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+});

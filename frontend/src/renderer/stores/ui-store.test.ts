@@ -566,6 +566,27 @@ describe("bot chat style preference", () => {
 	});
 });
 
+describe("bot panel", () => {
+	beforeEach(() => {
+		useUiStore.setState({ botPanels: {} });
+	});
+
+	it("keeps each bot's panel open or closed apart, starting closed", () => {
+		expect(useUiStore.getState().botPanels.b1 ?? false).toBe(false);
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		useUiStore.getState().setBotPanelOpen("b2", true);
+		useUiStore.getState().setBotPanelOpen("b2", false);
+		expect(useUiStore.getState().botPanels).toEqual({ b1: true, b2: false });
+	});
+
+	it("leaves the state alone when nothing changes, so no page redraws", () => {
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		const before = useUiStore.getState().botPanels;
+		useUiStore.getState().setBotPanelOpen("b1", true);
+		expect(useUiStore.getState().botPanels).toBe(before);
+	});
+});
+
 describe("Cloud review persistence", () => {
 	beforeEach(() => {
 		useUiStore.setState({ inspectorSessions: {} });
@@ -717,22 +738,6 @@ describe("open orchestrator on project click", () => {
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
-	});
-});
-
-describe("left sidebar v2 switch", () => {
-	it("still switches when localStorage.setItem throws", () => {
-		useUiStore.setState({ leftSidebarV2: false });
-		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-			throw new DOMException("QuotaExceededError");
-		});
-		try {
-			expect(() => useUiStore.getState().setLeftSidebarV2(true)).not.toThrow();
-			expect(useUiStore.getState().leftSidebarV2).toBe(true);
-		} finally {
-			setItemSpy.mockRestore();
-			useUiStore.setState({ leftSidebarV2: false });
-		}
 	});
 });
 
@@ -916,35 +921,6 @@ describe("palette search requests", () => {
 		expect(useUiStore.getState().chatMessageFocusRequest).not.toBeNull();
 		useUiStore.getState().clearChatMessageFocusRequest(request!.nonce);
 		expect(useUiStore.getState().chatMessageFocusRequest).toBeNull();
-	});
-});
-
-describe("Modular sidebar default", () => {
-	beforeEach(() => {
-		window.localStorage.clear();
-		vi.resetModules();
-	});
-
-	it("is on in Developer mode for someone who never touched the switch", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(true);
-	});
-
-	it("stays off outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
-	});
-
-	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
-		window.localStorage.setItem("ao.modularSidebar", "false");
-		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
-
-		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
 	});
 });
 

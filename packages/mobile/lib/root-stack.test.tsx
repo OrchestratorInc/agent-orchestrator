@@ -34,9 +34,11 @@ vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () =
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
 vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
+vi.mock("./cloud/renderAccess", () => ({ CloudRenderAccessRoot: "CloudRenderAccessRoot" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
 vi.mock("./files/reviewPersistence", () => ({ startReviewPersistence: async () => {} }));
+vi.mock("./incomingShare", () => ({ sweepSharedFiles: () => {} }));
 vi.mock("./TelemetryManager", () => ({ TelemetryManager: () => null }));
 vi.mock("./PushManager", () => ({ PushManager: () => null }));
 vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
@@ -101,7 +103,7 @@ describe("root stack", () => {
 	// A cold start on a deep link or a notification tap lands with the board
 	// under it, so the system back button has somewhere to go.
 	it("opens every route above the board", () => {
-		expect(unstable_settings).toEqual({ initialRouteName: "(tabs)" });
+		expect(unstable_settings).toEqual({ anchor: "(tabs)" });
 	});
 
 	// iOS lists the pages under the current one by title in the back button's
@@ -133,6 +135,25 @@ describe("root stack", () => {
 		try {
 			for (const [name, title] of [["sheets/agent", "Agent"], ["sheets/model", "Model"]]) {
 				expect(renderer.root.findByProps({ name }).props.options).toMatchObject({ presentation: "formSheet", title, headerShown: platform === "ios" });
+			}
+		} finally {
+			act(() => renderer.unmount());
+		}
+	});
+
+	// SDK 58 builds let each native screen choose the status bar, so iOS ignores
+	// <StatusBar>: without a style here the clock drew black on a dark board when
+	// the phone itself was light.
+	it.each(["ios", "android"])("sets the status bar on the screens only on iOS, on %s", async (platform) => {
+		const renderer = await renderRoot(platform);
+		try {
+			const bar = renderer.root.findByType("StatusBar" as never).props.style;
+			const screenOptions = renderer.root.findByType("Stack" as never).props.screenOptions;
+			if (platform === "ios") {
+				expect(["light", "dark"]).toContain(bar);
+				expect(screenOptions.statusBarStyle).toBe(bar);
+			} else {
+				expect(screenOptions).not.toHaveProperty("statusBarStyle");
 			}
 		} finally {
 			act(() => renderer.unmount());

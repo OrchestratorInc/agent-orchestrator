@@ -21,6 +21,7 @@ vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo: () => {} }, useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 }, height: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 const focus = vi.hoisted(() => ({ on: true }));
 vi.mock("expo-router", () => ({ useRouter: () => ({ push: vi.fn() }), useIsFocused: () => focus.on }));
 // The full-screen editor opens over the window, outside what these tests draw.
@@ -46,6 +47,7 @@ vi.mock("./useImagePaste", () => ({ useImagePaste: (handler: typeof paste.handle
 vi.mock("./composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurnSettingsControl" }));
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
+vi.mock("./ConnectorRequestCard", () => ({ ConnectorRequestCard: "ConnectorRequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: (pr: { number: number }, _summary: unknown, badge?: { more: number }) => `Pull request ${pr.number}${badge?.more ? ` and ${badge.more} more` : ""}` }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
@@ -156,10 +158,17 @@ it("a page pushed over the chat closes its pickers, so its first Back is not tak
 	focus.on = false;
 	await act(async () => renderer.update(<ChatComposer {...p} />));
 	expect(control().permissions.slider.isOpen()).toBe(false);
+	focus.on = true;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	const wheel = () => renderer.root.find((n) => (n.type as unknown) === "ModelWheelHost").props.slider;
+	act(() => wheel().setOpen(true));
+	focus.on = false;
+	await act(async () => renderer.update(<ChatComposer {...p} />));
+	expect(wheel().isOpen()).toBe(false);
 });
 
 it("offers no permission pick for a Cloud chat's pending agent switch, which cannot carry one", async () => {
-	const otherAgents = { agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex" }, onPick: vi.fn() };
+	const otherAgents = { agents: [{ id: "codex", label: "Codex" }], models: {}, pending: { harness: "codex" }, onPick: vi.fn() };
 	await render({ otherAgents });
 	expect(renderer.root.findByType(ChatTurnSettingsControl).props.permissions.choices.length).toBeGreaterThan(0);
 	act(() => renderer.unmount());

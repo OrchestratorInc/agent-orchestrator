@@ -57,8 +57,8 @@ describe("HarnessAccountTab sign-in row", () => {
 });
 
 describe("HarnessAccountTab diagnostics", () => {
-	function withDiagnostics() {
-		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed" } as unknown as InstallJob;
+	function withDiagnostics(output?: string) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed", output } as unknown as InstallJob;
 		return { ...details(), hasDiagnostics: true, job };
 	}
 
@@ -74,6 +74,48 @@ describe("HarnessAccountTab diagnostics", () => {
 		expect(button).toHaveAccessibleName("Copied");
 		expect(button?.querySelector(".icon-check")).not.toBeNull();
 		expect(button?.querySelector(".icon-copy")).toBeNull();
+	});
+
+	it("shows captured output as plain text and copies the raw capture", () => {
+		const raw = "\x1b[1m\x1b[32mgoose 1.2.3\x1b[0m\nfetching 10%\rfetching 100%";
+		const onCopyDiagnostics = vi.fn();
+		const view = renderTab({ details: withDiagnostics(raw), diagnosticsExpanded: true, onCopyDiagnostics });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")?.textContent).toBe("goose 1.2.3\nfetching 100%");
+		(view.container.querySelector("[data-harness-copy-diagnostics]") as HTMLButtonElement).click();
+		expect(onCopyDiagnostics).toHaveBeenCalledWith(expect.objectContaining({ output: raw }));
+	});
+
+	it("omits the output block when the capture is only control sequences and a newline", () => {
+		const view = renderTab({ details: withDiagnostics("\x1b[?25l\x1b[0m\n"), diagnosticsExpanded: true });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")).toBeNull();
+	});
+});
+
+describe("HarnessAccountTab npm install failure", () => {
+	const rawError = "exit status 1";
+	const rawOutput = "npm error code ENOTFOUND\nnpm error network request to https://registry.example.test/goose failed, reason: getaddrinfo ENOTFOUND registry.example.test";
+	function failedNpmInstall(failureCause: InstallJob["failureCause"]) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: rawError, output: rawOutput, failureCause } as unknown as InstallJob;
+		return describeHarness({
+			agentId: "goose", t: appI18n.t.bind(appI18n) as TFunction, language: "en", job,
+			installed: false, pending: false, readinessPending: false, readinessFailed: false,
+			authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+		});
+	}
+
+	it("summarizes a registry failure and keeps the raw output in diagnostics", () => {
+		renderTab({ details: failedNpmInstall("network"), diagnosticsExpanded: true });
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Couldn't reach the npm registry. Check this machine's network or proxy, then try again.");
+		expect(alert).not.toHaveTextContent(rawError);
+		expect(alert).not.toHaveTextContent("registry.example.test");
+		expect(document.querySelector("[data-harness-diagnostics]")).toHaveTextContent(rawError);
+		expect(document.querySelector("[data-harness-diagnostics] pre")).toHaveTextContent("registry.example.test");
+	});
+
+	it("keeps the existing message for a failure it does not recognize", () => {
+		renderTab({ details: failedNpmInstall("exit_nonzero") });
+		expect(screen.getByRole("alert")).toHaveTextContent(rawError);
 	});
 });
 
