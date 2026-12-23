@@ -198,15 +198,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
 		}
 	}
-	project, err := m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
-	if err != nil {
-		return Project{}, err
-	}
-	// An unfinished clone of a reused folder must not remove it any more.
-	for _, destination := range destinations {
-		removeClonePreparationMarker(destination.Path)
-	}
-	return project, nil
+	return m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
 }
 
 // rollBackWorkspaceClone keeps every folder when another request registered root meanwhile.

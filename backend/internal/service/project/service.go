@@ -492,6 +492,10 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
 			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
 		}
+		// Under addMu, so cancelling an unfinished clone cannot remove a repository registered here.
+		for _, repo := range repos {
+			removeClonePreparationMarker(filepath.Join(path, repo.RelativePath))
+		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
 		}

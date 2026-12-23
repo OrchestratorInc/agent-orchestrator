@@ -375,7 +375,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			useUnsettledMoveStore.getState().set(
 				attemptKey,
 				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, projectId: createdProject.current, accountId: userId }
+					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }
 					: undefined,
 			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
