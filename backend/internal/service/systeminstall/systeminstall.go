@@ -862,7 +862,9 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			// installed copy's prefix and its Node do not apply.
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
-				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
+				if installed, ok := installedCLI(baseline.path); ok {
+					plan = targetInstalledCopy(s.goos, plan, target, installed)
+				}
 			}
 			if target == TargetKimi {
 				binaryPath := ""

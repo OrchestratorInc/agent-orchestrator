@@ -234,12 +234,17 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		advisory.probeFailed = true
 		return advisory, nil //nolint:nilerr // An unverified binary cannot establish update availability.
 	}
-	layout := packageLayout(verified.ResolvedPath)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok {
+		advisory.Reason = UpdateReasonOwnershipUnconfirmed
+		return advisory, nil
+	}
+	layout := packageLayout(installed)
 	sources := advisoryPackageSources(plans, recordedMethod, layout)
 	// The binary's package-manager root decides the source, so harnesses the
 	// user installed outside AO are covered as well as AO-installed ones.
 	var source Plan
-	managedCopy := s.isManagedPath(verified.ResolvedPath)
+	managedCopy := s.isManagedPath(installed)
 	managedOfficial := false
 	if record, ok := s.readManagedRecord(target); ok && managedCopy {
 		// AO's versioned install has no package-manager receipt to read; its
@@ -258,14 +263,14 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		if source.Package != "" {
 			break
 		}
-		owned, err := s.ownsInstallation(ctx, verified.ResolvedPath, candidate.Method, packageWithoutLatest(candidate.Package), candidate.PackageCask)
+		owned, err := s.ownsInstallation(ctx, installed, candidate.Method, packageWithoutLatest(candidate.Package), candidate.PackageCask)
 		if err == nil && owned {
 			source = candidate
 			break
 		}
 	}
 	if plannerReady && !managedCopy {
-		s.refreshDerivedOwner(ctx, planner, target, verified.ResolvedPath, &source)
+		s.refreshDerivedOwner(ctx, planner, target, installed, &source)
 	}
 	if source.Package == "" && s.officialVersion == nil {
 		if layout != "" {
@@ -285,11 +290,11 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		advisory.MaintenanceMethod = source.Method
 		advisory.maintenanceCask = source.PackageCask
 		advisory.maintenancePackage = source.Package
-	} else if managedOfficial || verified.ResolvedPath != "" && vendorLayout(target, layout) && s.officialManagedUpdate(plans) {
+	} else if managedOfficial || installed != "" && vendorLayout(target, layout) && s.officialManagedUpdate(plans) {
 		// The update installs a release of AO's own, so it needs neither the
 		// harness's own update command nor the user's copy in a known place.
 		advisory.MaintenanceMethod = "official-installer"
-	} else if home, _ := os.UserHomeDir(); vendorMaintainable(s.goos, target, verified.ResolvedPath, home) {
+	} else if home, _ := os.UserHomeDir(); vendorMaintainable(s.goos, target, installed, home) {
 		advisory.MaintenanceMethod = "official-installer"
 	}
 	var latest string

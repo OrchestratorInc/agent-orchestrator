@@ -4,9 +4,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestLayoutOfRecognisesPackageToolDirectories(t *testing.T) {
@@ -329,5 +335,141 @@ func TestHermesUpdateMarksSessionsFromItsBanner(t *testing.T) {
 	s.runAgentVerification(t.Context(), job, baseline, "")
 	if job.Status != StatusSucceeded || len(observer.marked) != 1 {
 		t.Fatalf("status=%s marked=%v", job.Status, observer.marked)
+	}
+}
+
+func accountScriptFixture(t *testing.T, cli, realPath string) (script, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Omarchy account scripts exist only on Linux")
+	}
+	home := t.TempDir()
+	scripts := filepath.Join(home, ".local", "state", "omarchy", "agent-accounts", "bin")
+	otherScripts := filepath.Join(t.TempDir(), "omarchy", "agent-accounts", "bin")
+	links := filepath.Join(home, "links")
+	for _, dir := range []string{scripts, otherScripts, links} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script = filepath.Join(scripts, cli)
+	for _, path := range []string{script, filepath.Join(otherScripts, cli)} {
+		if err := os.WriteFile(path, []byte("#!/bin/bash\nexit 99\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if realPath != "" {
+		if !filepath.IsAbs(realPath) {
+			realPath = filepath.Join(home, filepath.FromSlash(realPath))
+			if err := os.MkdirAll(filepath.Dir(realPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(realPath, nil, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if before, pkg, ok := strings.Cut(realPath, "/lib/node_modules/"); ok {
+			pkg = strings.TrimSuffix(pkg, "/bin/"+cli)
+			manifest := filepath.Join(before, "lib", "node_modules", pkg, "package.json")
+			if err := os.WriteFile(manifest, []byte(`{"name":"`+pkg+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		link = filepath.Join(links, cli)
+		if err := os.Symlink(realPath, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", strings.Join([]string{scripts, otherScripts, links}, string(os.PathListSeparator)))
+	return script, link
+}
+
+func TestOwnershipFollowsOmarchyAccountScripts(t *testing.T) {
+	clis := map[Target]struct{ name, pkg string }{
+		TargetClaudeCode: {"claude", "@anthropic-ai/claude-code"},
+		TargetCodex:      {"codex", "@openai/codex"},
+		TargetGrok:       {"grok", "@xai-official/grok"},
+	}
+	for target, cli := range clis {
+		for _, tt := range []struct {
+			name, real, method string
+			status             UpdateStatus
+			direct             bool
+		}{
+			{name: "system package", real: "/bin/sh", status: UpdateStatusUnknown},
+			{name: "official install", real: "vendor/" + cli.name, method: "official-installer", status: UpdateStatusBehindLatest},
+			{name: "npm install", real: "npm/lib/node_modules/" + cli.pkg + "/bin/" + cli.name, method: "npm", status: UpdateStatusBehindLatest},
+			{name: "nothing behind it", status: UpdateStatusUnknown},
+			{name: "no script", real: "vendor/" + cli.name, method: "official-installer", status: UpdateStatusBehindLatest, direct: true},
+		} {
+			t.Run(cli.name+"/"+tt.name, func(t *testing.T) {
+				path, link := accountScriptFixture(t, cli.name, tt.real)
+				if tt.direct {
+					path = link
+				}
+				s := newTestService("linux", "npm", "bash", "sh")
+				s.executables = executableFinderFunc(func(file string) (string, error) {
+					if file == cli.name {
+						return path, nil
+					}
+					return "/usr/bin/" + file, nil
+				})
+				s.managedRoot = t.TempDir()
+				s.installScripts = installScriptRunnerFunc(func(context.Context, ports.InstallScriptCommand, io.Writer, io.Writer) (ports.InstallScriptResult, error) {
+					t.Error("update ran the vendor's installer instead of the installed CLI")
+					return ports.InstallScriptResult{}, nil
+				})
+				version := "1.2.0"
+				s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+					return VerifyResult{ResolvedPath: path, Output: cli.name + " " + version}, nil
+				})
+				s.ownsInstallation = func(_ context.Context, binary, method, pkg string, _ bool) (bool, error) {
+					resolved, _ := filepath.EvalSymlinks(binary)
+					return method == "npm" && strings.Contains(resolved, "/node_modules/"+pkg+"/"), nil
+				}
+				s.managedVersion = fixedManagedVersion("1.3.0", nil)
+				s.officialVersion = func(context.Context, Target) (string, error) { return "1.3.0", nil }
+				var ran []string
+				s.installCommands = installCommandRunnerFunc(func(_ context.Context, command ports.InstallCommand, _, _ io.Writer) error {
+					ran, version = command.Argv, "1.3.0"
+					return nil
+				})
+
+				advisory, err := s.UpdateAdvisory(context.Background(), target, true)
+				if err != nil || advisory.Status != tt.status || advisory.MaintenanceMethod != tt.method {
+					t.Fatalf("advisory = %+v, %v; want %s with method %q", advisory, err, tt.status, tt.method)
+				}
+				if tt.method == "" && advisory.Reason != UpdateReasonOwnershipUnconfirmed {
+					t.Fatalf("reason = %q, want ownership_unconfirmed", advisory.Reason)
+				}
+				if tt.direct {
+					return
+				}
+				if tt.method == "" {
+					for _, method := range []string{"", "official-installer"} {
+						if _, err := s.StartAgentOperation(context.Background(), target, method, AgentOperationUpdate, ""); !errors.Is(err, ErrInstallOwner) {
+							t.Fatalf("update with method %q: err = %v, want ErrInstallOwner", method, err)
+						}
+					}
+					return
+				}
+				if _, err := s.StartAgentOperation(context.Background(), target, "", AgentOperationUpdate, "1.3.0"); err != nil {
+					t.Fatal(err)
+				}
+				s.workers.Wait()
+				if job, _ := s.Status(context.Background(), target); job.Status != StatusSucceeded {
+					t.Fatalf("update = %+v", job)
+				}
+				if _, managed := s.readManagedRecord(target); managed {
+					t.Fatal("update installed a managed copy, which sessions would launch instead of the account script")
+				}
+				if tt.method == "official-installer" && !slices.Equal(ran, []string{link, "update"}) {
+					t.Fatalf("ran %v, want the CLI behind the script to update itself", ran)
+				}
+				if prefix := strings.TrimSuffix(tt.real, "/lib/node_modules/"+cli.pkg+"/bin/"+cli.name); tt.method == "npm" && !slices.ContainsFunc(ran, func(arg string) bool { return strings.HasPrefix(arg, "/") && strings.HasSuffix(arg, "/"+prefix) }) {
+					t.Fatalf("ran %v, want npm to update the prefix behind the script", ran)
+				}
+			})
+		}
 	}
 }

@@ -233,6 +233,10 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 }
 
 func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) bool {
+	path, ok := installedCLI(path)
+	if !ok {
+		return false
+	}
 	if plan.sourceMethod != "" {
 		plan.Method, plan.Package = plan.sourceMethod, plan.sourcePackage
 	}
