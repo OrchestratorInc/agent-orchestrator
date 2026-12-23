@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -471,5 +472,93 @@ func TestOwnershipFollowsOmarchyAccountScripts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type changingInstallCoordinator struct {
+	*idleCoordinatorStub
+	change func()
+}
+
+func (c changingInstallCoordinator) BusyHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionWait, error) {
+	c.change()
+	return c.idleCoordinatorStub.BusyHarnessSessions(ctx, harness)
+}
+
+func TestIdleUpdateRefusesAnInstallChangedBehindTheAccountScript(t *testing.T) {
+	const installPath = "/lib/node_modules/@openai/codex/bin/codex"
+	for _, tt := range []struct {
+		name, replacement string
+		want              Status
+	}{
+		{"unchanged", "", StatusSucceeded},
+		{"another npm prefix", "other" + installPath, StatusFailed},
+		{"another installer", "vendor/codex", StatusFailed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			script, link := accountScriptFixture(t, "codex", "npm"+installPath)
+			s := newTestService("linux", "npm")
+			s.executables = executableFinderFunc(func(string) (string, error) { return script, nil })
+			s.managedRoot = t.TempDir()
+			s.updateWhenIdle = true
+			sessions := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}}}
+			coordinator := &idleCoordinatorStub{sessions: &sessions}
+			s.sessions = mutableSessionLister{mu: &coordinator.mu, sessions: &sessions}
+			s.SetIdleUpdateCoordinator(changingInstallCoordinator{idleCoordinatorStub: coordinator, change: func() {
+				if tt.replacement == "" {
+					return
+				}
+				resolved := filepath.Join(filepath.Dir(filepath.Dir(link)), "replacement", filepath.FromSlash(tt.replacement))
+				pkgRoot := filepath.Dir(filepath.Dir(resolved))
+				if err := errors.Join(
+					os.MkdirAll(filepath.Dir(resolved), 0o755),
+					os.WriteFile(resolved, nil, 0o755),
+					os.WriteFile(filepath.Join(pkgRoot, "package.json"), []byte(`{"name":"@openai/codex"}`), 0o600),
+					os.Remove(link), os.Symlink(resolved, link),
+				); err != nil {
+					t.Error(err)
+				}
+			}})
+			s.ownsInstallation = func(_ context.Context, binary, method, pkg string, _ bool) (bool, error) {
+				_, owned := npmPrefixOwningBinary(binary, pkg)
+				return method == "npm" && owned, nil
+			}
+			version := "1.2.0"
+			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+				return VerifyResult{ResolvedPath: script, Output: "codex " + version}, nil
+			})
+			installs := 0
+			s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error {
+				installs, version = installs+1, "1.3.0"
+				return nil
+			})
+			job, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, "")
+			if err != nil || job.Status != StatusWaitingForIdle {
+				t.Fatalf("update = %+v, %v; want waiting_for_idle", job, err)
+			}
+			s.workers.Wait()
+			job, _ = s.Status(context.Background(), TargetCodex)
+			changed := tt.replacement != ""
+			if job.Status != tt.want || (installs == 0) != changed || (coordinator.stops == 0) != changed {
+				t.Fatalf("job = %+v, installs = %d, stops = %d", job, installs, coordinator.stops)
+			}
+		})
+	}
+}
+
+func TestReplacedCLIBehindTheAccountScriptDropsItsAdvisory(t *testing.T) {
+	script, link := accountScriptFixture(t, "claude", "vendor/claude")
+	s := newTestService("linux")
+	s.updateAdvisories = map[Target]UpdateAdvisory{TargetClaudeCode: {binaryIdentity: identifyBinary(script)}}
+	s.forgetReplacedBinary(TargetClaudeCode)
+	if _, ok := s.updateAdvisories[TargetClaudeCode]; !ok {
+		t.Fatal("dropped the advisory of an unchanged CLI")
+	}
+	if err := os.WriteFile(link, []byte("new release"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.forgetReplacedBinary(TargetClaudeCode)
+	if _, ok := s.updateAdvisories[TargetClaudeCode]; ok {
+		t.Fatal("kept the advisory of a CLI replaced behind the script")
 	}
 }

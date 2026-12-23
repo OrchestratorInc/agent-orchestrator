@@ -462,7 +462,11 @@ func identifyBinary(path string) binaryIdentity {
 		return binaryIdentity{}
 	}
 	identity := binaryIdentity{path: path}
-	resolved, err := fspath.Resolved(path)
+	installed, ok := installedCLI(path)
+	if !ok {
+		return identity
+	}
+	resolved, err := fspath.Resolved(installed)
 	if err != nil {
 		return identity
 	}

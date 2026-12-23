@@ -178,12 +178,14 @@ func officialChannelFits(kind officialSourceKind, layout string) bool {
 // installedBaseline is the harness binary as it was before an update, used to
 // confirm the update changed the copy sessions actually run.
 type installedBaseline struct {
-	target   Target
-	path     string
-	version  string
-	latest   string
-	expected string
-	scheme   versionScheme
+	target Target
+	path   string
+	// installed is the CLI behind path when path is an account script, else path.
+	installed string
+	version   string
+	latest    string
+	expected  string
+	scheme    versionScheme
 	// commandFailed marks an update whose command exited non-zero but may have
 	// installed anyway; only a newer version proves it did.
 	commandFailed bool
@@ -224,12 +226,29 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	}
+	baseline.installed, _ = installedCLI(baseline.path)
 	s.mu.Lock()
 	if advisory, ok := s.updateAdvisories[target]; ok && advisory.Status == UpdateStatusBehindLatest {
 		baseline.latest = advisory.LatestVersion
 	}
 	s.mu.Unlock()
 	return baseline, nil
+}
+
+// plannedInstallUnchanged reports whether plan still targets the installation it was made for.
+func (s *Service) plannedInstallUnchanged(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
+	if plan.managed || baseline == nil {
+		return true
+	}
+	current, err := s.confirmInstalledOwner(ctx, plan.Target, plan)
+	if err != nil || current == nil || current.path != baseline.path || current.installed != baseline.installed {
+		return false
+	}
+	if plan.Method != "npm" {
+		return true
+	}
+	prefix, ok := npmPrefixOwningBinary(current.installed, packageWithoutLatest(plan.Package))
+	return !ok || samePath(prefix, plan.PackagePrefix)
 }
 
 func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) bool {
