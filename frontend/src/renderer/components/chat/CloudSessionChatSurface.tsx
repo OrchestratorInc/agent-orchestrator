@@ -21,6 +21,8 @@ import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWo
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
 import { sessionUiKey } from "../../lib/hosts";
+import { panelTabId } from "../../lib/dock-panels";
+import { usePRTabs } from "../../lib/pr-tabs";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
@@ -28,7 +30,7 @@ import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
 import { parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
@@ -3675,6 +3677,11 @@ export function CloudSessionChatSurface({
 		}));
 	}, [attachmentSource, cloudAttachments]);
 	const sideUiSessionId = sessionUiKey(session.id);
+	const sidebarShowsSideChat = useUiStore((state) =>
+		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && state.inspectorSessions[sideUiSessionId]?.view === "sideChat");
+	const { open: dockedTabs, active: activeDockedTab } = usePRTabs(sideUiSessionId);
+	const sideChatTab = panelTabId("sideChat");
+	const sideChatShown = dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat;
 	const openSideInspector = useCallback(() => {
 		const ui = useUiStore.getState();
 		ui.setInspectorView(sideUiSessionId, "sideChat");
@@ -3708,8 +3715,9 @@ export function CloudSessionChatSurface({
 		sideBackend,
 		sideComposerOptions,
 		shownSettings,
+		sideChatShown,
 	);
-	useEffect(() => { if (sideChatContainer) sideChats.show(); else sideChats.hide(); }, [sideChatContainer]);
+	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
 	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
 	// The inspector hides its Side chat tab while this surface will not host side
 	// chats, such as when a shared session's role turns to viewer.

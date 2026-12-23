@@ -250,7 +250,7 @@ describe("side list polling", () => {
 	});
 });
 
-it("reads the side chat list every 2 seconds only while one is open or working, or a read failed", async () => {
+it("reads the side chat list every 2 seconds only while one is on screen or working, or a read failed", async () => {
 	vi.useFakeTimers();
 	try {
 		const row = (hasWork: boolean) => ({ id: "side", sessionId: "session", label: "Side", manualLabel: false, state: "ready", contextMode: "fresh", hasWork, createdAt: "2026-12-23T00:00:00Z", updatedAt: "2026-12-23T00:00:00Z" });
@@ -259,7 +259,8 @@ it("reads the side chat list every 2 seconds only while one is open or working, 
 		const client = new Proxy({ listSideChats }, { get: (target, key) => Reflect.get(target, key) ?? (async () => ({ events: [], hasMore: false, nextAfter: 0 })) });
 		const backend = cloudSideChatBackend({ client: client as never, orgId: "org", toMessage: () => ({ text: "" }) });
 		const stage = async () => [];
-		const hook = renderHook(() => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, backend));
+		const hook = renderHook(({ shown }) => useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, undefined, backend, undefined, undefined, shown),
+			{ initialProps: { shown: false } });
 		const readsIn = async (milliseconds: number) => {
 			listSideChats.mockClear();
 			await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
@@ -270,9 +271,9 @@ it("reads the side chat list every 2 seconds only while one is open or working, 
 		expect(hook.result.current.activeId).toBe("side");
 		expect(await readsIn(60_000)).toBeLessThanOrEqual(2);
 
-		act(() => hook.result.current.show());
+		hook.rerender({ shown: true });
 		expect(await readsIn(20_000)).toBe(10);
-		act(() => hook.result.current.hide());
+		hook.rerender({ shown: false });
 		expect(await readsIn(20_000)).toBe(0);
 
 		answer = async () => { throw new Error("offline"); };

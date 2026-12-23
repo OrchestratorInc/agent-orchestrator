@@ -565,6 +565,8 @@ export function useIndependentSideChats(
 	composerOptions: SideComposerOptions = NO_COMPOSER_OPTIONS,
 	/** What the main chat runs on now, a pick no turn has used included: a new side chat starts on it. */
 	mainSettings?: { model?: string; reasoningEffort?: string },
+	/** Whether the panel is on screen; the chat keeps it mounted behind a closed sidebar or another tab. */
+	panelShown = true,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -583,8 +585,8 @@ export function useIndependentSideChats(
 	const [loadedFor, setLoadedFor] = useState<string>();
 	const [activeId, setActiveId] = useState<string>();
 	const [visible, setVisible] = useState(false);
-	const visibleRef = useRef(visible);
-	visibleRef.current = visible;
+	const panelShownRef = useRef(panelShown);
+	panelShownRef.current = panelShown;
 	const [liveSnapshot, setSnapshot] = useState<Snapshot>();
 	const liveSnapshotRef = useRef(liveSnapshot);
 	liveSnapshotRef.current = liveSnapshot;
@@ -1051,8 +1053,7 @@ export function useIndependentSideChats(
 		const poll = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			void refreshCloseState();
-			// One side is always selected, so only the panel says whether one is open.
-			const quiet = !visibleRef.current && !sidesRef.current.some((side) => side.hasWork);
+			const quiet = !panelShownRef.current && !sidesRef.current.some((side) => side.hasWork);
 			if (quiet && Date.now() - listLoadedAt.current < (backend.quietListPollMs ?? 0)) return;
 			void refreshList();
 		};
