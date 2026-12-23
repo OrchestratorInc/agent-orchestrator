@@ -167,7 +167,7 @@ import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } 
 import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCommandSourceId } from "./CommandRuns";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandText, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
@@ -1660,9 +1660,9 @@ function ReplyCodeCard({ line: command, plain = false, action }: { line: string;
 }
 
 /** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
-function ReplyCodeCards({ lines, plain, start }: { lines: readonly string[]; plain: boolean; start: number }) {
+function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
 	const sourceId = useCommandSourceId(start, plain ? undefined : "sh");
-	const command = lines.join("\n");
+	const command = commandText(block);
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>
@@ -2383,7 +2383,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									<ReplyCodeCards lines={cards} plain={part.kind !== "command"} start={part.start} />
+									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} />
 								</div>
 							) : (
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>

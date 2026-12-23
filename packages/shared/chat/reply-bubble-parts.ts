@@ -96,6 +96,13 @@ export function commandLines(block: string): string[] {
 	return whole && commands.length <= MOST_COMMANDS ? commands : [];
 }
 
+/** A shell block's body as it was written, to run: only the prompts of a block written with them go. */
+export function commandText(block: string): string {
+	const body = block.split("\n").slice(1, -1);
+	const prompt = /^\s*\$\s+/;
+	return (prompt.test(body[0] ?? "") ? body.map((line) => line.replace(prompt, "")) : body).join("\n");
+}
+
 /**
  * A code block's lines when they are few and whole, so each can be a card of its
  * own, as a file path is. Each keeps its indentation, which is part of the code

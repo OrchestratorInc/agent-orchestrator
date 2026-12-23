@@ -15,7 +15,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 }));
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "user-1" }));
 
-const COMMAND = "rm -rf build\nnpm run build";
+const COMMAND = "printf '%s\\n' 'rm -rf build\n  npm run build'";
 const REPLY = `Run this:\n\n\`\`\`bash\n${COMMAND}\n\`\`\`\n\nand read\n\n\`\`\`json\n{}\n\`\`\``;
 
 const BUBBLE: ConversationMessage = {

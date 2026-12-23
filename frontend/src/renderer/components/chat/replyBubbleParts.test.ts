@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandText, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 
 const kinds = (text: string) => replyBubbleParts(text).map((part) => part.kind);
 /** The parts without where each starts, which most cases don't care about. */
@@ -93,6 +93,11 @@ describe("replyBubbleParts", () => {
 
 	it("reads each line of a shell block as a command, without its prompt", () => {
 		expect(commandLines("```sh\n$ npm ci\nnpm test\n```")).toEqual(["npm ci", "npm test"]);
+	});
+
+	it("runs a shell block as it was written, but for its prompts", () => {
+		expect(commandText("```sh\nprintf '%s\\n' 'first\n  $ second'\n```")).toBe("printf '%s\\n' 'first\n  $ second'");
+		expect(commandText("```sh\n$ npm ci\n$ npm test\n```")).toBe("npm ci\nnpm test");
 	});
 
 	it("reads other code, and scripts, as code and not as commands", () => {
