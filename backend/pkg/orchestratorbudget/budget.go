@@ -27,7 +27,7 @@ type Budget struct {
 	Cloud     Cloud     `json:"cloud"`
 	Usage     Usage     `json:"usage"`
 	Quiet     []Quiet   `json:"quiet" description:"Workers idle for over two hours, or done, that still hold an agent process or a Cloud machine."`
-	Advice    []Advice  `json:"advice" description:"Most pressing first."`
+	Advice    []Advice  `json:"advice" description:"Most pressing first. Advice that only spends money comes last."`
 	Unknown   []string  `json:"unknown" description:"What is not shown, so its absence above means nothing: logins, logins_private (other people can use this orchestrator), processes, cloud_machines."`
 }
 

@@ -225,15 +225,6 @@
       ]
     },
     {
-      "code": "credits_available_unused",
-      "options": [
-        {
-          "code": "use_credits",
-          "needsYes": true
-        }
-      ]
-    },
-    {
       "code": "quiet_workers",
       "sessionIds": [
         "c-7",
@@ -243,6 +234,15 @@
       "options": [
         {
           "code": "stop_quiet_workers"
+        }
+      ]
+    },
+    {
+      "code": "credits_available_unused",
+      "options": [
+        {
+          "code": "use_credits",
+          "needsYes": true
         }
       ]
     }
