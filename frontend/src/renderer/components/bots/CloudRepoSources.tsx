@@ -97,10 +97,10 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	const [error, setError] = useState<{ message: string; detail?: string }>();
 	const [installationNeeded, setInstallationNeeded] = useState(false);
 	const [connectedHere, setConnectedHere] = useState(false);
-	const [authorizeStarted, setAuthorizeStarted] = useState(false);
-	const connectGitHub = (fromAuthorizeCard = false) => {
+	const [connectStarted, setConnectStarted] = useState(false);
+	const connectGitHub = (showStatus = false) => {
 		// While one runs, connect does nothing: that attempt stays whose it was.
-		if (!github.busy) setAuthorizeStarted(fromAuthorizeCard);
+		if (!github.busy) setConnectStarted(showStatus);
 		return github.connect();
 	};
 
@@ -330,7 +330,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 	// A connection whose GitHub authorization ended lists none of its repositories, while the organization still
 	// counts as connected and another account's repositories may still be listed: say so, with the way back.
 	// The sync after GitHub's approval can still fail once the flag has cleared, so an attempt started here keeps its status.
-	const authorization = github.authorizationRequired || (authorizeStarted && (github.busy || github.error)) ? (
+	const authorization = github.authorizationRequired || (connectStarted && (github.busy || github.error)) ? (
 		<div className="flex flex-col gap-2" data-cloud-repo-authorize="">
 			{github.authorizationRequired ? (
 				<div className="flex items-center gap-3 px-3 py-1">
@@ -355,7 +355,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		needsAuthorization: github.authorizationRequired && github.activeInstallations.every((installation) => installation.userAuthorizationRequired === true),
 		connected: github.appConnected,
 		connecting: github.busy,
-		connect: () => void connectGitHub(),
+		connect: () => void connectGitHub(true),
 		openFolder: () => void openFolder(),
 		busy: Boolean(step) && step?.kind !== "review" && step?.kind !== "notGranted",
 		progress,

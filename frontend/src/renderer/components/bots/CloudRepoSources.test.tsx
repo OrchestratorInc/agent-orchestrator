@@ -41,6 +41,7 @@ function Sources({ existing = [] }: { existing?: string[] }) {
 	return (
 		<>
 			<button type="button" onClick={sources.openFolder}>Open folder</button>
+			<button type="button" onClick={sources.connect}>Connect more</button>
 			{sources.authorization}
 			{sources.element}
 		</>
@@ -217,6 +218,16 @@ describe("a connection whose GitHub authorization ended", () => {
 		rerender(<Sources existing={["https://github.com/acme/api"]} />);
 		expect(screen.getByRole("combobox", { name: "Owner" })).toHaveTextContent("Acme");
 		expect(screen.getByRole("button", { name: "Create and upload" })).toBeEnabled();
+	});
+
+	it("says why connecting more repositories failed while an account is already connected", async () => {
+		installations = [{ accountLogin: "acme" }];
+		connectError = "GitHub didn't finish connecting.";
+		render(<Sources />);
+		expect(screen.queryByText(connectError)).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Connect more" }));
+		expect(await screen.findByText(connectError)).toBeInTheDocument();
+		expect(connect).toHaveBeenCalledTimes(1);
 	});
 
 	it("asks for nothing while every authorization holds", () => {
