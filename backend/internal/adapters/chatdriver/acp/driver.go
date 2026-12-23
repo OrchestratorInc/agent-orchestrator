@@ -1387,6 +1387,7 @@ func (d *Driver) initialize(
 	conv.backgroundObserved.Log = d.log
 	conv.harness = d.cfg.Harness
 	conv.noFileEdits = cfg.NoFileEdits
+	conv.workDir = cfg.WorkspacePath
 	if cfg.NoFileEdits {
 		conv.writableDir = sessionartifacts.Dir(cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	}
