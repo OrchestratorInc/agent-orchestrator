@@ -256,12 +256,12 @@ func (s *Service) looseFiles(ctx context.Context, rec domain.SessionRecord) ([]s
 }
 
 // sessionWorktreePaths lists every checkout the session holds a branch in.
-func (s *Service) sessionWorktreePaths(ctx context.Context, rec domain.SessionRecord) []string {
+func (s *Service) sessionWorktreePaths(ctx context.Context, rec domain.SessionRecord) ([]string, error) {
 	var paths []string
 	if rec.WorkspaceLayout != domain.SessionWorkspaceLayoutSingle {
 		rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 		if err != nil {
-			s.moveLog().WarnContext(ctx, "move: list the session's worktrees", "session", rec.ID, "err", err)
+			return nil, errors.Errorf("list worktrees of %s: %w", rec.ID, err)
 		}
 		for _, row := range rows {
 			if row.WorktreePath != "" {
@@ -272,12 +272,11 @@ func (s *Service) sessionWorktreePaths(ctx context.Context, rec domain.SessionRe
 	if root := rec.Metadata.WorkspacePath; root != "" && !slices.Contains(paths, root) {
 		paths = append(paths, root)
 	}
-	return paths
+	return paths, nil
 }
 
 // repoMatch is a repository a move from Orchestrator Cloud places on this machine.
 type repoMatch struct {
-	name    string
 	want    MoveRepo
 	matches func(origin string) bool
 }
@@ -290,45 +289,67 @@ func (s *Service) movedRepos(ctx context.Context, m MoveManifest) []repoMatch {
 	}
 	out := make([]repoMatch, 0, len(repos))
 	for _, repo := range repos {
-		out = append(out, repoMatch{name: repo.Name, want: repo, matches: s.moveRepoMatcher(ctx, repo.RepoKey)})
+		out = append(out, repoMatch{want: repo, matches: s.moveRepoMatcher(ctx, repo.RepoKey)})
 	}
 	return out
 }
 
-// projectRepoPaths finds where project has each of the wanted repositories, and lists the keys of those it lacks.
-// A workspace project may have more repositories than the session.
-func (s *Service) projectRepoPaths(ctx context.Context, project domain.ProjectRecord, wanted []repoMatch) (paths, missing []string, err error) {
-	type source struct{ path, origin string }
-	var sources []source
+// projectRepo is a repository of a project on this machine. name is "" when it is the project's only one.
+type projectRepo struct{ name, path, origin string }
+
+// matchProjectRepos finds project's repository for each wanted one, and lists the keys of those it lacks.
+// others are the repositories a new session also checks out: a workspace project may have more than the session.
+func (s *Service) matchProjectRepos(ctx context.Context, project domain.ProjectRecord, wanted []repoMatch) (matched, others []projectRepo, missing []string, err error) {
+	var sources []projectRepo
 	switch project.Kind.WithDefault() {
 	case domain.ProjectKindSingleRepo:
-		sources = []source{{project.Path, project.RepoOriginURL}}
+		sources = []projectRepo{{path: project.Path, origin: project.RepoOriginURL}}
 	case domain.ProjectKindWorkspace:
 		registered, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 		if err != nil {
-			return nil, nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+			return nil, nil, nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
 		}
 		for _, repo := range registered {
 			if repo.GitStatus != domain.GitStatusNeedsInit {
-				sources = append(sources, source{repo.SourcePathUnder(project.Path), repo.RepoOriginURL})
+				sources = append(sources, projectRepo{repo.Name, repo.SourcePathUnder(project.Path), repo.RepoOriginURL})
 			}
 		}
 	}
 	for _, want := range wanted {
-		i := slices.IndexFunc(sources, func(src source) bool { return want.matches(src.origin) })
+		i := slices.IndexFunc(sources, func(repo projectRepo) bool { return want.matches(repo.origin) })
 		if i < 0 {
 			missing = append(missing, want.want.RepoKey)
 			continue
 		}
-		paths = append(paths, sources[i].path)
+		matched = append(matched, sources[i])
 	}
-	return paths, missing, nil
+	for _, repo := range sources {
+		if !slices.Contains(matched, repo) {
+			others = append(others, repo)
+		}
+	}
+	return matched, others, missing, nil
+}
+
+// checkTargetRepos returns the first repository a session on branch could not check out, and why.
+func checkTargetRepos(ctx context.Context, matched, others []projectRepo, branch string) (projectRepo, error) {
+	for _, repo := range others {
+		if err := sessionmove.CheckBranchFree(ctx, repo.path, branch); err != nil {
+			return repo, err
+		}
+	}
+	for _, repo := range matched {
+		if err := sessionmove.CheckImportBranch(ctx, repo.path, branch); err != nil {
+			return repo, err
+		}
+	}
+	return projectRepo{}, nil
 }
 
 // placeMovedRepos puts the session's branch at its commit in every repository of project, after checking that each one can take it.
 func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRecord, m MoveManifest) error {
 	wanted := s.movedRepos(ctx, m)
-	paths, missing, err := s.projectRepoPaths(ctx, project, wanted)
+	matched, others, missing, err := s.matchProjectRepos(ctx, project, wanted)
 	if err != nil {
 		return err
 	}
@@ -341,15 +362,20 @@ func (s *Service) placeMovedRepos(ctx context.Context, project domain.ProjectRec
 			"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": missing[0], "missing": missing,
 		})
 	}
-	if len(wanted) > 1 {
-		for i, repo := range wanted {
-			if err := sessionmove.CheckImportTip(ctx, paths[i], m.Branch, repo.want.Tip); err != nil {
+	for _, repo := range others {
+		if err := sessionmove.CheckBranchFree(ctx, repo.path, m.Branch); err != nil {
+			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
+		}
+	}
+	if len(matched) > 1 {
+		for i, repo := range matched {
+			if err := sessionmove.CheckImportTip(ctx, repo.path, m.Branch, wanted[i].want.Tip); err != nil {
 				return moveRepoError(repo.name, s.moveAPIError(ctx, err))
 			}
 		}
 	}
-	for i, repo := range wanted {
-		if err := sessionmove.ImportBranch(ctx, paths[i], m.Branch, repo.want.Tip); err != nil {
+	for i, repo := range matched {
+		if err := sessionmove.ImportBranch(ctx, repo.path, m.Branch, wanted[i].want.Tip); err != nil {
 			return moveRepoError(repo.name, s.moveAPIError(ctx, err))
 		}
 	}

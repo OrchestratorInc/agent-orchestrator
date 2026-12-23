@@ -592,7 +592,11 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 	if !rec.IsTerminated {
 		// The branch continues in AO Cloud. A worktree the archive keeps for
 		// files the move left here (an untracked .env) must not hold it.
-		for _, wt := range s.sessionWorktreePaths(ctx, rec) {
+		worktrees, err := s.sessionWorktreePaths(ctx, rec)
+		if err != nil {
+			return domain.Session{}, err
+		}
+		for _, wt := range worktrees {
 			if err := sessionmove.ReleaseBranch(ctx, wt); err != nil {
 				s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", id, "worktree", wt, "err", err)
 			}
@@ -887,7 +891,7 @@ func (s *Service) MoveTargets(ctx context.Context, repoKeys []string, branch str
 		if !project.ArchivedAt.IsZero() {
 			continue
 		}
-		paths, missing, err := s.projectRepoPaths(ctx, project, wanted)
+		matched, others, missing, err := s.matchProjectRepos(ctx, project, wanted)
 		if err != nil {
 			return nil, err
 		}
@@ -895,11 +899,8 @@ func (s *Service) MoveTargets(ctx context.Context, repoKeys []string, branch str
 			continue
 		}
 		target := MoveTarget{Project: project}
-		for _, path := range paths {
-			if err := sessionmove.CheckImportBranch(ctx, path, branch); err != nil {
-				target.Refusal = s.moveTargetRefusal(ctx, project, branch, err)
-				break
-			}
+		if repo, err := checkTargetRepos(ctx, matched, others, branch); err != nil {
+			errors.As(moveRepoError(repo.name, s.moveTargetRefusal(ctx, project, branch, err)), &target.Refusal)
 		}
 		out = append(out, target)
 	}

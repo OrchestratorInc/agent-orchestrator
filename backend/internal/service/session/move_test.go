@@ -1474,6 +1474,34 @@ func TestImportMoveNeedsEveryRepository(t *testing.T) {
 	refused(w.svc, "MOVE_BRANCH_DIVERGED")
 }
 
+// A new session checks out every repository of the project, so one the moved session never had can stop the move too.
+func TestImportMoveChecksTheProjectsOtherRepositories(t *testing.T) {
+	w := newWorkspaceMove(t)
+	w.git("session/api", "commit", "-q", "--allow-empty", "-m", "work")
+	out, err := w.svc.ExportMove(context.Background(), "ws-1", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac", Repositories: true})
+	if err != nil {
+		t.Fatalf("ExportMove: %v", err)
+	}
+	out.Manifest.Repos = slices.DeleteFunc(out.Manifest.Repos, func(repo MoveRepo) bool { return repo.Name == "docs" })
+	w.git("local/docs", "remote", "remove", "origin")
+	keys := []string{"github.com/acme/api", "github.com/acme/web"}
+	if targets, err := w.svc.MoveTargets(context.Background(), keys, "feat/move"); err != nil || len(targets) != 1 || targets[0].Refusal != nil {
+		t.Fatalf("MoveTargets = %+v, %v; want the project, whose docs has no origin", targets, err)
+	}
+	w.git("local/docs", "switch", "-q", "-c", "feat/move")
+	targets, err := w.svc.MoveTargets(context.Background(), keys, "feat/move")
+	if err != nil || len(targets) != 1 || targets[0].Refusal == nil || targets[0].Refusal.Code != "MOVE_BRANCH_CHECKED_OUT" || !strings.HasPrefix(targets[0].Refusal.Message, "docs: ") {
+		t.Fatalf("MoveTargets = %+v, %v; want a refusal that names docs", targets, err)
+	}
+	var refusal *apierr.Error
+	if _, err := w.svc.ImportMove(context.Background(), MoveImportInput{ProjectID: "ws", MoveID: "m-2", Manifest: out.Manifest, HandoffNote: "NOTE"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_BRANCH_CHECKED_OUT" || refusal.Details["repo"] != "docs" {
+		t.Fatalf("ImportMove err = %v, want MOVE_BRANCH_CHECKED_OUT in docs", err)
+	}
+	if got := w.git("local/api", "branch", "--list", "feat/move"); got != "" {
+		t.Fatalf("a refused import placed api's branch: %q", got)
+	}
+}
+
 // A repository the session did not change comes at its own commit, not at an old branch here or at a newer default branch.
 func TestImportMovePlacesUnchangedRepositories(t *testing.T) {
 	w := newWorkspaceMove(t)

@@ -62,14 +62,8 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
 		return errors.Errorf("branch %q: %w", branch, err)
 	}
-	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
-	if err != nil {
+	if err := CheckBranchFree(ctx, repo, branch); err != nil {
 		return err
-	}
-	for _, line := range strings.Split(list, "\n") {
-		if line == "branch "+ref {
-			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
-		}
 	}
 	local, ok := resolveRef(ctx, repo, ref)
 	if !ok {
@@ -87,6 +81,20 @@ func CheckImportBranch(ctx context.Context, repo, branch string) error {
 	}
 	if ahead != "0" {
 		return errors.Errorf("%w: %s", ErrLocalAhead, branch)
+	}
+	return nil
+}
+
+// CheckBranchFree refuses a branch checked out in one of repo's worktrees.
+func CheckBranchFree(ctx context.Context, repo, branch string) error {
+	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(list, "\n") {
+		if line == "branch refs/heads/"+branch {
+			return errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
+		}
 	}
 	return nil
 }
@@ -116,14 +124,8 @@ func checkPlace(ctx context.Context, repo, branch, tip string) (string, error) {
 	if _, err := runGit(ctx, repo, nil, nil, "check-ref-format", ref); err != nil {
 		return "", errors.Errorf("branch %q: %w", branch, err)
 	}
-	list, err := runGit(ctx, repo, nil, nil, "worktree", "list", "--porcelain")
-	if err != nil {
+	if err := CheckBranchFree(ctx, repo, branch); err != nil {
 		return "", err
-	}
-	for _, line := range strings.Split(list, "\n") {
-		if line == "branch "+ref {
-			return "", errors.Errorf("%w: %s", ErrBranchCheckedOut, branch)
-		}
 	}
 	cur, ok := resolveRef(ctx, repo, ref)
 	if !ok || cur == tip {
