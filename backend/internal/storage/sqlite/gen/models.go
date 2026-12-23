@@ -595,6 +595,38 @@ type OrchestratorDigestItem struct {
 	Detail      string
 }
 
+type OrchestratorFinding struct {
+	ID              string
+	ProjectID       string
+	Source          string
+	Fingerprint     string
+	Kinds           string
+	Title           string
+	Detail          string
+	Severity        string
+	URL             string
+	Action          string
+	Facts           string
+	Status          string
+	HeldReason      string
+	WorkerSessionID string
+	FirstSeenAt     time.Time
+	LastSeenAt      time.Time
+	TimesSeen       int64
+	ProposedAt      sql.NullTime
+	ClosedAt        sql.NullTime
+	ClosedBy        string
+	ClosedReason    string
+}
+
+type OrchestratorFindingKind struct {
+	ProjectID  string
+	Kind       string
+	Mode       string
+	Dismissals int64
+	ChangedAt  time.Time
+}
+
 type OrchestratorFollowUp struct {
 	ID                 string
 	ProjectID          string

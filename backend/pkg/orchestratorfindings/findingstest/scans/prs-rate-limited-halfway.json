@@ -1,0 +1,41 @@
+{
+ "scan": "prs",
+ "now": "2026-03-02T09:00:00Z",
+ "login": "ada",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanRepos",
+   "owner": "acme",
+   "body": {
+    "data": {
+     "r0": {
+      "nameWithOwner": "acme/web",
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "defaultBranchRef": {
+       "name": "main"
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanOpenPRs",
+   "owner": "acme",
+   "status": 403,
+   "headers": {
+    "X-RateLimit-Remaining": "0",
+    "X-RateLimit-Reset": "1772443800"
+   },
+   "body": {
+    "message": "API rate limit exceeded"
+   }
+  }
+ ]
+}

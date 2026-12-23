@@ -1,0 +1,75 @@
+{
+ "zone": "UTC",
+ "steps": [
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "fill": {
+    "status": "dismissed",
+    "count": 940
+   }
+  },
+  {
+   "at": "2026-03-02T09:00:00Z",
+   "fill": {
+    "status": "done",
+    "count": 60
+   }
+  },
+  {
+   "at": "2026-03-02T09:01:00Z",
+   "add": {
+    "kind": "docs.outdated",
+    "title": "The README is old",
+    "severity": "high"
+   }
+  },
+  {
+   "at": "2026-03-02T09:02:00Z",
+   "show": "prs:done-1"
+  },
+  {
+   "at": "2026-03-02T09:02:00Z",
+   "show": "prs:done-2"
+  },
+  {
+   "at": "2026-03-02T09:03:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "acme/web#1: merge conflict",
+      "severity": "low"
+     },
+     {
+      "key": "done-2",
+      "kinds": [
+       "pr.conflict"
+      ],
+      "title": "Seen again",
+      "severity": "low"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T09:04:00Z",
+   "show": "prs:done-2"
+  },
+  {
+   "at": "2026-03-02T09:04:00Z",
+   "show": "prs:done-3"
+  },
+  {
+   "at": "2026-03-02T09:04:00Z",
+   "show": "prs:dismissed-1"
+  },
+  {
+   "at": "2026-03-02T09:05:00Z",
+   "list": "open"
+  }
+ ]
+}

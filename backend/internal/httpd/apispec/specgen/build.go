@@ -30,6 +30,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorfindings"
 )
 
 // Build reflects the Go contract types and the operation registry below into
@@ -765,39 +766,55 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateFollowUpRequest":            "CreateFollowUpRequest",
 	"ControllersFollowUpResponse":                 "FollowUpResponse",
 	"ControllersListFollowUpsResponse":            "ListFollowUpsResponse",
-	"ControllersRoutineResponse":                  "RoutineResponse",
-	"ControllersListRoutinesResponse":             "ListRoutinesResponse",
-	"ControllersReportOutputResponse":             "ReportOutputResponse",
-	"ControllersReportResponse":                   "ReportResponse",
-	"ControllersListReportsResponse":              "ListReportsResponse",
-	"ControllersClearNotificationsResponse":       "ClearNotificationsResponse",
-	"ControllersUsageHookMetadata":                "UsageHookMetadata",
-	"ControllersListUsageSessionsQuery":           "ListUsageSessionsQuery",
-	"ControllersUsageLimitHistoryRequest":         "UsageLimitHistoryRequest",
-	"ControllersUsagePriceOverride":               "UsagePriceOverride",
-	"ControllersUsagePricesRequest":               "UsagePricesRequest",
-	"ControllersUsagePricesResponse":              "UsagePricesResponse",
-	"ControllersUsageLimitHistoryResponse":        "UsageLimitHistoryResponse",
-	"ControllersUsageLimitWindowsQuery":           "UsageLimitWindowsQuery",
-	"ControllersUsageLimitWindowsResponse":        "UsageLimitWindowsResponse",
-	"DomainUsageLimitLogin":                       "UsageLimitLogin",
-	"DomainUsageLimitSpan":                        "UsageLimitSpan",
-	"DomainUsageLimitPoint":                       "UsageLimitPoint",
-	"ControllersUsageReportQuery":                 "UsageReportQuery",
-	"ControllersUsageReportResponse":              "UsageReportResponse",
-	"ControllersUsageReportRowResponse":           "UsageReportRowResponse",
-	"ControllersUsageReportSessionResponse":       "UsageReportSessionResponse",
-	"ControllersEstimatedCostResponse":            "EstimatedCostResponse",
-	"ControllersCompactSessionUsageResponse":      "CompactSessionUsageResponse",
-	"ControllersListSessionMemoryResponse":        "ListSessionMemoryResponse",
-	"ControllersSessionMemoryResponse":            "SessionMemoryResponse",
-	"ControllersSessionMemoryProcessResponse":     "SessionMemoryProcessResponse",
-	"ControllersSystemMemoryResponse":             "SystemMemoryResponse",
-	"ControllersAppMemoryResponse":                "AppMemoryResponse",
-	"ControllersMemoryPressureResponse":           "MemoryPressureResponse",
-	"ControllersSessionActivityResponse":          "SessionActivityResponse",
-	"ControllersSessionStepResponse":              "SessionStepResponse",
-	"ControllersListCompactSessionUsageResponse":  "ListCompactSessionUsageResponse",
+	// pkg/orchestratorfindings
+	"OrchestratorfindingsFinding":                "Finding",
+	"OrchestratorfindingsList":                   "FindingList",
+	"OrchestratorfindingsHeldGroup":              "HeldFindings",
+	"OrchestratorfindingsAddRequest":             "AddFindingRequest",
+	"OrchestratorfindingsAcceptRequest":          "AcceptFindingRequest",
+	"OrchestratorfindingsCloseRequest":           "CloseFindingRequest",
+	"OrchestratorfindingsDismissal":              "FindingDismissal",
+	"OrchestratorfindingsKindRequest":            "SetFindingKindRequest",
+	"OrchestratorfindingsKindStatus":             "FindingKind",
+	"OrchestratorfindingsKindList":               "FindingKindList",
+	"OrchestratorfindingsScanRequest":            "ScanRequest",
+	"OrchestratorfindingsScanReport":             "ScanReport",
+	"OrchestratorfindingsScanFinding":            "ScanFinding",
+	"OrchestratorfindingsScanRecorded":           "ScanRecorded",
+	"OrchestratorfindingsGap":                    "ScanGap",
+	"ControllersRoutineResponse":                 "RoutineResponse",
+	"ControllersListRoutinesResponse":            "ListRoutinesResponse",
+	"ControllersReportOutputResponse":            "ReportOutputResponse",
+	"ControllersReportResponse":                  "ReportResponse",
+	"ControllersListReportsResponse":             "ListReportsResponse",
+	"ControllersClearNotificationsResponse":      "ClearNotificationsResponse",
+	"ControllersUsageHookMetadata":               "UsageHookMetadata",
+	"ControllersListUsageSessionsQuery":          "ListUsageSessionsQuery",
+	"ControllersUsageLimitHistoryRequest":        "UsageLimitHistoryRequest",
+	"ControllersUsagePriceOverride":              "UsagePriceOverride",
+	"ControllersUsagePricesRequest":              "UsagePricesRequest",
+	"ControllersUsagePricesResponse":             "UsagePricesResponse",
+	"ControllersUsageLimitHistoryResponse":       "UsageLimitHistoryResponse",
+	"ControllersUsageLimitWindowsQuery":          "UsageLimitWindowsQuery",
+	"ControllersUsageLimitWindowsResponse":       "UsageLimitWindowsResponse",
+	"DomainUsageLimitLogin":                      "UsageLimitLogin",
+	"DomainUsageLimitSpan":                       "UsageLimitSpan",
+	"DomainUsageLimitPoint":                      "UsageLimitPoint",
+	"ControllersUsageReportQuery":                "UsageReportQuery",
+	"ControllersUsageReportResponse":             "UsageReportResponse",
+	"ControllersUsageReportRowResponse":          "UsageReportRowResponse",
+	"ControllersUsageReportSessionResponse":      "UsageReportSessionResponse",
+	"ControllersEstimatedCostResponse":           "EstimatedCostResponse",
+	"ControllersCompactSessionUsageResponse":     "CompactSessionUsageResponse",
+	"ControllersListSessionMemoryResponse":       "ListSessionMemoryResponse",
+	"ControllersSessionMemoryResponse":           "SessionMemoryResponse",
+	"ControllersSessionMemoryProcessResponse":    "SessionMemoryProcessResponse",
+	"ControllersSystemMemoryResponse":            "SystemMemoryResponse",
+	"ControllersAppMemoryResponse":               "AppMemoryResponse",
+	"ControllersMemoryPressureResponse":          "MemoryPressureResponse",
+	"ControllersSessionActivityResponse":         "SessionActivityResponse",
+	"ControllersSessionStepResponse":             "SessionStepResponse",
+	"ControllersListCompactSessionUsageResponse": "ListCompactSessionUsageResponse",
 	// httpd/controllers — standalone shell terminal wire envelopes
 	"ControllersShellTerminalHandleIDParam":            "ShellTerminalHandleIDParam",
 	"ControllersOpenShellTerminalRequest":              "OpenShellTerminalRequest",
@@ -1149,6 +1166,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, followUpOperations()...)
+	ops = append(ops, findingOperations()...)
 	ops = append(ops, routineOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
@@ -1402,6 +1420,34 @@ func reportOperations() []operation {
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
 	}}
+}
+
+func findingOperations() []operation {
+	finding := func(method, path, id, summary string, params []any, body, ok any, extra ...int) operation {
+		op := operation{method: method, path: "/api/v1/projects/{id}" + path, id: id, tag: "projects", summary: summary,
+			pathParams: append([]any{controllers.ProjectIDParam{}}, params...), reqBody: body, resps: []respUnit{{http.StatusOK, ok}}}
+		for _, status := range append(extra, http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError, http.StatusNotImplemented) {
+			op.resps = append(op.resps, respUnit{status, envelope.APIError{}})
+		}
+		return op
+	}
+	one := []any{controllers.FindingIDParam{}}
+	return []operation{
+		finding(http.MethodGet, "/findings", "listFindings", "List the findings of a project's inbox (V2)", []any{controllers.ListFindingsQuery{}}, nil, orchestratorfindings.List{}),
+		finding(http.MethodPost, "/findings", "addFinding", "Record a finding (V2)", nil, orchestratorfindings.AddRequest{}, orchestratorfindings.Finding{}),
+		finding(http.MethodGet, "/findings/{findingId}", "getFinding", "Read a finding (V2)", one, nil, orchestratorfindings.Finding{}),
+		finding(http.MethodPost, "/findings/{findingId}/accept", "acceptFinding", "Record that a worker started on a finding (V2)", one,
+			orchestratorfindings.AcceptRequest{}, orchestratorfindings.Finding{}, http.StatusForbidden, http.StatusConflict),
+		finding(http.MethodPost, "/findings/{findingId}/dismiss", "dismissFinding", "Record that the user turned a finding down (V2)", one,
+			orchestratorfindings.CloseRequest{}, orchestratorfindings.Dismissal{}, http.StatusForbidden, http.StatusConflict),
+		finding(http.MethodPost, "/findings/{findingId}/done", "finishFinding", "Close a finding that was fixed (V2)", one,
+			orchestratorfindings.CloseRequest{}, orchestratorfindings.Finding{}, http.StatusForbidden, http.StatusConflict),
+		finding(http.MethodGet, "/finding-kinds", "listFindingKinds", "List the kinds of findings a project has seen (V2)", nil, nil, orchestratorfindings.KindList{}),
+		finding(http.MethodPost, "/finding-kinds/{kind}", "setFindingKind", "Propose a kind of finding, or only observe it (V2)", []any{controllers.FindingKindParam{}},
+			orchestratorfindings.KindRequest{}, orchestratorfindings.KindStatus{}, http.StatusForbidden),
+		finding(http.MethodPost, "/scans/{scan}", "runScan", "Look for work the project needs, without changing anything outside the inbox (V2)", []any{controllers.ScanNameParam{}},
+			orchestratorfindings.ScanRequest{}, orchestratorfindings.ScanReport{}, http.StatusTooManyRequests, http.StatusServiceUnavailable),
+	}
 }
 
 func routineOperations() []operation {

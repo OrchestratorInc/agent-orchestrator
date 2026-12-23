@@ -94,7 +94,8 @@ Reviewing and finishing:
 {{else}}- `ao review trigger|ls <id>` - review a worker's PR, or see the verdict.
 {{end}}- `ao follow-up in|watch|list|cancel` - have Orchestrator wake you later.
 - `ao orchestrator routine add|list|remove|pause|resume` - scheduled work.
-- `ao orchestrator pause|unpause|set-config {{.ID}}` - your settings and rules.
+{{if .Tools}}- `ao scan prs`, `ao finding list` - find problems; offer one.
+{{end}}- `ao orchestrator pause|unpause|set-config {{.ID}}` - your settings and rules.
 
 Using the ao CLI, below, says where the full list and the guides (`commands/<name>.md`) are. Read the guide before using a command or flag this prompt doesn't spell out, or run `ao <command> --help`.
 

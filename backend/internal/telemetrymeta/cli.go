@@ -60,9 +60,13 @@ func CLIActorType(actorType, commandPath string) string {
 	if _, ok := legacyActorlessUserCLICommands[normalized]; ok {
 		return "user"
 	}
+	if normalized == "ao scan" || strings.HasPrefix(normalized, "ao scan ") {
+		return "agent"
+	}
 	switch normalized {
 	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao artifact share", "ao artifact unshare", "ao artifact shares", "ao cloud advise", "ao cloud suggest",
 		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
+		"ao finding", "ao finding add", "ao finding list", "ao finding show", "ao finding accept", "ao finding dismiss", "ao finding done", "ao finding kinds",
 		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
 		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
 		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules":

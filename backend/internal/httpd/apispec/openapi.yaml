@@ -8009,6 +8009,478 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/finding-kinds:
+    get:
+      operationId: listFindingKinds
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingKindList'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the kinds of findings a project has seen (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/finding-kinds/{kind}:
+    post:
+      operationId: setFindingKind
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Kind of finding, such as pr.conflict.
+        in: path
+        name: kind
+        required: true
+        schema:
+          description: Kind of finding, such as pr.conflict.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetFindingKindRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingKind'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Propose a kind of finding, or only observe it (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/findings:
+    get:
+      operationId: listFindings
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: open (default), held, accepted, dismissed, done or all.
+        in: query
+        name: status
+        schema:
+          description: open (default), held, accepted, dismissed, done or all.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingList'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the findings of a project's inbox (V2)
+      tags:
+      - projects
+    post:
+      operationId: addFinding
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddFindingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record a finding (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/findings/{findingId}:
+    get:
+      operationId: getFinding
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Finding identifier.
+        in: path
+        name: findingId
+        required: true
+        schema:
+          description: Finding identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a finding (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/findings/{findingId}/accept:
+    post:
+      operationId: acceptFinding
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Finding identifier.
+        in: path
+        name: findingId
+        required: true
+        schema:
+          description: Finding identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptFindingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record that a worker started on a finding (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/findings/{findingId}/dismiss:
+    post:
+      operationId: dismissFinding
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Finding identifier.
+        in: path
+        name: findingId
+        required: true
+        schema:
+          description: Finding identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseFindingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingDismissal'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record that the user turned a finding down (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/findings/{findingId}/done:
+    post:
+      operationId: finishFinding
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Finding identifier.
+        in: path
+        name: findingId
+        required: true
+        schema:
+          description: Finding identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseFindingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Finding'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Close a finding that was fixed (V2)
+      tags:
+      - projects
   /api/v1/projects/{id}/identity:
     patch:
       operationId: setOrchestratorIdentity
@@ -8606,6 +9078,77 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Pause or resume one of a project's orchestrator routines (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/scans/{scan}:
+    post:
+      operationId: runScan
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Name of the scan, such as prs.
+        in: path
+        name: scan
+        required: true
+        schema:
+          description: Name of the scan, such as prs.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScanRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanReport'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Look for work the project needs, without changing anything outside
+        the inbox (V2)
       tags:
       - projects
   /api/v1/projects/{id}/tasks/prepare:
@@ -23824,6 +24367,13 @@ components:
       - code
       - message
       type: object
+    AcceptFindingRequest:
+      properties:
+        workerId:
+          type: string
+      required:
+      - workerId
+      type: object
     AccessActionDetailResponse:
       properties:
         allowed:
@@ -24069,6 +24619,31 @@ components:
       required:
       - canvas
       - comment
+      type: object
+    AddFindingRequest:
+      properties:
+        action:
+          type: string
+        detail:
+          type: string
+        key:
+          description: Stable name of the problem, by default its kind with its link
+            or title. The same key is the same finding.
+          type: string
+        kind:
+          description: Kind of problem, such as docs.outdated.
+          type: string
+        severity:
+          description: critical, high, medium or low.
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+      required:
+      - kind
+      - title
+      - severity
       type: object
     AddPRToStackRequest:
       properties:
@@ -26739,6 +27314,11 @@ components:
       required:
       - remoteUrl
       - destinationParent
+      type: object
+    CloseFindingRequest:
+      properties:
+        reason:
+          type: string
       type: object
     CloseSessionDeviceRequest:
       properties:
@@ -31924,6 +32504,227 @@ components:
       - path
       - gitRepo
       type: object
+    Finding:
+      properties:
+        action:
+          description: What to do about it.
+          type: string
+        closedAt:
+          description: The last time it was dismissed or done, also after it came
+            back.
+          format: date-time
+          type: string
+        closedBy:
+          type: string
+        closedReason:
+          type: string
+        detail:
+          type: string
+        facts:
+          description: Names of the evidence. A dismissed finding comes back when
+            a new one appears.
+          items:
+            type: string
+          type: array
+        firstSeenAt:
+          format: date-time
+          type: string
+        heldReason:
+          description: daily_limit, open_limit or observed.
+          type: string
+        id:
+          type: string
+        key:
+          description: Names the problem. Source and key together are the finding's
+            fingerprint.
+          type: string
+        kinds:
+          description: Kinds of problem, such as pr.conflict, the most important first.
+          items:
+            type: string
+          type: array
+        lastSeenAt:
+          format: date-time
+          type: string
+        proposedAt:
+          format: date-time
+          type: string
+        severity:
+          description: critical, high, medium or low.
+          type: string
+        source:
+          description: Name of the scan that found it, or orchestrator.
+          type: string
+        status:
+          description: open, held, accepted, dismissed or done.
+          type: string
+        timesSeen:
+          type: integer
+        title:
+          type: string
+        url:
+          description: Link to the evidence.
+          type: string
+        workerId:
+          description: Session that works on it.
+          type: string
+      required:
+      - id
+      - source
+      - key
+      - kinds
+      - title
+      - severity
+      - status
+      - firstSeenAt
+      - lastSeenAt
+      - timesSeen
+      type: object
+    FindingDismissal:
+      properties:
+        action:
+          description: What to do about it.
+          type: string
+        closedAt:
+          description: The last time it was dismissed or done, also after it came
+            back.
+          format: date-time
+          type: string
+        closedBy:
+          type: string
+        closedReason:
+          type: string
+        detail:
+          type: string
+        facts:
+          description: Names of the evidence. A dismissed finding comes back when
+            a new one appears.
+          items:
+            type: string
+          type: array
+        firstSeenAt:
+          format: date-time
+          type: string
+        heldReason:
+          description: daily_limit, open_limit or observed.
+          type: string
+        id:
+          type: string
+        key:
+          description: Names the problem. Source and key together are the finding's
+            fingerprint.
+          type: string
+        kinds:
+          description: Kinds of problem, such as pr.conflict, the most important first.
+          items:
+            type: string
+          type: array
+        lastSeenAt:
+          format: date-time
+          type: string
+        nowObserved:
+          description: Kind that this dismissal stopped from being proposed.
+          type: string
+        proposedAt:
+          format: date-time
+          type: string
+        severity:
+          description: critical, high, medium or low.
+          type: string
+        source:
+          description: Name of the scan that found it, or orchestrator.
+          type: string
+        status:
+          description: open, held, accepted, dismissed or done.
+          type: string
+        timesSeen:
+          type: integer
+        title:
+          type: string
+        url:
+          description: Link to the evidence.
+          type: string
+        workerId:
+          description: Session that works on it.
+          type: string
+      required:
+      - id
+      - source
+      - key
+      - kinds
+      - title
+      - severity
+      - status
+      - firstSeenAt
+      - lastSeenAt
+      - timesSeen
+      type: object
+    FindingKind:
+      properties:
+        changedAt:
+          format: date-time
+          type: string
+        counts:
+          additionalProperties:
+            type: integer
+          description: Findings by status.
+          type:
+          - object
+          - "null"
+        dismissals:
+          description: Since it was last set to be proposed.
+          type: integer
+        kind:
+          type: string
+        mode:
+          description: propose or observe.
+          type: string
+      required:
+      - kind
+      - mode
+      - dismissals
+      - counts
+      type: object
+    FindingKindList:
+      properties:
+        kinds:
+          items:
+            $ref: '#/components/schemas/FindingKind'
+          type: array
+      required:
+      - kinds
+      type: object
+    FindingList:
+      properties:
+        counts:
+          additionalProperties:
+            type: integer
+          description: Findings by status.
+          type:
+          - object
+          - "null"
+        findings:
+          items:
+            $ref: '#/components/schemas/Finding'
+          type: array
+        held:
+          items:
+            $ref: '#/components/schemas/HeldFindings'
+          type: array
+        maxNewPerDay:
+          type: integer
+        maxOpen:
+          type: integer
+        newToday:
+          type: integer
+      required:
+      - findings
+      - held
+      - counts
+      - newToday
+      - maxOpen
+      - maxNewPerDay
+      type: object
     FinishAgentMCPSignInRequest:
       properties:
         address:
@@ -32203,6 +33004,21 @@ components:
           - auto
           - bypass-permissions
           type: string
+      type: object
+    HeldFindings:
+      properties:
+        count:
+          type: integer
+        reason:
+          description: daily_limit, open_limit or observed.
+          type: string
+        worst:
+          description: Highest severity among them.
+          type: string
+      required:
+      - reason
+      - count
+      - worst
       type: object
     HostMoveResponse:
       properties:
@@ -36139,6 +36955,120 @@ components:
       - path
       - name
       type: object
+    ScanFinding:
+      properties:
+        action:
+          description: What to do about it.
+          type: string
+        detail:
+          type: string
+        facts:
+          description: Names of the evidence. A dismissed finding comes back when
+            a new one appears.
+          items:
+            type: string
+          type: array
+        heldReason:
+          type: string
+        id:
+          type: string
+        key:
+          description: Names the problem. Source and key together are the finding's
+            fingerprint.
+          type: string
+        kinds:
+          description: Kinds of problem, such as pr.conflict, the most important first.
+          items:
+            type: string
+          type: array
+        severity:
+          description: critical, high, medium or low.
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        url:
+          description: Link to the evidence.
+          type: string
+      required:
+      - key
+      - kinds
+      - title
+      - severity
+      type: object
+    ScanGap:
+      properties:
+        keyPrefix:
+          description: Start of the keys it covers. Empty for the whole scan.
+          type: string
+        why:
+          description: What was not read, in one sentence.
+          type: string
+      required:
+      - why
+      type: object
+    ScanRecorded:
+      properties:
+        closed:
+          description: Findings the scan no longer sees.
+          type: integer
+        new:
+          type: integer
+        returned:
+          description: Done or dismissed findings that are back.
+          type: integer
+      required:
+      - new
+      - returned
+      - closed
+      type: object
+    ScanReport:
+      properties:
+        at:
+          description: When the scan started.
+          format: date-time
+          type: string
+        complete:
+          description: False when something could not be read; gaps say what.
+          type: boolean
+        findings:
+          description: The worst first.
+          items:
+            $ref: '#/components/schemas/ScanFinding'
+          type: array
+        gaps:
+          items:
+            $ref: '#/components/schemas/ScanGap'
+          type: array
+        recorded:
+          $ref: '#/components/schemas/ScanRecorded'
+        repos:
+          items:
+            type: string
+          type: array
+        scan:
+          type: string
+        skipped:
+          description: Repositories the scan is not for, and why.
+          items:
+            type: string
+          type: array
+      required:
+      - scan
+      - at
+      - repos
+      - skipped
+      - findings
+      - complete
+      - gaps
+      type: object
+    ScanRequest:
+      properties:
+        record:
+          description: Put what it finds in the project's inbox.
+          type: boolean
+      type: object
     SendConversationMessageRequest:
       properties:
         attachments:
@@ -38041,6 +38971,14 @@ components:
           type: string
       required:
       - title
+      type: object
+    SetFindingKindRequest:
+      properties:
+        mode:
+          description: propose or observe.
+          type: string
+      required:
+      - mode
       type: object
     SetOrchestratorIdentityInput:
       properties:

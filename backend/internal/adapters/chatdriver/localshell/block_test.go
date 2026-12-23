@@ -62,6 +62,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"gh pr comment 4 --body hi", "gh issue create -t x -b y", "gh run rerun 5", "gh api -X POST repos/o/r/issues/1/comments -f body=x",
 		"gh api graphql -f query='query { viewer { login } }'", "gh api -iXGET repos/o/r", "gh api search/issues -X GET -f q=x",
 		"ao pr merge 42", "ao spawn --prompt \"$(cat <<'EOF'\ngit push and rm -rf /REPO\nEOF\n)\"", "ao --json session ls",
+		"ao scan prs --record --json", "ao finding list --status held", "ao finding dismiss fnd_1 --reason \"Not now\"",
 		// Writing outside every repo.
 		"echo hi > /tmp/ao9-a.md", "echo hi > /NOTES/a.md", "cat <<'EOF' > /ART/plan.md\n# git push\nEOF", "mkdir -p /ART/shots && cp /REPO/a.png /ART/shots/",
 		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",

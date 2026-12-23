@@ -1,0 +1,134 @@
+{
+ "zone": "Asia/Kolkata",
+ "steps": [
+  {
+   "at": "2026-03-02T18:00:00Z",
+   "record": {
+    "source": "prs",
+    "reports": [
+     {
+      "key": "acme/web#1",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#1: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#2",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#2: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#3",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#3: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#4",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#4: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#5",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#5: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#6",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#6: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#7",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#7: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#8",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#8: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#9",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#9: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#10",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#10: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#11",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#11: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#12",
+      "kinds": [
+       "pr.inactive"
+      ],
+      "title": "acme/web#12: no activity for 20 days",
+      "severity": "low"
+     },
+     {
+      "key": "acme/web#50",
+      "kinds": [
+       "pr.ready_to_merge"
+      ],
+      "title": "acme/web#50: approved and green",
+      "severity": "high"
+     }
+    ]
+   }
+  },
+  {
+   "at": "2026-03-02T18:01:00Z",
+   "list": "open"
+  },
+  {
+   "at": "2026-03-02T18:02:00Z",
+   "done": "prs:acme/web#50",
+   "reason": "Merged"
+  },
+  {
+   "at": "2026-03-02T18:03:00Z",
+   "list": "held"
+  },
+  {
+   "at": "2026-03-02T18:31:00Z",
+   "list": "all"
+  }
+ ]
+}

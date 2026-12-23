@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/prwatch"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/finding"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -85,11 +86,23 @@ type prWatchWiring struct {
 }
 
 func newGitHubSCMProvider(logger *slog.Logger) (*scmgithub.Provider, error) {
+	return scmgithub.NewProvider(gitHubProviderOptions(logger))
+}
+
+func gitHubProviderOptions(logger *slog.Logger) scmgithub.ProviderOptions {
 	tokens := scmgithub.FallbackTokenSource{
 		scmgithub.EnvTokenSource{EnvVars: []string{"AO_GITHUB_TOKEN"}},
 		&scmgithub.GHTokenSource{},
 	}
-	return scmgithub.NewProvider(scmgithub.ProviderOptions{Token: tokens, SkipTokenPreflight: true, Logger: logger})
+	return scmgithub.ProviderOptions{Token: tokens, SkipTokenPreflight: true, Logger: logger}
+}
+
+func newFindingService(store *sqlite.Store, mode func(context.Context) domain.OrchestratorMode, logger *slog.Logger) (*finding.Service, error) {
+	reader, err := scmgithub.NewScanReader(gitHubProviderOptions(logger))
+	if err != nil {
+		return nil, errors.Errorf("open the GitHub reader of scans: %w", err)
+	}
+	return finding.New(finding.Deps{Store: store, Mode: mode, GitHub: reader, ParseGitHub: (&scmgithub.Provider{}).ParseRepository, Logger: logger}), nil
 }
 
 // newGitHubRepoResolver returns the resolver that follows github.com repository
