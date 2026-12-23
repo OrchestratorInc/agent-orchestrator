@@ -58,7 +58,7 @@ describe("cloud orchestrators", () => {
 		expect(cloudEnsureChatResult({ state: "failed", reason: "No chat", reasonCode: "chat_unsupported" })).toEqual({ state: "failed", reason: "No chat", reasonCode: "chat_unsupported" });
 	});
 
-	it("keeps every repo of an orchestrator in one GitHub account", async () => {
+	it("adds repos from every GitHub account the app is installed on to one orchestrator", async () => {
 		expect(cloudRepoAccount(["https://github.com/Acme/api", "https://github.com/other/lib"])).toBe("acme");
 		expect(cloudRepoAccount([])).toBeUndefined();
 		const granted = [
@@ -67,15 +67,16 @@ describe("cloud orchestrators", () => {
 			cloudRepoChoice({ githubRepositoryId: "3", name: "lib", fullName: "other/lib", htmlUrl: "https://github.com/other/lib", defaultBranch: "main", visibility: "public", isPrivate: false, isArchived: false, access: "", grantedAt: "" }),
 		];
 		const onAdd = vi.fn(async () => undefined);
-		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} account="acme" onAdd={onAdd} onGiveAccess={() => undefined} />);
-		// acme/api is already the bot's; other/lib is another account's.
+		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} onAdd={onAdd} onGiveAccess={() => undefined} />);
 		expect(screen.queryByText("acme/api")).toBeNull();
 		const boxes = screen.getAllByRole("checkbox");
 		expect(boxes).toHaveLength(2);
-		expect(boxes[1]).toBeDisabled();
-		await userEvent.click(boxes[0]);
+		for (const box of boxes) {
+			expect(box).toBeEnabled();
+			await userEvent.click(box);
+		}
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
-		expect(onAdd).toHaveBeenCalledWith(["https://github.com/acme/web"]);
+		expect(onAdd).toHaveBeenCalledWith(["https://github.com/acme/web", "https://github.com/other/lib"]);
 	});
 
 	it("calls the control plane's orchestrator routes", async () => {

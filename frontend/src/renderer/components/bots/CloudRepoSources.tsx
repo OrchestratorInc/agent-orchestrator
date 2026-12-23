@@ -23,7 +23,6 @@ import {
 } from "../../lib/cloud-folder-upload";
 import { canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository } from "../../lib/cloud-project-repos";
 import { suffixedName } from "../../lib/repo-add";
-import { cn } from "../../lib/utils";
 import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
 import { GitHubIcon } from "../GitHubIcon";
 import { Badge } from "../ui/badge";
@@ -52,7 +51,7 @@ export function cloudRepoChoice(repo: CloudCpGitHubAppRepository): CloudRepoChoi
 	return { url: canonicalGitHubUrl(repo.fullName), fullName: repo.fullName, owner: repositoryOwner(repo.fullName), isPrivate: repo.isPrivate };
 }
 
-/** The GitHub account every repo of the bot comes through: its first repo's, if it has one. */
+/** The GitHub account of the bot's first repo, if it has one: where a new upload goes unless the user picks another. */
 export function cloudRepoAccount(urls: readonly string[]): string | undefined {
 	for (const url of urls) {
 		const fullName = gitHubFullNameFromRemote(url);
@@ -153,7 +152,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 		path,
 		info,
 		name: freeRepositoryName(path),
-		owner: account ?? (accounts.length === 1 ? accounts[0] : ""),
+		owner: accounts.find((login) => login.toLowerCase() === account) ?? (accounts.length === 1 ? accounts[0]! : ""),
 	});
 
 	const openFolder = async () => {
@@ -261,8 +260,7 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 			</div>
 		);
 	} else if (step?.kind === "review") {
-		const ownerChoices = account ? [account] : accounts;
-		// The first repo to join settles the account, which a card opened before it could not know.
+		const ownerChoices = accounts;
 		const owner = step.owner || (ownerChoices.length === 1 ? ownerChoices[0]! : "");
 		const nameInvalid = !isValidGitHubRepositoryName(step.name.trim());
 		element = (
@@ -350,7 +348,6 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 
 	return {
 		granted,
-		account,
 		/** Asks to authorize GitHub again, while a connected account's authorization has ended. */
 		authorization,
 		/** No connected account works: `authorization` stands in for picking repositories until one does. */
@@ -368,16 +365,14 @@ export function useCloudRepoSources({ cloudOrgId, enabled, existing, onRepos, pr
 }
 
 /**
- * Picks granted repositories to add, grouped by GitHub account: once the bot
- * has one, only that account's can join (every repo of an orchestrator comes
- * through one GitHub App installation).
+ * Picks granted repositories to add, grouped by GitHub account. Repositories
+ * from every account the GitHub App is installed on can join the same bot.
  */
-export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, account, authorization, needsAuthorization, onAdd, onGiveAccess }: {
+export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, authorization, needsAuthorization, onAdd, onGiveAccess }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	granted: readonly CloudRepoChoice[];
 	existing: readonly string[];
-	account?: string;
 	authorization?: ReactNode;
 	/** Shows only `authorization`, with nothing to pick, until a connected account works. */
 	needsAuthorization?: boolean;
@@ -389,7 +384,6 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	const [picked, setPicked] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	const pickedAccount = account ?? cloudRepoAccount(picked);
 	const shown = granted.filter((repo) =>
 		!existing.some((url) => sameRepository(url, repo.url)) && repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
 	const owners = [...new Set(shown.map((repo) => repo.owner))];
@@ -429,21 +423,19 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 				<div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
 					{owners.length === 0 ? <p className="px-1 py-2 text-sm text-muted-foreground">{t("projectBots.cloudRepos.noneLeft")}</p> : null}
 					{owners.map((owner) => {
-						const otherAccount = Boolean(pickedAccount) && owner.toLowerCase() !== pickedAccount;
 						return (
 							<div key={owner} className="flex flex-col">
 								<p className="flex items-center gap-1.5 px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground">
 									<GitHubIcon className="size-icon-xs" />
 									{owner}
-									{otherAccount ? <span className="font-normal">{t("projectBots.cloudRepos.otherAccount")}</span> : null}
 								</p>
 								{shown.filter((repo) => repo.owner === owner).map((repo) => {
 									const on = picked.includes(repo.url);
 									return (
-										<label key={repo.url} className={cn("flex min-h-9 items-center gap-3 rounded-md px-2 text-sm text-foreground hover:bg-interactive-hover", otherAccount && "pointer-events-none opacity-50")}>
+										<label key={repo.url} className="flex min-h-9 items-center gap-3 rounded-md px-2 text-sm text-foreground hover:bg-interactive-hover">
 											<Checkbox
 												checked={on}
-												disabled={otherAccount || busy}
+												disabled={busy}
 												onCheckedChange={(checked) => setPicked((current) => (checked ? [...current, repo.url] : current.filter((url) => url !== repo.url)))}
 											/>
 											<span className="min-w-0 flex-1 truncate">{repo.fullName}</span>
@@ -519,7 +511,6 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 				onOpenChange={setPickerOpen}
 				granted={sources.granted}
 				existing={existing}
-				account={sources.account}
 				authorization={sources.authorization}
 				needsAuthorization={sources.needsAuthorization}
 				onAdd={(urls) => saveRepos([...existing, ...urls])}

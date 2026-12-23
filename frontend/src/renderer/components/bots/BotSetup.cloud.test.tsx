@@ -31,7 +31,6 @@ const bot = { id: "b1", name: "Nova", color: "red", objective: "", repos: [] } a
 const repo = (fullName: string) => ({ url: `https://github.com/${fullName}`, fullName, owner: fullName.split("/")[0]!, isPrivate: true });
 const connected = (extra: Record<string, unknown> = {}) => ({
 	granted: [repo("acme/api"), repo("acme/web")],
-	account: undefined,
 	connected: true,
 	connecting: false,
 	connect: vi.fn(),

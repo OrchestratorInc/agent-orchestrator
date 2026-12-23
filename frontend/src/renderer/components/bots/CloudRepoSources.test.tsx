@@ -197,6 +197,15 @@ describe("a connection whose GitHub authorization ended", () => {
 		expect(screen.getByText(connectError)).toBeInTheDocument();
 	});
 
+	it("uploads a folder to any account the app is installed on, starting with the bot's first repo's", async () => {
+		installations = [{ accountLogin: "personal" }, { accountLogin: "Acme" }];
+		render(<Sources existing={["https://github.com/acme/api"]} />);
+		await userEvent.click(screen.getByRole("button", { name: "Open folder" }));
+		const owner = await screen.findByRole("combobox", { name: "Owner" });
+		expect(owner).toBeEnabled();
+		expect(owner).toHaveTextContent("Acme");
+	});
+
 	it("asks for nothing while every authorization holds", () => {
 		installations = [{ accountLogin: "acme" }, { accountLogin: "personal" }];
 		render(<Sources />);

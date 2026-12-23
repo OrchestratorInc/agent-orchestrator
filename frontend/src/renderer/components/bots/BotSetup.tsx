@@ -33,11 +33,10 @@ import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
 import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
-import { type CloudRepoSources, cloudRepoAccount, useCloudRepoSources } from "./CloudRepoSources";
+import { type CloudRepoSources, useCloudRepoSources } from "./CloudRepoSources";
 import { RepoMultiPicker } from "./RepoMultiPicker";
 import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
-import { gitHubFullNameFromRemote, repositoryOwner } from "../../lib/cloud-folder-upload";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 /** A question, open or answered, as a card in the bot's message. */
@@ -599,14 +598,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
 	};
-	// Every repo of a cloud orchestrator comes through one GitHub account: the first picked one's.
-	const cloudAccount = cloud ? cloudRepoAccount(picked) : undefined;
-	const otherAccount = (path: string) => {
-		const fullName = gitHubFullNameFromRemote(path);
-		return Boolean(cloudAccount && fullName && repositoryOwner(fullName).toLowerCase() !== cloudAccount);
-	};
-	const blockedOf = (path: string) => blocked[path] ?? (otherAccount(path) ? t("projectBots.cloudRepos.otherAccountWarning", { account: cloudAccount }) : undefined);
-	const pickedBlocked = picked.some((path) => blockedOf(path));
+	const pickedBlocked = picked.some((path) => blocked[path]);
 	const adding = useBotRepoAdding({ onAdd: addRepo, onAddFolders: addRepos, existingPaths: picked });
 	const cloning = useChatClone({ bot, onCloned: addRepo });
 
@@ -639,7 +631,6 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 					}
 					repos={sources.granted}
 					picked={picked}
-					account={cloudAccount}
 					onToggle={(url, on) => setPicked((current) => (on ? [...current, url] : current.filter((item) => !sameRepository(item, url))))}
 				/>
 			);
@@ -650,7 +641,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			title: repo.path,
 			badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
 			checked: picked.includes(repo.path),
-			warning: picked.includes(repo.path) ? blockedOf(repo.path) : undefined,
+			warning: picked.includes(repo.path) ? blocked[repo.path] : undefined,
 			onChoose: () => togglePicked(repo.path),
 		}));
 		if (sources?.progress) {
