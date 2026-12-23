@@ -70,6 +70,16 @@ func (r *fakeRegistry) Lookup(name string) (string, error) {
 	return "", os.ErrNotExist
 }
 
+// requireManifestFileHosts skips a test of the manifest-file path of macOS and
+// Linux. Windows registers Chrome's native host in the registry, and such a
+// test would write the real current-user registry of the machine.
+func requireManifestFileHosts(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows registers the native host in the registry, not in manifest files")
+	}
+}
+
 func testInstaller(t *testing.T) (Installer, string, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -106,6 +116,7 @@ func testInstaller(t *testing.T) (Installer, string, string) {
 }
 
 func TestSetupRegistersInstalledChannelsOnly(t *testing.T) {
+	requireManifestFileHosts(t)
 	installer, chromeDir, root := testInstaller(t)
 	if installer.Status().Enabled {
 		t.Fatal("enabled before setup")
@@ -176,6 +187,7 @@ func TestSetupRegistersInstalledChannelsOnly(t *testing.T) {
 }
 
 func TestRemoveKeepsForeignManifest(t *testing.T) {
+	requireManifestFileHosts(t)
 	installer, chromeDir, _ := testInstaller(t)
 	foreign := filepath.Join(chromeDir, "NativeMessagingHosts", HostName+".json")
 	if err := os.MkdirAll(filepath.Dir(foreign), 0o700); err != nil {
@@ -196,6 +208,7 @@ func TestRemoveKeepsForeignManifest(t *testing.T) {
 }
 
 func TestSetupWithoutChromeFails(t *testing.T) {
+	requireManifestFileHosts(t)
 	installer, _, root := testInstaller(t)
 	installer.Browsers = []Browser{{Name: "Google Chrome", UserDataDir: filepath.Join(root, "missing")}}
 	if _, err := installer.Setup(); !errors.Is(err, ErrChromeNotFound) {
