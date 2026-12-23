@@ -8224,6 +8224,8 @@ export interface components {
              * @enum {string}
              */
             authStatus?: "authorized" | "unauthorized" | "unknown" | "configured";
+            /** @description The agent is compiled into Orchestrator, so there is no separate CLI to install. */
+            builtIn?: boolean;
             id: string;
             label: string;
             /**
