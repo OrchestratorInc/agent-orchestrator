@@ -986,7 +986,7 @@ func TestFailedWindowsSwitchAndRollbackPreserveRecoveryIntent(t *testing.T) {
 	failLinks = 2
 	plan := Plan{Target: TargetCodex, Method: "npm", Package: record.Package}
 	baseline := &installedBaseline{path: "codex.cmd", expected: "1.2.0"}
-	if err := s.runManagedInstall(context.Background(), plan, baseline, nil, io.Discard); err == nil {
+	if err := s.runManagedInstall(context.Background(), plan, baseline, nil, io.Discard, func() {}); err == nil {
 		t.Fatal("failed replacement and rollback reported success")
 	}
 	if _, err := os.Lstat(filepath.Join(targetDir, "current")); !os.IsNotExist(err) {
@@ -1068,7 +1068,7 @@ func TestManagedOpenCodeMajorsKeepSeparateLaunchers(t *testing.T) {
 		if !s.managedEligible(plan) {
 			t.Fatalf("%s cannot install side by side", step.target)
 		}
-		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: step.baseline, expected: version}, nil, io.Discard); err != nil {
+		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: step.baseline, expected: version}, nil, io.Discard, func() {}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1099,7 +1099,7 @@ func TestManagedCopilotInstallsTheLauncherNotThePlatformBinary(t *testing.T) {
 	// The resolver returns the native binary behind the npm loader.
 	native := "/opt/homebrew/lib/node_modules/@github/copilot/node_modules/.bin/copilot-darwin-arm64"
 	plan := Plan{Target: TargetCopilot, Method: "npm", Package: "@github/copilot"}
-	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: native, expected: "1.0.101"}, nil, io.Discard); err != nil {
+	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: native, expected: "1.0.101"}, nil, io.Discard, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	if record, ok := s.readManagedRecord(TargetCopilot); !ok || record.CLI != "copilot" || record.BinRel != filepath.Join("bin", "copilot") {
@@ -1108,5 +1108,48 @@ func TestManagedCopilotInstallsTheLauncherNotThePlatformBinary(t *testing.T) {
 	out, err := exec.Command(filepath.Join(s.ManagedBinDir(), "copilot"), "--version").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "1.0.101" {
 		t.Fatalf("copilot launcher=%q,%v; want 1.0.101", out, err)
+	}
+}
+
+func TestSessionsStartWhileAManagedUpdateDownloads(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	current := func() string {
+		target, _ := os.Readlink(filepath.Join(f.root, "codex", "current"))
+		return filepath.Base(target)
+	}
+	install := f.s.installCommands
+	downloading, finish := make(chan struct{}), make(chan struct{})
+	f.s.installCommands = installCommandRunnerFunc(func(ctx context.Context, command ports.InstallCommand, stdout, stderr io.Writer) error {
+		close(downloading)
+		<-finish
+		return install.RunInstall(ctx, command, stdout, stderr)
+	})
+	done := make(chan Job, 1)
+	go func() { done <- f.update(t, "1.2.0") }()
+	<-downloading
+
+	if _, ok := f.s.TryBeginHarnessUseNow(domain.HarnessCodex); ok {
+		t.Fatal("background recovery ran during an update")
+	}
+	launch, ok := f.s.TryBeginHarnessUse(domain.HarnessCodex)
+	if !ok || current() != "v1" {
+		t.Fatalf("launch during the download = %t on %s, want it on v1", ok, current())
+	}
+	launch()
+	f.s.RemoveUnusedManagedReleases(context.Background())
+	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v2")); err != nil {
+		t.Fatalf("cleanup removed the release being downloaded: %v", err)
+	}
+
+	launch, _ = f.s.TryBeginHarnessUse(domain.HarnessCodex)
+	close(finish)
+	time.Sleep(200 * time.Millisecond)
+	if current() != "v1" {
+		t.Fatal("the release switched before the launch in progress was recorded")
+	}
+	launch()
+	if job := <-done; job.Status != StatusSucceeded || current() != "v2" {
+		t.Fatalf("update = %+v, current %s", job, current())
 	}
 }

@@ -243,7 +243,7 @@ const (
 // verifies it, and switches the target's current release to it. Nothing a
 // running session uses is touched; on any failure the new directory is
 // removed and the current release stays as it was.
-func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *installedBaseline, env []string, out io.Writer) error {
+func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *installedBaseline, env []string, out io.Writer, holdLaunches func()) error {
 	cli := managedCLINames[plan.Target]
 	if cli == "" {
 		cli = managedCLIName(baseline)
@@ -315,6 +315,7 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 			return installFailed(fmt.Sprintf("The new %s reports %s, not %s.", cli, version, pin), nil)
 		}
 	}
+	holdLaunches()
 	previous := s.currentManagedRelease(targetDir)
 	// The switch is marked unsettled before current moves, so a daemon that
 	// dies before recording it leaves the mark for startup to reconcile.
@@ -632,6 +633,10 @@ func (s *Service) RemoveUnusedManagedReleases(ctx context.Context) {
 		}
 		gate := s.harnessGate(domain.AgentHarness(target))
 		if !gate.TryLock() {
+			continue
+		}
+		if s.installing(target) {
+			gate.Unlock()
 			continue
 		}
 		// Read with launches and updates held off, so neither the current
