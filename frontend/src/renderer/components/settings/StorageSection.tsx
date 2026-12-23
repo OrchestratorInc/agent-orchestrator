@@ -174,7 +174,7 @@ export function StorageSection() {
 				);
 			})}
 			{selected.length > 0 ? (
-				<div className="sticky bottom-0 z-[1] -mb-12 flex items-center justify-end gap-2 border-t border-border bg-(--color-bg-primary) px-(--settings-row-inset) py-3">
+				<div className="sticky bottom-3 z-10 flex items-center justify-end gap-2 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-(--settings-row-inset) py-2.5 shadow-[var(--shadow-import-modal)]">
 					<span role="status" className="min-w-0 flex-1 text-control text-settings-label tabular-nums">
 						{t("settings.storage.selected", { count: selected.length })}
 						{total(selected) > 0 ? ` · ${unmeasured(selected) ? t("settings.storage.atLeast", { size: formatSize(total(selected), locale) }) : formatSize(total(selected), locale)}` : ""}
