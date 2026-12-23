@@ -1,13 +1,19 @@
 package local
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -33,30 +39,92 @@ type tool struct {
 	entry   []string
 }
 
-func (t tool) dir(root string) string {
-	return filepath.Join(root, t.pkg, t.version)
+// refreshTimeout bounds replacing a working install: npm retries for over a
+// minute when offline, and a hub restart has two minutes in all.
+const refreshTimeout = 30 * time.Second
+
+// home holds every install of t, whatever its version or lockfile.
+func (t tool) home(root string) string {
+	return filepath.Join(root, t.pkg)
 }
 
-func (t tool) entryPath(root string) string {
-	return filepath.Join(append([]string{t.dir(root), "node_modules", t.pkg}, t.entry...)...)
+// dir is where an install from lock goes. Another lockfile gets another
+// directory, so an install never replaces files a running command still loads.
+func (t tool) dir(root string, lock []byte) string {
+	sum := sha256.Sum256(lock)
+	return filepath.Join(t.home(root), t.version+"-lock-"+hex.EncodeToString(sum[:6]))
 }
 
-func (t tool) installed(root string) bool {
-	if _, err := os.Stat(filepath.Join(t.dir(root), installedSentinel)); err != nil {
+func (t tool) entryPath(dir string) string {
+	return filepath.Join(append([]string{dir, "node_modules", t.pkg}, t.entry...)...)
+}
+
+func (t tool) installed(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, installedSentinel)); err != nil {
 		return false
 	}
-	_, err := os.Stat(t.entryPath(root))
+	_, err := os.Stat(t.entryPath(dir))
 	return err == nil
 }
 
-// ensureTool installs one pinned tool under root unless it is already there.
-// It stages into a temporary sibling and renames into place, so a crash or a
-// failed install never leaves a half-written version that looks installed.
-func ensureTool(ctx context.Context, root, npm string, t tool) error {
-	if t.installed(root) {
-		return nil
+// installs lists the complete installs of t's version, newest first. Older
+// builds of AO named the directory after the version alone.
+func (t tool) installs(root string) []string {
+	entries, _ := os.ReadDir(t.home(root))
+	var dirs []string
+	for _, entry := range entries {
+		dir := filepath.Join(t.home(root), entry.Name())
+		if (entry.Name() == t.version || strings.HasPrefix(entry.Name(), t.version+"-lock-")) && t.installed(dir) {
+			dirs = append(dirs, dir)
+		}
 	}
-	dir := t.dir(root)
+	slices.SortStableFunc(dirs, func(a, b string) int { return installedAt(b).Compare(installedAt(a)) })
+	return dirs
+}
+
+func installedAt(dir string) time.Time {
+	info, err := os.Stat(filepath.Join(dir, installedSentinel))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// ensureTool returns the directory of t's install made from the lockfile this
+// build ships, installing it first if needed. When that fails and an install
+// of the same version from another lockfile exists, it returns that one.
+func ensureTool(ctx context.Context, log *slog.Logger, root, npm string, t tool) (string, error) {
+	lock, err := toolLocks.ReadFile("locks/" + t.pkg + ".package-lock.json")
+	if err != nil {
+		return "", errors.Errorf("no lockfile for %s: %w", t.pkg, err)
+	}
+	installs := t.installs(root)
+	for _, dir := range installs {
+		if used, err := os.ReadFile(filepath.Join(dir, "package-lock.json")); err == nil && bytes.Equal(used, lock) {
+			return dir, nil
+		}
+	}
+	dir := t.dir(root, lock)
+	if len(installs) == 0 {
+		return dir, installTool(ctx, dir, npm, t, lock)
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
+	if err := installTool(refreshCtx, dir, npm, t, lock, "--fetch-retries=0"); err != nil {
+		if ctx.Err() != nil {
+			return "", err
+		}
+		log.Warn("device tool dependencies not updated; using the installed ones", "tool", t.pkg, "version", t.version, "err", err)
+		return installs[0], nil
+	}
+	log.Info("device tool dependencies updated", "tool", t.pkg, "version", t.version)
+	return dir, nil
+}
+
+// installTool stages an install into a temporary sibling of dir and renames it
+// into place, so a crash or a failed install never leaves a half-written one
+// that looks installed.
+func installTool(ctx context.Context, dir, npm string, t tool, lock []byte, npmArgs ...string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
 		return errors.Errorf("create %s tool dir: %w", t.pkg, err)
 	}
@@ -68,12 +136,13 @@ func ensureTool(ctx context.Context, root, npm string, t tool) error {
 	// Installed from a lockfile shipped with AO (npm ci), so every machine gets
 	// the same dependency tree, and without install scripts: none of the
 	// locked packages has one.
-	if err := writeToolManifest(staging, t); err != nil {
+	if err := writeToolManifest(staging, t, lock); err != nil {
 		return err
 	}
 	// Run inside the staging dir: npm ci with --prefix reports the manifest
 	// and lockfile out of sync.
-	cmd := process.CommandContext(ctx, npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")
+	cmd := process.CommandContext(ctx, npm, append([]string{"ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"}, npmArgs...)...)
+	process.ConfigureTreeCancellation(cmd)
 	cmd.Dir = staging
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false")
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
@@ -101,11 +170,7 @@ const toolManifestName = "ao-device-tool"
 
 // writeToolManifest writes the package.json and lockfile npm ci installs one
 // tool from.
-func writeToolManifest(dir string, t tool) error {
-	lock, err := toolLocks.ReadFile("locks/" + t.pkg + ".package-lock.json")
-	if err != nil {
-		return errors.Errorf("no lockfile for %s: %w", t.pkg, err)
-	}
+func writeToolManifest(dir string, t tool, lock []byte) error {
 	manifest, err := json.MarshalIndent(map[string]any{
 		"name":         toolManifestName,
 		"private":      true,
@@ -139,7 +204,7 @@ func writeAgentDeviceShim(path, nodePath, entryPath, stateDir string) error {
 		"AGENT_DEVICE_NO_UPDATE_NOTIFIER=1\n" +
 		"export AGENT_DEVICE_STATE_DIR AGENT_DEVICE_NO_UPDATE_NOTIFIER\n" +
 		"exec '" + nodePath + "' '" + entryPath + "' \"$@\"\n"
-	return os.WriteFile(path, []byte(script), 0o755) //nolint:gosec // The shim must be executable by the agent.
+	return writeExecutable(path, script)
 }
 
 func lastLines(s string, n int) string {

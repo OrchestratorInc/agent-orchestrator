@@ -13,9 +13,10 @@ import (
 )
 
 // stopStaleHub stops the hub a previous daemon left running. The pid is only
-// trusted when that process is still this data directory's hub (entry is its
-// script path): a recycled pid belongs to something else and is left alone.
-func (p *Provider) stopStaleHub(entry string) {
+// trusted when that process is still this data directory's hub (it runs from
+// hubHome, whichever install): a recycled pid belongs to something else and is
+// left alone.
+func (p *Provider) stopStaleHub(hubHome string) {
 	pid, ok := p.recordedHubPID()
 	if !ok {
 		return
@@ -24,7 +25,7 @@ func (p *Provider) stopStaleHub(entry string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := process.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil || !strings.Contains(string(out), entry) {
+	if err != nil || !strings.Contains(string(out), hubHome) {
 		return
 	}
 	p.log.Info("stopping a device hub a previous daemon left running", "pid", pid)

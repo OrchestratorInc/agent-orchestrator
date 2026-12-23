@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -54,12 +55,14 @@ touch "$prefix/node_modules/$pkg/bin/agent-device.mjs" "$prefix/node_modules/$pk
 func TestEnsureToolInstallsOnceAndPublishesAtomically(t *testing.T) {
 	root := t.TempDir()
 	npm, calls := fakeNPM(t, false)
+	var dir string
 	for range 2 {
-		if err := ensureTool(context.Background(), root, npm, agentDeviceTool); err != nil {
+		var err error
+		if dir, err = ensureTool(context.Background(), slog.Default(), root, npm, agentDeviceTool); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !agentDeviceTool.installed(root) {
+	if !agentDeviceTool.installed(dir) {
 		t.Fatal("tool not reported installed")
 	}
 	raw, _ := os.ReadFile(calls)
@@ -69,7 +72,7 @@ func TestEnsureToolInstallsOnceAndPublishesAtomically(t *testing.T) {
 	if !strings.HasPrefix(string(raw), "ci ") || !strings.Contains(string(raw), "--ignore-scripts") {
 		t.Fatalf("npm args %q: want a locked install without scripts", raw)
 	}
-	manifest, _ := os.ReadFile(filepath.Join(agentDeviceTool.dir(root), "package.json"))
+	manifest, _ := os.ReadFile(filepath.Join(dir, "package.json"))
 	if !strings.Contains(string(manifest), `"agent-device": "`+agentDeviceTool.version+`"`) {
 		t.Fatalf("package.json does not pin the version:\n%s", manifest)
 	}
@@ -82,15 +85,49 @@ func TestEnsureToolInstallsOnceAndPublishesAtomically(t *testing.T) {
 func TestEnsureToolFailureLeavesNothingInstalled(t *testing.T) {
 	root := t.TempDir()
 	npm, _ := fakeNPM(t, true)
-	err := ensureTool(context.Background(), root, npm, hubTool)
+	_, err := ensureTool(context.Background(), slog.Default(), root, npm, hubTool)
 	if err == nil || !strings.Contains(err.Error(), "npm ERR! network") {
 		t.Fatalf("err = %v, want the npm failure output", err)
 	}
-	if hubTool.installed(root) {
-		t.Fatal("failed install reported as installed")
+	if left, _ := os.ReadDir(hubTool.home(root)); len(left) != 0 {
+		t.Fatalf("failed install left %v", left)
 	}
-	if _, statErr := os.Stat(hubTool.dir(root)); !os.IsNotExist(statErr) {
-		t.Fatalf("failed install left %s", hubTool.dir(root))
+}
+
+func TestEnsureToolRefreshesAnInstallFromAnOlderLockfile(t *testing.T) {
+	for _, tool := range []tool{hubTool, agentDeviceTool} {
+		root := filepath.Join(t.TempDir(), "[ao] data")
+		old := filepath.Join(tool.home(root), tool.version)
+		for path, content := range map[string]string{
+			tool.entryPath(old):                     "old",
+			filepath.Join(old, "package-lock.json"): "{}",
+			filepath.Join(old, installedSentinel):   tool.version,
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		offline, _ := fakeNPM(t, true)
+		if dir, err := ensureTool(context.Background(), slog.Default(), root, offline, tool); err != nil || dir != old {
+			t.Fatalf("%s offline = %q, %v; want the old install", tool.pkg, dir, err)
+		}
+		npm, calls := fakeNPM(t, false)
+		for range 2 {
+			dir, err := ensureTool(context.Background(), slog.Default(), root, npm, tool)
+			if err != nil || dir == old || !tool.installed(dir) {
+				t.Fatalf("%s online = %q, %v; want a new install", tool.pkg, dir, err)
+			}
+		}
+		if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "\n") != 1 {
+			t.Fatalf("%s: npm ran more than once:\n%s", tool.pkg, raw)
+		}
+		if raw, err := os.ReadFile(tool.entryPath(old)); err != nil || string(raw) != "old" {
+			t.Fatalf("%s: the old install changed under its users: %q, %v", tool.pkg, raw, err)
+		}
 	}
 }
 

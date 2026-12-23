@@ -51,11 +51,11 @@ func TestStaleHubIsStoppedOnStart(t *testing.T) {
 	if err := os.MkdirAll(p.stateRoot(), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	entry := filepath.Join(t.TempDir(), "expo-device-hub", "cli.mjs")
-	leftover := startLeftover(t, entry)
+	home := hubTool.home(p.toolsRoot())
+	leftover := startLeftover(t, hubTool.entryPath(filepath.Join(home, "0.0.1")))
 	p.recordHubPID(leftover.cmd.Process.Pid)
 
-	p.stopStaleHub(entry)
+	p.stopStaleHub(home + "/")
 
 	if !exited(leftover, 10*time.Second) {
 		t.Fatal("the hub a previous daemon left running is still alive")
@@ -73,7 +73,7 @@ func TestRecycledHubPIDIsLeftAlone(t *testing.T) {
 	unrelated := startLeftover(t, "something-else")
 	p.recordHubPID(unrelated.cmd.Process.Pid)
 
-	p.stopStaleHub(filepath.Join(t.TempDir(), "expo-device-hub", "cli.mjs"))
+	p.stopStaleHub(hubTool.home(p.toolsRoot()) + "/")
 
 	if exited(unrelated, 500*time.Millisecond) {
 		t.Fatal("stopped a process that is not this data directory's hub")

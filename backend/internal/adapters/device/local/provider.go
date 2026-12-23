@@ -266,24 +266,27 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 		return errors.New("npm was not found on PATH; install Node.js 20 or newer")
 	}
 	root := p.toolsRoot()
-	for _, t := range []tool{hubTool, agentDeviceTool} {
-		if err := ensureTool(ctx, root, npmPath, t); err != nil {
-			return err
-		}
+	hubDir, err := ensureTool(ctx, p.log, root, npmPath, hubTool)
+	if err != nil {
+		return err
+	}
+	agentDeviceDir, err := ensureTool(ctx, p.log, root, npmPath, agentDeviceTool)
+	if err != nil {
+		return err
 	}
 	agentState := filepath.Join(p.stateRoot(), "agent-device")
 	if err := os.MkdirAll(agentState, 0o750); err != nil {
 		return errors.Errorf("create agent-device state dir: %w", err)
 	}
-	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(root), agentState); err != nil {
+	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(agentDeviceDir), agentState); err != nil {
 		return err
 	}
-	p.stopStaleHub(hubTool.entryPath(root))
+	p.stopStaleHub(hubTool.home(root) + string(filepath.Separator))
 	// Read before the hub starts: its helpers are made for these boots or
 	// later ones, so a reboot from here on reads as a change (at worst one
 	// restart too many, never one missed).
 	boots := p.currentBoots(ctx)
-	hub, err := p.startHub(ctx, nodePath, hubTool.entryPath(root))
+	hub, err := p.startHub(ctx, nodePath, hubTool.entryPath(hubDir))
 	if err != nil {
 		if p.life.Err() != nil {
 			return errProviderClosed
