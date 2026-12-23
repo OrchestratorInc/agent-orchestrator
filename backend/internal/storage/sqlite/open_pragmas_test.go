@@ -34,14 +34,10 @@ func TestPragmasSetJournalSizeLimit(t *testing.T) {
 	}
 }
 
-// A burst that grows the -wal file past the cap (a large migration, or a reader
-// holding back the checkpoint) must not leave it at that size for the life of
-// the daemon: the writer Open returns cuts it back at the next WAL reset.
-func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
-	dir := t.TempDir()
-	// The background timestamp repair reads the database. A read open during
-	// the burst stops its checkpoint partway, and the writer cannot reset a log
-	// that is not fully checkpointed, so let the repair finish first.
+// openAfterTimestampRepair waits for the background timestamp repair, whose
+// reads stop a checkpoint partway and whose commits can reset the log.
+func openAfterTimestampRepair(t *testing.T, dir string) *Store {
+	t.Helper()
 	repaired := make(chan struct{})
 	store, err := openWithTimestampOptions(dir, timestampOpenOptions{fenceBudget: timestampFenceTimeout, repairDone: repaired})
 	if err != nil {
@@ -53,6 +49,15 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("timestamp repair never finished")
 	}
+	return store
+}
+
+// A burst that grows the -wal file past the cap (a large migration, or a reader
+// holding back the checkpoint) must not leave it at that size for the life of
+// the daemon: the writer Open returns cuts it back at the next WAL reset.
+func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
+	dir := t.TempDir()
+	store := openAfterTimestampRepair(t, dir)
 
 	// Inflate the log from a connection that has no limit. It checkpoints the
 	// log into the database right after the commit, so the writer is free to
@@ -96,11 +101,7 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 
 func TestOpenCheckpointsTheWALAwayFromTheWriter(t *testing.T) {
 	dir := t.TempDir()
-	store, err := Open(dir)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	openAfterTimestampRepair(t, dir)
 
 	writer, err := sql.Open("ao-sqlite", databaseURI(dir)+pragmas)
 	if err != nil {
