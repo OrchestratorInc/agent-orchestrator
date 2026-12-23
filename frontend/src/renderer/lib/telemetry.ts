@@ -54,6 +54,9 @@ const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProje
 const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
 const ARCHIVE_ON_MERGE_CHANGE_SOURCES = ["notice_modal", "settings"] as const;
 export type ArchiveOnMergeChangeSource = (typeof ARCHIVE_ON_MERGE_CHANGE_SOURCES)[number];
+const ORCHESTRATOR_MODES = ["v1", "v2"] as const;
+const ORCHESTRATOR_MODE_CHANGE_SOURCES = ["settings", "intro_got_it", "intro_dismissed", "intro_not_now"] as const;
+export type OrchestratorModeChangeSource = (typeof ORCHESTRATOR_MODE_CHANGE_SOURCES)[number];
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -287,7 +290,7 @@ type DailyActiveEventTarget = {
 export type DailyActiveHeartbeatOptions = {
 	storage?: DailyActiveStorage;
 	now?: () => Date;
-	capture: () => boolean | void | Promise<boolean | void>;
+	capture: (signal: AbortSignal) => boolean | void | Promise<boolean | void>;
 	window: DailyActiveEventTarget;
 	document: DailyActiveEventTarget & Pick<Document, "visibilityState">;
 };
@@ -940,19 +943,23 @@ export function startDailyActiveHeartbeat({
 		const captureTime = now();
 		if (!reserveDailyActiveCapture(storage, captureTime)) return;
 
-		let result: boolean | void | Promise<boolean | void>;
-		try {
-			result = capture();
-		} catch {
+		const controller = new AbortController();
+		const cancel = () => {
+			controller.abort();
 			releaseDailyActiveCapture(storage, captureTime);
-			return;
+		};
+		window.addEventListener("pagehide", cancel, { once: true });
+		const finish = (captured: boolean | void) => {
+			window.removeEventListener("pagehide", cancel);
+			if (!controller.signal.aborted && captured === false) releaseDailyActiveCapture(storage, captureTime);
+		};
+		try {
+			const result = capture(controller.signal);
+			if (result instanceof Promise) void result.then(finish, () => finish(false));
+			else finish(result);
+		} catch {
+			finish(false);
 		}
-		void Promise.resolve(result).then(
-			(captured) => {
-				if (captured === false) releaseDailyActiveCapture(storage, captureTime);
-			},
-			() => releaseDailyActiveCapture(storage, captureTime),
-		);
 	};
 	const onVisibilityChange = () => {
 		if (document.visibilityState === "visible") {
@@ -1387,6 +1394,7 @@ export async function sanitizeRendererProperties(
 				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
 			}
 			if (typeof properties?.archive_on_merge === "boolean") safe.archive_on_merge = properties.archive_on_merge;
+			if (oneOf(properties?.orchestrator_mode, ORCHESTRATOR_MODES)) safe.orchestrator_mode = properties?.orchestrator_mode;
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1414,6 +1422,15 @@ export async function sanitizeRendererProperties(
 		case "ao.sessions.archive_on_merge_changed": {
 			if (typeof properties?.enabled === "boolean") safe.enabled = properties.enabled;
 			const source = oneOf(properties?.source, ARCHIVE_ON_MERGE_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
+		case "ao.orchestrators.mode_changed": {
+			const from = oneOf(properties?.from, ORCHESTRATOR_MODES);
+			const to = oneOf(properties?.to, ORCHESTRATOR_MODES);
+			const source = oneOf(properties?.source, ORCHESTRATOR_MODE_CHANGE_SOURCES);
+			if (from) safe.from = from;
+			if (to) safe.to = to;
 			if (source) safe.source = source;
 			break;
 		}
@@ -1972,22 +1989,17 @@ export async function initTelemetry(): Promise<boolean> {
 			// fired an immediate, un-retried send during init that never
 			// reached PostHog in packaged builds, so renderer app-active
 			// dropped to zero while batched events kept landing.
-			capture: async () =>
-				isDeniedEvent("ao.app.active")
-					? true
-					: Boolean(
-					posthog.capture(
-						postHogEventName("ao.app.active"),
-						withTelemetryContext(
-							await sanitizeRendererProperties("ao.app.active", {
-								channel: "renderer",
-								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
-								archive_on_merge: archiveOnMergeSnapshot(),
-								...(await heartbeatSessionStates()),
-							}),
-						),
-					),
-				),
+			capture: async (signal) => {
+				if (isDeniedEvent("ao.app.active")) return true;
+				const properties = await sanitizeRendererProperties("ao.app.active", {
+					...(await heartbeatSessionStates()),
+					channel: "renderer",
+					project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+					archive_on_merge: archiveOnMergeSnapshot(),
+				});
+				if (signal.aborted || analyticsOptedOut || isDeniedEvent("ao.app.active")) return false;
+				return Boolean(posthog.capture(postHogEventName("ao.app.active"), withTelemetryContext(properties)));
+			},
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
