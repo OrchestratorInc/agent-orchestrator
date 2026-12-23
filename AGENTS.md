@@ -106,6 +106,9 @@ Writes allowed outside `~/.ao`. None of them holds AO state:
   - The entry holds only `Exec` (the .AppImage file) and `MimeType`, mode 0644.
   - The packaged AppImage writes it on start when it is missing or names another path; `ao start` does the same for an AppImage. deb/rpm builds never write it, and neither writer accepts a path holding `%` (GLib would ignore the entry).
   - The app removes it on start once the file it names is gone. Otherwise delete it, or move the default with `xdg-mime default <other>.desktop x-scheme-handler/ao-app`.
+- **Simulators and emulators made for a session**: `xcrun simctl` and `avdmanager` keep devices only in their own folders, `~/Library/Developer/CoreSimulator/Devices` and the Android AVD folder (`~/.android/avd` by default).
+  - `ao device open` makes one there when none is free, or for `--own` and `--model`. In an emulator's folder Orchestrator also sets the name, keyboard and GPU in `config.ini` and writes `orchestrator-made.txt`, a token that proves it made that emulator.
+  - The daemon deletes one 3 days after its session ended and it was last used, a simulator with its `~/Library/Logs/CoreSimulator/<udid>`. It deletes only a device recorded in `~/.ao/data/devices/made.json` that is off, unused and not renamed; never one Orchestrator did not make.
 
 A new exception needs a line here in the same PR.
 

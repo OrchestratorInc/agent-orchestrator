@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -121,10 +121,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 
 	// An artifact opened from Summary or the card opens in the Artifacts tab.
 	const [artifactRequests, setArtifactRequests] = useState<Record<string, ArtifactOpenRequest>>({});
-	const openArtifact = (target: { feedback?: boolean; path: string }) => {
+	const openArtifact = useCallback((target: { feedback?: boolean; path: string }) => {
 		setArtifactRequests((current) => ({ ...current, [uiKey]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() } }));
 		openView("artifacts");
-	};
+	}, [openView, uiKey]);
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
 	const cardHasRows = botSessions.length > 0 || Boolean(botRoutines?.length)
@@ -133,9 +133,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
 	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
 
-	if (!home) return { enabled: false as const };
 	// The bot's face and name head the overview card and name the Summary tab.
-	const identity = { icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name };
+	const identity = useMemo(() => ({ icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name }), [bot.color, bot.name]);
+	if (!home) return { enabled: false as const };
+	const showConnectors = connectorsOn && !home.cloud;
 	return {
 		enabled: true as const,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
@@ -158,7 +159,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 				inspectorOpen={panelOpen}
 				isOpen={quickDetailsShown}
 				onDismiss={closeQuickDetails}
-				onVisibleChange={setQuickDetailsCardVisible}
+				onVisibleChange={showConnectors ? setQuickDetailsCardVisible : undefined}
 				reserveSpace={canDock}
 				sessionKey={uiKey}
 				// Under the top bar, whose band the rail shares, as on a session's page.
@@ -167,7 +168,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			>
 				<SessionQuickDetailsPanel
 					// A Cloud chat has no connectors row, so the card holds no room for one.
-					connectorsRef={connectorsOn && !home.cloud ? setConnectorsContainer : undefined}
+					connectorsRef={showConnectors ? setConnectorsContainer : undefined}
 					heading={identity}
 					hostId={hostId}
 					key={uiKey}

@@ -17,7 +17,7 @@ import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { sourceKey, useVerifiedFor } from "../../lib/heldBackend";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -57,7 +57,9 @@ function ArtifactVersionContent() {
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
 	const { width } = useWindowDimensions();
-	const { currentHostId, refresh } = useApp();
+	const getAppState = useAppSnapshot();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const refresh = useCallback(() => getAppState().refresh(), [getAppState]);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");

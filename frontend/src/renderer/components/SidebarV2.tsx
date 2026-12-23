@@ -3090,6 +3090,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
+	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -3173,7 +3174,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							<Pressable
 								{...(reorder?.attributes ?? {})}
 								aria-current={active ? "page" : undefined}
-								aria-label={`${t("shell.openOrchestrator")} · ${[bot.name, hostLabel].filter(Boolean).join(" · ")}`}
+								aria-label={`${t("shell.openOrchestrator")} · ${[bot.name, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ")}`}
 								className={cn(
 									"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-2.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 									reorder?.isDragging && "!cursor-grabbing",
@@ -3202,6 +3203,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<span className="flex min-w-0 items-center gap-1.5">
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+										{cloud ? <CloudMark /> : null}
 									</span>
 									{detailText ? (
 										<span className={cn("truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
@@ -3936,7 +3938,7 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 			</span>
 			{cloud ? (
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
-					<CloudMark className="opacity-70" />
+					<CloudMark />
 				</span>
 			) : hostLabel ? (
 				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
@@ -4727,7 +4729,7 @@ const SessionActions = memo(function SessionActions({
 	return (
 		<div
 			// Detailed rows keep the time and the hover buttons on the title line.
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
+			className={cn("pointer-events-none absolute right-0 z-chrome", detailed ? "top-1 h-control-sm" : "inset-y-0")}
 			data-session-actions=""
 			onPointerDown={stopOwnPointerDown}
 		>
