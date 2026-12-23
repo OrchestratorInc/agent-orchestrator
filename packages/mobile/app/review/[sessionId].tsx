@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { isAppActive, subscribeAppActive } from "../../lib/appStatePoll";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
-import { type DashboardSession, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
+import { type DashboardSession, type PRReviewState, type PRStateAction, type SessionPRSummary, type SessionReviews } from "../../lib/api";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { RECONNECTING_ACTION_COPY, userFacingError } from "../../lib/connectionError";
 import { AppSymbol } from "../../lib/AppSymbol";
@@ -131,7 +131,6 @@ function ReviewDetailContent() {
 	// The reviewer row keeps clear of the button and menu laid over its end,
 	// whose width follows the label and the text size.
 	const [trailingWidth, setTrailingWidth] = useState<number>();
-	const rowFeedback = usePressFeedback("row");
 	const dismissFeedback = usePressFeedback("icon");
 	const latestLoad = useRef(0);
 	// A Cloud review belongs to one account and organization: another one
@@ -288,7 +287,6 @@ function ReviewDetailContent() {
 	if (!data || !review) return <EmptyState icon={error ? "warning" : "git-pull-request"} iconColor={error ? t.red : undefined} title={error ? "Could not load review" : "No review found"} message={error || "Orchestrator has no review state for this pull request yet."} action={<Button title="Try again" icon="refresh" onPress={() => void load()} />} />;
 	// One button for the whole session, as on desktop. Automatic review does not lock it.
 	const primaryAction = reviewNowAction(data, review);
-	const status = reviewerStatusLine(data, review);
 	const openReviewer = () => {
 		const destination = reviewerDestination(data, review, sessionId, routeHostId);
 		if (!destination) return;
@@ -485,7 +483,6 @@ function ReviewDetailContent() {
 		...(controls.restore ? [{ id: "restore", label: "Restore reviewer", icon: "refresh" as const, onPress: () => void restoreReviewer() }] : []),
 		...(controls.stop && !autoReviewEnabled ? [{ id: "stop", label: "Stop reviewer session", icon: "stop" as const, destructive: true, onPress: confirmKillReviewer }] : []),
 	];
-	const statusColor = status.kind === "working" ? t.orange : status.kind === "failed" ? t.red : t.textTertiary;
 	const closedNote = closedPR ? `No new reviews: this pull request is ${pr?.state}.` : undefined;
 
 	return (
@@ -530,24 +527,7 @@ function ReviewDetailContent() {
 				    end rather than inside its Pressable, so a tap on them never also opens it.
 				    The verdict lives on the review in Comments, as on the desktop. */}
 				<View>
-				<Pressable accessibilityRole={controls.open ? "button" : undefined} accessibilityLabel={controls.open ? `Open reviewer ${controls.open}. ${status.label}` : undefined} disabled={!controls.open || Boolean(mutation)} onPress={openReviewer} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, { paddingRight: trailingWidth === undefined ? OVERLAY_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
-					<View style={styles.main}>
-						<View style={styles.eyebrow}>
-							{reviewerHarness ? <AgentLogo harness={reviewerHarness} size={iconSize.sm} /> : <AppSymbol name="account" size={iconSize.sm} />}
-							<Text style={styles.eyebrowText} numberOfLines={1}>Orchestrator reviewer</Text>
-						</View>
-						<Text style={styles.title} numberOfLines={1}>{reviewerName(reviewerHarness)}</Text>
-						{/* The label beside its dot, and the commit and time on a line of their own
-						    under it: beside Review now there is no room for both on one line. */}
-						<View accessibilityRole={status.kind === "working" ? "text" : undefined}>
-							<View style={styles.statusLine}>
-								<Dot color={statusColor} size={STATUS_DOT} breathing={status.kind === "working"} />
-								<Text style={[styles.statusStrong, styles.statusWrap, { color: status.kind === "quiet" ? t.textSecondary : statusColor }]} numberOfLines={1}>{status.label}</Text>
-							</View>
-							{status.facts.length ? <Text style={[styles.detail, styles.mono, styles.statusFacts]} numberOfLines={1}>{status.facts.join(" · ")}</Text> : null}
-						</View>
-					</View>
-				</Pressable>
+				<ReviewerStatusRow data={data} review={review} reviewerHarness={reviewerHarness} openMode={controls.open} disabled={Boolean(mutation)} trailingWidth={trailingWidth} onPress={openReviewer} />
 					<View style={styles.overlaySlot} pointerEvents="box-none">
 					<View style={styles.trailing} onLayout={(event) => setTrailingWidth(event.nativeEvent.layout.width)}>
 						{primaryAction !== "none" && !closedPR && !guest
@@ -693,6 +673,77 @@ function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewB
 		<ReviewActionButton label={requested ? "Merge requested" : "Request merge"} accessibilityLabel={`Ask the owner to merge #${pr.number}`} icon={symbols.send} tone="filled" busy={busy} disabled={requested} onPress={() => void ask()} />
 		{failure ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{failure}</Text> : null}
 	</>;
+}
+
+function ReviewerStatusRow({
+	data,
+	review,
+	reviewerHarness,
+	openMode,
+	disabled,
+	trailingWidth,
+	onPress,
+}: {
+	data: SessionReviews;
+	review: PRReviewState;
+	reviewerHarness: string;
+	openMode: "chat" | "terminal" | undefined;
+	disabled: boolean;
+	trailingWidth: number | undefined;
+	onPress: () => void;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const rowFeedback = usePressFeedback("row");
+	const [, setTick] = useState(0);
+	const status = reviewerStatusLine(data, review, Date.now());
+	const tickMs = status.kind === "working" ? 1_000 : status.label.startsWith("Last reviewed ") ? 60_000 : 0;
+	useEffect(() => {
+		if (!tickMs) return;
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		const start = () => {
+			if (!timer && isAppActive()) timer = setInterval(() => setTick((n) => n + 1), tickMs);
+		};
+		start();
+		const unsubscribe = subscribeAppActive((active) => {
+			if (active) {
+				setTick((n) => n + 1);
+				start();
+			} else {
+				stop();
+			}
+		});
+		return () => {
+			unsubscribe();
+			stop();
+		};
+	}, [tickMs]);
+	const statusColor = status.kind === "working" ? t.orange : status.kind === "failed" ? t.red : t.textTertiary;
+	return (
+		<Pressable accessibilityRole={openMode ? "button" : undefined} accessibilityLabel={openMode ? `Open reviewer ${openMode}. ${status.label}` : undefined} disabled={!openMode || disabled} onPress={onPress} android_ripple={rowFeedback.android_ripple} style={({ pressed }) => [styles.row, { paddingRight: trailingWidth === undefined ? OVERLAY_RESERVE : trailingWidth + OVERLAY_INSET + space.md }, pressed && rowFeedback.pressed]}>
+			<View style={styles.main}>
+				<View style={styles.eyebrow}>
+					{reviewerHarness ? <AgentLogo harness={reviewerHarness} size={iconSize.sm} /> : <AppSymbol name="account" size={iconSize.sm} />}
+					<Text style={styles.eyebrowText} numberOfLines={1}>Orchestrator reviewer</Text>
+				</View>
+				<Text style={styles.title} numberOfLines={1}>{reviewerName(reviewerHarness)}</Text>
+				{/* The label beside its dot, and the commit and time on a line of their own
+				    under it: beside Review now there is no room for both on one line. */}
+				<View accessibilityRole={status.kind === "working" ? "text" : undefined}>
+					<View style={styles.statusLine}>
+						<Dot color={statusColor} size={STATUS_DOT} breathing={status.kind === "working"} />
+						<Text style={[styles.statusStrong, styles.statusWrap, { color: status.kind === "quiet" ? t.textSecondary : statusColor }]} numberOfLines={1}>{status.label}</Text>
+					</View>
+					{status.facts.length ? <Text style={[styles.detail, styles.mono, styles.statusFacts]} numberOfLines={1}>{status.facts.join(" · ")}</Text> : null}
+				</View>
+			</View>
+		</Pressable>
+	);
 }
 
 /** A queue the PR joined from here, before the provider's read gives its place. */
