@@ -46,6 +46,7 @@ jobs:
   # artifact; for any other version a receipt failure never fails the run.
   receipt-policy:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       required: ${{ steps.policy.outputs.required }}
     steps:
@@ -66,6 +67,7 @@ jobs:
   # the build job and with it the digests handoff.
   build-matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       include: ${{ steps.resolve.outputs.include }}
       win32-arm64: ${{ steps.resolve.outputs.win32-arm64 }}
@@ -110,6 +112,7 @@ jobs:
         # live in build-matrix above.
         include: ${{ fromJSON(needs.build-matrix.outputs.include) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: frontend
@@ -468,6 +471,7 @@ jobs:
   digests:
     needs: [build, host-linux-arm64, host-packages]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -491,6 +495,7 @@ jobs:
   receipts:
     needs: [receipt-policy, build, build-matrix]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
     steps:
       - uses: actions/download-artifact@v4
