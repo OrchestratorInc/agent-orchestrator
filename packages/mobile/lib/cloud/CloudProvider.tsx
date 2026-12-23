@@ -499,7 +499,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		let mounted = true;
 		void loadAccountState().then((value) => {
 			if (!mounted) return;
-			if (value.kind === "expired") adopt(null, value.account);
+			if (value.kind === "expired" || (value.kind === "sign-in-failed" && value.account)) adopt(null, value.account);
 			else adopt(value.kind === "signed-in" || value.kind === "refreshing" ? value.account : null);
 		}).catch(() => { if (mounted) adopt(null); });
 		const off = onAccountChange((value, change) => {

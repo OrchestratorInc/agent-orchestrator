@@ -500,8 +500,12 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		// The attempt couldn't be read or consumed (the keystore refused): the
 		// sign-in it belongs to says so, rather than waiting on with nothing to show.
 		const unread = error instanceof AoError && error.code === "ACCOUNT_SIGN_IN_UNREAD";
-		// An old callback read at a cold start must not fail a signed-in phone or a newer sign-in.
-		if (unread && coldStart && (waiter || await readSession().catch(() => null))) return null;
+		if (unread) {
+			const stored = coldStart ? await readStored().catch(() => null) : null;
+			// Never report it over a valid session, to an idle app, or to a newer sign-in.
+			if (coldStart ? waiter || (stored && !stored.expired) : !waiter && state.kind !== "signing-in") return null;
+			if (stored && state.kind === "loading") setState(stateFrom(stored));
+		}
 		if (owns() && !completing.has(attemptState)) await failSignIn(error, { keepAttempts: unread });
 		return null;
 	}
