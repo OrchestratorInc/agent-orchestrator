@@ -213,3 +213,27 @@ describe("dropTab", () => {
 		expect(moveTabBy(layout, "L", tabKey(a), -1)).toBe(layout);
 	});
 });
+
+describe("terminal tabs", () => {
+	const shell = { kind: "terminal", project: "p1", handle: "shell-1" } as const;
+
+	it("gives each shell one key and opens it one time", () => {
+		expect(tabKey(shell)).toBe("terminal:shell-1");
+		let layout = revealTab(initialLayout("p1", "L"), shell);
+		layout = revealTab(layout, shell);
+		expect(findPane(layout, "L")!.tabs.map(tabKey)).toEqual(["tasks:p1", "terminal:shell-1"]);
+		expect(focusedPane(layout).active).toBe("terminal:shell-1");
+	});
+
+	it("restores a saved terminal tab and drops one without a handle", () => {
+		const layout = revealTab(initialLayout("p1", "L"), shell);
+		expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
+		const bad = JSON.stringify(layout).replace('"handle":"shell-1"', '"handle":""');
+		expect(findPane(parseLayout(bad)!, "L")!.tabs.map(tabKey)).toEqual(["tasks:p1"]);
+	});
+
+	it("moves a terminal tab to a new pane like any other tab", () => {
+		const layout = dropTab(revealTab(initialLayout("p1", "L"), shell), shell, { pane: "L", zone: "right" });
+		expect(panes(layout.root).map(pane => pane.tabs.map(tabKey))).toEqual([["tasks:p1"], ["terminal:shell-1"]]);
+	});
+});

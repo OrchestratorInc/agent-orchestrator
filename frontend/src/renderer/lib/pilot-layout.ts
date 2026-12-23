@@ -10,7 +10,9 @@
 export type PilotTab =
 	| { kind: "tasks"; project: string }
 	| { kind: "chat"; project: string; session: string; host?: string }
-	| { kind: "new"; project: string; host?: string };
+	| { kind: "new"; project: string; host?: string }
+	/** A local shell. `handle` is the id of the shell on the daemon. */
+	| { kind: "terminal"; project: string; handle: string };
 
 export type PilotPane = { type: "pane"; id: string; tabs: PilotTab[]; active?: string };
 export type PilotSplit = { type: "split"; id: string; dir: SplitDir; children: PilotNode[]; sizes?: number[] };
@@ -22,6 +24,7 @@ export type PilotLayout = { root: PilotNode; focused: string };
 export function tabKey(tab: PilotTab): string {
 	if (tab.kind === "tasks") return "tasks:" + tab.project;
 	if (tab.kind === "chat") return "chat:" + (tab.host ?? "") + ":" + tab.session;
+	if (tab.kind === "terminal") return "terminal:" + tab.handle;
 	return "new";
 }
 
@@ -278,6 +281,7 @@ function parseTab(value: unknown): PilotTab | undefined {
 	if (raw.kind === "tasks") return { kind: "tasks", project: raw.project };
 	if (raw.kind === "chat" && typeof raw.session === "string" && raw.session) return { kind: "chat", project: raw.project, session: raw.session, host };
 	if (raw.kind === "new") return { kind: "new", project: raw.project, host };
+	if (raw.kind === "terminal" && typeof raw.handle === "string" && raw.handle) return { kind: "terminal", project: raw.project, handle: raw.handle };
 	return undefined;
 }
 
