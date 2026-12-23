@@ -170,7 +170,21 @@ func (m *sideStore) load(ctx context.Context, id string) (domain.SideConversatio
 			m.markUnsaved(id, domain.SideChatItemTurn, turns[i].ID)
 		}
 	}
+	m.closeOrphanedRequests(id)
 	return side, nil
+}
+
+// closeOrphanedRequests ends the open requests of finished answers. Only the
+// provider process that asked could take the reply.
+func (m *sideStore) closeOrphanedRequests(id string) {
+	for i := range m.activities[id] {
+		item := &m.activities[id][i]
+		if item.Status != "pending" || slices.ContainsFunc(m.turns[id], func(turn domain.SideTurn) bool { return turn.ID == item.TurnID && turn.State == "running" }) {
+			continue
+		}
+		item.Status = "failed"
+		m.markUnsaved(id, domain.SideChatItemActivity, item.ID)
+	}
 }
 
 func (m *sideStore) loadSession(ctx context.Context, session domain.SessionID) error {
@@ -878,6 +892,7 @@ func (m *sideStore) DisconnectSide(ctx context.Context, id, message string, now 
 	if err != nil {
 		return err
 	}
+	m.closeOrphanedRequests(id)
 	opening := side.State == "opening"
 	disconnectSide(&side, message)
 	var turns []domain.SideTurn

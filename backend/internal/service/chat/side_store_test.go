@@ -480,3 +480,40 @@ func TestSavedSideChatKeepsEveryField(t *testing.T) {
 	decodedActivity, err := decodeSideActivity(item.Body)
 	check(activity, decodedActivity, err)
 }
+
+// A provider can ask without waiting: its turn completes while the question is open.
+func TestSideStoreClosesQuestionsWhoseProviderIsGone(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC()
+	for _, how := range []string{"restart", "disconnect"} {
+		t.Run(how, func(t *testing.T) {
+			store, side, reopen := newSideTitleStore(t)
+			turn := domain.SideTurn{ID: "asked", SideID: side.ID, ClientMessageID: "asked", Text: "question", CreatedAt: now}
+			turn, _, err := store.ReserveSideTurn(ctx, turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.UpsertSideActivity(side.ID, side.Generation, domain.SideActivity{
+				ID: "open", SideID: side.ID, TurnID: turn.ID, Kind: "user_input", Status: "pending", RequestID: "request",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SettleSideTurn(ctx, side, turn, "completed", "provider-turn", "", now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.SideInput(side.ID, "request"); err != nil {
+				t.Fatalf("open question unavailable: %v", err)
+			}
+			if how == "restart" {
+				store = reopen()
+			} else if err := store.DisconnectSide(ctx, side.ID, sideAnswerStopped, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.SideTurns(ctx, side.ID, time.Time{}, 0); err != nil {
+				t.Fatal(err)
+			}
+			if got := store.SideActivities(side.ID, []string{turn.ID}); len(got) != 1 || got[0].Status != "failed" {
+				t.Fatalf("question after %s = %#v", how, got)
+			}
+		})
+	}
+}
