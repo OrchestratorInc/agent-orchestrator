@@ -577,7 +577,7 @@ func (d *Driver) probeModelConfigOptions(ctx context.Context, workingDir, model 
 	}
 	switched, err := conv.conn.SetSessionConfigOption(openCtx, acpsdk.SetSessionConfigOptionRequest{
 		ValueId: &acpsdk.SetSessionConfigOptionValueId{
-			SessionId: acpsdk.SessionId(resp.SessionId),
+			SessionId: resp.SessionId,
 			ConfigId:  acpsdk.SessionConfigId(modelOption.ID),
 			Value:     acpsdk.SessionConfigValueId(model),
 		},
