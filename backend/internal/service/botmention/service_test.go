@@ -67,7 +67,7 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 	return errors.Join(err, c.unconfirm)
 }
 
-func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, key string, reply domain.BotReply) error {
+func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, _, key string, reply domain.BotReply) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if reply.Status == domain.BotReplyWorking {

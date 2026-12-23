@@ -182,6 +182,30 @@ describe("orchestrator worker updates", () => {
 		renderOrchestrator([human("t1", 1, "Ask Dee."), notice("dee-final", 4, "Dee", "failed", "Dee could not answer: its turn failed. 500")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
 		expect(screen.getByText("Dee didn't answer")).toBeInTheDocument();
 		expect(screen.queryByText(/its turn failed/)).not.toBeInTheDocument();
+		cleanup();
+
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<BubbleReplies.Provider value>
+						<ChatWorkspace
+							snapshot={{
+								...chatFixtureEmpty, latestSequence: 30,
+								items: [human("t1", 1, "Work on it."), human("t2", 2, "@Bo look too."), { ...notice("bo-final", 30, "Bo", "answered", "Found it."), turnId: "t2" }],
+								turns: [
+									{ id: "t1", state: "running", providerTurnId: "provider-t1", requestedAt: at(1) },
+									{ id: "t2", state: "queued", requestedAt: at(2) },
+								],
+							}}
+							sessionRole="orchestrator"
+						/>
+					</BubbleReplies.Provider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("Found it.")).toBeInTheDocument();
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {

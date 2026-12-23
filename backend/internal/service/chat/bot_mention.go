@@ -18,11 +18,19 @@ func (s *Service) RelaySharedChatTurn(ctx context.Context, id domain.SessionID, 
 	return err
 }
 
-// RecordBotReply shows a mentioned orchestrator's answer in the chat that mentioned it, without starting a turn.
-func (s *Service) RecordBotReply(ctx context.Context, id domain.SessionID, key string, reply domain.BotReply) error {
-	conversationID, providerTurnID, err := s.noticePlace(ctx, id, "")
+// RecordBotReply shows a mentioned orchestrator's answer in the chat that mentioned it, on the turn of the
+// message that mentioned it, without starting a turn.
+func (s *Service) RecordBotReply(ctx context.Context, id domain.SessionID, turnID, key string, reply domain.BotReply) error {
+	conversationID, providerTurnID, err := s.noticePlace(ctx, id, turnID)
 	if err != nil {
 		return err
+	}
+	queuedTurnID := ""
+	if reader, ok := s.store.(orchestratorMessageTurnReader); ok && turnID != "" {
+		// A queued turn has no provider id yet, so noticePlace would pick the turn running before it.
+		if turn, err := reader.TurnByID(ctx, turnID); err == nil && turn.ConversationID == conversationID && turn.ProviderTurnID == "" {
+			providerTurnID, queuedTurnID = "", turn.ID
+		}
 	}
 	detail, err := json.Marshal(struct {
 		Event    string          `json:"event"`
@@ -33,6 +41,7 @@ func (s *Service) RecordBotReply(ctx context.Context, id domain.SessionID, key s
 	}
 	return s.store.UpsertActivity(ctx, conversationID, providerTurnID, domain.ConversationActivity{
 		ID:             s.newID(),
+		TurnID:         queuedTurnID,
 		Kind:           domain.ActivityKindSystem,
 		Status:         domain.ActivityStatusCompleted,
 		Summary:        reply.Text,

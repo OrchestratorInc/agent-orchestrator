@@ -50,7 +50,7 @@ type Store interface {
 // Chat delivers to an orchestrator's chat and shows its answer.
 type Chat interface {
 	RelaySharedChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID, senderName string) error
-	RecordBotReply(ctx context.Context, id domain.SessionID, key string, reply domain.BotReply) error
+	RecordBotReply(ctx context.Context, id domain.SessionID, turnID, key string, reply domain.BotReply) error
 }
 
 // Deps configures a Service.
@@ -430,7 +430,11 @@ func (s *Service) tell(ctx context.Context, m domain.BotMention, reply domain.Bo
 	case reply.Status == domain.BotReplyWorking:
 		notice = "working"
 	}
-	return s.chat.RecordBotReply(ctx, origin, reply.Mention+":"+notice, reply)
+	turnID, _, err := s.store.BotMentionTurn(ctx, m.OriginSessionID, m.ClientMessageID)
+	if err != nil {
+		return err
+	}
+	return s.chat.RecordBotReply(ctx, origin, turnID, reply.Mention+":"+notice, reply)
 }
 
 // UserMessage gives an orchestrator, with the user's next message, the replies
