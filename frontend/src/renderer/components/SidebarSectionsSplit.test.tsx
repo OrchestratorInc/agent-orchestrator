@@ -39,7 +39,7 @@ describe("SidebarSectionsSplit", () => {
 		renderSplit();
 		expect(split()).not.toHaveAttribute("data-split");
 		expect(split().style.getPropertyValue("--sidebar-orchestrators-height")).toBe("");
-		expect(screen.getByRole("separator", { name: "Resize Orchestrators and Sessions" })).toHaveAttribute("tabindex", "0");
+		expect(screen.getByRole("separator", { name: "Resize Orchestrators and Standalone sessions" })).toHaveAttribute("tabindex", "0");
 	});
 
 	it("has no divider when the Orchestrators section is not shown", () => {

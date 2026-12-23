@@ -11,7 +11,7 @@ import {
 } from "../../../shared/artifact-comments";
 
 
-export type CommentBridgeHandlers = {
+type CommentBridgeHandlers = {
 	onPick?: (anchor: BridgePickedAnchor) => void;
 	onMarker?: (path: string) => void;
 	/** Where the selected element is in the frame's viewport; path null when nothing is. */
