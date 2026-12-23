@@ -11,6 +11,14 @@ import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 for (const [locale, catalog] of Object.entries(appCatalogs)) {
 	appI18n.addResourceBundle(locale, "translation", catalog, true, true);
 }
+// An AO session exports AO_* variables (data dir, run file, queue worker config)
+// into the shell of its agent. Product code reads them, so a test run from inside
+// a session would use that session's settings. Remove them for every test file.
+// A test that needs one sets it again with vi.stubEnv.
+for (const name of Object.keys(process.env)) {
+	if (name.startsWith("AO_")) delete process.env[name];
+}
+
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 
