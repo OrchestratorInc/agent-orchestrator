@@ -67,6 +67,9 @@ func TestBuildHandoffNoteGivesTheResponseWhatTheRequestLeaves(t *testing.T) {
 }
 
 func TestBuildHandoffNoteStaysUnderTheCapAndKeepsTheLatestTurn(t *testing.T) {
+	saved := handoffNoteMaxChars
+	handoffNoteMaxChars = handoffNoteCharLimit("linux")
+	t.Cleanup(func() { handoffNoteMaxChars = saved })
 	turns := handoffTestTurns(21)
 	for index := range turns {
 		turns[index].UserRequest += strings.Repeat("u", 5_000)
@@ -192,6 +195,9 @@ func TestHandoffNoteDropsArtifactsBeforeClippingTheLatestTurn(t *testing.T) {
 }
 
 func TestHandoffNoteKeepsArtifactsWithinTheByteCap(t *testing.T) {
+	saved := handoffNoteMaxChars
+	handoffNoteMaxChars = handoffNoteCharLimit("linux")
+	t.Cleanup(func() { handoffNoteMaxChars = saved })
 	path := strings.Repeat("📄", 60) + "/" + strings.Repeat("📄", 60) + "/" + strings.Repeat("📄", 36)
 	changed := make([]string, 0, handoffChangedFileLimit)
 	artifacts := make([]SessionArtifactFile, 0, handoffArtifactLimit)
