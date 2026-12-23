@@ -68,18 +68,30 @@ export function reactionKey(messageId: string, revision: number, start: number) 
 
 export function botTranscript(source: ConversationSnapshot, echoes?: ConversationLocalEcho[]) {
 	const reactions = new Map<string, string>();
+	function recordReaction(text: string, messageId?: string, revision = 0, start?: number) {
+		const emoji = REACTIONS.find(value => text.startsWith(value));
+		if (emoji && messageId && start !== undefined) {
+			reactions.set(reactionKey(messageId, revision, start), emoji);
+		}
+	}
+
 	const items = source.items.filter(item => {
-		if (item.kind !== "message" || item.role !== "user" || item.content?.length !== 1) return true;
-		const ref = item.content[0];
-		if (!ref.annotationId?.startsWith(REACTION_PREFIX) || ref.type !== "excerpt" ||
-			!ref.sourceMessageId || !ref.snapshot?.sourceRange || !REACTIONS.includes(item.text)) return true;
-		reactions.set(reactionKey(ref.sourceMessageId, ref.sourceRevision ?? 0, ref.snapshot.sourceRange.start), item.text);
+		if (item.kind === "activity" && item.detail?.event === "steer") {
+			const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
+			if (!ref) return true;
+			recordReaction(item.detail.text ?? item.summary, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
+			return false;
+		}
+		if (item.kind !== "message" || item.role !== "user") return true;
+		const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
+		if (!ref) return true;
+		recordReaction(item.text, ref.sourceMessageId, ref.sourceRevision, ref.snapshot?.sourceRange?.start);
 		return false;
 	});
 	const localEchos = echoes?.filter(echo => {
-		const ref = echo.excerpts?.[0];
-		if (!ref?.id?.startsWith(REACTION_PREFIX) || !ref.snapshot?.sourceRange) return true;
-		reactions.set(reactionKey(ref.messageId, ref.revision, ref.snapshot.sourceRange.start), echo.text);
+		const ref = echo.excerpts?.find(block => block.id?.startsWith(REACTION_PREFIX));
+		if (!ref) return true;
+		recordReaction(echo.text, ref.messageId, ref.revision, ref.snapshot?.sourceRange?.start);
 		return false;
 	});
 	return {

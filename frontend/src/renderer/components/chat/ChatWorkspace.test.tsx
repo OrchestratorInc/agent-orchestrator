@@ -2271,6 +2271,49 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a saved bot reaction on the original bubble when worker reports follow the emoji", () => {
+		const turnId = "reaction-history";
+		const createdAt = "2026-08-11T10:01:00Z";
+		const text = "Ready";
+		const excerpt = {
+			type: "excerpt",
+			text,
+			sourceMessageId: "answer",
+			sourceRevision: 2,
+			snapshot: {
+				version: 1, captureMode: "exact" as const, rawText: text,
+				sourceRange: { start: 0, end: text.length, offsetUnit: "utf-16" as const },
+			},
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 3,
+			turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt }],
+			items: [
+				{ kind: "message", id: "answer", turnId, sequence: 1, revision: 2, role: "assistant", origin: "provider", text, streaming: false, createdAt },
+				{
+					kind: "message", id: "reaction", turnId, sequence: 2, revision: 0, role: "user", origin: "human",
+					text: "😂\n\n<ao-worker-reports>\nTask finished.\n</ao-worker-reports>",
+					content: [{ ...excerpt, annotationId: "bot-reaction:123" }], streaming: false, createdAt,
+				},
+				{
+					kind: "message", id: "typed", turnId, sequence: 3, revision: 0, role: "user", origin: "human",
+					text: "👍", content: [{ ...excerpt, annotationId: "bot-reply:assistant:456" }], streaming: false, createdAt,
+				},
+			],
+		};
+		render(
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>,
+		);
+		expect(screen.getByText("😂").closest("[data-bubble-row]")).toHaveTextContent("Ready");
+		expect(document.querySelectorAll("[data-bubble-user]")).toHaveLength(1);
+		expect(screen.getByText("👍").closest("[data-bubble-user]")).toBeInTheDocument();
+	});
+
 	it("shows no worker card for a routine's hidden worker in a bubbles chat", () => {
 		const turnId = "turn-routine";
 		const at = "2026-08-11T10:01:00Z";
