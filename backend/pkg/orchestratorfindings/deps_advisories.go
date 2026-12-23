@@ -25,8 +25,10 @@ const (
 	// maxTogether is how many queries run at once. One by one is too slow for a large repository, and GitHub limits the time
 	// it spends on all queries of an account in a minute.
 	maxTogether = 4
-	// lastAsk is what must be left of the scan's time for another query.
-	lastAsk = 10 * time.Second
+	// lastAsk is what must be left of the time for reading to start another query, and reportTime what reading leaves of the
+	// scan's time for its report.
+	lastAsk    = 7 * time.Second
+	reportTime = 3 * time.Second
 	// maxNamed is how many packages of one ecosystem get a gap of their own.
 	maxNamed = 5
 )
@@ -42,6 +44,8 @@ type listedPackage struct {
 	id string
 	// version can also be a range, a commit or empty.
 	version string
+	// file is empty in GitHub's list, and scope, forRuntime or forDevelopment, where the source does not say.
+	file, scope string
 	// indirect is set for what only other packages ask for.
 	indirect bool
 }
@@ -79,10 +83,8 @@ func (s *depScan) readList(ctx context.Context, why string) error {
 		s.gap("The dependency list of " + s.repo + " is too large to check here.")
 		return nil
 	}
-	if err != nil || len(answer.SBOM.Packages) == 0 {
-		s.gap(why + ", and GitHub gave no list of its packages either, so its dependencies were not checked. " +
-			"An administrator can switch on the dependency graph and Dependabot alerts at " + s.page("settings/security_analysis") + ".")
-		return nil
+	if err != nil {
+		return s.readFiles(ctx, why)
 	}
 	itself, direct := map[string]bool{}, map[string]bool{}
 	for _, r := range answer.SBOM.Relationships {
@@ -100,7 +102,7 @@ func (s *depScan) readList(ctx context.Context, why string) error {
 		s.listed[i].indirect = len(direct) > 0 && !direct[s.listed[i].id]
 	}
 	if len(s.listed) == 0 {
-		s.result.Skipped = append(s.result.Skipped, s.repo+" (no dependency files that GitHub reads)")
+		return s.readFiles(ctx, why)
 	}
 	return nil
 }
@@ -120,8 +122,9 @@ type packageAdvisory struct {
 	}
 }
 
-// matchAdvisories turns what is known of the listed packages into alerts.
-func matchAdvisories(ctx context.Context, env Env, scans []*depScan) error {
+// matchAdvisories turns what is known of the listed packages into alerts. It reports whether GitHub answered at all, and why
+// it asked nothing more.
+func matchAdvisories(ctx, reading context.Context, env Env, scans []*depScan, halted *halt) (bool, *halt, error) {
 	// What other packages ask for comes last: it matters least when not all can be asked about.
 	var direct, indirect []depPackage
 	owner := ""
@@ -137,21 +140,21 @@ func matchAdvisories(ctx context.Context, env Env, scans []*depScan) error {
 			}
 		}
 	}
-	reader := advisoryReader{Env: env, owner: owner, known: map[depPackage][]packageAdvisory{}, unread: map[depPackage]bool{}, leftOver: map[depPackage]bool{}}
-	if err := reader.read(ctx, unique(append(direct, indirect...))); err != nil {
-		return err
+	reader := &advisoryReader{Env: env, owner: owner, halted: halted, known: map[depPackage][]packageAdvisory{}, unread: map[depPackage]bool{}, leftOver: map[depPackage]bool{}}
+	if err := reader.read(ctx, reading, unique(append(direct, indirect...))); err != nil {
+		return false, nil, err
 	}
 	for _, s := range scans {
 		s.match(reader)
 	}
-	return nil
+	return reader.answered, reader.halted, nil
 }
 
-func unique(packages []depPackage) []depPackage {
-	seen := map[depPackage]bool{}
-	return slices.DeleteFunc(packages, func(p depPackage) bool {
-		known := seen[p]
-		seen[p] = true
+func unique[T comparable](all []T) []T {
+	seen := map[T]bool{}
+	return slices.DeleteFunc(all, func(one T) bool {
+		known := seen[one]
+		seen[one] = true
 		return known
 	})
 }
@@ -163,6 +166,8 @@ type advisoryReader struct {
 	known map[depPackage][]packageAdvisory
 	// unread are the packages GitHub gave no full answer for, and leftOver those the scan had no time or requests for.
 	unread, leftOver map[depPackage]bool
+	answered         bool
+	halted           *halt
 }
 
 // advisoryQuestion asks for one page of what is known under one spelling of a package.
@@ -172,7 +177,7 @@ type advisoryQuestion struct {
 }
 
 type advisoryAnswer struct {
-	// asked is false when there was no time left to ask.
+	// asked is false when the scan ended before the question or its answer.
 	asked bool
 	// found has what GitHub answered to each question.
 	found [][]packageAdvisory
@@ -181,7 +186,7 @@ type advisoryAnswer struct {
 	err              error
 }
 
-func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
+func (r *advisoryReader) read(ctx, reading context.Context, packages []depPackage) error {
 	var questions []advisoryQuestion
 	for _, p := range packages {
 		questions = append(questions, advisoryQuestion{about: p, name: p.Name})
@@ -196,7 +201,7 @@ func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
 		var failed []advisoryQuestion
 		for len(questions) > 0 {
 			batches := slices.Collect(slices.Chunk(questions, size))
-			answers, err := r.askAll(ctx, batches[:min(len(batches), r.requestsLeft())])
+			answers, err := r.askAll(ctx, reading, batches[:min(len(batches), r.requestsLeft())])
 			if err != nil {
 				return err
 			}
@@ -208,6 +213,7 @@ func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
 					}
 					continue
 				}
+				r.answered = r.answered || answers[i].err == nil
 				for j, found := range answers[i].found {
 					r.known[batch[j].about] = append(r.known[batch[j].about], found...)
 				}
@@ -223,33 +229,46 @@ func (r advisoryReader) read(ctx context.Context, packages []depPackage) error {
 	return nil
 }
 
-// askAll asks about the batches, the first ones first, and returns the answers in the order of the batches.
-func (r advisoryReader) askAll(ctx context.Context, batches [][]advisoryQuestion) ([]advisoryAnswer, error) {
-	asking, stop := context.WithCancel(ctx)
-	defer stop()
+// askAll asks about the batches, the first ones first, and returns the answers in the order of the batches. After a refusal
+// it only waits for the queries that already run.
+func (r *advisoryReader) askAll(ctx, reading context.Context, batches [][]advisoryQuestion) ([]advisoryAnswer, error) {
 	answers := make([]advisoryAnswer, len(batches))
+	if r.halted != nil {
+		return answers, nil
+	}
 	var taken atomic.Int64
+	var refused atomic.Bool
 	var workers sync.WaitGroup
 	for range min(maxTogether, len(batches)) {
 		workers.Go(func() {
-			for {
-				i := int(taken.Add(1)) - 1
-				deadline, limited := ctx.Deadline()
-				if i >= len(batches) || asking.Err() != nil || (limited && time.Until(deadline) < lastAsk) {
+			for !refused.Load() {
+				if deadline, limited := reading.Deadline(); limited && time.Until(deadline) < lastAsk {
 					return
 				}
-				answers[i] = r.ask(asking, batches[i])
-				if endsScan(ctx, answers[i].err) {
-					stop()
+				i := int(taken.Add(1)) - 1
+				if i >= len(batches) {
+					return
+				}
+				answers[i] = r.ask(reading, batches[i])
+				if endsScan(reading, answers[i].err) {
+					refused.Store(true)
 				}
 			}
 		})
 	}
 	workers.Wait()
-	for _, answer := range answers {
-		if endsScan(ctx, answer.err) {
+	for i, answer := range answers {
+		if !endsScan(reading, answer.err) {
+			continue
+		}
+		halted := haltedBy(ctx, reading, answer.err)
+		if halted == nil {
 			return nil, answer.err
 		}
+		if r.halted == nil {
+			r.halted = halted
+		}
+		answers[i] = advisoryAnswer{}
 	}
 	return answers, nil
 }
@@ -258,7 +277,7 @@ const advisoryFields = `fragment found on SecurityVulnerabilityConnection { page
 package { ecosystem name } vulnerableVersionRange firstPatchedVersion { identifier } severity
 advisory { ghsaId summary classification withdrawnAt epss { percentage } } } }`
 
-func (r advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) advisoryAnswer {
+func (r *advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) advisoryAnswer {
 	var query strings.Builder
 	query.WriteString("query ScanAdvisories {")
 	for i, q := range batch {
@@ -306,7 +325,7 @@ func (r advisoryReader) ask(ctx context.Context, batch []advisoryQuestion) advis
 }
 
 // match compares the listed packages with the advisories about them.
-func (s *depScan) match(reader advisoryReader) {
+func (s *depScan) match(reader *advisoryReader) {
 	names, unread, leftOver, foreign := map[depPackage]bool{}, map[depPackage]bool{}, map[depPackage]bool{}, map[depPackage]bool{}
 	unclear := map[string][]string{}
 	for _, p := range s.listed {
@@ -330,9 +349,15 @@ func (s *depScan) match(reader advisoryReader) {
 	if len(unread) > 0 {
 		s.gap(fmt.Sprintf("GitHub did not answer for %d of the %d packages of %s.", len(unread), len(names), s.repo))
 	}
-	if len(leftOver) > 0 {
-		s.gap(fmt.Sprintf("One scan could check only %d of the %d packages of %s: first those the project asks for itself, then as many others as fit. "+
-			"Another scan reaches others of them, because GitHub lists them in a different order each time.", len(names)-len(leftOver), len(names), s.repo))
+	switch checked := fmt.Sprintf("only %d of the %d packages of %s", len(names)-len(leftOver), len(names), s.repo); {
+	case len(leftOver) == 0:
+	case reader.halted != nil:
+		s.gap("This scan checked " + checked + ", because " + reader.halted.why + ".")
+	case s.fromFiles:
+		s.gap("One scan can check " + checked + ": first those the project asks for itself, then as many others as fit. Another scan leaves out the same ones.")
+	default:
+		s.gap("One scan can check " + checked + ": first those the project asks for itself, then as many others as fit. " +
+			"Another scan reaches others of them, because GitHub lists them in a different order each time.")
 	}
 	if len(foreign) > 0 {
 		s.gapFor("other:", fmt.Sprintf("GitHub keeps no advisories for the kind of %d of the %d packages of %s.", len(foreign), len(names), s.repo))
@@ -378,7 +403,7 @@ func (p listedPackage) alerts(known []packageAdvisory) (alerts []depAlert, sure 
 			sure = false
 		case version != "" && r.has(version):
 			var a depAlert
-			a.VulnerableRequirements = version
+			a.VulnerableManifestPath, a.VulnerableRequirements, a.DependencyScope = p.file, version, p.scope
 			if p.indirect {
 				a.DependencyRelationship = "TRANSITIVE"
 			}

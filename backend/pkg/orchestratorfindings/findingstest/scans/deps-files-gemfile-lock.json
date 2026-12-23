@@ -1,0 +1,161 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "Gemfile.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "dccb372d6707419daf5b14a8a1308f8c288abfc9",
+      "size": 354
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/dccb372d6707419daf5b14a8a1308f8c288abfc9",
+   "status": 200,
+   "body": {
+    "sha": "dccb372d6707419daf5b14a8a1308f8c288abfc9",
+    "size": 354,
+    "encoding": "base64",
+    "content": "UEFUSAogIHJlbW90ZTogLgogIHNwZWNzOgogICAgd2ViICgwLjEuMCkKICAg\nICAgcGFyc2VyICh+PiAxLjApCgpHRU0KICByZW1vdGU6IGh0dHBzOi8vcnVi\neWdlbXMub3JnLwogIHNwZWNzOgogICAgZGVlcCAoMS4wLjApCiAgICBwYXJz\nZXIgKDEuMS4wKQogICAgICBkZWVwICg+PSAwLjkpCiAgICBwYXJzZXIgKDEu\nMS4wLXg4Nl82NC1saW51eCkKICAgICAgZGVlcCAoPj0gMC45KQogICAgbmF0\naXZlICgxLjIuMC1hcm02NC1kYXJ3aW4pCgpQTEFURk9STVMKICBydWJ5CiAg\neDg2XzY0LWxpbnV4CgpERVBFTkRFTkNJRVMKICBuYXRpdmUKICBwYXJzZXIg\nKH4+IDEuMCkKICB3ZWIhCgpCVU5ETEVEIFdJVEgKICAgMi41LjAK\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: RUBYGEMS, package: \"parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: RUBYGEMS, package: \"native\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: RUBYGEMS, package: \"deep\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "RUBYGEMS",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "RUBYGEMS",
+         "name": "native"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "native problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "RUBYGEMS",
+         "name": "deep"
+        },
+        "vulnerableVersionRange": "< 1.0.1",
+        "firstPatchedVersion": {
+         "identifier": "1.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "deep problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

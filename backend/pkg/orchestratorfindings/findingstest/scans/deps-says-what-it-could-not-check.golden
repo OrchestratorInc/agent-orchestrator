@@ -1,10 +1,10 @@
 2 findings in acme/web, acme/hidden, acme/off, acme/old, acme/secret, acme/app, acme/slow, acme/half, lab.
 Left out: acme/old (archived).
 This list is NOT complete:
-  - The GitHub account may not see the Dependabot alerts of acme/hidden, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/hidden/settings/security_analysis.
-  - Dependabot alerts are off for acme/off, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/off/settings/security_analysis.
+  - The GitHub account may not see the Dependabot alerts of acme/hidden, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/hidden/settings/security_analysis.
+  - Dependabot alerts are off for acme/off, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/off/settings/security_analysis.
   - The GitHub account cannot read acme/secret.
-  - The GitHub account may not see the Dependabot alerts of acme/app, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/app/settings/security_analysis.
+  - The GitHub account may not see the Dependabot alerts of acme/app, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/app/settings/security_analysis.
   - GitHub did not answer for the Dependabot alerts of acme/slow.
   - GitHub did not answer for some Dependabot alerts of acme/half.
   - lab is not on GitHub, so its dependencies were not checked.
@@ -74,11 +74,11 @@ high  dependency.high
   "gaps": [
     {
       "keyPrefix": "acme/hidden#",
-      "why": "The GitHub account may not see the Dependabot alerts of acme/hidden, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/hidden/settings/security_analysis."
+      "why": "The GitHub account may not see the Dependabot alerts of acme/hidden, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/hidden/settings/security_analysis."
     },
     {
       "keyPrefix": "acme/off#",
-      "why": "Dependabot alerts are off for acme/off, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/off/settings/security_analysis."
+      "why": "Dependabot alerts are off for acme/off, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/off/settings/security_analysis."
     },
     {
       "keyPrefix": "acme/secret#",
@@ -86,7 +86,7 @@ high  dependency.high
     },
     {
       "keyPrefix": "acme/app#",
-      "why": "The GitHub account may not see the Dependabot alerts of acme/app, and GitHub gave no list of its packages either, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/app/settings/security_analysis."
+      "why": "The GitHub account may not see the Dependabot alerts of acme/app, and GitHub gave neither a list of its packages nor its files, so its dependencies were not checked. An administrator can switch on the dependency graph and Dependabot alerts at https://github.com/acme/app/settings/security_analysis."
     },
     {
       "keyPrefix": "acme/slow#",

@@ -2188,7 +2188,28 @@
        "hasNextPage": false,
        "endCursor": null
       },
-      "nodes": []
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "package-008"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-kkkk-0000-0003",
+         "summary": "package-008 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
      },
      "a9": null,
      "a10": {
@@ -2826,6 +2847,15 @@
      {
       "type": "RESOURCE_LIMITS_EXCEEDED",
       "path": [
+       "a8",
+       "nodes",
+       1
+      ],
+      "message": "Resource limits for this query exceeded."
+     },
+     {
+      "type": "RESOURCE_LIMITS_EXCEEDED",
+      "path": [
        "a9",
        "nodes",
        4,
@@ -2849,7 +2879,7 @@
   {
    "on": "ScanAdvisories",
    "owner": "acme",
-   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-009\"",
+   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-008\"",
    "body": {
     "data": {
      "a0": {
@@ -2857,7 +2887,48 @@
        "hasNextPage": false,
        "endCursor": null
       },
-      "nodes": []
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "package-008"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-kkkk-0000-0003",
+         "summary": "package-008 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "package-008"
+        },
+        "vulnerableVersionRange": "< 1.1.0",
+        "firstPatchedVersion": {
+         "identifier": "1.1.0"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-kkkk-0000-0004",
+         "summary": "package-008 problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
      },
      "a1": {
       "pageInfo": {
@@ -2934,6 +3005,13 @@
        "hasNextPage": false,
        "endCursor": null
       },
+      "nodes": []
+     },
+     "a12": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
       "nodes": [
        {
         "package": {
@@ -2956,13 +3034,6 @@
         }
        }
       ]
-     },
-     "a12": {
-      "pageInfo": {
-       "hasNextPage": false,
-       "endCursor": null
-      },
-      "nodes": []
      },
      "a13": {
       "pageInfo": {
@@ -3019,7 +3090,7 @@
   {
    "on": "ScanAdvisories",
    "owner": "acme",
-   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-119\"",
+   "with": "a0: securityVulnerabilities(ecosystem: NPM, package: \"package-118\"",
    "status": 502,
    "body": {
     "message": "Bad gateway"

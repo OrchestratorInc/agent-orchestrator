@@ -1,0 +1,477 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "p01/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f61b926adbcf392c1f4c4a5a3ff45586dabd6aaa",
+      "size": 89
+     },
+     {
+      "path": "p02/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "011dc4a9e4aa707c1c1208ef40c0dfd96da68a6f",
+      "size": 89
+     },
+     {
+      "path": "p03/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9ea2b9c9a0e2f895227916d2bb51d28e27a9ea28",
+      "size": 89
+     },
+     {
+      "path": "p04/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "661132ad6c0af6079cfdbe73ddc4c71695d3b0d7",
+      "size": 89
+     },
+     {
+      "path": "p05/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f41a6b514e6220aa8ba88c3aa46fdcc38808e3b5",
+      "size": 89
+     },
+     {
+      "path": "p06/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4b67ed9846ffc9d85c85a42743d147c5b1e164eb",
+      "size": 89
+     },
+     {
+      "path": "p07/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c7857133755879ea0adce96ad350474f9f2835ea",
+      "size": 89
+     },
+     {
+      "path": "p08/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bcc033abc1659cc66cdc399cffee4724be73954c",
+      "size": 89
+     },
+     {
+      "path": "p09/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c34f11a689ea14a05cb6cd59d0b84afba2323117",
+      "size": 89
+     },
+     {
+      "path": "p10/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2df1d3fbbd42c00dbe7e0281f615ac136c56305f",
+      "size": 90
+     },
+     {
+      "path": "p11/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0b1e573ba8625af4549c8697718341809836122a",
+      "size": 90
+     },
+     {
+      "path": "p12/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e8d426a9e7f64e4593e20c1b2130e75772c50c5d",
+      "size": 90
+     },
+     {
+      "path": "p13/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f895badd891b08cf8401698b6c25b1fb76c757c8",
+      "size": 90
+     },
+     {
+      "path": "p14/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f55f9e02d5d700cb0085ae7727fe084260c5266c",
+      "size": 90
+     },
+     {
+      "path": "p15/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9cb9feca8df4ffa5b89f3131892b3c8b85a22263",
+      "size": 90
+     },
+     {
+      "path": "p16/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b1f325e74764788a42c87f775f5abff5fa4f95d1",
+      "size": 90
+     },
+     {
+      "path": "p17/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "62a18850736673c4af4ce764143ec96826b02a04",
+      "size": 90
+     },
+     {
+      "path": "p18/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9f4fbc18261502ca0d7839999381738d4e9c6db9",
+      "size": 90
+     },
+     {
+      "path": "p19/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "14325b02f734d994d498bbca546f4bd862967d79",
+      "size": 90
+     },
+     {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "18a16cf37656cd7b18628bee872d627ed32f9541",
+      "size": 89
+     },
+     {
+      "path": "q/00/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8672cb67f2e814b6371ca08636b95ca5415417b2",
+      "size": 9
+     },
+     {
+      "path": "q/01/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bb8749967362e7673bd0e7fb99d49ddd9fd4c084",
+      "size": 9
+     },
+     {
+      "path": "q/02/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "183cedc0699c16bab46c40f045ae97eccb96c8c8",
+      "size": 9
+     },
+     {
+      "path": "q/03/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8896c300d962a5171b9463a7efe1f38eb6b9e545",
+      "size": 9
+     },
+     {
+      "path": "q/04/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2a5740215fb3f7f85385d124fe6c7b36a91ba6f7",
+      "size": 9
+     },
+     {
+      "path": "q/05/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "75172127a30b912a12e68961612c1a05882ce1e6",
+      "size": 9
+     },
+     {
+      "path": "q/06/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ee4f63f4a8c8329780d768e22100cac97b273ae3",
+      "size": 9
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/18a16cf37656cd7b18628bee872d627ed32f9541",
+   "status": 200,
+   "body": {
+    "sha": "18a16cf37656cd7b18628bee872d627ed32f9541",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMCJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/f61b926adbcf392c1f4c4a5a3ff45586dabd6aaa",
+   "status": 200,
+   "body": {
+    "sha": "f61b926adbcf392c1f4c4a5a3ff45586dabd6aaa",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMSJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/011dc4a9e4aa707c1c1208ef40c0dfd96da68a6f",
+   "status": 200,
+   "body": {
+    "sha": "011dc4a9e4aa707c1c1208ef40c0dfd96da68a6f",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMiJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/9ea2b9c9a0e2f895227916d2bb51d28e27a9ea28",
+   "status": 200,
+   "body": {
+    "sha": "9ea2b9c9a0e2f895227916d2bb51d28e27a9ea28",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMyJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/661132ad6c0af6079cfdbe73ddc4c71695d3b0d7",
+   "status": 200,
+   "body": {
+    "sha": "661132ad6c0af6079cfdbe73ddc4c71695d3b0d7",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuNCJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/f41a6b514e6220aa8ba88c3aa46fdcc38808e3b5",
+   "status": 200,
+   "body": {
+    "sha": "f41a6b514e6220aa8ba88c3aa46fdcc38808e3b5",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuNSJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/4b67ed9846ffc9d85c85a42743d147c5b1e164eb",
+   "status": 200,
+   "body": {
+    "sha": "4b67ed9846ffc9d85c85a42743d147c5b1e164eb",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuNiJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/c7857133755879ea0adce96ad350474f9f2835ea",
+   "status": 200,
+   "body": {
+    "sha": "c7857133755879ea0adce96ad350474f9f2835ea",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuNyJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/bcc033abc1659cc66cdc399cffee4724be73954c",
+   "status": 200,
+   "body": {
+    "sha": "bcc033abc1659cc66cdc399cffee4724be73954c",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuOCJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/c34f11a689ea14a05cb6cd59d0b84afba2323117",
+   "status": 200,
+   "body": {
+    "sha": "c34f11a689ea14a05cb6cd59d0b84afba2323117",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuOSJ9fX0=\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/2df1d3fbbd42c00dbe7e0281f615ac136c56305f",
+   "status": 200,
+   "body": {
+    "sha": "2df1d3fbbd42c00dbe7e0281f615ac136c56305f",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTAifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/0b1e573ba8625af4549c8697718341809836122a",
+   "status": 200,
+   "body": {
+    "sha": "0b1e573ba8625af4549c8697718341809836122a",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTEifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/e8d426a9e7f64e4593e20c1b2130e75772c50c5d",
+   "status": 200,
+   "body": {
+    "sha": "e8d426a9e7f64e4593e20c1b2130e75772c50c5d",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTIifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/f895badd891b08cf8401698b6c25b1fb76c757c8",
+   "status": 200,
+   "body": {
+    "sha": "f895badd891b08cf8401698b6c25b1fb76c757c8",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTMifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/f55f9e02d5d700cb0085ae7727fe084260c5266c",
+   "status": 200,
+   "body": {
+    "sha": "f55f9e02d5d700cb0085ae7727fe084260c5266c",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTQifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/9cb9feca8df4ffa5b89f3131892b3c8b85a22263",
+   "status": 200,
+   "body": {
+    "sha": "9cb9feca8df4ffa5b89f3131892b3c8b85a22263",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTUifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/b1f325e74764788a42c87f775f5abff5fa4f95d1",
+   "status": 200,
+   "body": {
+    "sha": "b1f325e74764788a42c87f775f5abff5fa4f95d1",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTYifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/62a18850736673c4af4ce764143ec96826b02a04",
+   "status": 200,
+   "body": {
+    "sha": "62a18850736673c4af4ce764143ec96826b02a04",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTcifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/9f4fbc18261502ca0d7839999381738d4e9c6db9",
+   "status": 200,
+   "body": {
+    "sha": "9f4fbc18261502ca0d7839999381738d4e9c6db9",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTgifX19\n"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/14325b02f734d994d498bbca546f4bd862967d79",
+   "status": 200,
+   "body": {
+    "sha": "14325b02f734d994d498bbca546f4bd862967d79",
+    "size": 90,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjAuMTkifX19\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"parser\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

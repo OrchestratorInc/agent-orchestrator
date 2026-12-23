@@ -22,7 +22,7 @@ longer sees are closed. Without it nothing is kept.
   merge.
 - An error means nothing was scanned. Signed out of GitHub: ask the user to run
   `gh auth login`. Over GitHub's limit: the error says when it works again.
-- `Left out` names repositories a scan is not for: archived, or not on GitHub.
+- `Left out` names what a scan is not for, such as an archived repository.
 
 ## `ao scan prs`
 
@@ -68,23 +68,32 @@ One package is one finding per repository, however many files and advisories:
 
 ### Where it looks
 
-It reads the open Dependabot alerts, up to 1000 per repository. Alerts that a person
-or a rule dismissed on GitHub stay out. When the alerts are off, or the GitHub
-account may not see them, it compares GitHub's list of the packages on the default
-branch with GitHub's public advisories. That finds the same vulnerabilities, and also
-the dismissed ones, but the finding cannot say in which file a package is or whether
-it is for development only. Find that out in the repository before you call one
-urgent. An administrator can switch the alerts on for free, under Advanced Security in
-the repository's settings.
+For each repository it uses the first of these that GitHub gives:
+
+1. The open Dependabot alerts, up to 1000. Alerts that a person or a rule dismissed on
+   GitHub stay out.
+2. GitHub's own list of the packages on the default branch, compared with GitHub's
+   public advisories. The finding cannot say in which file a package is.
+3. The lock files on the default branch, compared with the same advisories: npm, pnpm,
+   Yarn, Go, `requirements*.txt` with exact versions, Poetry, uv, Pipenv, Cargo, Bundler
+   and Composer. At most 20 per repository, the nearest to the root first.
+
+2 and 3 also find what was dismissed on GitHub. When a finding says that it is not known
+whether a package is for development only, find that out in the repository before you
+call it urgent. The alerts are the best source: an administrator can switch them on for
+free, under Advanced Security in the repository's settings.
 
 `0 findings` counts only for what was checked. What to do about the usual gaps:
 
-- No list of the packages either: offer the link to switch the dependency graph on.
-- The list of packages is too large: only the alerts can cover that repository.
-- `One scan could check only` some of the packages: each scan reaches others, so
-  scheduled ones cover more over time. The alerts cover all of them at once.
-- `Not clear whether` a vulnerable version is used: the list gives no version, as for
-  a GitHub Action used by its commit. Look it up in the repository.
+- `cannot read files of these kinds`, or not the files of a repository at all: offer the
+  link to switch the dependency graph on.
+- `have no lock file` or `name no exact versions`: offer a worker that adds a lock file.
+- A list or file is too large, or too many files: only the alerts can cover all of it.
+- `One scan can check only` some of the packages: the alerts cover all of them at once.
+- `This scan checked only` some, because of a limit of GitHub or the time: scan again
+  after the time it names.
+- `Not clear whether` a vulnerable version is used: no exact version is given, as for a
+  GitHub Action used by its commit. Look it up in the repository.
 - Not on GitHub: offer a worker that runs the audit of the package manager, such as
   `npm audit`, `pip-audit` or `govulncheck`, and reports only what is urgent.
 

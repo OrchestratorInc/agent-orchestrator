@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -242,6 +243,18 @@ func TestDismissedDependencyStaysDismissedWhenTheSourceChanges(t *testing.T) {
 	}
 }
 
+func TestCanonicalPackage(t *testing.T) {
+	for _, tc := range []struct{ ecosystem, name, want string }{
+		{"NPM", "JSONStream", "JSONStream"}, {"PIP", "Flask_Admin..x", "flask-admin-x"}, {"NUGET", "Newtonsoft.Json", "newtonsoft.json"},
+		{"ACTIONS", "github/codeql-action/init", "github/codeql-action"}, {"ACTIONS", "Actions/Checkout", "actions/checkout"},
+		{"GO", "github.com/Acme/web/v2", "github.com/acme/web/v2"},
+	} {
+		if got := (depPackage{tc.ecosystem, tc.name}).canonical().Name; got != tc.want {
+			t.Errorf("%s is %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDepsStopsAtItsLimits(t *testing.T) {
 	var repos []Repo
 	for i := range 40 {
@@ -251,7 +264,7 @@ func TestDepsStopsAtItsLimits(t *testing.T) {
 	for i := range 2500 {
 		many = append(many, fmt.Sprintf("package-%d", i))
 	}
-	soon, cancel := context.WithTimeout(t.Context(), lastAsk/2)
+	soon, cancel := context.WithTimeout(t.Context(), reportTime+lastAsk/2)
 	defer cancel()
 	alerts := []depAlert{depsAlert("package-1", "HIGH", "GHSA-1")}
 	for name, tc := range map[string]struct {
@@ -278,6 +291,54 @@ func TestDepsStopsAtItsLimits(t *testing.T) {
 					t.Errorf("no gap for %s, which was not read to the end", repo.GitHub)
 				}
 			}
+		})
+	}
+}
+
+// filesGitHub has 20 lock files in each repository, each with a package of its own, and no list of packages.
+type filesGitHub struct {
+	*depsGitHub
+	takes time.Duration
+}
+
+func (g filesGitHub) Get(_ context.Context, path string, _ url.Values, out any) (bool, error) {
+	g.count(&g.asked)
+	time.Sleep(g.takes)
+	_, sha, isBlob := strings.Cut(path, "/git/blobs/")
+	switch {
+	case isBlob:
+		return false, reencode(out, map[string]any{"content": []byte(sha + "==1.0.0")})
+	case strings.Contains(path, "/git/trees/"):
+		var files []any
+		for i := range maxLockFiles {
+			files = append(files, map[string]any{"path": fmt.Sprintf("requirements-%02d.txt", i), "type": "blob", "sha": fmt.Sprintf("package-%d", i)})
+		}
+		return false, reencode(out, map[string]any{"tree": files})
+	}
+	return false, ErrNotFound
+}
+
+func TestLockFilesLeaveRoomForQuestions(t *testing.T) {
+	var repos []Repo
+	for i := range 6 {
+		repos = append(repos, Repo{GitHub: fmt.Sprintf("acme/web%d", i)})
+	}
+	known := depsAdvisory("package-3", "HIGH", "GHSA-1")
+	known.Package.Ecosystem = "PIP"
+	for name, takes := range map[string]time.Duration{"requests": 0, "time": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+				defer cancel()
+				github := &depsGitHub{listed: []string{}, advisories: []packageAdvisory{known}}
+				report, err := depsScan.run(ctx, Env{Repos: repos, GitHub: filesGitHub{github, takes}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(report.Findings) == 0 || !slices.ContainsFunc(report.Gaps, func(g Gap) bool { return strings.Contains(g.Why, "no time or requests left") }) {
+					t.Errorf("%d findings, gaps %+v", len(report.Findings), report.Gaps)
+				}
+			})
 		})
 	}
 }
@@ -324,27 +385,76 @@ func TestDepsAsksTogether(t *testing.T) {
 	}
 }
 
-func TestDepsStopsAllQueriesWhenOneIsRefused(t *testing.T) {
+func TestDepsKeepsWhatItReadBeforeALimit(t *testing.T) {
+	now := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	var listed []string
 	for i := range 3000 {
 		listed = append(listed, fmt.Sprintf("package-%d", i))
 	}
-	for want, refusal := range map[string]error{"GITHUB_RATE_LIMITED": &RateLimitedError{}, "GITHUB_SIGNED_OUT": ErrSignedOut} {
-		github := &depsGitHub{listed: listed, answer: func(ctx context.Context, n int) error {
-			if n == maxTogether {
-				return refusal
-			}
-			<-ctx.Done()
-			return ctx.Err()
-		}}
-		_, err := depsScan.run(t.Context(), Env{Repos: []Repo{{GitHub: "acme/web"}}, GitHub: github})
-		var refused *Error
-		if !errors.As(err, &refused) || refused.Code != want {
-			t.Errorf("%v, want %s", err, want)
-		}
-		if github.queries != maxTogether {
-			t.Errorf("%d queries after a refusal, want no more than the %d that ran", github.queries, maxTogether)
-		}
+	advisories := []packageAdvisory{depsAdvisory("package-5", "HIGH", "GHSA-1"), depsAdvisory("package-2995", "HIGH", "GHSA-2")}
+	limited := func(context.Context) error { return &RateLimitedError{ResetAt: now.Add(5 * time.Minute)} }
+	hangs := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for name, tc := range map[string]struct {
+		// after is how many queries GitHub answers before it stops.
+		after     int
+		stops     func(ctx context.Context) error
+		why, code string
+	}{
+		"a rate limit":              {after: 9, stops: limited, why: "because GitHub allows no more reads until 09:05 UTC."},
+		"time":                      {after: 9, stops: hangs, why: "because the scan ran out of time."},
+		"a rate limit at the start": {stops: limited, code: "GITHUB_RATE_LIMITED"},
+		"time at the start":         {stops: hangs, code: "SCAN_TIMED_OUT"},
+		"a sign-out":                {after: 9, stops: func(context.Context) error { return ErrSignedOut }, code: "GITHUB_SIGNED_OUT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				inbox := &Inbox{}
+				env := Env{Now: now, Repos: []Repo{{GitHub: "acme/web"}}}
+				env.GitHub = &depsGitHub{listed: listed, advisories: advisories}
+				all, err := depsScan.run(t.Context(), env)
+				if err != nil || len(all.Findings) != 2 {
+					t.Fatalf("%+v, %v", all, err)
+				}
+				inbox.Record(now, all.Look())
+
+				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+				defer cancel()
+				github := &depsGitHub{listed: listed, advisories: advisories, answer: func(ctx context.Context, n int) error {
+					if n > tc.after {
+						return tc.stops(ctx)
+					}
+					time.Sleep(time.Second)
+					return nil
+				}}
+				env.Now, env.GitHub = now.Add(time.Hour), github
+				report, err := depsScan.run(ctx, env)
+				if ctx.Err() != nil {
+					t.Error("no time is left for the report")
+				}
+				if most := tc.after + maxTogether; github.queries > most {
+					t.Errorf("%d queries, want at most %d: none after a refusal", github.queries, most)
+				}
+				if tc.code != "" {
+					var refused *Error
+					if !errors.As(err, &refused) || refused.Code != tc.code {
+						t.Fatalf("%v, want %s", err, tc.code)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(report.Findings) != 1 || report.Complete || !strings.HasSuffix(report.Gaps[0].Why, tc.why) || !strings.Contains(report.Gaps[0].Why, "only 900 of the 3000") {
+					t.Errorf("%+v", report)
+				}
+				if got := inbox.Record(env.Now, report.Look()); got.Closed != 0 {
+					t.Errorf("%d findings closed that were not checked", got.Closed)
+				}
+			})
+		})
 	}
 }
 

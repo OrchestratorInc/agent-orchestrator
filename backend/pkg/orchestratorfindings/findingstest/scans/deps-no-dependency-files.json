@@ -59,6 +59,30 @@
      ]
     }
    }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8ec9a00bfd09b3190ac6b22251dbb1aa95a0579d",
+      "size": 9
+     },
+     {
+      "path": "src/main.c",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3a576e09615c0e19842e5f3ac31e858c9ae7fe41",
+      "size": 9
+     }
+    ],
+    "truncated": false
+   }
   }
  ]
 }

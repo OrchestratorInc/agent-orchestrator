@@ -1,5 +1,5 @@
 0 findings in acme/web.
-Left out: acme/web (no dependency files that GitHub reads).
+Left out: acme/web (no dependency files that this scan knows).
 
 == json
 {
@@ -9,7 +9,7 @@ Left out: acme/web (no dependency files that GitHub reads).
     "acme/web"
   ],
   "skipped": [
-    "acme/web (no dependency files that GitHub reads)"
+    "acme/web (no dependency files that this scan knows)"
   ],
   "findings": [],
   "complete": true,

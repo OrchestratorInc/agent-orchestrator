@@ -1,0 +1,238 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "requirements-dev.txt",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "091b7d01e32ac1f51f44d54539cfda3de14b0ad3",
+      "size": 256
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/091b7d01e32ac1f51f44d54539cfda3de14b0ad3",
+   "status": 200,
+   "body": {
+    "sha": "091b7d01e32ac1f51f44d54539cfda3de14b0ad3",
+    "size": 256,
+    "encoding": "base64",
+    "content": "IyBtYWRlIGJ5IGhhbmQKLXIgb3RoZXIudHh0Ci0taW5kZXgtdXJsIGh0dHBz\nOi8vcHlwaS5vcmcvc2ltcGxlClBhcnNlcltmYXN0XT09MS4xLjAgOyBweXRo\nb25fdmVyc2lvbiA+PSAiMy45IgpmbGFza19hZG1pbiA9PSAyLjAuMCBcCiAg\nICAtLWhhc2g9c2hhMjU2OmFhYWEgXAogICAgLS1oYXNoPXNoYTI1NjpiYmJi\nCm5ld2VyPj0zLjAsPDQKbWF5YmUKZm9yayBAIGdpdCtodHRwczovL2dpdGh1\nYi5jb20vYWNtZS9mb3JrQG1haW4Kc3Rhcj09MS4qCg==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: PIP, package: \"parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: PIP, package: \"flask-admin\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: PIP, package: \"flask_admin\", first: 100) { ...found }\na3: securityVulnerabilities(ecosystem: PIP, package: \"flask.admin\", first: 100) { ...found }\na4: securityVulnerabilities(ecosystem: PIP, package: \"newer\", first: 100) { ...found }\na5: securityVulnerabilities(ecosystem: PIP, package: \"maybe\", first: 100) { ...found }\na6: securityVulnerabilities(ecosystem: PIP, package: \"fork\", first: 100) { ...found }\na7: securityVulnerabilities(ecosystem: PIP, package: \"star\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "Parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "Parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "flask-admin"
+        },
+        "vulnerableVersionRange": "< 2.0.1",
+        "firstPatchedVersion": {
+         "identifier": "2.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "flask-admin problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "newer"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "newer problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a5": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "maybe"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0004",
+         "summary": "maybe problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a6": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a7": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "star"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0005",
+         "summary": "star problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

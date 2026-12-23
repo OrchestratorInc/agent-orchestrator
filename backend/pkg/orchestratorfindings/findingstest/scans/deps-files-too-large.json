@@ -1,0 +1,166 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  },
+  {
+   "name": "huge",
+   "gitHub": "acme/huge"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"huge\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/huge",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/huge/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/huge/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "3dc823040087c0ced6ac35a152eadc3fe48a2ad0",
+    "tree": [],
+    "truncated": false
+   },
+   "size": 20971520
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "api/go.mod",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+      "size": 58
+     },
+     {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+      "size": 89
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+   "status": 200,
+   "body": {
+    "sha": "89fc5db2aaadcc559810dd5d6c2669b1fcdf0699",
+    "size": 89,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjEuMCJ9fX0=\n"
+   },
+   "size": 20971520
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+   "status": 200,
+   "body": {
+    "sha": "3f1eeca1c32fdad57e14c7e71de8c1c8c4c30869",
+    "size": 58,
+    "encoding": "base64",
+    "content": "bW9kdWxlIGFjbWUKZ28gMS4yNApyZXF1aXJlIGdpdGh1Yi5jb20vYWNtZS9y\nb3V0ZXIgdjEuNC4wCg==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/router\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/router"
+        },
+        "vulnerableVersionRange": "<= 1.4.0",
+        "firstPatchedVersion": {
+         "identifier": "1.4.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "github.com/acme/router problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

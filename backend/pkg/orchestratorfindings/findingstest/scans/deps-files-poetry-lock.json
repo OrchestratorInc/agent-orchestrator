@@ -1,0 +1,112 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "poetry.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d445893f07d2222814faf0c2b6e541c850217b56",
+      "size": 418
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/d445893f07d2222814faf0c2b6e541c850217b56",
+   "status": 200,
+   "body": {
+    "sha": "d445893f07d2222814faf0c2b6e541c850217b56",
+    "size": 418,
+    "encoding": "base64",
+    "content": "IyBUaGlzIGZpbGUgaXMgYXV0b21hdGljYWxseSBAZ2VuZXJhdGVkIGJ5IFBv\nZXRyeSAxLjguMiBhbmQgc2hvdWxkIG5vdCBiZSBjaGFuZ2VkIGJ5IGhhbmQu\nCgpbW3BhY2thZ2VdXQpuYW1lID0gInBhcnNlciIKdmVyc2lvbiA9ICIxLjEu\nMCIKZGVzY3JpcHRpb24gPSAidmVyc2lvbiA9IFwiOS4wLjBcIiIKb3B0aW9u\nYWwgPSBmYWxzZQpweXRob24tdmVyc2lvbnMgPSAiPj0zLjgiCmZpbGVzID0g\nWwogICAge2ZpbGUgPSAicGFyc2VyLTEuMS4wLnRhci5neiIsIGhhc2ggPSAi\nc2hhMjU2OmFhYWEifSwKXQoKW3BhY2thZ2UuZGVwZW5kZW5jaWVzXQpkZWVw\nID0gIioiCnZlcnNpb24gPSAiOS45LjkiCgpbW3BhY2thZ2VdXQpuYW1lID0g\nImRlZXAiCnZlcnNpb24gPSAiMS4wLjAiCgpbbWV0YWRhdGFdCmxvY2stdmVy\nc2lvbiA9ICIyLjAiCg==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: PIP, package: \"parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: PIP, package: \"deep\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     }
+    }
+   }
+  }
+ ]
+}

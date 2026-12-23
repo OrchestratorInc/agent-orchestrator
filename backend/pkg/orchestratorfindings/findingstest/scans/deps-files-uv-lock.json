@@ -1,0 +1,105 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "uv.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "aceb92728e296bad89b3d6c9a70ae35080cc5bc1",
+      "size": 478
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/aceb92728e296bad89b3d6c9a70ae35080cc5bc1",
+   "status": 200,
+   "body": {
+    "sha": "aceb92728e296bad89b3d6c9a70ae35080cc5bc1",
+    "size": 478,
+    "encoding": "base64",
+    "content": "dmVyc2lvbiA9IDEKcmVxdWlyZXMtcHl0aG9uID0gIj49My4xMiIKCltbcGFj\na2FnZV1dCm5hbWUgPSAid2ViIgp2ZXJzaW9uID0gIjAuMS4wIgpzb3VyY2Ug\nPSB7IGVkaXRhYmxlID0gIi4iIH0KZGVwZW5kZW5jaWVzID0gWwogICAgeyBu\nYW1lID0gInBhcnNlciIgfSwKXQoKW1twYWNrYWdlXV0KbmFtZSA9ICJwYXJz\nZXIiCnZlcnNpb24gPSAiMS4xLjAiCnNvdXJjZSA9IHsgcmVnaXN0cnkgPSAi\naHR0cHM6Ly9weXBpLm9yZy9zaW1wbGUiIH0Kc2Rpc3QgPSB7IHVybCA9ICJo\ndHRwczovL2ZpbGVzLnB5dGhvbmhvc3RlZC5vcmcvcGFyc2VyLTEuMS4wLnRh\nci5neiIsIGhhc2ggPSAic2hhMjU2OmFhYWEiLCBzaXplID0gMSB9CndoZWVs\ncyA9IFsKICAgIHsgdXJsID0gImh0dHBzOi8vZmlsZXMucHl0aG9uaG9zdGVk\nLm9yZy9wYXJzZXItMS4xLjAtcHkzLW5vbmUtYW55LndobCIsIGhhc2ggPSAi\nc2hhMjU2OmFhYWEiLCBzaXplID0gMSB9LApdCg==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: PIP, package: \"parser\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

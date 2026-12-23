@@ -1,0 +1,140 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "Pipfile.lock",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "be2284faf2cbc08c68596dc3b7bee3c5c8b8a4c9",
+      "size": 250
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/be2284faf2cbc08c68596dc3b7bee3c5c8b8a4c9",
+   "status": 200,
+   "body": {
+    "sha": "be2284faf2cbc08c68596dc3b7bee3c5c8b8a4c9",
+    "size": 250,
+    "encoding": "base64",
+    "content": "eyJfbWV0YSI6IHsiaGFzaCI6IHsic2hhMjU2IjogImFhYWEifSwgInBpcGZp\nbGUtc3BlYyI6IDZ9LCAiZGVmYXVsdCI6IHsicGFyc2VyIjogeyJoYXNoZXMi\nOiBbInNoYTI1NjphYWFhIl0sICJ2ZXJzaW9uIjogIj09MS4xLjAifSwgImZv\ncmsiOiB7ImdpdCI6ICJodHRwczovL2dpdGh1Yi5jb20vYWNtZS9mb3JrLmdp\ndCIsICJyZWYiOiAiMDA1Nzg1MiJ9fSwgImRldmVsb3AiOiB7ImxpbnRlciI6\nIHsidmVyc2lvbiI6ICI9PTMuMC4wIn19fQ==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: PIP, package: \"fork\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: PIP, package: \"parser\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: PIP, package: \"linter\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "PIP",
+         "name": "linter"
+        },
+        "vulnerableVersionRange": "< 3.1.0",
+        "firstPatchedVersion": {
+         "identifier": "3.1.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "linter problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

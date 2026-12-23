@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,9 +16,9 @@ var depsScan = Scan{
 	Name:  "deps",
 	Short: "Dependencies with known vulnerabilities, the most urgent first",
 	Long: "Reads the open Dependabot alerts of the project's GitHub repositories. Where those are off or not for this account to see, it\n" +
-		"compares GitHub's list of the packages in the repository with GitHub's public advisories. Every package with a critical or high\n" +
-		"vulnerability is one finding per repository, with its advisories and the smallest version that fixes them all. The packages with\n" +
-		"only medium or low ones are one finding together.",
+		"compares the packages in the repository with GitHub's public advisories: those in GitHub's own list, or else in the lock files.\n" +
+		"Every package with a critical or high vulnerability is one finding per repository, with its advisories and the smallest version\n" +
+		"that fixes them all. The packages with only medium or low ones are one finding together.",
 	MaxRequests: 100,
 	Run:         scanDeps,
 }
@@ -113,24 +114,62 @@ func (r packageRange) versions() versionRange {
 	return out
 }
 
+// halt is why a scan asks GitHub nothing more, although it has not read everything. What it has read is still worth a report.
+type halt struct {
+	// err is what the scan returns when it has read nothing at all.
+	err error
+	why string
+}
+
+// haltedBy returns nil when the scan can go on after err. reading ends a little before ctx.
+func haltedBy(ctx, reading context.Context, err error) *halt {
+	switch {
+	case errors.Is(err, ErrRateLimited):
+		return &halt{err, rateLimitText(err)}
+	case err != nil && reading.Err() != nil && ctx.Err() == nil:
+		return &halt{&Error{Status: http.StatusServiceUnavailable, Code: "SCAN_TIMED_OUT", Message: "The scan took too long and was stopped. Nothing was recorded", Err: err}, "the scan ran out of time"}
+	}
+	return nil
+}
+
 func scanDeps(ctx context.Context, env Env) (Result, error) {
+	reading := ctx
+	if deadline, limited := ctx.Deadline(); limited {
+		var stop func()
+		reading, stop = context.WithDeadline(ctx, deadline.Add(-reportTime))
+		defer stop()
+	}
 	var out Result
 	var scans []*depScan
+	var halted *halt
 	for _, repo := range env.Repos {
 		if repo.GitHub == "" {
 			out.Gaps = append(out.Gaps, Gap{KeyPrefix: RepoKey(repo.Name) + "#", Why: repo.Name + " is not on GitHub, so its dependencies were not checked."})
 			continue
 		}
 		s := &depScan{Env: env, result: &out, repo: repo.GitHub}
-		if err := s.scan(ctx); errors.Is(err, ErrRequestLimit) {
-			s.gap("The scan reached its limit of requests to GitHub before it had read all of " + s.repo + ".")
-		} else if err != nil {
-			return Result{}, err
+		if halted == nil {
+			err := s.scan(reading)
+			halted = haltedBy(ctx, reading, err)
+			if errors.Is(err, ErrRequestLimit) {
+				s.gap("The scan reached its limit of requests to GitHub before it had read all of " + s.repo + ".")
+			} else if err != nil && halted == nil {
+				return Result{}, err
+			}
+			if halted == nil {
+				scans = append(scans, s)
+				continue
+			}
 		}
+		s.gap("The dependencies of " + s.repo + " were not all checked, because " + halted.why + ".")
 		scans = append(scans, s)
 	}
-	if err := matchAdvisories(ctx, env, scans); err != nil {
+	answered, halted, err := matchAdvisories(ctx, reading, env, scans, halted)
+	if err != nil {
 		return Result{}, err
+	}
+	if halted != nil && !answered && !slices.ContainsFunc(scans, func(s *depScan) bool { return s.hasAlerts }) {
+		return Result{}, halted.err
 	}
 	var found []vulnerablePackage
 	for _, s := range scans {
@@ -159,15 +198,20 @@ type depScan struct {
 	result *Result
 	repo   string
 	alerts []depAlert
-	// listed are the packages of a repository whose alerts could not be read.
-	listed []listedPackage
+	// listed are the packages of a repository whose alerts could not be read, from its lock files or else from GitHub's list.
+	listed    []listedPackage
+	fromFiles bool
+	// hasAlerts is set when GitHub gave at least a part of the alerts, or said that there are none.
+	hasAlerts bool
 }
 
 func (s *depScan) gap(why string) { s.gapFor("", why) }
 
 // gapFor covers the packages whose name, with its ecosystem, starts with prefix.
 func (s *depScan) gapFor(prefix, why string) {
-	s.result.Gaps = append(s.result.Gaps, Gap{KeyPrefix: RepoKey(s.repo) + "#" + prefix, Why: why})
+	if gap := (Gap{KeyPrefix: RepoKey(s.repo) + "#" + prefix, Why: why}); !slices.Contains(s.result.Gaps, gap) {
+		s.result.Gaps = append(s.result.Gaps, gap)
+	}
 }
 
 func (s *depScan) page(name string) string { return "https://github.com/" + s.repo + "/" + name }
@@ -213,7 +257,7 @@ func (s *depScan) scan(ctx context.Context) error {
 		case len(missing) > 0 && !missing.only("dependabotUpdate"):
 			s.gap("GitHub did not answer for some Dependabot alerts of " + s.repo + ".")
 		}
-		total = page.TotalCount
+		total, s.hasAlerts = page.TotalCount, true
 		for _, alert := range page.Nodes {
 			if alert != nil && alert.SecurityVulnerability.Package.Name != "" {
 				s.alerts = append(s.alerts, *alert)
@@ -236,7 +280,9 @@ func (s *depScan) confirmNone(ctx context.Context, hidden string) error {
 	switch {
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNotFound):
 		return s.readList(ctx, hidden)
-	case err == nil && len(alerts) > 0:
+	case err == nil && len(alerts) == 0:
+		s.hasAlerts = true
+	case err == nil:
 		s.gap("GitHub did not list the Dependabot alerts of " + s.repo + ".")
 	}
 	return err
@@ -458,7 +504,7 @@ func (p vulnerablePackage) where() string {
 	case p.transitive():
 		from = " Brought in by other packages."
 	}
-	if p.scan.listed != nil {
+	if p.scan.listed != nil && !p.scan.fromFiles {
 		return "From GitHub's list of packages: not known in which file, or whether for development only." + from
 	}
 	var files []string
@@ -574,7 +620,9 @@ func reportOthers(packages []vulnerablePackage) Report {
 		action = "No version fixes this yet, so there is nothing to do."
 	}
 	page := "network/dependencies"
-	if s.listed == nil {
+	if s.fromFiles {
+		page = "tree/HEAD"
+	} else if s.listed == nil {
 		page = "security/dependabot"
 	}
 	return Report{

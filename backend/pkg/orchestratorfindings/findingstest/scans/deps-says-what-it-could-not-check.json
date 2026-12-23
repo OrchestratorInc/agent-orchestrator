@@ -153,6 +153,13 @@
    }
   },
   {
+   "on": "GET /repos/acme/hidden/git/trees/HEAD?recursive=1",
+   "status": 403,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
    "on": "ScanAlerts",
    "owner": "acme",
    "with": "name: \"off\"",
@@ -176,6 +183,13 @@
   },
   {
    "on": "GET /repos/acme/off/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/off/git/trees/HEAD?recursive=1",
    "status": 404,
    "body": {
     "message": "Not Found"
@@ -258,6 +272,13 @@
   {
    "on": "GET /repos/acme/app/dependency-graph/sbom",
    "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/app/git/trees/HEAD?recursive=1",
+   "status": 409,
    "body": {
     "message": "Not Found"
    }

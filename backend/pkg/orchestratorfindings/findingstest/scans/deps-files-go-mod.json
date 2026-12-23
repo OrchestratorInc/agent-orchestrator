@@ -1,0 +1,175 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "go.mod",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "80470ee7ee13835241d1757f0aa4ec2ebb066dac",
+      "size": 416
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/80470ee7ee13835241d1757f0aa4ec2ebb066dac",
+   "status": 200,
+   "body": {
+    "sha": "80470ee7ee13835241d1757f0aa4ec2ebb066dac",
+    "size": 416,
+    "encoding": "base64",
+    "content": "bW9kdWxlIGdpdGh1Yi5jb20vYWNtZS93ZWIKCmdvIDEuMjQuMAoKcmVxdWly\nZSBnaXRodWIuY29tL2FjbWUvc2luZ2xlIHYxLjAuMAoKcmVxdWlyZSAoCgln\naXRodWIuY29tL2FjbWUvcm91dGVyIHYxLjQuMAoJZ2l0aHViLmNvbS9hY21l\nL29sZCB2MS4wLjAKCWdpdGh1Yi5jb20vYWNtZS9vdXJzIHYwLjAuMAopCgpy\nZXF1aXJlICgKCWdpdGh1Yi5jb20vYWNtZS9kZWVwIHYwLjAuMC0yMDIzMDEw\nMTAwMDAwMC1hYmNkZWYxMjM0NTYgLy8gaW5kaXJlY3QKCWdvcGtnLmluL3lh\nbWwudjMgdjMuMC4wK2luY29tcGF0aWJsZSAvLyBpbmRpcmVjdAopCgpyZXBs\nYWNlIGdpdGh1Yi5jb20vYWNtZS9vbGQgPT4gZ2l0aHViLmNvbS9hY21lL25l\ndyB2MS4xLjAKCnJlcGxhY2UgZ2l0aHViLmNvbS9hY21lL291cnMgdjAuMC4w\nID0+IC4vb3Vycwo=\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/single\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/router\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/new\", first: 100) { ...found }\na3: securityVulnerabilities(ecosystem: GO, package: \"github.com/acme/deep\", first: 100) { ...found }\na4: securityVulnerabilities(ecosystem: GO, package: \"gopkg.in/yaml.v3\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/router"
+        },
+        "vulnerableVersionRange": "<= 1.4.0",
+        "firstPatchedVersion": {
+         "identifier": "1.4.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "github.com/acme/router problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/new"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "github.com/acme/new problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "GO",
+         "name": "github.com/acme/deep"
+        },
+        "vulnerableVersionRange": "< 0.0.0-20240101000000-abcdef123456",
+        "firstPatchedVersion": {
+         "identifier": "0.0.0-20240101000000-abcdef123456"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "github.com/acme/deep problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     }
+    }
+   }
+  }
+ ]
+}

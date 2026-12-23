@@ -1,0 +1,196 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "web",
+   "gitHub": "acme/web"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"web\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/web",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "c52e5cc5adf187924ef8c3dc5f1087421f7ab8de",
+    "tree": [
+     {
+      "path": "pnpm-lock.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2c20ac987d25e494946d9f95275cd739642d027b",
+      "size": 1272
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/web/git/blobs/2c20ac987d25e494946d9f95275cd739642d027b",
+   "status": 200,
+   "body": {
+    "sha": "2c20ac987d25e494946d9f95275cd739642d027b",
+    "size": 1272,
+    "encoding": "base64",
+    "content": "bG9ja2ZpbGVWZXJzaW9uOiAnOS4wJwoKc2V0dGluZ3M6CiAgYXV0b0luc3Rh\nbGxQZWVyczogdHJ1ZQoKaW1wb3J0ZXJzOgoKICAuOgogICAgZGVwZW5kZW5j\naWVzOgogICAgICAnQGFjbWUvcGFyc2VyJzoKICAgICAgICBzcGVjaWZpZXI6\nIF4xLjAuMAogICAgICAgIHZlcnNpb246IDEuMS4wKHJlYWN0QDE4LjAuMCkK\nICAgICAgc2hvcnQ6CiAgICAgICAgc3BlY2lmaWVyOiBucG06bG9uZy1uYW1l\nQF4yLjAuMAogICAgICAgIHZlcnNpb246IGxvbmctbmFtZUAyLjAuMQogICAg\nICB1aToKICAgICAgICBzcGVjaWZpZXI6IHdvcmtzcGFjZToqCiAgICAgICAg\ndmVyc2lvbjogbGluazpwYWNrYWdlcy91aQoKICBwYWNrYWdlcy91aToKICAg\nIGRldkRlcGVuZGVuY2llczoKICAgICAgbGludGVyOgogICAgICAgIHNwZWNp\nZmllcjogXjMuMC4wCiAgICAgICAgdmVyc2lvbjogMy4wLjAKCnBhY2thZ2Vz\nOgoKICAnQGFjbWUvcGFyc2VyQDEuMS4wJzoKICAgIHJlc29sdXRpb246IHtp\nbnRlZ3JpdHk6IHNoYTUxMi1BQUFBfQogICAgZW5naW5lczoge25vZGU6ICc+\nPTE4J30KICAgIHBlZXJEZXBlbmRlbmNpZXM6CiAgICAgIHJlYWN0OiAnPj0x\nNycKCiAgZGVlcEAxLjAuMDoKICAgIHJlc29sdXRpb246IHtpbnRlZ3JpdHk6\nIHNoYTUxMi1BQUFBfQoKICBmb3JrQGh0dHBzOi8vY29kZWxvYWQuZ2l0aHVi\nLmNvbS9hY21lL2ZvcmsvdGFyLmd6LzAwNTc4NTI6CiAgICByZXNvbHV0aW9u\nOiB7dGFyYmFsbDogaHR0cHM6Ly9jb2RlbG9hZC5naXRodWIuY29tL2FjbWUv\nZm9yay90YXIuZ3ovMDA1Nzg1Mn0KICAgIHZlcnNpb246IDEuMS4wCgogIGxp\nbnRlckAzLjAuMDoKICAgIHJlc29sdXRpb246IHtpbnRlZ3JpdHk6IHNoYTUx\nMi1BQUFBfQoKICBsb25nLW5hbWVAMi4wLjE6CiAgICByZXNvbHV0aW9uOiB7\naW50ZWdyaXR5OiBzaGE1MTItQUFBQX0KCnNuYXBzaG90czoKCiAgJ0BhY21l\nL3BhcnNlckAxLjEuMChyZWFjdEAxOC4wLjApJzoKICAgIGRlcGVuZGVuY2ll\nczoKICAgICAgZGVlcDogMS4wLjAKICAgIHRyYW5zaXRpdmVQZWVyRGVwZW5k\nZW5jaWVzOgogICAgICAtIHN1cHBvcnRzLWNvbG9yCgogIGRlZXBAMS4wLjA6\nIHt9CgogIGZvcmtAaHR0cHM6Ly9jb2RlbG9hZC5naXRodWIuY29tL2FjbWUv\nZm9yay90YXIuZ3ovMDA1Nzg1Mjoge30KCiAgbGludGVyQDMuMC4wOgogICAg\nZGVwZW5kZW5jaWVzOgogICAgICBmb3JrOiBodHRwczovL2NvZGVsb2FkLmdp\ndGh1Yi5jb20vYWNtZS9mb3JrL3Rhci5nei8wMDU3ODUyCgogIGxvbmctbmFt\nZUAyLjAuMToge30K\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"@acme/parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: NPM, package: \"linter\", first: 100) { ...found }\na2: securityVulnerabilities(ecosystem: NPM, package: \"long-name\", first: 100) { ...found }\na3: securityVulnerabilities(ecosystem: NPM, package: \"deep\", first: 100) { ...found }\na4: securityVulnerabilities(ecosystem: NPM, package: \"fork\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "@acme/parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "@acme/parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": []
+     },
+     "a2": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "long-name"
+        },
+        "vulnerableVersionRange": "< 2.0.2",
+        "firstPatchedVersion": {
+         "identifier": "2.0.2"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "long-name problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a3": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "deep"
+        },
+        "vulnerableVersionRange": "< 1.0.1",
+        "firstPatchedVersion": {
+         "identifier": "1.0.1"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0004",
+         "summary": "deep problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a4": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "fork"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0005",
+         "summary": "fork problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

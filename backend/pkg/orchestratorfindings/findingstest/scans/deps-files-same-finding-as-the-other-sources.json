@@ -1,0 +1,390 @@
+{
+ "scan": "deps",
+ "now": "2026-03-02T09:00:00Z",
+ "repos": [
+  {
+   "name": "alerts",
+   "gitHub": "acme/alerts"
+  },
+  {
+   "name": "listed",
+   "gitHub": "acme/listed"
+  },
+  {
+   "name": "files",
+   "gitHub": "acme/files"
+  }
+ ],
+ "answers": [
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"alerts\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/alerts",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": true,
+      "vulnerabilityAlerts": {
+       "totalCount": 3,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.1.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "CRITICAL",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "parser"
+          },
+          "vulnerableVersionRange": "< 1.2.0",
+          "firstPatchedVersion": {
+           "identifier": "1.2.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-mmmm-0000-0001",
+          "summary": "parser problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "parser"
+             },
+             "vulnerableVersionRange": "< 1.2.0",
+             "firstPatchedVersion": {
+              "identifier": "1.2.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.1.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "HIGH",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "parser"
+          },
+          "vulnerableVersionRange": "< 1.3.0",
+          "firstPatchedVersion": {
+           "identifier": "1.3.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-mmmm-0000-0002",
+          "summary": "parser problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "parser"
+             },
+             "vulnerableVersionRange": "< 1.3.0",
+             "firstPatchedVersion": {
+              "identifier": "1.3.0"
+             }
+            }
+           ]
+          }
+         }
+        },
+        {
+         "vulnerableManifestPath": "package-lock.json",
+         "vulnerableRequirements": "1.1.0",
+         "dependencyScope": "RUNTIME",
+         "dependencyRelationship": "DIRECT",
+         "dependabotUpdate": null,
+         "securityVulnerability": {
+          "severity": "LOW",
+          "package": {
+           "ecosystem": "NPM",
+           "name": "small"
+          },
+          "vulnerableVersionRange": "< 1.3.0",
+          "firstPatchedVersion": {
+           "identifier": "1.3.0"
+          }
+         },
+         "securityAdvisory": {
+          "ghsaId": "GHSA-mmmm-0000-0003",
+          "summary": "small problem",
+          "classification": "GENERAL",
+          "epss": {
+           "percentage": 0.001
+          },
+          "vulnerabilities": {
+           "nodes": [
+            {
+             "package": {
+              "ecosystem": "NPM",
+              "name": "small"
+             },
+             "vulnerableVersionRange": "< 1.3.0",
+             "firstPatchedVersion": {
+              "identifier": "1.3.0"
+             }
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"listed\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/listed",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/listed/dependency-graph/sbom",
+   "status": 200,
+   "body": {
+    "sbom": {
+     "SPDXID": "SPDXRef-DOCUMENT",
+     "packages": [
+      {
+       "name": "parser",
+       "SPDXID": "SPDXRef-0",
+       "versionInfo": "1.1.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/parser@1.1.0"
+        }
+       ]
+      },
+      {
+       "name": "small",
+       "SPDXID": "SPDXRef-1",
+       "versionInfo": "1.1.0",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:npm/small@1.1.0"
+        }
+       ]
+      },
+      {
+       "name": "com.github.acme/listed",
+       "SPDXID": "SPDXRef-root",
+       "versionInfo": "main",
+       "externalRefs": [
+        {
+         "referenceCategory": "PACKAGE-MANAGER",
+         "referenceType": "purl",
+         "referenceLocator": "pkg:github/acme/listed@main"
+        }
+       ]
+      }
+     ],
+     "relationships": [
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-0",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-root",
+       "relatedSpdxElement": "SPDXRef-1",
+       "relationshipType": "DEPENDS_ON"
+      },
+      {
+       "spdxElementId": "SPDXRef-DOCUMENT",
+       "relatedSpdxElement": "SPDXRef-root",
+       "relationshipType": "DESCRIBES"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "on": "ScanAlerts",
+   "owner": "acme",
+   "with": "name: \"files\"",
+   "body": {
+    "data": {
+     "r": {
+      "url": "https://github.com/acme/files",
+      "isArchived": false,
+      "hasVulnerabilityAlertsEnabled": false,
+      "vulnerabilityAlerts": {
+       "totalCount": 0,
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      }
+     }
+    }
+   }
+  },
+  {
+   "on": "GET /repos/acme/files/dependency-graph/sbom",
+   "status": 404,
+   "body": {
+    "message": "Not Found"
+   }
+  },
+  {
+   "on": "GET /repos/acme/files/git/trees/HEAD?recursive=1",
+   "status": 200,
+   "body": {
+    "sha": "76c2d09396bb8c9e9015d0cace308f30910ac386",
+    "tree": [
+     {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "efae5345393aee1c7b7da767d1873fc03aed524a",
+      "size": 133
+     }
+    ],
+    "truncated": false
+   }
+  },
+  {
+   "on": "GET /repos/acme/files/git/blobs/efae5345393aee1c7b7da767d1873fc03aed524a",
+   "status": 200,
+   "body": {
+    "sha": "efae5345393aee1c7b7da767d1873fc03aed524a",
+    "size": 133,
+    "encoding": "base64",
+    "content": "eyJsb2NrZmlsZVZlcnNpb24iOiAzLCAicGFja2FnZXMiOiB7IiI6IHt9LCAi\nbm9kZV9tb2R1bGVzL3BhcnNlciI6IHsidmVyc2lvbiI6ICIxLjEuMCJ9LCAi\nbm9kZV9tb2R1bGVzL3NtYWxsIjogeyJ2ZXJzaW9uIjogIjEuMS4wIn19fQ==\n"
+   }
+  },
+  {
+   "on": "ScanAdvisories",
+   "owner": "acme",
+   "with": "\na0: securityVulnerabilities(ecosystem: NPM, package: \"parser\", first: 100) { ...found }\na1: securityVulnerabilities(ecosystem: NPM, package: \"small\", first: 100) { ...found }\n}",
+   "body": {
+    "data": {
+     "a0": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.2.0",
+        "firstPatchedVersion": {
+         "identifier": "1.2.0"
+        },
+        "severity": "CRITICAL",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0001",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       },
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "parser"
+        },
+        "vulnerableVersionRange": "< 1.3.0",
+        "firstPatchedVersion": {
+         "identifier": "1.3.0"
+        },
+        "severity": "HIGH",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0002",
+         "summary": "parser problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     },
+     "a1": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "package": {
+         "ecosystem": "NPM",
+         "name": "small"
+        },
+        "vulnerableVersionRange": "< 1.3.0",
+        "firstPatchedVersion": {
+         "identifier": "1.3.0"
+        },
+        "severity": "LOW",
+        "advisory": {
+         "ghsaId": "GHSA-mmmm-0000-0003",
+         "summary": "small problem",
+         "classification": "GENERAL",
+         "withdrawnAt": null,
+         "epss": {
+          "percentage": 0.001
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
