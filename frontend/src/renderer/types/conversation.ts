@@ -663,8 +663,11 @@ export interface BotReplyDetail {
 	name: string;
 	projectId: string;
 	sessionId: string;
-	status: "answered" | "failed" | "needs_input";
+	status: "answered" | "failed" | "needs_input" | "working";
 	text: string;
+	/** Ties the notices of one mention together. */
+	mention?: string;
+	reason?: "not_delivered" | "unconfirmed";
 }
 
 /** The daemon's longest tell (MaxTellCharacters). */

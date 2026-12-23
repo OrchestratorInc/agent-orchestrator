@@ -36,13 +36,26 @@ const (
 	BotReplyAnswered   BotReplyStatus = "answered"
 	BotReplyFailed     BotReplyStatus = "failed"
 	BotReplyNeedsInput BotReplyStatus = "needs_input"
+	BotReplyWorking    BotReplyStatus = "working"
 )
 
-// BotReply is a mentioned orchestrator's answer as the chat that mentioned it shows it.
+// BotReplyReason says why a shared message may not have reached the orchestrator.
+type BotReplyReason string
+
+// The delivery failures a chat words differently from an unanswered mention.
+const (
+	BotReplyNotDelivered BotReplyReason = "not_delivered"
+	BotReplyUnconfirmed  BotReplyReason = "unconfirmed"
+)
+
+// BotReply is what a chat shows about one orchestrator it mentioned.
 type BotReply struct {
 	Name      string         `json:"name"`
 	ProjectID ProjectID      `json:"projectId"`
 	SessionID SessionID      `json:"sessionId"`
 	Status    BotReplyStatus `json:"status"`
 	Text      string         `json:"text"`
+	// Mention ties the notices of one mention together: a final one replaces the others.
+	Mention string         `json:"mention"`
+	Reason  BotReplyReason `json:"reason,omitempty"`
 }

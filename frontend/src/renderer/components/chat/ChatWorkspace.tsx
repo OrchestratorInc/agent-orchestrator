@@ -249,7 +249,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
+import { accountFailure, daemonTurnIds, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -3896,8 +3896,10 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && (item.turnId || live))
 			.map((item) => item.turnId || ""),
 	);
+	const replaced = replacedBotNotices(snapshot.items);
 	return snapshot.items.filter((item) => {
 		if (item.kind !== "activity") return true;
+		if (replaced.has(item.id)) return false;
 		if (item.activityKind === "usage") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded && !(item.detail.spansTurns && !item.turnId && item.sequence < lastSpanningTurnSequence)) return false;
@@ -8219,8 +8221,10 @@ const TurnGroup = memo(function TurnGroup({
 	const firstWorkIndex = runs.findIndex((run) => !isHumanRun(run.items[0]));
 	const leadingHumanCount = firstWorkIndex < 0 ? runs.length : firstWorkIndex;
 	const humanRuns = runs.slice(0, leadingHumanCount);
+	// Mentioned bots read below the turn's reply, whenever their notices landed.
+	const botRuns = runs.filter(isBotReplyRun);
 	const workedRuns = runs.filter(
-		(_run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex,
+		(run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex && !isBotReplyRun(run),
 	);
 	const finalRun = finalAssistantRunIndex >= 0 ? runs[finalAssistantRunIndex] : undefined;
 	// Questions, errors, and system warnings stay readable after the turn settles, and
@@ -8232,10 +8236,6 @@ const TurnGroup = memo(function TurnGroup({
 		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (bubbleReplies && ((isReplyRun(run) && !rendersNothing(run)) || isPendingQuestionRun(run))))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
-	// A mentioned bot can answer after this turn's reply, and then reads below it.
-	const lateBotReplies = finalRun
-		? noticeRuns.filter((run) => runs.indexOf(run) > finalAssistantRunIndex && run.items[0]?.kind === "activity" && run.items[0].detail?.event === "bot_reply")
-		: [];
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
 	const onlyRead = workerUpdates && foldedRuns.length === 0 && !finalRun && (group.leadless || isWorkerLead(group.items[0]));
 	// What the live row names: the step the agent is on right now. Items the user acts
@@ -8560,12 +8560,12 @@ const TurnGroup = memo(function TurnGroup({
 	// and only what is said (replies, steers, questions and errors) and the subagents it starts show while it works.
 	if (!outcome) body.push(...renderRunsWithCards(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || isReplyRun(run) || isPendingQuestionRun(run) || run.kind === "subagents") : workedRuns));
 	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...renderRunsWithCards(noticeRuns.filter((run) => !lateBotReplies.includes(run))));
+	if (outcome) body.push(...renderRunsWithCards(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	if (finalRun) body.push(...cardsBefore(finalRun), finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
-	body.push(...renderWorkerRuns(lateBotReplies));
+	body.push(...renderWorkerRuns(botRuns));
 	if (cardsLeft.length > 0) body.push(spawnCards(cardsLeft));
 	const commandRuns = !bubbleReplies ? [] : group.items.flatMap((item) => {
 		if (item.kind !== "activity" || item.activityKind !== "command" || (item.status !== "completed" && item.status !== "failed")) return [];
@@ -10439,6 +10439,11 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
+function isBotReplyRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return item?.kind === "activity" && item.detail?.event === "bot_reply";
+}
+
 /** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
 function isReplyRun(run: TimelineRun): boolean {
 	const item = run.items[0];

@@ -52,12 +52,16 @@ func (s *Store) SettleBotMention(ctx context.Context, m domain.BotMention, state
 	})
 }
 
-// MarkBotMentionNeedsInputTold records that the origin chat heard the bot is waiting on the user.
-func (s *Store) MarkBotMentionNeedsInputTold(ctx context.Context, m domain.BotMention) error {
+// SetBotMentionNeedsInputTold records whether the origin chat shows the bot waiting on the user.
+func (s *Store) SetBotMentionNeedsInputTold(ctx context.Context, m domain.BotMention, told bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.MarkBotMentionNeedsInputTold(ctx, gen.MarkBotMentionNeedsInputToldParams{
-		OriginSessionID: m.OriginSessionID, ClientMessageID: m.ClientMessageID, TargetProjectID: m.TargetProjectID,
+	var value int64
+	if told {
+		value = 1
+	}
+	return s.qw.SetBotMentionNeedsInputTold(ctx, gen.SetBotMentionNeedsInputToldParams{
+		NeedsInputTold: value, OriginSessionID: m.OriginSessionID, ClientMessageID: m.ClientMessageID, TargetProjectID: m.TargetProjectID,
 	})
 }
 

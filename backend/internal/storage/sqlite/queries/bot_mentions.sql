@@ -16,8 +16,8 @@ ORDER BY created_at;
 UPDATE bot_mentions SET state = ?, reply = ?
 WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?;
 
--- name: MarkBotMentionNeedsInputTold :exec
-UPDATE bot_mentions SET needs_input_told = 1
+-- name: SetBotMentionNeedsInputTold :exec
+UPDATE bot_mentions SET needs_input_told = ?
 WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?;
 
 -- name: MarkBotReplyShared :exec

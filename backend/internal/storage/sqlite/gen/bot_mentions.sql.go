@@ -129,22 +129,6 @@ func (q *Queries) ListUnsharedBotReplies(ctx context.Context, originProjectID do
 	return items, nil
 }
 
-const markBotMentionNeedsInputTold = `-- name: MarkBotMentionNeedsInputTold :exec
-UPDATE bot_mentions SET needs_input_told = 1
-WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?
-`
-
-type MarkBotMentionNeedsInputToldParams struct {
-	OriginSessionID domain.SessionID
-	ClientMessageID string
-	TargetProjectID domain.ProjectID
-}
-
-func (q *Queries) MarkBotMentionNeedsInputTold(ctx context.Context, arg MarkBotMentionNeedsInputToldParams) error {
-	_, err := q.db.ExecContext(ctx, markBotMentionNeedsInputTold, arg.OriginSessionID, arg.ClientMessageID, arg.TargetProjectID)
-	return err
-}
-
 const markBotReplyShared = `-- name: MarkBotReplyShared :exec
 UPDATE bot_mentions SET reply_shared = 1
 WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?
@@ -180,6 +164,28 @@ func (q *Queries) SelectBotMentionTurn(ctx context.Context, arg SelectBotMention
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const setBotMentionNeedsInputTold = `-- name: SetBotMentionNeedsInputTold :exec
+UPDATE bot_mentions SET needs_input_told = ?
+WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?
+`
+
+type SetBotMentionNeedsInputToldParams struct {
+	NeedsInputTold  int64
+	OriginSessionID domain.SessionID
+	ClientMessageID string
+	TargetProjectID domain.ProjectID
+}
+
+func (q *Queries) SetBotMentionNeedsInputTold(ctx context.Context, arg SetBotMentionNeedsInputToldParams) error {
+	_, err := q.db.ExecContext(ctx, setBotMentionNeedsInputTold,
+		arg.NeedsInputTold,
+		arg.OriginSessionID,
+		arg.ClientMessageID,
+		arg.TargetProjectID,
+	)
+	return err
 }
 
 const settleBotMention = `-- name: SettleBotMention :exec

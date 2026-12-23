@@ -2889,11 +2889,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
 	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
-		<BotReplyRow
-			reply={activity.detail.botReply}
-			message={{ kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision, role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt }}
-			render={(message) => <AssistantMessage message={message} showCopy />}
-		/>
+		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
 	);
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (

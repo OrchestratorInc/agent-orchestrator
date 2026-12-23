@@ -46,6 +46,22 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
 
+/** A mentioned bot's notices that a later one replaced: only the newest shows, and its answer or failure replaces them all. */
+export function replacedBotNotices(items: readonly ConversationItem[]): ReadonlySet<string> {
+	const shown = new Map<string, { id: string; final: boolean; sequence: number }>();
+	const replaced = new Set<string>();
+	for (const item of items) {
+		const reply = item.kind === "activity" && item.detail?.event === "bot_reply" ? item.detail.botReply : undefined;
+		if (!reply?.mention) continue;
+		const next = { id: item.id, final: reply.status === "answered" || reply.status === "failed", sequence: item.sequence };
+		const current = shown.get(reply.mention);
+		const wins = !current || (next.final !== current.final ? next.final : next.sequence > current.sequence);
+		if (current) replaced.add(wins ? current.id : next.id);
+		if (wins) shown.set(reply.mention, next);
+	}
+	return replaced;
+}
+
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const trimmedTells = new WeakMap<ConversationActivity, ConversationActivity>();

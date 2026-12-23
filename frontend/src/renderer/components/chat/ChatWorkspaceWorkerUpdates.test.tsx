@@ -6,7 +6,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -160,6 +160,28 @@ describe("orchestrator worker updates", () => {
 		};
 		renderOrchestrator([human("t1", 1, "Ask Bo."), reply("t1", 1, "Passed on."), answer], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
 		expect(screen.getByText("Passed on.").compareDocumentPosition(screen.getByText("Found it."))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+
+	it("replaces a mentioned bot's working notice with its answer, and draws a failure as one line rather than its message", () => {
+		const notice = (id: string, sequence: number, name: string, status: "working" | "answered" | "failed", text: string): ConversationActivity => ({
+			kind: "activity", id, turnId: "t1", sequence, revision: 0, activityKind: "system", status: "completed", createdAt: at(2),
+			summary: text, detail: { event: "bot_reply", botReply: { name, projectId: name, sessionId: `${name}-1`, status, text, mention: name } },
+		});
+		renderOrchestrator([
+			human("t1", 1, "Ask Bo and Dee."),
+			notice("bo-working", 2, "Bo", "working", "Bo is working on it."),
+			notice("dee-working", 3, "Dee", "working", "Dee is working on it."),
+			reply("t1", 1, "Passed on."),
+			notice("bo-final", 13, "Bo", "answered", "Found it."),
+		], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getAllByText("Working on it…")).toHaveLength(1);
+		expect(screen.getByText("Passed on.").compareDocumentPosition(screen.getByText("Working on it…"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(screen.getByText("Found it.")).toBeInTheDocument();
+		cleanup();
+
+		renderOrchestrator([human("t1", 1, "Ask Dee."), notice("dee-final", 4, "Dee", "failed", "Dee could not answer: its turn failed. 500")], vi.fn(), [], "orchestrator", "completed", undefined, undefined, true);
+		expect(screen.getByText("Dee didn't answer")).toBeInTheDocument();
+		expect(screen.queryByText(/its turn failed/)).not.toBeInTheDocument();
 	});
 
 	it("names a worker the session list does not have from its spawn record", () => {

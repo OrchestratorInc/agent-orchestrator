@@ -40,7 +40,7 @@ type Store interface {
 	PendingBotMentions(context.Context) ([]domain.BotMention, error)
 	UnsharedBotReplies(context.Context, domain.ProjectID) ([]domain.BotMention, error)
 	SettleBotMention(context.Context, domain.BotMention, domain.BotMentionState, string) error
-	MarkBotMentionNeedsInputTold(context.Context, domain.BotMention) error
+	SetBotMentionNeedsInputTold(context.Context, domain.BotMention, bool) error
 	MarkBotReplyShared(context.Context, domain.BotMention) error
 	BotMentionTurn(context.Context, domain.SessionID, string) (string, bool, error)
 	TurnByID(context.Context, string) (domain.ConversationTurn, error)
@@ -204,7 +204,7 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		if err != nil {
 			s.log.Warn("bot mention not recorded", "session", mention.TargetSessionID, "error", err)
 			// There is no pending row to settle, so report it directly.
-			if err := s.tell(ctx, mention, domain.BotReplyFailed, failure); err != nil {
+			if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyNotDelivered, Text: failure}); err != nil {
 				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
 			}
 			continue
@@ -214,21 +214,31 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 		}
 		relay, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
 		err = s.relay(relay, mention, sharedText(mention, plan.mentions, text))
+		reason := domain.BotReplyNotDelivered
 		if errors.Is(relay.Err(), context.DeadlineExceeded) {
+			reason = domain.BotReplyUnconfirmed
 			failure = mention.TargetName + " did not confirm your message in time. Check its chat before sending it again."
 		}
 		cancel()
 		if err != nil {
 			s.log.Warn("bot mention not delivered", "session", mention.TargetSessionID, "error", err)
-			if err := s.fail(ctx, mention, failure); err != nil {
+			if err := s.settle(ctx, mention, domain.BotMentionFailed, domain.BotReply{Status: domain.BotReplyFailed, Reason: reason, Text: failure}); err != nil {
 				s.log.Warn("bot mention failure not reported", "session", mention.OriginSessionID, "error", err)
 			}
+			continue
+		}
+		if err := s.tell(ctx, mention, domain.BotReply{Status: domain.BotReplyWorking, Text: working(mention)}); err != nil {
+			s.log.Warn("bot mention progress not shown", "session", mention.OriginSessionID, "error", err)
 		}
 	}
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+func working(m domain.BotMention) string {
+	return m.TargetName + " is working on it."
 }
 
 // relay returns at the deadline even while the chat's send lock, which ignores ctx, is held.
@@ -338,8 +348,8 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 	}
 	switch state {
 	case domain.TurnStateCompleted, domain.TurnStateRecovered:
-		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReplyAnswered,
-			orElse(text, m.TargetName+" finished without a written reply. Open its chat to see what it did."))
+		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReply{Status: domain.BotReplyAnswered,
+			Text: orElse(text, m.TargetName+" finished without a written reply. Open its chat to see what it did.")})
 	case domain.TurnStateFailed:
 		turn, err := s.store.TurnByID(ctx, turnID)
 		if err != nil {
@@ -349,23 +359,30 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 	case domain.TurnStateInterrupted, domain.TurnStateCancelled:
 		return s.fail(ctx, m, m.TargetName+" was stopped before it answered.")
 	}
-	if !running {
+	// A dead agent process leaves its turn running until someone restores it.
+	exited := session.Activity.State == domain.ActivityExited && s.now().Sub(session.Activity.LastActivityAt) >= deliveryGrace
+	if !running || exited {
 		return s.fail(ctx, m, m.TargetName+" stopped running before it answered.")
 	}
-	if !m.NeedsInputTold && session.Activity.State.NeedsInput() {
-		if err := s.tell(ctx, m, domain.BotReplyNeedsInput, m.TargetName+" needs an answer from you in its chat before it can reply."); err != nil {
-			return err
-		}
-		return s.store.MarkBotMentionNeedsInputTold(ctx, m)
+	needsInput := session.Activity.State.NeedsInput()
+	if needsInput == m.NeedsInputTold {
+		return nil
 	}
-	return nil
+	reply := domain.BotReply{Status: domain.BotReplyWorking, Text: working(m)}
+	if needsInput {
+		reply = domain.BotReply{Status: domain.BotReplyNeedsInput, Text: m.TargetName + " needs an answer from you in its chat before it can reply."}
+	}
+	if err := s.tell(ctx, m, reply); err != nil {
+		return err
+	}
+	return s.store.SetBotMentionNeedsInputTold(ctx, m, needsInput)
 }
 
 func (s *Service) fail(ctx context.Context, m domain.BotMention, text string) error {
-	return s.settle(ctx, m, domain.BotMentionFailed, domain.BotReplyFailed, text)
+	return s.settle(ctx, m, domain.BotMentionFailed, domain.BotReply{Status: domain.BotReplyFailed, Text: text})
 }
 
-func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.BotMentionState, status domain.BotReplyStatus, text string) error {
+func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.BotMentionState, reply domain.BotReply) error {
 	s.settling.Lock()
 	defer s.settling.Unlock()
 	pending, err := s.store.PendingBotMentions(ctx)
@@ -377,13 +394,13 @@ func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.
 	}) {
 		return nil
 	}
-	if err := s.tell(ctx, m, status, text); err != nil {
+	if err := s.tell(ctx, m, reply); err != nil {
 		return err
 	}
-	return s.store.SettleBotMention(ctx, m, state, text)
+	return s.store.SettleBotMention(ctx, m, state, reply.Text)
 }
 
-func (s *Service) tell(ctx context.Context, m domain.BotMention, status domain.BotReplyStatus, text string) error {
+func (s *Service) tell(ctx context.Context, m domain.BotMention, reply domain.BotReply) error {
 	origin := m.OriginSessionID
 	current, running, err := s.orchestrator(ctx, m.OriginProjectID)
 	if err != nil {
@@ -392,15 +409,18 @@ func (s *Service) tell(ctx context.Context, m domain.BotMention, status domain.B
 	if running {
 		origin = current.ID
 	}
+	reply.Name, reply.ProjectID, reply.SessionID = m.TargetName, m.TargetProjectID, m.TargetSessionID
+	reply.Mention = strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID)}, ":")
 	// One key for every final outcome, so a retry after a failed settle replaces its notice.
-	outcome := "final"
-	if status == domain.BotReplyNeedsInput {
-		outcome = string(status)
+	// Waiting on the user gets its own, so it arrives as a new message.
+	notice := "final"
+	switch {
+	case reply.Status == domain.BotReplyNeedsInput || (reply.Status == domain.BotReplyWorking && m.NeedsInputTold):
+		notice = "needs_input"
+	case reply.Status == domain.BotReplyWorking:
+		notice = "working"
 	}
-	key := strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID), outcome}, ":")
-	return s.chat.RecordBotReply(ctx, origin, key, domain.BotReply{
-		Name: m.TargetName, ProjectID: m.TargetProjectID, SessionID: m.TargetSessionID, Status: status, Text: text,
-	})
+	return s.chat.RecordBotReply(ctx, origin, reply.Mention+":"+notice, reply)
 }
 
 // UserMessage gives an orchestrator, with the user's next message, the replies

@@ -2,6 +2,7 @@ package botmention_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ type fakeChat struct {
 	locked    chan struct{}
 	relayIDs  []string
 	replyKeys []string
+	working   []string
 	unconfirm error
 }
 
@@ -56,6 +58,10 @@ func (c *fakeChat) RelaySharedChatTurn(ctx context.Context, id domain.SessionID,
 }
 
 func (c *fakeChat) RecordBotReply(_ context.Context, _ domain.SessionID, key string, reply domain.BotReply) error {
+	if reply.Status == domain.BotReplyWorking {
+		c.working = append(c.working, key)
+		return nil
+	}
 	c.replyKeys = append(c.replyKeys, key)
 	c.replies = append(c.replies, reply)
 	return nil
@@ -360,5 +366,52 @@ func TestLaterOutcomeAfterAFailedSettleReplacesTheNotice(t *testing.T) {
 	f.service.RunPending(context.Background())
 	if len(f.chat.replyKeys) != 2 || f.chat.replyKeys[0] != f.chat.replyKeys[1] {
 		t.Fatalf("keys = %q", f.chat.replyKeys)
+	}
+}
+
+func TestProgressNoticesFollowTheBot(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	setActivity := func(state domain.ActivityState) {
+		session, _, err := f.store.GetSession(ctx, f.target)
+		must(t, err)
+		session.Activity.State = state
+		must(t, f.store.UpdateSession(ctx, session))
+		f.service.RunPending(ctx)
+		f.service.RunPending(ctx)
+	}
+	setActivity(domain.ActivityWaitingInput)
+	setActivity(domain.ActivityActive)
+	f.chat.finish(f.target, domain.TurnStateCompleted, "Done.")
+	f.service.RunPending(ctx)
+
+	base := "app-1:m1:web:"
+	if want := []string{base + "working", base + "needs_input"}; !slices.Equal(f.chat.working, want) {
+		t.Fatalf("working notices = %q, want %q", f.chat.working, want)
+	}
+	if want := []string{base + "needs_input", base + "final"}; !slices.Equal(f.chat.replyKeys, want) {
+		t.Fatalf("notices = %q, want %q", f.chat.replyKeys, want)
+	}
+}
+
+func TestAnExitedBotIsNotLeftWorking(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.share(t, "m1")
+	exitedSince := func(at time.Time) {
+		session, _, err := f.store.GetSession(ctx, f.target)
+		must(t, err)
+		session.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: at}
+		must(t, f.store.UpdateSession(ctx, session))
+		f.service.RunPending(ctx)
+	}
+	exitedSince(f.now)
+	if len(f.chat.replyKeys) != 0 {
+		t.Fatalf("notices = %q, want none during the grace period", f.chat.replyKeys)
+	}
+	exitedSince(f.now.Add(-time.Hour))
+	if want := []string{"app-1:m1:web:final"}; !slices.Equal(f.chat.replyKeys, want) {
+		t.Fatalf("notices = %q, want %q", f.chat.replyKeys, want)
 	}
 }

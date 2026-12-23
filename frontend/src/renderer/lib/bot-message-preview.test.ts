@@ -178,5 +178,7 @@ describe("shownChatMessages", () => {
 			detail: { event: "bot_reply", botReply: { name: "Ada", projectId: "api", sessionId: "api-1", status: "answered", text: "The API is ready." } },
 		};
 		expect(read([...chat, answer], true)).toEqual({ text: "The API is ready.", unread: 1 });
+		const failed: ConversationItem = { ...answer, id: "a6", sequence: 6, detail: { event: "bot_reply", botReply: { name: "Dee", projectId: "docs", sessionId: "docs-1", status: "failed", text: "Dee didn't answer." } } };
+		expect(read([...chat, answer, failed], true)).toEqual({ text: "The API is ready.", unread: 1 });
 	});
 });
