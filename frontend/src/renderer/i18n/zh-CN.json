@@ -10,6 +10,8 @@
 	"pilot.panes.moveSplitRight": "移到右侧新窗格",
 	"pilot.panes.moveSplitDown": "移到下方新窗格",
 	"pilot.panes.moveToPane": "移到窗格 {{n}}",
+	"pilot.terminal.new": "新建终端",
+	"pilot.terminal.ended": "此终端已结束。",
 	"chat.draft.excerptTextLimit": "所选文本超过 24 KiB。请选择更短的片段。",
 	"chat.draft.excerptSourceLimit": "捕获的原始内容超过 24 KiB。请选择更短的片段。",
 	"chat.draft.excerptMessageLimit": "消息和摘录超过大小限制。请缩短消息或移除摘录。",

@@ -10,6 +10,8 @@
 	"pilot.panes.moveSplitRight": "右の新しいペインへ移動",
 	"pilot.panes.moveSplitDown": "下の新しいペインへ移動",
 	"pilot.panes.moveToPane": "ペイン {{n}} へ移動",
+	"pilot.terminal.new": "新しいターミナル",
+	"pilot.terminal.ended": "このターミナルは終了しました。",
 	"chat.draft.excerptTextLimit": "選択したテキストが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptSourceLimit": "取得したソースが24 KiBを超えています。短い範囲を選択してください。",
 	"chat.draft.excerptMessageLimit": "メッセージと抜粋がサイズ上限を超えています。メッセージを短くするか、抜粋を削除してください。",

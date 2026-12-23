@@ -10,6 +10,8 @@
 	"pilot.panes.moveSplitRight": "Déplacer vers un nouveau volet à droite",
 	"pilot.panes.moveSplitDown": "Déplacer vers un nouveau volet en dessous",
 	"pilot.panes.moveToPane": "Déplacer vers le volet {{n}}",
+	"pilot.terminal.new": "Nouveau terminal",
+	"pilot.terminal.ended": "Ce terminal est terminé.",
 	"chat.draft.excerptTextLimit": "Le texte sélectionné dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptSourceLimit": "La source brute capturée dépasse 24 Kio. Sélectionnez un extrait plus court.",
 	"chat.draft.excerptMessageLimit": "Le message et les extraits dépassent la taille maximale. Raccourcissez le message ou retirez un extrait.",

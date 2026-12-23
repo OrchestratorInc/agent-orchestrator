@@ -8,7 +8,7 @@ import { loadSessionView } from "../lib/session-view-chunk";
 import { usePilotLayoutStore } from "../stores/pilot-layout-store";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { Columns2, FolderTree, MessageSquare, MessageSquarePlus, Rows2, X } from "./app-icons";
+import { Columns2, FolderTree, MessageSquare, MessageSquarePlus, Rows2, SquareTerminal, X } from "./app-icons";
 import { CenterPanelShell } from "./CenterPanelShell";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 import { Button } from "./ui/button";
@@ -16,6 +16,7 @@ import { chatRole, queueRoleOf, useQueueRoles, useRoleLabel } from "./PilotRoles
 import { Pressable } from "./ui/pressable";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "./ui/context-menu";
 import { DragTab, PaneDropZones, useTabRowDrop } from "./PilotDrag";
+import { PilotTerminal, useDestroyTerminal, useOpenTerminalTab } from "./PilotTerminal";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -67,7 +68,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 function TabIcon({ tab }: { tab: PilotTab }) {
-	const Icon = tab.kind === "tasks" ? FolderTree : tab.kind === "chat" ? MessageSquare : MessageSquarePlus;
+	const Icon = tab.kind === "tasks" ? FolderTree : tab.kind === "chat" ? MessageSquare : tab.kind === "terminal" ? SquareTerminal : MessageSquarePlus;
 	return <Icon width={14} height={14} aria-hidden />;
 }
 
@@ -105,7 +106,9 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 	const { t } = useTranslation();
 	const rowDrop = useTabRowDrop(pane.id, pane.tabs.length);
 	const focused = usePilotLayoutStore(state => state.layout.focused === pane.id);
-	const { activate, closeTab, closePane, split, focus } = usePilotLayoutStore.getState();
+	const { activate, closeTab, closePane, split, focus, reveal } = usePilotLayoutStore.getState();
+	const destroyTerminal = useDestroyTerminal();
+	const openTerminal = useOpenTerminalTab();
 	const current = activeTab(pane);
 	const currentInfo = current && describe(current);
 	return <section className="pilot-pane" data-focused={focused || undefined}
@@ -125,27 +128,31 @@ function PaneView({ pane, single, describe, renderTasks, wrap }: Props & { pane:
 							{tab.kind === "chat" ? <ChatMeta tab={tab} info={info} /> :
 								tab.kind === "new" ? <small className="pilot-tab-meta">{info.projectName}</small> : null}
 						</Pressable>
-						<Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.panes.closeTab", { name: info.title })} onClick={() => closeTab(pane.id, key)}>
+						<Button type="button" variant="quiet" size="icon-xs" aria-label={t("pilot.panes.closeTab", { name: info.title })} onClick={() => { destroyTerminal(tab); closeTab(pane.id, key); }}>
 							<X width={12} height={12} />
 						</Button>
 					</DragTab></ContextMenuTrigger><TabMenu pane={pane} tab={tab} /></ContextMenu>;
 				})}
 			</div>
 			{currentInfo?.machine && <span className="pilot-pane-machine">{currentInfo.machine}</span>}
+			<IconButton label={t("pilot.terminal.new")} onClick={() => {
+				focus(pane.id);
+				void openTerminal(current?.project ?? PILOT_PROJECT).then(tab => tab && reveal(tab));
+			}}><SquareTerminal width={14} height={14} /></IconButton>
 			<IconButton label={t("pilot.panes.splitRight")} onClick={() => split(pane.id, "row")}><Columns2 width={14} height={14} /></IconButton>
 			<IconButton label={t("pilot.panes.splitDown")} onClick={() => split(pane.id, "column")}><Rows2 width={14} height={14} /></IconButton>
 			{!pane.tabs.length && !single && <IconButton label={t("pilot.panes.closePane")} onClick={() => closePane(pane.id)}><X width={14} height={14} /></IconButton>}
 		</header>
 		<div className="pilot-pane-body">
 			<PaneDropZones paneId={pane.id} />
-			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : <SessionTab tab={current} />)}</Fragment> :
+			{current ? <Fragment key={tabKey(current)}>{wrap(current, current.kind === "tasks" ? renderTasks(current) : current.kind === "terminal" ? <PilotTerminal tab={current} /> : <SessionTab tab={current} />)}</Fragment> :
 				<p className="pilot-pane-empty">{t("pilot.panes.empty")}</p>}
 		</div>
 	</section>;
 }
 
 /** A chat or the new-agent form, in the same frame that the shell gives a session route. */
-function SessionTab({ tab }: { tab: Exclude<PilotTab, { kind: "tasks" }> }) {
+function SessionTab({ tab }: { tab: Exclude<PilotTab, { kind: "tasks" | "terminal" }> }) {
 	const sending = useUiStore(state => state.newChatSending);
 	return <CenterPanelShell className="center-panel-shell--session" notifications topbar={tab.kind === "chat" || sending}>
 		<div className="relative flex min-h-0 flex-1 flex-col">
@@ -169,8 +176,13 @@ function routeTab(route: Route, fallbackProject: string): PilotTab | undefined {
 	return undefined;
 }
 
+/** A Tasks tab and a terminal tab have no URL of their own. They use the root URL. */
+function hasNoRoute(tab: PilotTab | undefined): tab is Extract<PilotTab, { kind: "tasks" | "terminal" }> | undefined {
+	return !tab || tab.kind === "tasks" || tab.kind === "terminal";
+}
+
 function routeMatches(route: Route, tab: PilotTab | undefined): boolean {
-	if (!tab || tab.kind === "tasks") return !route.composing && !route.session;
+	if (hasNoRoute(tab)) return !route.composing && !route.session;
 	if (tab.kind === "new") return route.composing && (route.project ?? tab.project) === tab.project && route.host === tab.host;
 	return !route.composing && route.session === tab.session && route.host === tab.host;
 }
@@ -184,7 +196,7 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	const navigate = useNavigate();
 	const focusedKey = usePilotLayoutStore(state => {
 		const tab = activeTab(focusedPane(state.layout));
-		return tab ? tabKey(tab) + "\n" + tab.project + "\n" + (tab.kind === "tasks" ? "" : tab.host ?? "") : "";
+		return tab ? tabKey(tab) + "\n" + tab.project + "\n" + (hasNoRoute(tab) ? "" : tab.host ?? "") : "";
 	});
 	const routeKey = [enabled, route.composing, route.project, route.session, route.host].join("\n");
 	const previous = useRef<Route | undefined>(undefined);
@@ -195,8 +207,8 @@ export function usePilotRouteSync(route: Route, enabled: boolean) {
 	const follow = () => {
 		const tab = activeTab(focusedPane(usePilotLayoutStore.getState().layout));
 		if (routeMatches(route, tab)) return;
-		requested.current = tab && tab.kind !== "tasks" ? tabKey(tab) : undefined;
-		if (!tab || tab.kind === "tasks") void navigate({ to: "/" });
+		requested.current = hasNoRoute(tab) ? undefined : tabKey(tab);
+		if (hasNoRoute(tab)) void navigate({ to: "/" });
 		else if (tab.kind === "new") void navigate({ to: "/new", search: { project: tab.project, host: tab.host } });
 		else void navigate(sessionNavigateTarget(tab.project, tab.session, tab.host));
 	};

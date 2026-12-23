@@ -17,6 +17,7 @@ import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 import { PilotAgentGroups } from "./PilotAgentGroups";
 import { PilotRoleRequests } from "./PilotRoles";
+import { useShellTerminals } from "../hooks/useShellTerminals";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -368,9 +369,11 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		const { pc: here, online: up } = machinesOf(id);
 		reveal({ kind: "new", project: id, host: up && (!here || activeHost) ? remoteId : undefined });
 	};
+	const shells = useShellTerminals().data;
 	const describe = (tab: PilotTab): PilotTabInfo => {
 		const projectName = projects.get(tab.project) ?? tab.project;
 		if (tab.kind === "tasks") return { title: projectName, projectName };
+		if (tab.kind === "terminal") return { title: shells?.find(shell => shell.handleId === tab.handle)?.title ?? "Terminal", projectName, machine: "PC" };
 		const machine = tab.host ? connected ? "the-closet" : "the-closet offline" : "PC";
 		if (tab.kind === "new") return { title: "New agent", projectName, machine };
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
