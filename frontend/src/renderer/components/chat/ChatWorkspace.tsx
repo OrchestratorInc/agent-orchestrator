@@ -8218,6 +8218,7 @@ const TurnGroup = memo(function TurnGroup({
 	const loginNoteMessageId = login?.align === "end"
 		? group.items.find((item) => item.kind === "message" && item.role === "user" && item.origin === "human")?.id
 		: undefined;
+	const drawsOutcome = endsWithOutcome && !loginNoteMessageId;
 	// Counted here, not in the outcome, so a failure shown as a login note counts too.
 	// A usage limit carries no failure code of its own, so it is named here; any
 	// other failure is named from its error text, which itself is never sent.
@@ -8611,7 +8612,7 @@ const TurnGroup = memo(function TurnGroup({
 			>
 			{body}
 			{/* A bubbles chat keeps the working row's line under its last turn whenever the row isn't drawn, so nothing moves as it comes and goes; a failed or stopped turn's outcome row takes that place instead. */}
-			{reserveWorkingRow && bubbleReplies && !endsWithOutcome && (!workingRow || replyReplacesStatus) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
+			{reserveWorkingRow && bubbleReplies && !drawsOutcome && (!workingRow || replyReplacesStatus) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md" data-working-row-reserve="">&nbsp;</div> : null}
 			{/* The live row comes straight after the steps, so the step it names sits
 			    under the work it continues, and the plan reads below it. Once the turn
 			    settles the row fades away and "Worked for" takes over at the top of the
@@ -8653,7 +8654,7 @@ const TurnGroup = memo(function TurnGroup({
 					rollbackDisabled={rollbackDisabled}
 				/>
 			) : null}
-			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
+			{group.outcome && drawsOutcome ? (
 				<TurnOutcome
 					state={group.outcome.state}
 					sessionEnded={group.outcome.sessionEnded}
