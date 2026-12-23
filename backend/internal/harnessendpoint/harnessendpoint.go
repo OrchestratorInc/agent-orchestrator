@@ -501,7 +501,7 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 	}
 	// A save that leaves the list out keeps it while the base URL stays: the
 	// IDs name models of that endpoint.
-	if in.Models == nil && found && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL {
+	if in.Models == nil && found && canonicalBaseURL(existing.BaseURL) == cfg.BaseURL {
 		cfg.Models = existing.Models
 	}
 	cfg.UpdatedAt = now.UTC()
@@ -850,22 +850,16 @@ func secureEndpoint(baseURL string) bool {
 }
 
 // A trailing empty "?" or "#" would turn appended request paths into the query or fragment.
-func canonicalBaseURL(baseURL string) string {
-	for {
-		trimmed := strings.TrimRight(baseURL, "/")
-		if parsed, err := url.Parse(trimmed); err == nil {
-			switch {
-			case strings.HasSuffix(trimmed, "#") && parsed.Fragment == "":
-				trimmed = strings.TrimSuffix(trimmed, "#")
-			case strings.HasSuffix(trimmed, "?") && parsed.RawQuery == "" && parsed.Fragment == "":
-				trimmed = strings.TrimSuffix(trimmed, "?")
-			}
-		}
-		if trimmed == baseURL {
-			return baseURL
-		}
-		baseURL = trimmed
+func canonicalBaseURL(raw string) string {
+	base, fragment, _ := strings.Cut(raw, "#")
+	if fragment != "" {
+		return raw
 	}
+	path, query, _ := strings.Cut(base, "?")
+	if query != "" {
+		return base
+	}
+	return strings.TrimRight(path, "/")
 }
 
 func isLoopbackHost(host string) bool {

@@ -206,4 +206,7 @@ func TestListModelsIgnoresEmptyQueryAndFragmentMarkers(t *testing.T) {
 			}
 		}
 	}
+	if got := canonicalBaseURL("https://e.test/v1?tenant=team/#"); got != "https://e.test/v1?tenant=team/" {
+		t.Errorf("canonicalBaseURL changed a non-empty query: %q", got)
+	}
 }

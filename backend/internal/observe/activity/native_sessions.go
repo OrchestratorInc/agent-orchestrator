@@ -81,7 +81,7 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 	if o.agents == nil || o.dataDir == "" {
 		return nil
 	}
-	sessions, err := o.sessions.ListAllSessions(ctx)
+	sessions, err := o.sessions.ListAllSessions(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func (o *NativeSessionObserver) Poll(ctx context.Context) error {
 // matchNativeSession finds the session running in rec's workspace. Once AO holds
 // a native identity only that session matches: another worker sharing the
 // workspace must never take over the durable id, transcript, or kill target.
-// Before that, the newest session is taken.
+// Before that, the newest session is taken, unless it names another launch.
 func matchNativeSession(rec domain.SessionRecord, snapshots []ports.NativeSessionSnapshot) (ports.NativeSessionSnapshot, bool) {
 	workspace := canonicalPath(rec.Metadata.WorkspacePath)
 	if workspace == "" {
@@ -138,6 +138,9 @@ func matchNativeSession(rec domain.SessionRecord, snapshots []ports.NativeSessio
 			if snapshot.AgentSessionID == bound {
 				return snapshot, true
 			}
+			continue
+		}
+		if snapshot.SessionID != "" && (snapshot.SessionID != rec.ID || snapshot.LaunchID != rec.Metadata.RuntimeLaunchID) {
 			continue
 		}
 		if !found || snapshot.StartedAt.After(match.StartedAt) {

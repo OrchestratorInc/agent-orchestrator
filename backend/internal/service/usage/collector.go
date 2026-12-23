@@ -290,6 +290,7 @@ type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
+	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
@@ -760,6 +761,58 @@ func trustedClaudeProviderHint(harness domain.AgentHarness, raw string) string {
 	return pricing.TrustedClaudeRoute(boundedUsageMetadata(raw))
 }
 
+// RecordChatRoute persists a Claude chat session's billing route hint without SessionStart hooks.
+func (c *Collector) RecordChatRoute(
+	ctx context.Context,
+	sessionID domain.SessionID,
+	harness domain.AgentHarness,
+	nativeSessionID string,
+	controllerGeneration string,
+	providerHint string,
+) error {
+	if harness != domain.HarnessClaudeCode {
+		return nil
+	}
+	providerHint = trustedClaudeProviderHint(harness, providerHint)
+	nativeSessionID = boundedUsageMetadata(nativeSessionID)
+	if providerHint == "" || nativeSessionID == "" {
+		return nil
+	}
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+
+	previous, exists, applied, err := c.store.UpsertUsageBindingForChatGeneration(
+		ctx,
+		domain.UsageBindingRecord{
+			SessionID:     sessionID,
+			Harness:       harness,
+			NativeRootID:  nativeSessionID,
+			ProviderHint:  providerHint,
+			State:         domain.UsageBindingDiscovering,
+			LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
+			UpdatedAt:     c.now().UTC(),
+		},
+		controllerGeneration,
+	)
+	if err != nil || !applied {
+		return err
+	}
+	routeResolved := exists &&
+		(previous.ProviderHint == "" || previous.ProviderHint == pricing.UnidentifiedBillingRoute) &&
+		previous.ProviderHint != providerHint
+	if routeResolved {
+		if notify := c.routeResolvedHandler(); notify != nil {
+			notify()
+		}
+	}
+	if !exists {
+		c.notifySourceInventory(true)
+	}
+	return nil
+}
+
 // BackgroundTaskEvent records a provider call AO made for a session, such as a title or a prompt suggestion.
 const BackgroundTaskEvent = "background-task"
 
@@ -1114,8 +1167,9 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
 	now := c.now().UTC()
+	scannedFolders := map[string]struct{}{}
 	for _, binding := range bindings {
-		if err := c.reconcileBinding(ctx, binding, now); err != nil {
+		if err := c.reconcileBinding(ctx, binding, now, scannedFolders); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1401,7 +1455,7 @@ func codexParserAttribution(raw string) (string, string, bool) {
 	return state.Codex.NativeSessionID, state.Codex.DirectParentID, true
 }
 
-func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) error {
+func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time, scannedFolders map[string]struct{}) error {
 	session, ok, err := c.store.GetSession(ctx, binding.SessionID)
 	if err != nil || !ok {
 		return err
@@ -1474,8 +1528,13 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
-			return err
+		// One scan covers all of a session's bindings; a finishing one still scans, as it may get no later pass.
+		folder := string(session.ID) + "\x00" + filepath.Dir(path)
+		if _, scanned := scannedFolders[folder]; !scanned || targetState == domain.UsageBindingFinalizing {
+			if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+				return err
+			}
+			scannedFolders[folder] = struct{}{}
 		}
 	case domain.HarnessCodex:
 		if err := c.registerDiscoveredCodexChildren(ctx, binding, now); err != nil {

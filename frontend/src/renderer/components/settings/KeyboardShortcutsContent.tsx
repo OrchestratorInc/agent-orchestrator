@@ -1,8 +1,9 @@
 import { AlertCircle, Check, Keyboard, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../../i18n/key-maps";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { shortcutCategoryLabelKeys, shortcutLabelKey } from "../../i18n/key-maps";
+import { useLeftSidebarV2Enabled } from "../../lib/left-sidebar-v2";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	APP_SHORTCUTS,
 	isSplitPaneShortcut,
@@ -26,6 +27,7 @@ import { useAncestorsUntilFlag } from "../../hooks/useElementFlag";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { ShortcutKeys, shortcutKeysDescription } from "../ShortcutKeys";
 import { RadioGroup } from "radix-ui";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -34,10 +36,6 @@ import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness/harness-ui
 import "./keyboard-shortcuts.css";
 import { useSplitPanesEnabled } from "../../lib/split-panes";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
-
-function shortcutLabel(id: AppShortcutId, t: TFunction): string {
-	return t(shortcutLabelKeys[id]);
-}
 
 function shortcutCategoryLabel(category: ShortcutCategory, t: TFunction): string {
 	return t(shortcutCategoryLabelKeys[category]);
@@ -114,6 +112,8 @@ export function KeyboardShortcutsContent({
 	isMac?: boolean;
 }) {
 	const { t } = useTranslation();
+	const sidebarV2 = useLeftSidebarV2Enabled();
+	const shortcutLabel = useCallback((id: AppShortcutId) => t(shortcutLabelKey(id, sidebarV2)), [sidebarV2, t]);
 	const reduceMotion = useReducedMotion();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	const setOverrides = useKeybindingsStore((state) => state.setOverrides);
@@ -223,22 +223,21 @@ export function KeyboardShortcutsContent({
 		return () => body.removeEventListener("scroll", toTop);
 	}, [bounded]);
 
-	const developerMode = useUiStore((state) => state.developerMode);
+	const dictation = useUiStore((state) => state.dictation);
 	const splitPanes = useSplitPanesEnabled();
 	const filteredShortcuts = useMemo(() => {
 		const needles = searchText(query).split(/\s+/).filter(Boolean);
 		return APP_SHORTCUTS.filter((shortcut) => {
-			// Dictation is in preview behind Developer mode.
-			if (shortcut.id === "dictate" && !developerMode) return false;
+			if (shortcut.id === "dictate" && !dictation) return false;
 			if (isSplitPaneShortcut(shortcut.id) && !splitPanes) return false;
 			if (modifiedOnly && !Object.hasOwn(overrides, shortcut.id)) return false;
 			const labels = effectiveShortcutBindings(shortcut.id, isMac, overrides)
 				.map((candidate) => `${shortcutBindingLabel(candidate, isMac)} ${bindingDescription(candidate, isMac)}`)
 				.join(" ");
-			const haystack = searchText(`${shortcutLabel(shortcut.id, t)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
+			const haystack = searchText(`${shortcutLabel(shortcut.id)} ${shortcutCategoryLabel(shortcut.category, t)} ${labels}`);
 			return needles.every((needle) => haystack.includes(needle));
 		});
-	}, [developerMode, isMac, overrides, query, modifiedOnly, splitPanes, t]);
+	}, [dictation, isMac, overrides, query, modifiedOnly, shortcutLabel, splitPanes, t]);
 
 	const mutate = async (id: AppShortcutId, operation: () => Promise<void>) => {
 		if (savingRef.current) return false;
@@ -275,8 +274,8 @@ export function KeyboardShortcutsContent({
 			);
 		}
 		if (!await mutate(targetId, () => setOverrides(next))) return false;
-		const targetLabel = shortcutLabel(targetId, t);
-		const conflictLabel = conflictingId ? shortcutLabel(conflictingId, t) : undefined;
+		const targetLabel = shortcutLabel(targetId);
+		const conflictLabel = conflictingId ? shortcutLabel(conflictingId) : undefined;
 		showToast({
 			title: conflictingId ? t("shortcut.reassigned") : t("shortcut.updated"),
 			body: conflictingId
@@ -336,7 +335,7 @@ export function KeyboardShortcutsContent({
 			);
 			if (conflicting) {
 				if (conflicting.customizable === false) {
-					setRecordingError(t("shortcut.usedByFixed", { binding: shortcutBindingLabel(candidate, isMac), name: shortcutLabel(conflicting.id, t) }));
+					setRecordingError(t("shortcut.usedByFixed", { binding: shortcutBindingLabel(candidate, isMac), name: shortcutLabel(conflicting.id) }));
 					return;
 				}
 				setConflict({
@@ -360,7 +359,7 @@ export function KeyboardShortcutsContent({
 		if (!await mutate(id, () => resetBinding(id))) return;
 		showToast({
 			title: t("shortcut.restored"),
-			body: t("shortcut.restoredBody", { name: shortcutLabel(id, t) }),
+			body: t("shortcut.restoredBody", { name: shortcutLabel(id) }),
 			undo: async () => {
 				if (await mutate(id, () => setOverrides(before))) showToast({ title: t("shortcut.undone") });
 			},
@@ -374,7 +373,7 @@ export function KeyboardShortcutsContent({
 		if (!await mutate(id, () => setOverrides({ ...before, [id]: current.filter((_, candidateIndex) => candidateIndex !== index) }))) return;
 		showToast({
 			title: t("shortcut.removed"),
-			body: removed ? t("shortcut.removedBody", { name: shortcutLabel(id, t), binding: shortcutBindingLabel(removed, isMac) }) : undefined,
+			body: removed ? t("shortcut.removedBody", { name: shortcutLabel(id), binding: shortcutBindingLabel(removed, isMac) }) : undefined,
 			undo: async () => {
 				if (await mutate(id, () => setOverrides(before))) showToast({ title: t("shortcut.undone") });
 			},
@@ -419,7 +418,7 @@ export function KeyboardShortcutsContent({
 							<Button type="button" variant="quiet" size="default" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-icon-md" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
 						</div>
 						<span className="text-xs text-settings-muted" aria-live="polite">{t("shortcut.resultCount", { count: filteredShortcuts.length })}</span>
-						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
+						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "harness-list-scrollbar")}>
 						{filteredShortcuts.length > 0 ? <>
 				{SHORTCUT_CATEGORIES.map((category) => {
 					const shortcuts = filteredShortcuts.filter((shortcut) => shortcut.category === category);
@@ -432,8 +431,8 @@ export function KeyboardShortcutsContent({
 								const modified = Object.hasOwn(overrides, shortcut.id);
 								const isRecording = recording?.id === shortcut.id;
 								const isExpanded = expanded === shortcut.id;
-								const label = shortcutLabel(shortcut.id, t);
-								return <div className={cn("shortcut-item", isRecording && "is-recording")} key={shortcut.id}>
+								const label = shortcutLabel(shortcut.id);
+								return <div key={shortcut.id}>
 									<div className={cn(HARNESS_CARD_ROW_CLASS, "flex-wrap gap-x-4 gap-y-2")}>
 										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm leading-5 text-settings-label [overflow-wrap:anywhere]"><span>{label}</span>{modified ? <span className="shortcut-modified">{t("shortcut.modified")}</span> : null}{savingId === shortcut.id ? <span className="text-control text-muted-foreground" role="status">{t("shortcut.saving")}</span> : null}</div>
 										<div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -484,7 +483,7 @@ export function KeyboardShortcutsContent({
 					</section>;
 				})}
 						</> : null}
-				{filteredShortcuts.length === 0 ? <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				{filteredShortcuts.length === 0 ? <div className="shortcut-empty">{modifiedOnly && !query ? <RutoIllustration scene="shortcuts" size="panel" /> : <Search className="size-icon-display" aria-hidden="true" />}<p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>
@@ -558,8 +557,8 @@ export function KeyboardShortcutsContent({
 					conflict
 						? t("shortcut.conflictBody", {
 								binding: shortcutBindingLabel(conflict.binding, isMac),
-								from: shortcutLabel(conflict.conflictingId, t),
-								to: shortcutLabel(conflict.targetId, t),
+								from: shortcutLabel(conflict.conflictingId),
+								to: shortcutLabel(conflict.targetId),
 							})
 						: ""
 				}

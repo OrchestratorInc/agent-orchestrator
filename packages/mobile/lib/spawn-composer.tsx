@@ -1,6 +1,6 @@
 import { useIsFocused, useNavigation, type NativeStackNavigationProp } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./chat/ChatAttachmentMenu";
 import { ComposerGlass } from "./chat/composer-glass";
@@ -14,17 +14,22 @@ import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from ".
 import { usePressFeedback } from "./pressFeedback";
 import type { SpawnComposerVoice } from "./spawn-composer-controls.types";
 import { useImagePaste } from "./chat/useImagePaste";
+import { useSettledField } from "./chat/useSettledField";
 import { DictationField } from "./voice/DictationField";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { textSelectionColors } from "./textSelection";
 import { iconSize, radius, space, stateOpacity, touchTarget } from "./tokens";
+import type { EffortSliderSwitch } from "./useEffortSlider";
+import { useKeysWithPickers } from "./useKeysWithPickers";
 
 // The chat composer's numbers, so the two pills sit alike.
 const CORNER_CONTROL = touchTarget + space.xxs;
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 
 export type SpawnComposerProps = {
+	/** The composer's pickers: opening one with the keyboard down brings it up (useKeysWithPickers). */
+	pickers?: readonly EffortSliderSwitch[];
 	prompt: string;
 	onChangePrompt: (value: string) => void;
 	/** Names who will answer, as a conversation's field does: "Ask Codex". */
@@ -45,10 +50,16 @@ export type SpawnComposerProps = {
 	 * opens; absent where the task's agent has none to offer (Cloud).
 	 */
 	onLoadSkills?: () => Promise<ChatSkill[]>;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
+	/** The send button's name: "Start task", or "Send" where the text goes to an orchestrator. */
+	sendLabel?: string;
+	/** Leaves out the controls row, for text that starts no agent of its own. */
+	hideSettings?: boolean;
 };
+
+const START_TASK = "Start task";
 
 /** The `/` list, and how tall the composer it stands over is. */
 export type SpawnSuggestionOverlay = { panel: ReactNode; composerHeight: number };
@@ -67,12 +78,16 @@ export const SpawnSuggestionHost = createContext<((overlay: SpawnSuggestionOverl
  * page is for choosing who runs the task, so the model, effort and approval
  * stay in sight while the field is empty and unfocused.
  */
-export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled }: SpawnComposerProps) {
+const NO_PICKERS: readonly EffortSliderSwitch[] = [];
+
+export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments, settings, onChoosePhoto, onChooseFile, onPasteImages, attachDisabled, voice, onLoadSkills, onSpawn, busy, disabled, pickers = NO_PICKERS, sendLabel = START_TASK, hideSettings = false }: SpawnComposerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
-	const field = useRef<TextInput>(null);
-	const pill = useRef<View>(null);
+	const field = useRef<TextInputInstance>(null);
+	// A picker opened with the keyboard down brings it up with it, as in chat.
+	useKeysWithPickers(field, pickers);
+	const pill = useRef<ViewInstance>(null);
 	const pasteLayout = useImagePaste(onPasteImages ?? null);
 	// The field's heights at the reader's text size, as the chat's: in points
 	// alone, the largest sizes cut the placeholder off top and bottom. Its cap
@@ -116,6 +131,9 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const editor = useComposerEditor({ inputRef: field, pillRef: pill, allowed: pageFocused, onCursor: skills.onCursor });
 	const latest = useRef({ prompt, onChangePrompt, onSpawn });
 	latest.current = { prompt, onChangePrompt, onSpawn };
+	const changePrompt = (value: string) => { latest.current.prompt = value; latest.current.onChangePrompt(value); };
+	const start = () => latest.current.onSpawn(latest.current.prompt);
+	const { settle, blurred } = useSettledField(field);
 	// The expand column is cleared from the first word, so the button showing rewraps nothing.
 	const expandColumn = !promptEmpty && !dictating;
 	const showExpand = draftLong && expandColumn;
@@ -133,11 +151,15 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 	const roundButton = primary === "send"
 		? <Pressable
 			accessibilityRole="button"
-			accessibilityLabel={busy ? "Starting task" : "Start task"}
+			accessibilityLabel={busy ? (sendLabel === START_TASK ? "Starting task" : "Sending") : sendLabel}
 			accessibilityState={{ disabled, busy }}
 			disabled={disabled}
 			android_ripple={sendFeedback.android_ripple}
-			onPress={onSpawn}
+			onPress={() => {
+				// Where it goes is what the page showed at the press; the text, what the field settles on.
+				const { onSpawn: pressed } = latest.current;
+				settle(() => pressed(latest.current.prompt));
+			}}
 			testID="spawn-submit"
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, disabled && !busy && styles.inactive]}
 		>
@@ -179,12 +201,12 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					onLayout={(event) => { pasteLayout(event); onFieldLayout(event); }}
 					accessibilityLabel="Task prompt"
 					value={prompt}
-					onChangeText={onChangePrompt}
+					onChangeText={changePrompt}
 					// Hidden under the open editor, the field still reports a caret as the
 					// editor's typing updates its text: the editor's caret is the draft's.
 					onSelectionChange={(event) => { if (!editor.editorOpen.current) skills.onSelectionChange(event); }}
 					onFocus={skills.onFocus}
-					onBlur={skills.onBlur}
+					onBlur={() => { skills.onBlur(); blurred(); }}
 					placeholder={placeholder}
 					placeholderTextColor={t.textFaint}
 					maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
@@ -205,16 +227,16 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 							initialText: latest.current.prompt,
 							placeholder,
 							fieldLabel: "Task prompt",
-							sendLabel: "Start task",
-							onChange: (value) => latest.current.onChangePrompt(value),
-							onSend: () => latest.current.onSpawn(),
+							sendLabel,
+							onChange: changePrompt,
+							onSend: start,
 						});
 					}}
 				/> : null}
 			</View>
 			{dictating ? null : <>
 				<View pointerEvents="box-none" style={styles.controlsRow}>
-					<View style={styles.settingsSlot}>{settings}</View>
+					<View style={styles.settingsSlot}>{hideSettings ? null : settings}</View>
 				</View>
 				<View style={[styles.corner, styles.cornerLeading]}>
 					<ChatAttachmentMenu disabled={busy || Boolean(attachDisabled)} canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />
