@@ -819,6 +819,55 @@ func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testi
 	}
 }
 
+func TestWorkspaceIntegrationDestroyOrchestratorWorktreeWithSubmodules(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithNestedSubmodule(t, git, tmp)
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{
+		ProjectID: "proj",
+		SessionID: "orch-sm",
+		Kind:      "orchestrator",
+		Branch:    "ao/proj-orch-sm",
+	})
+	if err != nil {
+		t.Fatalf("create orchestrator worktree: %v", err)
+	}
+	if !strings.Contains(filepath.ToSlash(info.Path), "/orchestrator/") {
+		t.Fatalf("orchestrator worktree path = %q, want /orchestrator/ layout", info.Path)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive")
+
+	dirty := filepath.Join(info.Path, "sm", "nested", "WIP.txt")
+	if err := os.WriteFile(dirty, []byte("unsaved\n"), 0o600); err != nil {
+		t.Fatalf("write dirty submodule file: %v", err)
+	}
+	if err := ws.Destroy(ctx, info); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy dirty orchestrator submodule = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	if _, err := os.Stat(dirty); err != nil {
+		t.Fatalf("dirty file lost after refused destroy: %v", err)
+	}
+
+	if err := os.Remove(dirty); err != nil {
+		t.Fatalf("remove dirty file: %v", err)
+	}
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy clean orchestrator worktree with submodules: %v", err)
+	}
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orchestrator worktree still exists after destroy: %v", err)
+	}
+	if list := gitOutput(t, git, repo, "worktree", "list", "--porcelain"); strings.Contains(list, info.Path) {
+		t.Fatalf("orchestrator worktree still registered after destroy:\n%s", list)
+	}
+}
+
 func TestWorkspaceIntegrationDestroyRefusesUnpushedSubmoduleCommitAndStash(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

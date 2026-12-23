@@ -1435,3 +1435,29 @@ func TestPopulatedSubmodulesDiscoversUndeclaredGitlinks(t *testing.T) {
 		t.Fatalf("populatedSubmodules = %#v, want %#v", got, want)
 	}
 }
+
+func TestSubmoduleGitdirResolvesRelativeTargetAgainstOriginalPath(t *testing.T) {
+	tmp := t.TempDir()
+	origRoot := filepath.Join(tmp, "managed", "proj", "orchestrator", "ao-orchestrator")
+	movedRoot := filepath.Join(tmp, "managed", ".discarded", "ao-orchestrator-1")
+	movedSub := filepath.Join(movedRoot, "sm")
+	origSub := filepath.Join(origRoot, "sm")
+	if err := os.MkdirAll(movedSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Relative gitdir written for 5-level orchestrator depth pointing to repo/.git/worktrees/...
+	if err := os.WriteFile(filepath.Join(movedSub, ".git"), []byte("gitdir: ../../../../../repo/.git/worktrees/ao-orchestrator/modules/sm\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, populated, err := submoduleGitdir(movedRoot, origRoot, movedSub, origSub)
+	if err != nil {
+		t.Fatalf("submoduleGitdir: %v", err)
+	}
+	if !populated {
+		t.Fatal("populated = false, want true")
+	}
+	want := filepath.Join(tmp, "repo", ".git", "worktrees", "ao-orchestrator", "modules", "sm")
+	if got != want {
+		t.Fatalf("submoduleGitdir = %q, want %q", got, want)
+	}
+}
