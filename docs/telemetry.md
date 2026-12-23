@@ -532,6 +532,13 @@ Orchestrator.inc sends structured events in a few broad categories:
   (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
   choose in the one-time notice or change it in Settings. Never a session,
   project, or path
+- Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
+  `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
+  setting, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
+  `v2`, and `source`) when you change it in Settings. `source` is `settings`
+  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
+  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
+  on and answering Not now. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -837,6 +844,9 @@ product telemetry opt-out discards pending associations before export.
   request arrived; `cli` covers any local client without a browser origin.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
+- `orchestrator_mode` (`v1` or `v2`), on orchestrator sessions only: the
+  Orchestrator mode saved when the summary is sent, so a summary that spans a
+  mode switch counts under the newer mode.
 
 `ao.usage.browser_tool_switch` is one summary per project session and browser
 tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
@@ -1356,7 +1366,8 @@ above.
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`, `inspector_desktop`,
   `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_canvas`, `inspector_side_chat`,
-  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`, `cmdk`,
+  `inspector_subagents`, `inspector_background_tasks`, `inspector_pull_requests`,
+  `inspector_session` (a worker's chat in its orchestrator's right sidebar), `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
@@ -2968,6 +2979,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.cloud_offload_changed`, `ao.orchestrators.cloud_offload_unavailable` (see "Cloud offload") |
+| (new) | `ao.orchestrators.mode_changed` |
 
 
 ## Questions or corrections

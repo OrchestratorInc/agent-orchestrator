@@ -557,6 +557,8 @@ describe("Sessions and orchestrators", () => {
 		await user.click(toggle);
 		expect(sessionIds(false)).toContain(worker.id);
 		const section = document.querySelector<HTMLElement>("[data-orchestrators-section]")!;
+		expect(screen.getByText("Standalone sessions")).toBeInTheDocument();
+		expect(within(section).getAllByRole("button", { name: "Archive worker" })).toHaveLength(2);
 		expect(within(section).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
 		await user.click(within(section).getByRole("button", { name: "Open Build release" }));
 		expect(navigateMock).toHaveBeenCalledWith({
@@ -627,7 +629,7 @@ describe("Sessions and orchestrators", () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
 
-		await user.click(screen.getByRole("button", { name: "Sessions options" }));
+		await user.click(screen.getByRole("button", { name: "Standalone session options" }));
 		expect(await screen.findByRole("menu")).toHaveAttribute("data-side", "right");
 		expect(screen.queryByText("Group by")).toBeNull();
 		// Projects are made from the Orchestrators section, not this list.
@@ -753,7 +755,7 @@ describe("Sessions and orchestrators", () => {
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
 		renderSidebar({ workspaces: [project, adhoc] });
 
-		await user.click(screen.getByRole("button", { name: "New session" }));
+		await user.click(screen.getByRole("button", { name: "New chat" }));
 		// No menu to choose from: the chat page's picker changes the project.
 		expect(screen.queryByRole("menu")).toBeNull();
 		expect(navigateMock).toHaveBeenCalledWith({
@@ -767,7 +769,7 @@ describe("Sessions and orchestrators", () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
 
-		await user.click(screen.getByRole("button", { name: "New session" }));
+		await user.click(screen.getByRole("button", { name: "New chat" }));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/new",
 			search: { project: undefined, host: undefined, report: undefined },
@@ -799,13 +801,13 @@ describe("Sessions and orchestrators", () => {
 
 		await user.pointer({ keys: "[MouseRight]", target: section.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"] [data-orchestrator-open]')! });
 		expect(await screen.findByRole("menuitem", { name: "Orchestrator settings" })).toBeInTheDocument();
-		for (const name of ["New task", "Open orchestrator", "Open board", "Archived sessions, 1", "Copy path", "Delete"]) {
+		for (const name of ["New task", "Open orchestrator", "Open board", "Archived workers (1)", "Copy path", "Delete"]) {
 			expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
 		}
 		expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
 		await user.click(screen.getByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete orchestrator" });
-		expect(dialog).toHaveTextContent("stops its live sessions");
+		expect(dialog).toHaveTextContent("stops the orchestrator and its live workers");
 		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(remove).not.toHaveBeenCalled();
 		expect(section.querySelector('[data-orchestrator-row="proj-1"]')).toBeInTheDocument();

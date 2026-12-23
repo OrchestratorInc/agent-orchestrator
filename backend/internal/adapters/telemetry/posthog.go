@@ -220,6 +220,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cli_count":            {},
 		"kind":                 {},
 		"harness":              {},
+		"orchestrator_mode":    {},
 	},
 	// Browser tools an agent used besides Orchestrator's own browser, per
 	// session and family from a fixed list. Never a tool name, server,

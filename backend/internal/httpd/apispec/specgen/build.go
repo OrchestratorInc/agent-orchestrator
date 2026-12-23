@@ -2085,7 +2085,7 @@ type terminalShellCheckQuery struct {
 }
 
 type dictationStreamQuery struct {
-	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to follow the app language and the engine's own detection."`
+	Language *string `query:"language,omitempty" description:"Force the recognizer's language, a BCP-47 tag such as de or pt-BR. Omit to use the saved shared preference when the engine supports it; send an empty value to leave detection automatic."`
 }
 
 type renderSourceQuery struct {
