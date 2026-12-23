@@ -162,7 +162,7 @@ func TestRequestShutdownActiveWorkersRefusalAndForce(t *testing.T) {
 		}
 		if !lastBody.Force {
 			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"error":{"code":"ACTIVE_WORKERS_RUNNING","message":"cannot stop daemon while worker sessions are active: demo-1 (re-run with --force to terminate them)"}}`))
+			_, _ = w.Write([]byte(`{"error":"conflict","code":"ACTIVE_WORKERS_RUNNING","message":"cannot stop daemon while worker sessions are active: demo-1 (re-run with --force to terminate them)","requestId":"req-123"}`))
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -180,8 +180,8 @@ func TestRequestShutdownActiveWorkersRefusalAndForce(t *testing.T) {
 
 	c := &commandContext{deps: Deps{HTTPClient: srv.Client()}.withDefaults()}
 	err = c.requestShutdown(context.Background(), port, false)
-	if err == nil || !strings.Contains(err.Error(), "demo-1") || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("non-force err = %v, want active session refusal naming demo-1", err)
+	if err == nil || !strings.Contains(err.Error(), "demo-1") || !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "req-123") {
+		t.Fatalf("non-force err = %v, want active session refusal naming demo-1 and requestId", err)
 	}
 	if !lastBody.CheckActiveWorkers || lastBody.Force {
 		t.Fatalf("non-force payload = %+v, want CheckActiveWorkers=true Force=false", lastBody)

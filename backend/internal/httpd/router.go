@@ -229,27 +229,18 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid shutdown request", nil)
 			return
 		}
-		if in.CheckActiveWorkers {
-			if !in.Force {
-				if deps.ActiveWorkers != nil {
-					active, err := deps.ActiveWorkers(req.Context())
-					if err != nil {
-						envelope.WriteAPIError(w, req, http.StatusInternalServerError, "internal_error", "ACTIVE_WORKERS_CHECK_FAILED", "Could not inspect active worker sessions", nil)
-						return
-					}
-					if len(active) > 0 {
-						msg := "cannot stop daemon while worker sessions are active: " + strings.Join(active, ", ") + " (re-run with --force to terminate them)"
-						envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "ACTIVE_WORKERS_RUNNING", msg, map[string]any{
-							"activeSessions": active,
-						})
-						return
-					}
-				}
-				if deps.RequestExplicitStop != nil {
-					deps.RequestExplicitStop()
-				}
-			} else if deps.RequestForceStop != nil {
-				deps.RequestForceStop()
+		if in.CheckActiveWorkers && !in.Force && deps.ActiveWorkers != nil {
+			active, err := deps.ActiveWorkers(req.Context())
+			if err != nil {
+				envelope.WriteAPIError(w, req, http.StatusInternalServerError, "internal_error", "ACTIVE_WORKERS_CHECK_FAILED", "Could not inspect active worker sessions", nil)
+				return
+			}
+			if len(active) > 0 {
+				msg := "cannot stop daemon while worker sessions are active: " + strings.Join(active, ", ") + " (re-run with --force to terminate them)"
+				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "ACTIVE_WORKERS_RUNNING", msg, map[string]any{
+					"activeSessions": active,
+				})
+				return
 			}
 		}
 		if in.StopAgents {
@@ -260,6 +251,15 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			if !deps.RequestAgentShutdown(in.AppRunID) {
 				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "DAEMON_OWNER_CHANGED", "This desktop no longer owns the daemon", nil)
 				return
+			}
+		}
+		if in.CheckActiveWorkers {
+			if in.Force {
+				if deps.RequestForceStop != nil {
+					deps.RequestForceStop()
+				}
+			} else if deps.RequestExplicitStop != nil {
+				deps.RequestExplicitStop()
 			}
 		}
 		envelope.WriteJSON(w, http.StatusAccepted, map[string]any{

@@ -191,6 +191,12 @@ func TestShutdownActiveWorkerGuard(t *testing.T) {
 			active:     []string{"demo-1"},
 			wantStatus: http.StatusAccepted,
 		},
+		{
+			name:       "rejected desktop owner does not record force stop intent",
+			body:       `{"checkActiveWorkers":true,"force":true,"stopAgents":true,"appRunId":"old-run"}`,
+			active:     []string{"demo-1"},
+			wantStatus: http.StatusConflict,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shutdown := make(chan struct{}, 1)
@@ -198,10 +204,11 @@ func TestShutdownActiveWorkerGuard(t *testing.T) {
 			explicitCalled := false
 			router := chi.NewRouter()
 			mountControl(router, ControlDeps{
-				RequestShutdown:     func() { shutdown <- struct{}{} },
-				RequestForceStop:    func() { forceCalled = true },
-				RequestExplicitStop: func() { explicitCalled = true },
-				ActiveWorkers:       func(context.Context) ([]string, error) { return tc.active, nil },
+				RequestShutdown:      func() { shutdown <- struct{}{} },
+				RequestAgentShutdown: func(runID string) bool { return runID == "run-1" },
+				RequestForceStop:     func() { forceCalled = true },
+				RequestExplicitStop:  func() { explicitCalled = true },
+				ActiveWorkers:        func(context.Context) ([]string, error) { return tc.active, nil },
 			})
 			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/shutdown", strings.NewReader(tc.body))
 			req.RemoteAddr = "127.0.0.1:12345"

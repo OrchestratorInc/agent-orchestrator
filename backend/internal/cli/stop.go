@@ -160,13 +160,9 @@ func (c *commandContext) requestShutdown(ctx context.Context, port int, force bo
 	}
 	if resp.StatusCode == http.StatusConflict {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		var env struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(body, &env) == nil && strings.TrimSpace(env.Error.Message) != "" {
-			return fmt.Errorf("%s", strings.TrimSpace(env.Error.Message))
+		var apiErr apiError
+		if json.Unmarshal(body, &apiErr) == nil && strings.TrimSpace(apiErr.Message) != "" {
+			return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: apiErr}
 		}
 		return fmt.Errorf("request daemon shutdown: HTTP %d", resp.StatusCode)
 	}
