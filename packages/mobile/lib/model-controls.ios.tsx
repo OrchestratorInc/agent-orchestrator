@@ -44,9 +44,10 @@ export const controlsRowTypeSize = () => dynamicTypeSize({ max: "accessibility1"
 /**
  * One option in a menu. A Toggle is the system's checkable menu item: it draws
  * the checkmark and VoiceOver's selected state from `selected` alone, and
- * turning the current choice off again changes nothing.
+ * turning the current choice off again changes nothing, unless `rechoose` asks
+ * for it to count as choosing it.
  */
-export function Choice({ label, systemImage, icon, selected, onChoose, unavailableReason, detail }: {
+export function Choice({ label, systemImage, icon, selected, onChoose, unavailableReason, detail, rechoose = false }: {
 	label: string;
 	unavailableReason?: string;
 	/** A second line under the label, as the system menu draws a subtitle. */
@@ -55,9 +56,10 @@ export function Choice({ label, systemImage, icon, selected, onChoose, unavailab
 	icon?: ReactNode;
 	selected: boolean;
 	onChoose: () => void;
+	rechoose?: boolean;
 }) {
 	const onIsOnChange = (on: boolean) => {
-		if (!on || unavailableReason) return;
+		if ((!on && !(rechoose && selected)) || unavailableReason) return;
 		haptics.select();
 		onChoose();
 	};

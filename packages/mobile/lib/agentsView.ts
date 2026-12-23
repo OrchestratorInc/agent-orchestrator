@@ -143,17 +143,36 @@ export function isArchived(session: DashboardSession): boolean {
 }
 
 /**
- * The board's sections. Not desktop's delivery lanes: those answer "how far
- * along is each PR", a pipeline question. A phone is opened to answer "what
+ * The list layout's sections. Not desktop's delivery lanes: those answer "how
+ * far along is each PR", a pipeline question. A phone is opened to answer "what
  * happened since I last looked", so below Needs you everything is one list,
- * newest event first, and the row's own status says which lane it is in.
+ * newest event first, and the row's own status says which lane it is in. The
+ * lanes layout is the opt-in pipeline view (see groupSessionsByLane).
  */
 export type BoardSectionZone = "needs_you" | "recent";
 
-export type BoardSection = { zone: BoardSectionZone; label: string; color: string; data: DashboardSession[] };
+export const BOARD_LANES = ["building", "validating", "needs_review", "ready"] as const;
+export type BoardLane = (typeof BOARD_LANES)[number];
+
+export type BoardLayout = "list" | "lanes";
+
+export type BoardSection = { zone: BoardSectionZone | BoardLane; label: string; color: string; data: DashboardSession[] };
 
 export function sectionMeta(t: Theme, zone: BoardSectionZone): { label: string; color: string } {
 	return zone === "needs_you" ? { label: "Needs you", color: t.amber } : { label: "Recent", color: t.textTertiary };
+}
+
+export function laneMeta(t: Theme, lane: BoardLane): { label: string; color: string } {
+	switch (lane) {
+		case "building":
+			return { label: "Building", color: t.orange };
+		case "validating":
+			return { label: "Validating", color: t.purple };
+		case "needs_review":
+			return { label: "In review", color: t.amber };
+		case "ready":
+			return { label: "Ready", color: t.green };
+	}
 }
 
 /**
@@ -278,6 +297,31 @@ export function groupSessions(
 	// order a paging daemon serves its archive in, so both kinds of machine agree.
 	archived.sort(compareArchived);
 	return { pinned, sections, archived };
+}
+
+function compareInLane(a: DashboardSession, b: DashboardSession): number {
+	return Number(agentBlocked(b)) - Number(agentBlocked(a)) || time(boardOrderAt(b)) - time(boardOrderAt(a));
+}
+
+export function groupSessionsByLane(
+	t: Theme,
+	sessions: DashboardSession[],
+): { pinned: DashboardSession[]; sections: BoardSection[]; archived: DashboardSession[] } {
+	const lanes = new Map<BoardLane, DashboardSession[]>(BOARD_LANES.map((lane) => [lane, []]));
+	const archived: DashboardSession[] = [];
+	for (const s of sessions) {
+		if (isArchived(s)) {
+			archived.push(s);
+			continue;
+		}
+		const column = kanbanColumnOf(s);
+		lanes.get(column === "archive" ? "building" : column)?.push(s);
+	}
+	const sections = BOARD_LANES
+		.map((lane) => ({ zone: lane, ...laneMeta(t, lane), data: (lanes.get(lane) ?? []).sort(compareInLane) }))
+		.filter((section) => section.data.length > 0);
+	archived.sort(compareArchived);
+	return { pinned: [], sections, archived };
 }
 
 // Do not import hostedRows here: its orchestrator presentation depends on us.

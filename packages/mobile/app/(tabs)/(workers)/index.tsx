@@ -31,6 +31,7 @@ import { latestEventAt } from "../../../lib/archive/archiveOrder";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
+import { setBoardLayout, useBoardLayout } from "../../../lib/boardLayoutStore";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -225,14 +226,17 @@ export default function FleetScreen() {
 		openSearch();
 	}, [openSearch, searchOpen, revealSearch]);
 	const endSearch = search.end;
+	const boardLayout = useBoardLayout();
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
 		onSearch: startSearch,
+		layout: boardLayout,
+		onSelectLayout: setBoardLayout,
 		badgeColor: t.accent,
-	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
+	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch, boardLayout]);
 
 	useEffect(() => {
 		if (
@@ -428,6 +432,7 @@ export default function FleetScreen() {
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				layout={boardLayout}
 				query={search.query}
 				extraProjects={sharedProjects}
 				archiveSources={archiveSources}

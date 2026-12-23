@@ -57,6 +57,8 @@ const options = (overrides: Partial<Parameters<typeof workerFilterMenu>[0]> = {}
 	selectedProjectId: "all",
 	onSelectProject: vi.fn(),
 	onSearch: vi.fn(),
+	layout: "list" as const,
+	onSelectLayout: vi.fn(),
 	badgeColor: "#accent",
 	...overrides,
 });
@@ -90,12 +92,12 @@ it("fills the glyph and names the project once one filters the board", async () 
 	expect(modifier(menu, "accessibilityLabel")?.args).toEqual(["Filter workers, filtered to AO"]);
 });
 
-// Machines are the chip row's; the menu is the projects, one tap each.
-it("lists the projects directly, with no machine section", async () => {
+// Machines are the chip row's; the menu is the view, then the projects, one tap each.
+it("lists the view and the projects directly, with no machine section", async () => {
 	const props = options();
 	await act(async () => { renderer = create(workerFilterMenu(props)); });
 	const sections = renderer!.root.findAllByType("Section" as never);
-	expect(sections.map((section) => section.props.title)).toEqual(["Project"]);
+	expect(sections.map((section) => section.props.title)).toEqual(["View", "Project"]);
 	expect(renderer!.root.findAllByType("Menu" as never)).toHaveLength(1);
 	const choice = (label: string) => renderer!.root.findAllByType("Toggle" as never).find((node) => node.props.label === label)!;
 	expect(choice("Mac")).toBeUndefined();
@@ -105,7 +107,20 @@ it("lists the projects directly, with no machine section", async () => {
 	expect(fixtures.select).toHaveBeenCalledTimes(1);
 });
 
-it("leads with Search, and holds Search alone with one project", async () => {
+it("chooses the board's layout, with the current one checked", async () => {
+	const props = options({ layout: "lanes" });
+	await act(async () => { renderer = create(workerFilterMenu(props)); });
+	const toggles = renderer!.root.findAllByType("Toggle" as never);
+	const choice = (label: string) => toggles.find((node) => node.props.label === label)!;
+	expect(choice("Lanes").props.isOn).toBe(true);
+	expect(choice("List").props.isOn).toBe(false);
+	await act(async () => { choice("List").props.onIsOnChange(true); });
+	expect(props.onSelectLayout).toHaveBeenCalledWith("list");
+	await act(async () => { choice("Lanes").props.onIsOnChange(false); });
+	expect(props.onSelectLayout).toHaveBeenLastCalledWith("lanes");
+});
+
+it("leads with Search, and holds Search and the view alone with one project", async () => {
 	const props = options();
 	await act(async () => { renderer = create(workerFilterMenu(props)); });
 	const search = renderer!.root.findAllByType("Button" as never).find((node) => node.props.label === "Search")!;
@@ -113,6 +128,6 @@ it("leads with Search, and holds Search alone with one project", async () => {
 	await act(async () => { search.props.onPress(); });
 	expect(props.onSearch).toHaveBeenCalledTimes(1);
 	await act(async () => { renderer!.update(workerFilterMenu(options({ projects: [{ id: "ao", name: "AO", hostId: "mac" }] }))); });
-	expect(renderer!.root.findAllByType("Section" as never)).toHaveLength(0);
+	expect(renderer!.root.findAllByType("Section" as never).map((section) => section.props.title)).toEqual(["View"]);
 	expect(renderer!.root.findAllByType("Button" as never).map((node) => node.props.label)).toEqual(["Search"]);
 });

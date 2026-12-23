@@ -5,6 +5,7 @@ import {
 	boardZoneOf,
 	eventAtOf,
 	groupSessions,
+	groupSessionsByLane,
 	kanbanColumnOf,
 	sectionMeta,
 	workerStatusGlyph,
@@ -264,6 +265,44 @@ describe("groupSessions", () => {
 
 	it("returns nothing for an empty board", () => {
 		expect(groupSessions(darkTheme, [])).toEqual({ pinned: [], sections: [], archived: [] });
+	});
+});
+
+describe("groupSessionsByLane", () => {
+	it("files each worker under the daemon's lane, in desktop's order, and drops empty lanes", () => {
+		const { sections } = groupSessionsByLane(darkTheme, [
+			session({ id: "a", kanbanColumn: "ready" }),
+			session({ id: "b", kanbanColumn: "building" }),
+			session({ id: "c", kanbanColumn: "needs_review" }),
+		]);
+		expect(sections.map((section) => [section.zone, section.label, section.data.map((s) => s.id)])).toEqual([
+			["building", "Building", ["b"]],
+			["needs_review", "In review", ["c"]],
+			["ready", "Ready", ["a"]],
+		]);
+	});
+
+	it("keeps pinned and blocked workers in their lane, a blocked one first like desktop's attention cards", () => {
+		const { pinned, sections } = groupSessionsByLane(darkTheme, [
+			session({ id: "pinned", kanbanColumn: "validating", isPinned: true }),
+			session({ id: "fresh", status: "working", kanbanColumn: "building", lastInteractionAt: "2026-08-02T10:00:00Z" }),
+			session({ id: "blocked", status: "needs_input", kanbanColumn: "building", lastInteractionAt: "2026-08-01T10:00:00Z" }),
+		]);
+		expect(pinned).toEqual([]);
+		expect(sections.map((section) => [section.zone, section.data.map((s) => s.id)])).toEqual([
+			["building", ["blocked", "fresh"]],
+			["validating", ["pinned"]],
+		]);
+	});
+
+	it("orders a lane by the last message, newest first, and sends terminated runs to the archive", () => {
+		const { sections, archived } = groupSessionsByLane(darkTheme, [
+			session({ id: "old", kanbanColumn: "building", lastInteractionAt: "2026-08-01T10:00:00Z" }),
+			session({ id: "new", kanbanColumn: "building", lastInteractionAt: "2026-08-02T10:00:00Z" }),
+			session({ id: "gone", kanbanColumn: "archive", isTerminated: true }),
+		]);
+		expect(sections[0].data.map((s) => s.id)).toEqual(["new", "old"]);
+		expect(archived.map((s) => s.id)).toEqual(["gone"]);
 	});
 });
 
