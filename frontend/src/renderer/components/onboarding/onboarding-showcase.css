@@ -182,6 +182,7 @@
 .showcase-status {
 	display: grid;
 	flex: none;
+	place-content: center;
 	place-items: center;
 	width: 14px;
 	height: 14px;
