@@ -394,8 +394,8 @@ func parseGLabTokenStatus(output string, targetHosts []string, rejectUnauthorize
 			}
 			continue
 		}
-		if trimmed != "" && !strings.ContainsAny(trimmed, " \t:") && strings.Contains(trimmed, ".") {
-			currentHost = strings.ToLower(trimmed)
+		if host, ok := parseGLabBareHostHeading(line); ok {
+			currentHost = host
 			continue
 		}
 		if val := parseGLabTokenValue(trimmed); val != "" {
@@ -450,6 +450,41 @@ func parseGLabTokenStatus(output string, targetHosts []string, rejectUnauthorize
 		return unscopedToken, false
 	}
 	return "", sawUnauth || (rejectUnauthorized && unscopedUnauth)
+}
+
+func parseGLabBareHostHeading(line string) (string, bool) {
+	if line == "" || line[0] == ' ' || line[0] == '\t' {
+		return "", false
+	}
+	raw := strings.TrimSpace(line)
+	if raw == "" || strings.ContainsAny(raw, " \t") {
+		return "", false
+	}
+	host := raw
+	if h, port, hasColon := strings.Cut(raw, ":"); hasColon {
+		if port == "" {
+			return "", false
+		}
+		for _, r := range port {
+			if r < '0' || r > '9' {
+				return "", false
+			}
+		}
+		host = h
+	}
+	if host == "" {
+		return "", false
+	}
+	for i, r := range host {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '.' && r != '-' {
+			return "", false
+		}
+		if i == 0 && !isAlphaNum {
+			return "", false
+		}
+	}
+	return strings.ToLower(raw), true
 }
 
 func parseGLabTokenValue(trimmed string) string {

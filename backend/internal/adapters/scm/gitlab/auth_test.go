@@ -295,6 +295,45 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 		}
 	})
 
+	t.Run("port-bearing expired host heading does not taint valid gitlab.com token", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GLAB_HOST", "")
+		t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "gitlab.internal:8443")
+		tok, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte(
+				"gitlab.com\n" +
+					"  ✓ Logged in to gitlab.com as user\n" +
+					"  ✓ Token found in operating system keyring: glpat-public-ok\n" +
+					"gitlab.internal:8443\n" +
+					"  x gitlab.internal:8443: api call failed: GET https://gitlab.internal:8443/api/v4/user: 401 {message: 401 Unauthorized}\n" +
+					"  ✓ Token found in operating system keyring: glpat-internal-expired\n",
+			), errors.New("exit status 1")
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if tok != "glpat-public-ok" {
+			t.Fatalf("tok = %q, want glpat-public-ok", tok)
+		}
+	})
+
+	t.Run("single-label host heading does not attribute token to previous host", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GLAB_HOST", "")
+		t.Setenv("AO_GITLAB_ALLOWED_HOSTS", "")
+		_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte(
+				"gitlab.com\n" +
+					"  x gitlab.com: not authenticated\n" +
+					"gitlab\n" +
+					"  ✓ Token found: glpat-single-label\n",
+			), errors.New("exit status 1")
+		}, nil)
+		if !errors.Is(err, ErrNoToken) {
+			t.Fatalf("err = %v, want ErrNoToken", err)
+		}
+	})
+
 	t.Run("transient probe timeout uses local config fallback", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancel()
