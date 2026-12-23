@@ -5801,7 +5801,7 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	gap: var(--space-3);
 	width: var(--ao-sidebar-w, var(--size-sidebar-default));
 	padding-inline: calc(var(--space-3) + 1px);

@@ -52,16 +52,12 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("puts V2 Home before the toggle in the traffic-light row and restores history when collapsed", () => {
-		const onHome = vi.fn();
-		const { container } = render(<TitlebarNav onHome={onHome} />);
+	it("keeps only the V2 toggle in the traffic-light row and restores history when collapsed", () => {
+		const { container } = render(<TitlebarNav sidebarV2 />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
 		expect(nav).toHaveClass("left-titlebar-cluster-left", "h-traffic-light-clearance");
-		const home = screen.getByRole("button", { name: "Go to home" });
-		expect(within(nav).getAllByRole("button")).toEqual([home, screen.getByRole("button", { name: "Collapse sidebar" })]);
+		expect(within(nav).getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Collapse sidebar" })]);
 		expect(nav).not.toHaveTextContent("Orchestrator");
-		fireEvent.click(home);
-		expect(onHome).toHaveBeenCalledOnce();
 
 		fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 		expect(container.querySelector('[data-slot="titlebar-brand"]')).toHaveAttribute("inert");
