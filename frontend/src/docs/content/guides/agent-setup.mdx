@@ -33,7 +33,7 @@ To give that agent the full guide to the `ao` commands, run `ao skills install`.
 If `ao setup` is not available in your version, follow these steps instead:
 
 1. `ao status` reports the daemon ready, and `ao doctor` prints no `FAIL` lines.
-2. `ao agent ls --refresh` shows the agent you want as `installed` and `authorized`.
+2. `ao agent ls --refresh` shows the agent you want as `installed` (or `built in`, for an agent that ships with Orchestrator) and `authorized`. `configured (unverified)` is also enough: a sign-in is saved, and the first task confirms it.
 3. `ao project add --path <absolute-path> --worker-agent <agent> --orchestrator-agent <agent>` registers the repository. A repository with no remote also needs `ao project set-config <project-id> --default-branch <branch>` before sessions can start.
 4. `ao spawn --project <project-id> --kind orchestrator --name "<name>"` starts the project's orchestrator, as the app does when you add a project there.
 5. Open the project in the app. **New task** starts a worker, and **Orchestrator** opens the project's main agent.
