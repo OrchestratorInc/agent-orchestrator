@@ -27,17 +27,17 @@ const run = (over: Partial<CloudCpCommandRun> = {}): CloudCpCommandRun => ({
 	outputTruncated: false, startedBy: { userId: "user-1", name: "Me" }, createdAt: "2026-12-23T10:00:00Z", ...over,
 });
 
-function Chat({ source = "m1", enabled = true, bubbles = false, sendToAgent }: { source?: string; enabled?: boolean; bubbles?: boolean; sendToAgent?: (text: string) => Promise<unknown> }) {
+function Chat({ source = "m1", enabled = true, bubbles = false, text = REPLY, sendToAgent }: { source?: string; enabled?: boolean; bubbles?: boolean; text?: string; sendToAgent?: (text: string) => Promise<unknown> }) {
 	const runs = useCommandRuns({ orgId: "org", sessionId: "s", enabled, sendToAgent });
 	return (
 		<CommandRunsContext.Provider value={runs}>
 			{bubbles ? (
 				<BubbleReplies.Provider value>
-					<AssistantMessage message={BUBBLE} />
+					<AssistantMessage message={{ ...BUBBLE, text }} />
 				</BubbleReplies.Provider>
 			) : (
 				<CommandSourceContext.Provider value={source || undefined}>
-					<ChatMarkdown text={REPLY} />
+					<ChatMarkdown text={text} />
 				</CommandSourceContext.Provider>
 			)}
 		</CommandRunsContext.Provider>
@@ -74,6 +74,15 @@ describe("running a command from chat", () => {
 		fireEvent.click(await runButton());
 		expect(document.querySelectorAll("[data-reply-command]").length).toBeGreaterThan(1);
 		expect(within(await screen.findByRole("dialog")).getByTestId("command-to-run").textContent).toBe(COMMAND);
+	});
+
+	it.each([false, true])("runs a prompted block without its prompts, and none that may hold output (bubbles: %s)", async (bubbles) => {
+		cloud.runCommand.mockImplementation(async (_org, _session, body) => run({ sourceId: body.sourceId, command: body.command, state: "exited", exitCode: 0, output: "built" }));
+		mount({ bubbles, text: "```bash\n$ npm ci\n$ npm test\n```\n\nIt prints:\n\n```bash\n$ ls\nREADME.md\n```" });
+		fireEvent.click(await runButton());
+		expect((await screen.findByTestId("command-to-run")).textContent).toBe("npm ci\nnpm test");
+		fireEvent.click(screen.getByRole("button", { name: "Run" }));
+		expect(await screen.findByText("built")).toBeInTheDocument();
 	});
 
 	it("follows a running command by itself and names only someone else who started it", async () => {

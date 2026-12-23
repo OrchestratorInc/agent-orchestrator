@@ -167,7 +167,7 @@ import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } 
 import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
 import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCommandSourceId } from "./CommandRuns";
-import { commandLines, commandText, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
@@ -1662,7 +1662,7 @@ function ReplyCodeCard({ line: command, plain = false, action }: { line: string;
 /** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
 function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
 	const sourceId = useCommandSourceId(start, plain ? undefined : "sh");
-	const command = commandText(block);
+	const command = commandToRun(block.split("\n").slice(1, -1).join("\n"));
 	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
 	return (
 		<>

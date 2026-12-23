@@ -30,6 +30,7 @@ const LEAD = /^(#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?)$/;
 /** A list item, a quote, or anything indented: it belongs to the block above it. */
 const CONTINUES = /^(\s|[-*+]\s|\d+[.)]\s|>)/;
 const SHELL_FENCE = /^ {0,3}(`{3,}|~{3,})\s*(sh|bash|zsh|shell)\s*$/;
+const PROMPT = /^\s*\$\s+/;
 /** More lines than this is a script to read, not commands to run one by one. */
 const MOST_COMMANDS = 4;
 const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:\s/m;
@@ -96,11 +97,21 @@ export function commandLines(block: string): string[] {
 	return whole && commands.length <= MOST_COMMANDS ? commands : [];
 }
 
-/** A shell block's body as it was written, to run: only the prompts of a block written with them go. */
-export function commandText(block: string): string {
-	const body = block.split("\n").slice(1, -1);
-	const prompt = /^\s*\$\s+/;
-	return (prompt.test(body[0] ?? "") ? body.map((line) => line.replace(prompt, "")) : body).join("\n");
+/**
+ * What running a shell block's body runs: the body as it was written, or, when
+ * it is written with `$` prompts, its commands without them. Empty when a
+ * prompted block also has other lines, which may be output.
+ */
+export function commandToRun(body: string): string {
+	const lines = body.split("\n");
+	const aside = (line: string) => line.trim() === "" || line.trimStart().startsWith("#");
+	if (!PROMPT.test(lines.find((line) => !aside(line)) ?? "")) return body;
+	const commands: string[] = [];
+	for (const line of lines) {
+		if (!PROMPT.test(line) && !aside(line) && !commands.at(-1)?.endsWith("\\")) return "";
+		commands.push(line.replace(PROMPT, ""));
+	}
+	return commands.join("\n");
 }
 
 /**

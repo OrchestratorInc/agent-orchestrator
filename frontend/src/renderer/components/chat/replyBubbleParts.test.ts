@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { commandLines, commandText, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 
 const kinds = (text: string) => replyBubbleParts(text).map((part) => part.kind);
 /** The parts without where each starts, which most cases don't care about. */
@@ -95,9 +95,12 @@ describe("replyBubbleParts", () => {
 		expect(commandLines("```sh\n$ npm ci\nnpm test\n```")).toEqual(["npm ci", "npm test"]);
 	});
 
-	it("runs a shell block as it was written, but for its prompts", () => {
-		expect(commandText("```sh\nprintf '%s\\n' 'first\n  $ second'\n```")).toBe("printf '%s\\n' 'first\n  $ second'");
-		expect(commandText("```sh\n$ npm ci\n$ npm test\n```")).toBe("npm ci\nnpm test");
+	it.each([
+		["as it was written", "printf '%s\\n' 'first\n  $ second'", "printf '%s\\n' 'first\n  $ second'"],
+		["without its prompts", "# Install\n$ npm ci\n\n$ npm test -- \\\n  --run", "# Install\nnpm ci\n\nnpm test -- \\\n  --run"],
+		["not at all when it may hold output", "$ ls\nREADME.md", ""],
+	])("runs a shell block %s", (_name, body, command) => {
+		expect(commandToRun(body)).toBe(command);
 	});
 
 	it("reads other code, and scripts, as code and not as commands", () => {
