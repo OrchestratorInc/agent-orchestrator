@@ -3474,7 +3474,8 @@ export function CloudSessionChatSurface({
 	const modelsError = deletedError
 		? deletedError.message
 		// An error kept from an earlier worker is not this one's.
-		: workerConnected && modelsQuery.error instanceof Error && !isWorkerUnavailable(modelsQuery.error)
+		: workerConnected && modelsQuery.error instanceof Error && !isWorkerUnavailable(modelsQuery.error) &&
+			!(listedModels.length > 0 && (isTransportTimeout(modelsQuery.error) || isWorkerOperationFailed(modelsQuery.error)))
 			? `Model choices unavailable: ${modelsQuery.error.message}`
 			: unavailablePickReason;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
