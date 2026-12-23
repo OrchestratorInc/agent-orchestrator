@@ -1,6 +1,7 @@
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { QueryClient } from "@tanstack/react-query";
 import { createSideCloser } from "./side-close";
+import { noteSavedSideChatDraft } from "../components/chat/sideChatDraft";
 import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import type { CloudCpClient } from "./cloud-cp/client";
@@ -424,13 +425,14 @@ export function cloudSideChatBackend({ client, orgId, toMessage, storage, held =
 			const key = draftKey(sessionId, sideId);
 			drafts.set(key, contentJson);
 			const notSaved = (cause?: unknown) => ({ error: new AoError("CLOUD_SIDE_CHAT_DRAFT_NOT_SAVED", appI18n.t("sideChat.receiptNotSaved"), { cause }) });
-			if (!storage) return durable ? notSaved() : {};
+			if (!storage && durable) return notSaved();
 			try {
-				storage.setItem(key, contentJson);
+				storage?.setItem(key, contentJson);
 			} catch (cause) {
 				// A full store keeps an ordinary draft for this launch only; a receipt must survive a relaunch.
 				if (durable) return notSaved(cause);
 			}
+			noteSavedSideChatDraft(sessionId, sideId, contentJson);
 			return {};
 		},
 		...closer,

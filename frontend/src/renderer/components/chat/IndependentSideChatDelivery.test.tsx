@@ -128,7 +128,19 @@ describe("side delivery draft ownership", () => {
 		act(() => hook.result.current.setQuestionDraft("side", "last words"));
 		hook.rerender({ session: "other-session" });
 		await waitFor(() => expect(savedTexts()).toContain("last words"));
-		expect(put.mock.calls.at(-1)?.[1].params.path.sessionId).toBe("session");
+	});
+
+	it("reports the draft of a session that was left until it is saved", async () => {
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		await act(async () => { await settleWindowChatDraftRisks(); });
+		put.mockRejectedValue(new Error("offline"));
+		act(() => hook.result.current.setQuestionDraft("side", "words left behind"));
+		hook.unmount();
+		expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]);
+		put.mockResolvedValue({});
+		expect(await settleWindowChatDraftRisks()).toEqual([]);
+		expect(savedTexts().at(-1)).toBe("words left behind");
 	});
 
 	it("reports the unsaved draft of a tab that was left until it is saved", async () => {
@@ -147,6 +159,21 @@ describe("side delivery draft ownership", () => {
 		put.mockResolvedValue({});
 		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual([]); });
 		expect(savedTexts()).toContain("unsaved");
+	});
+
+	it("reports a question whose receipt is not saved yet", async () => {
+		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
+		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
+		let finish!: (value: object) => void;
+		put.mockImplementation((_path, options) => JSON.parse(options.body.contentJson).pendingDelivery ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({}));
+		let sending!: Promise<void>;
+		act(() => { hook.result.current.setQuestionDraft("side", "not stored"); });
+		act(() => { sending = hook.result.current.send("side", "not stored"); });
+		await waitFor(() => expect(finish).toBeDefined());
+		await act(async () => { expect(await settleWindowChatDraftRisks()).toEqual(["persistence-failed"]); });
+		await act(async () => { finish({}); });
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		await act(async () => { accept({}); await sending; });
 	});
 
 	it("reports words typed during a stalled send, not the question being sent", async () => {

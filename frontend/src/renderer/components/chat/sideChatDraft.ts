@@ -48,11 +48,15 @@ export function sideDeliveryHoldsPath(draft: SideChatDraft | undefined, path: st
 		.some((receipt) => receipt?.submitted.attachments.some((file) => file.path === path));
 }
 
-// sideDraftWasSubmitted reports whether a pending delivery already holds everything in the draft.
-export function sideDraftWasSubmitted(draft: SideChatDraft | undefined): boolean {
-	const submitted = (draft?.pendingDelivery ?? draft?.pendingCommand?.receipt)?.submitted;
-	return Boolean(draft && submitted && (!draft.text || draft.text === submitted.text)
-		&& draft.attachments.length <= submitted.attachments.length && draft.references.length <= submitted.references.length);
+const savedDrafts = new Map<string, string>();
+
+/** The draft this window last saved for a side chat. */
+export function savedSideChatDraft(sessionId: string, sideId: string): string | undefined {
+	return savedDrafts.get(JSON.stringify([sessionId, sideId]));
+}
+
+export function noteSavedSideChatDraft(sessionId: string, sideId: string, contentJson: string): void {
+	savedDrafts.set(JSON.stringify([sessionId, sideId]), contentJson);
 }
 
 export function emptySideChatDraft(): SideChatDraft {

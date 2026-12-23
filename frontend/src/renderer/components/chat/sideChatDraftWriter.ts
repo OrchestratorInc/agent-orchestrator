@@ -1,4 +1,5 @@
 import { apiClient } from "../../lib/api-client";
+import { noteSavedSideChatDraft } from "./sideChatDraft";
 
 // Keep in-flight writes ordered across tab switches and component remounts.
 const writes = new Map<string, Promise<unknown>>();
@@ -18,10 +19,12 @@ export function saveSideChatDraft(sessionId: string, sideId: string, contentJson
 	return enqueue(sessionId, sideId, async () => {
 		// A queued autosave may outlive the tab while an earlier write finishes.
 		if (!isCurrent()) return { error: undefined };
-		return await apiClient.PUT("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", {
+		const result = await apiClient.PUT("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/draft", {
 			params: { path: { sessionId, sideId } },
 			body: { contentJson },
 		});
+		if (!result.error) noteSavedSideChatDraft(sessionId, sideId, contentJson);
+		return result;
 	},
 	);
 }

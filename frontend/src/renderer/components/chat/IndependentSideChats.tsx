@@ -26,7 +26,7 @@ import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
 import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
-import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, sideDraftWasSubmitted, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, savedSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import { sideChatChoices } from "./sideChatModels";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -37,7 +37,7 @@ import { TabCloseButton, TerminalTabFrame, terminalTabRenameInputClassName } fro
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "../ui/context-menu";
 import { handleTabListKeyDown } from "../../lib/terminal-tabs";
-import { daemonSideChatBackend, type SideChatBackend, type SideChatSnapshot } from "./sideChatBackend";
+import { daemonSideChatBackend, type SideChatBackend, type SideChatResult, type SideChatSnapshot } from "./sideChatBackend";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
@@ -547,6 +547,25 @@ function sameSides(previous: Side[], next: Side[]) {
 
 function tooManyAttachments(max: number) {
 	return new AoError("SIDE_CHAT_TOO_MANY_ATTACHMENTS", appI18n.t("sideChat.tooManyAttachments", { max }));
+}
+
+// Tries again at quit until the draft is saved, the side chat is gone, or a newer draft was saved.
+function saveLeftSideDraft(backend: SideChatBackend, sessionId: string, sideId: string, contentJson: string): void {
+	let before = savedSideChatDraft(sessionId, sideId);
+	if (before === contentJson) return;
+	const save = async () => {
+		if (savedSideChatDraft(sessionId, sideId) === before) {
+			const { error, response } = await backend.saveDraft(sessionId, sideId, contentJson).catch((cause): SideChatResult<unknown> => ({ error: cause }));
+			if (error && !(response && response.status < 500)) {
+				before = savedSideChatDraft(sessionId, sideId);
+				return false;
+			}
+		}
+		unregister();
+		return true;
+	};
+	const unregister = registerChatDraftFlusher(save);
+	void save();
 }
 
 export function useIndependentSideChats(
@@ -1440,7 +1459,6 @@ export function useIndependentSideChats(
 		};
 		const sending = () => sendingRef.current.has(activeId) && activeIdRef.current === activeId && sessionRef.current === sessionId;
 		const loadedHere = loaded();
-		let saveDue = true;
 		let left = false;
 		const save = () => {
 			if (!available()) {
@@ -1448,7 +1466,6 @@ export function useIndependentSideChats(
 				return;
 			}
 			if (sending() || !loaded()) return;
-			saveDue = false;
 			const currentDraft = draftsRef.current[activeId] ?? draft;
 			return backend.saveDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
 				.then(({ error: requestError }) => {
@@ -1463,10 +1480,9 @@ export function useIndependentSideChats(
 					return !available();
 				});
 		};
-		// A send saves the draft itself; only words typed since then are unsaved.
 		const flush = async () => {
 			for (let waited = 0; available() && (sending() || !loaded()); waited += 25) {
-				if (waited >= 500) return sideDraftWasSubmitted(draftsRef.current[activeId]);
+				if (waited >= 500) return savedSideChatDraft(sessionId, activeId) === JSON.stringify(draftsRef.current[activeId] ?? draft);
 				await new Promise((resolve) => window.setTimeout(resolve, 25));
 			}
 			return (await save()) ?? true;
@@ -1482,8 +1498,7 @@ export function useIndependentSideChats(
 				return;
 			}
 			unregister();
-			if (leftSession && saveDue && loadedHere && !sideDraftWasSubmitted(draft))
-				void backend.saveDraft(sessionId, activeId, JSON.stringify(draft)).catch(() => undefined);
+			if (leftSession && loadedHere) saveLeftSideDraft(backend, sessionId, activeId, JSON.stringify(draft));
 		};
 	}, [sessionId, activeId, drafts, sendingRevision, closeRevision, operationCurrent, clearSideError, backend]);
 
