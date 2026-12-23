@@ -159,7 +159,6 @@ func TestSideClosedCleanupSurvivesRecovery(t *testing.T) {
 }
 
 type sideHostSessions struct {
-	sideSessionReader
 	record domain.SessionRecord
 	found  bool
 	err    error
