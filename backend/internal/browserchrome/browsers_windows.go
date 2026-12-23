@@ -14,12 +14,22 @@ func defaultBrowsers(string) []Browser { return []Browser{} }
 
 const hostKeyPrefix = `Software\Google\Chrome\NativeMessagingHosts\`
 
-type windowsRegistry struct{}
+// windowsRegistry reads and writes the native host entry below keyPrefix, in the
+// current user's registry. The prefix is empty in the product, which then uses
+// Chrome's own key; a test sets a key of its own.
+type windowsRegistry struct{ keyPrefix string }
 
 func platformRegistry() hostRegistry { return windowsRegistry{} }
 
-func (windowsRegistry) Register(name, manifestPath string) error {
-	key, _, err := registry.CreateKey(registry.CURRENT_USER, hostKeyPrefix+name, registry.SET_VALUE)
+func (r windowsRegistry) hostKey(name string) string {
+	if r.keyPrefix != "" {
+		return r.keyPrefix + name
+	}
+	return hostKeyPrefix + name
+}
+
+func (r windowsRegistry) Register(name, manifestPath string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, r.hostKey(name), registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -27,16 +37,16 @@ func (windowsRegistry) Register(name, manifestPath string) error {
 	return key.SetStringValue("", manifestPath)
 }
 
-func (windowsRegistry) Unregister(name string) error {
-	err := registry.DeleteKey(registry.CURRENT_USER, hostKeyPrefix+name)
+func (r windowsRegistry) Unregister(name string) error {
+	err := registry.DeleteKey(registry.CURRENT_USER, r.hostKey(name))
 	if errors.Is(err, registry.ErrNotExist) {
 		return nil
 	}
 	return err
 }
 
-func (windowsRegistry) Lookup(name string) (string, error) {
-	key, err := registry.OpenKey(registry.CURRENT_USER, hostKeyPrefix+name, registry.QUERY_VALUE)
+func (r windowsRegistry) Lookup(name string) (string, error) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, r.hostKey(name), registry.QUERY_VALUE)
 	if err != nil {
 		return "", err
 	}

@@ -40,6 +40,9 @@ type Installer struct {
 	// registry abstracts the Windows registry for tests; nil uses the
 	// platform implementation.
 	registry hostRegistry
+	// noRegistry makes a Windows installer use manifest files, as macOS and
+	// Linux do, so a test of that path never touches the registry.
+	noRegistry bool
 }
 
 // ChannelStatus reports registration for one Chrome channel.
@@ -92,6 +95,9 @@ func (i Installer) browsers() []Browser {
 func (i Installer) reg() hostRegistry {
 	if i.registry != nil {
 		return i.registry
+	}
+	if i.noRegistry {
+		return nil
 	}
 	return platformRegistry()
 }
