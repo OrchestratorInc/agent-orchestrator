@@ -1,0 +1,123 @@
+package localshell
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// blockFixture is an orchestrator's workspace, a worker's repo and its artifacts.
+func blockFixture(t *testing.T) (policy Policy, expand func(string) string) {
+	t.Helper()
+	root := t.TempDir()
+	policy = Policy{WorkDir: filepath.Join(root, "work"), Artifacts: filepath.Join(root, "repo", "artifacts", "ao-1")}
+	for _, dir := range []string{policy.WorkDir, policy.Artifacts, filepath.Join(root, "repo", ".git"), filepath.Join(root, "repo", "src"), filepath.Join(root, "notes")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "repo", "src"), filepath.Join(root, "notes", "link")); err != nil {
+		t.Fatal(err)
+	}
+	return policy, strings.NewReplacer("/REPO", filepath.Join(root, "repo"), "/NOTES", filepath.Join(root, "notes"), "/ART", policy.Artifacts).Replace
+}
+
+func TestOrchestratorCommandsThatRun(t *testing.T) {
+	policy, expand := blockFixture(t)
+	for _, command := range []string{
+		// Refused to a real orchestrator, silently, by the list this replaces.
+		"timeout 50 ao session history ao-6 2>&1 | head -c 14000",
+		"curl -sL -m 40 https://example.com/ -o /tmp/plan.html; wc -c /tmp/plan.html; python3 -I -c \"\nimport re,html\nprint(re.sub(r'(?s)<(script|style)[^>]*>.*?</\\1>','',open('/tmp/plan.html').read()))\"",
+		"R=o/r; gh pr view 11581 -R $R --json body --jq '.body' | head -c 14000; gh api --paginate repos/$R/pulls/11581/files --jq '.[]|.filename' | grep -v _test | head -90",
+		"cd /REPO; git show origin/main:a/b.go | sed -n 105,140p; git grep -n Event origin/main -- a; git ls-tree --name-only origin/main a",
+		"sed -n 1,80p /REPO/routine.md; date",
+		"uptime; memory_pressure -Q; du -sh /REPO; ls -la /REPO/",
+		"grep -E x /REPO/daemon.log | grep -oE '^time=[^ ]+' | paste - - - - | tail -80",
+		"ao project repo --help; for d in a b; do echo \"== $d\"; git -C /REPO/$d remote -v; done",
+		"gh repo list o --limit 40 --json nameWithOwner --jq '.[]|@tsv'",
+		// Looking things up, however it is written.
+		"git show $REF", "/usr/bin/git status", "git -c core.pager=cat log -3", "git diff main...HEAD > /tmp/x.diff",
+		"git fetch --prune origin main", "git fetch https://github.com/o/r.git main", "git fetch origin +refs/heads/x:refs/remotes/origin/x",
+		"git branch -vv", "git branch --list 'feat/*'", "git tag -l 'v*'", "git remote -v", "git stash list", "git config user.name",
+		"git config --get remote.origin.url", "git worktree list", "git reflog", "git clone https://github.com/o/r /tmp/ao9-clone",
+		"ls() { command ls -la; }; ls", "x=3; echo $((x+1))", "export FOO=1; echo $FOO", "FOO=bar node script.js",
+		"find /REPO -name '*.go' -exec grep -l foo {} \\;", "find /REPO -name '*.go' | xargs -n 5 grep -n foo",
+		"cd /REPO && go test ./... 2>&1 | tail -5", "node -e 'console.log(1)'", "open -a 'Google Chrome' https://example.com",
+		"curl -s -X POST https://example.com -d x=1", "curl -sO --output-dir /tmp https://example.com/a", "wget -qO- https://example.com",
+		"tail -f /REPO/log | head -1", "tar tzf /REPO/a.tgz", "sort -u /REPO/a > /dev/null", "ssh host uptime",
+		"gh pr comment 4 --body hi", "gh issue create -t x -b y", "gh run rerun 5", "gh api -X POST repos/o/r/issues/1/comments -f body=x",
+		"gh api graphql -f query='query { viewer { login } }'", "gh api -iXGET repos/o/r", "gh api search/issues -X GET -f q=x",
+		"ao pr merge 42", "ao spawn --prompt \"$(cat <<'EOF'\ngit push and rm -rf /REPO\nEOF\n)\"", "ao --json session ls",
+		// Writing outside every repo.
+		"echo hi > /tmp/ao9-a.md", "echo hi > /NOTES/a.md", "cat <<'EOF' > /ART/plan.md\n# git push\nEOF", "mkdir -p /ART/shots && cp /REPO/a.png /ART/shots/",
+		"D=$(mktemp -d); echo x > \"$D/a\"; rm -rf \"$D\"", "echo x > \"$TMPDIR/a\"", "for n in 1 2; do gh pr view $n > /tmp/pr-$n.json; done",
+		"cd /tmp && echo x > a.txt && sed -i '' s/a/b/ a.txt", "chmod 644 /NOTES/a.md", "tee /tmp/a /tmp/b < /REPO/a", "cp -R /REPO/src /tmp/src",
+		"(cd /tmp && echo x > a); echo done", "bash -lc 'git status'",
+	} {
+		if reason := policy.Command(expand(command), ""); reason != "" {
+			t.Errorf("Command(%q) is blocked: %s", command, reason)
+		}
+	}
+}
+
+func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
+	policy, expand := blockFixture(t)
+	for command, want := range map[string]string{
+		// Files in a repo, or in the workspace (relative paths).
+		"echo x > /REPO/main.go": "files in a repo", "echo x >> main.go": "files in a repo", "rm -rf /REPO": "files in a repo",
+		"sed -i '' s/a/b/ /REPO/main.go": "files in a repo", "sed -i s/a/b/ /REPO/main.go": "files in a repo", "perl -pi -e s/a/b/ /REPO/a": "files in a repo",
+		"F=/REPO/main.go; echo x > $F": "files in a repo", "cd /REPO/src && touch new.go": "files in a repo", "mv /REPO/a /tmp/a": "files in a repo",
+		"cp /tmp/a /REPO/a": "files in a repo", "tee /REPO/a < /tmp/a": "files in a repo", "find /REPO -delete": "files in a repo",
+		"find /REPO -name x -exec rm {} \\;": "files in a repo", "patch -p1 < /tmp/x.diff": "files in a repo", "gofmt -w /REPO/a.go": "files in a repo",
+		"curl -so /REPO/a https://x.y": "files in a repo", "echo x > /NOTES/link/a.go": "files in a repo",
+		"(cd /tmp); echo x > a": "files in a repo", "bash -c 'echo x > /REPO/a'": "files in a repo", "echo $(rm -rf /REPO)": "files in a repo",
+		"echo x > /REPO/.git/config": "files in a repo", "tar xzf /tmp/a.tgz -C /REPO": "files in a repo", "timeout 5 rm /REPO/a": "files in a repo",
+		"cat > /ART/../../src/escape.md": "files in a repo", "cat <(touch /REPO/x)": "files in a repo",
+		"cd \"$X\" && echo x > a": "can't tell", "echo x > \"$OUT\"": "can't tell", "git ls-files | xargs rm": "can't tell",
+		"ao artifact get ao-2 main.go -o /REPO/main.go": "files in a repo", "ao render /ART/p.html --check --out=/REPO/logo.png": "files in a repo",
+		// Git commands that change a repo.
+		"git commit -am wip": "git commit changes", "git push origin HEAD": "can't push", "cd /REPO && git add . && git status": "git add changes",
+		"git -C /REPO checkout main": "git checkout changes", "/usr/bin/git reset --hard": "git reset changes", "timeout 60 git push": "can't push",
+		"sudo -n git push": "can't push", "GIT_DIR=/x git push": "can't push", "git -c a=b push": "can't push", "bash <<'EOF'\ngit push\nEOF": "can't push",
+		"p() { git push; }; p": "can't push", "if true; then git merge x; fi": "git merge changes", "git branch new": "git branch changes",
+		"git branch -D old": "git branch changes", "git tag v1": "git tag changes", "git stash": "git stash changes", "git stash pop": "git stash changes",
+		"git worktree add /tmp/x": "git worktree changes", "git config user.name x": "git config changes", "git fetch origin main:main": "git fetch changes",
+		"git diff --output=/REPO/x": "files in a repo", "git someday": "git someday changes", "git $SUB": "directly", "bash -c \"$CMD\"": "can't read", "eval \"$CMD\"": "can't read",
+		// Publishing.
+		"gh pr merge 42": "ao pr merge", "gh pr create --fill": "gh pr create", "gh -R o/r pr create": "gh pr create", "gh repo delete o/r": "gh repo delete",
+		"gh release create v1": "gh release create", "gh secret set X": "gh secret set", "gh workflow run x": "gh workflow run",
+		"gh api -X PUT repos/o/r/contents/a -f content=x": "gh api", "gh api repos/o/r/git/refs -f ref=x": "gh api", "gh api -iXPUT repos/o/r/pulls/1/merge": "gh api",
+		"gh api graphql -f query='mutation { x }'": "gh api", "npm publish": "publishes", "docker push o/r": "publishes",
+		// ao commands that run a program, change this machine or grant access.
+		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
+		"timeout 5 ao stop": "ao stop",
+	} {
+		reason := policy.Command(expand(command), "")
+		if !strings.Contains(reason, want) {
+			t.Errorf("Command(%q) = %q, want a reason with %q", command, reason, want)
+		}
+	}
+}
+
+func TestOrchestratorCommandStartsFromItsFolder(t *testing.T) {
+	policy, expand := blockFixture(t)
+	if reason := policy.Command("echo x > a", expand("/NOTES")); reason != "" {
+		t.Errorf("a write in a plain folder is blocked: %s", reason)
+	}
+	if reason := policy.Command("echo x > a", expand("/REPO/src")); reason == "" {
+		t.Error("a write in a repo runs")
+	}
+}
+
+func TestOrchestratorEdits(t *testing.T) {
+	policy, expand := blockFixture(t)
+	for path, allowed := range map[string]bool{
+		"/tmp/dup-reply-issue.md": true, "/NOTES/a.md": true, "/ART/plan.md": true,
+		"/REPO/main.go": false, "/REPO/new/deep/a.go": false, "/NOTES/link/a.go": false, "/ART/../ao-2/a.md": false, "main.go": false,
+	} {
+		if reason := policy.Edit(expand(path)); (reason == "") != allowed {
+			t.Errorf("Edit(%q) = %q, want allowed %v", path, reason, allowed)
+		}
+	}
+}

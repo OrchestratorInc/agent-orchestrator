@@ -762,7 +762,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.Permissions = fixedPermissions
 	}
 	// A V2 orchestrator coordinates workers; the code and its edits are theirs.
-	// It writes only its artifacts and runs only ao and read-only shell commands.
+	// It may not change a repo or publish; other tools and commands run (localshell.Policy).
 	writesOnlyArtifacts, err := s.orchestratorWritesOnlyArtifacts(ctx, cfg)
 	if err != nil {
 		return nil, err

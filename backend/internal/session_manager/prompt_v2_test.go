@@ -168,16 +168,16 @@ func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
 	}
 }
 
-// A V2 orchestrator writes only its artifacts folder, so it is never told the
+// A V2 orchestrator may not change a repo, so it is never told the
 // user can confirm direct code edits; V1 keeps that escape hatch.
-func TestV2OrchestratorWritesOnlyItsArtifacts(t *testing.T) {
+func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
 	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
-	const only = "You can write only in your artifacts folder"
+	const only = "It blocks only changing files in a repo or your workspace"
 	const merge = "Merge only when they ask and your rules allow it"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
 	if !strings.Contains(v2, "Never change code yourself") || !strings.Contains(v2, only) || !strings.Contains(v2, merge) || strings.Contains(v2, insists) {
-		t.Fatalf("V2 prompt must limit writes to the artifacts folder:\n%s", v2)
+		t.Fatalf("V2 prompt must keep the orchestrator from changing a repo:\n%s", v2)
 	}
 	if strings.Contains(v1, only) || !strings.Contains(v1, insists) {
 		t.Fatal("V1 prompt keeps its code-change confirmation rule")
