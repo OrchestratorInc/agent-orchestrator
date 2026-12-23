@@ -1155,7 +1155,8 @@ func TestManager_InitializeRepositoryRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvalSymlinks: %v", err)
 		}
-		if got := strings.TrimSpace(string(top)); got != want {
+		// Git prints forward slashes on Windows too.
+		if got := filepath.FromSlash(strings.TrimSpace(string(top))); got != want {
 			t.Fatalf("show-toplevel = %q, want %q", got, want)
 		}
 	})
@@ -1212,7 +1213,8 @@ func TestManager_InitializeRepositoryRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvalSymlinks: %v", err)
 		}
-		if got := strings.TrimSpace(string(top)); got != want {
+		// Git prints forward slashes on Windows too.
+		if got := filepath.FromSlash(strings.TrimSpace(string(top))); got != want {
 			t.Fatalf("show-toplevel = %q, want %q", got, want)
 		}
 	})
