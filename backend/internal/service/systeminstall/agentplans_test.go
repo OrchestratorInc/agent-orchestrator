@@ -509,6 +509,26 @@ func TestGooseWindowsUsesPowerShellInstallerCommand(t *testing.T) {
 	}
 }
 
+func TestGooseInstallersDisableInteractiveConfigure(t *testing.T) {
+	for _, tc := range []struct {
+		goos, shell string
+	}{
+		{"darwin", "bash"},
+		{"linux", "bash"},
+		{"windows", "pwsh.exe"},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			plan := newTestService(tc.goos, tc.shell).planAgent(TargetGoose)
+			if plan.Unsupported || plan.Method != "official-installer" || plan.Script == nil {
+				t.Fatalf("Goose %s plan = %+v, want available official installer", tc.goos, plan)
+			}
+			if !slices.Equal(plan.Script.Env, []string{"CONFIGURE=false"}) {
+				t.Fatalf("Goose %s installer env = %v, want CONFIGURE=false", tc.goos, plan.Script.Env)
+			}
+		})
+	}
+}
+
 func TestHermesPrefersHomebrewAndFallsBackToOfficialInstaller(t *testing.T) {
 	for _, tc := range []struct {
 		goos, shell, url string
@@ -903,7 +923,24 @@ func TestCodewhaleInstallPlanIsManualOnly(t *testing.T) {
 func TestTauInstallUsesLatestRelease(t *testing.T) {
 	s := newTestService("darwin", "uv")
 	plan := s.planAgent(TargetTau)
-	if plan.Unsupported || plan.Method != "uv" || strings.Join(plan.Command, " ") != "uv tool install tau-ai" {
+	if plan.Unsupported || plan.Method != "uv" || strings.Join(plan.Command, " ") != "uv tool install --python >=3.12 tau-ai" {
 		t.Fatalf("Tau plan = %+v", plan)
+	}
+	planner, err := s.newRequestPlanner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reinstalls := planner.agentMethodPlans(TargetTau, AgentOperationReinstall)
+	if len(reinstalls) != 1 || reinstalls[0].Unsupported || strings.Join(reinstalls[0].Command, " ") != "uv tool install --python >=3.12 tau-ai --force --reinstall" {
+		t.Fatalf("Tau reinstall plans = %+v", reinstalls)
+	}
+	s.setDerivedOwner(TargetTau, &derivedOwner{method: "uv", pkg: "tau-ai"})
+	derivedInstall := planner.agentMethodPlans(TargetTau, AgentOperationInstall)
+	if len(derivedInstall) != 1 || derivedInstall[0].Package != "tau-ai" || strings.Join(derivedInstall[0].Command, " ") != "uv tool install --python >=3.12 tau-ai" {
+		t.Fatalf("Tau derived install plans = %+v", derivedInstall)
+	}
+	derivedReinstall := planner.agentMethodPlans(TargetTau, AgentOperationReinstall)
+	if len(derivedReinstall) != 1 || derivedReinstall[0].Package != "tau-ai" || strings.Join(derivedReinstall[0].Command, " ") != "uv tool install --python >=3.12 tau-ai --force --reinstall" {
+		t.Fatalf("Tau derived reinstall plans = %+v", derivedReinstall)
 	}
 }

@@ -99,6 +99,17 @@ func TestEveryCommandPlanHasAnInlineLoginMethod(t *testing.T) {
 	}
 }
 
+func TestMemcodeLoginMethodsOmitNativeDetour(t *testing.T) {
+	got := loginMethods("memcode")
+	want := []LoginMethod{
+		{ID: "env_OPENAI_API_KEY", Label: "OpenAI API key", Secret: true},
+		{ID: "env_ANTHROPIC_API_KEY", Label: "Anthropic API key", Secret: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("loginMethods(memcode) = %+v, want %+v", got, want)
+	}
+}
+
 func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testing.T) {
 	pty := &guidedTerminalFake{closeErr: errors.New("child still running")}
 	svc := New(foundExecutable("opencode"), pty)
@@ -221,6 +232,32 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 	}
 }
 
+func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
+	valid := "https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789&prompt=login"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk", false},
+		{"https://auth.augmentcode.com/other?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"http://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"https://auth.augmentcode.com.evil.test/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+	} {
+		if got := safeLoginURL("auggie", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(auggie, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	svc := New(nil, nil)
+	op := &loginOperation{snapshot: LoginSnapshot{AgentID: "auggie", Method: "browser", Status: "running"}}
+	output := &loginOutput{service: svc, operation: op}
+	_, _ = output.Write([]byte("Open this link in your browser to sign in:\n" + valid + "\nhttps://evil.example/authorize?state=1\n"))
+	if op.snapshot.LoginURL != valid {
+		t.Fatalf("LoginURL = %q, want %q", op.snapshot.LoginURL, valid)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
@@ -236,6 +273,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -246,6 +285,68 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	} {
 		if kind, _, _, _ := nativePrompt(tc.output); kind != tc.kind {
 			t.Errorf("nativePrompt(%q) = %q, want %q", tc.output, kind, tc.kind)
+		}
+	}
+}
+
+func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
+	piCanonical := "Select provider to configure:\n\n" +
+		"→ GitHub Copilot [subscription] • not configured\n" +
+		"  Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ := nativePrompt(piCanonical)
+	if kind != "menu" || selected != "GitHub Copilot" || options != nil {
+		t.Fatalf("piCanonical: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piUnreviewed := "Select provider to configure:\n\n" +
+		"→ Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piUnreviewed)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piBulletedCustom := "Select provider to configure:\n\n" +
+		"→ OpenAI • Enterprise [API key] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piBulletedCustom)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piConfiguredCheck := "Select provider to configure:\n\n" +
+		"→ OpenAI [API key] ✓ logged in\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piConfiguredCheck)
+	if kind != "menu" || selected != "OpenAI" || options != nil {
+		t.Fatalf("piConfiguredCheck: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	for name, screen := range map[string]string{
+		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
+		"piCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piEmbeddedTagCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI [subscription] ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
+			"→ OpenAI [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"Paste your API key:\n",
+		"piLoginFirstScreen": "Select authentication method:\n\n" +
+			"→ Sign in with an account\n" +
+			"  Sign in with an API key\n",
+	} {
+		kind, selected, options, _ = nativePrompt(screen)
+		if kind != "terminal_required" || selected != "" || options != nil {
+			t.Fatalf("%s: kind=%q selected=%q options=%v", name, kind, selected, options)
 		}
 	}
 }
@@ -462,14 +563,15 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
 		{"copilot", "device_code", []string{"login", "--device-code"}, false},
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
 		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
 		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
+		{"openhands", "device_code", []string{"login"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
@@ -493,6 +595,16 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
+	if got := nativeLoginMethods("openhands"); len(got) != 1 || got[0].ID != "device_code" {
+		t.Fatalf("nativeLoginMethods(openhands) = %#v, want single device_code method", got)
+	}
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
@@ -506,7 +618,7 @@ func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	}), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret, wantCode string }{
-		{"unknown", "browser", "", ""}, {"kiro", "device_code", "", ""}, {"cursor", "api_key", "test", ""}, {"continue", "api_key", "test", ""}, {"grok", "device_code", "", ""}, {"command-code", "browser", "", "AGENT_AUTH_METHOD_UNSUPPORTED"}, {"command-code", "api_key", "test", ""}, {"opencode-v2", "browser", "", ""}, {"cline", "api_key", "test", ""}, {"codewhale", "provider_from_client", "test", ""}, {"codex", "--arbitrary", "", ""},
+		{"unknown", "browser", "", ""}, {"kiro", "device_code", "", ""}, {"cursor", "api_key", "test", ""}, {"continue", "browser", "", ""}, {"continue", "api_key", "test", ""}, {"grok", "device_code", "", ""}, {"command-code", "browser", "", "AGENT_AUTH_METHOD_UNSUPPORTED"}, {"command-code", "api_key", "test", ""}, {"opencode-v2", "browser", "", ""}, {"cline", "api_key", "test", ""}, {"codewhale", "provider_from_client", "test", ""}, {"codex", "--arbitrary", "", ""},
 		{"aider", "aider_custom_key", "", ""}, {"aider", "browser", "", ""}, {"gemini", "browser", "", ""}, {"gemini", "api_key", "test", ""},
 		{"codex", "browser", "secret", ""}, {"codex", "api_key", "", ""}, {"codex", "api_key", "one\ntwo", ""},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1), ""}, {"claude-code", "api_key", "secret", ""},
@@ -553,6 +665,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 	for _, raw := range []string{"http://app.cline.bot/auth/cli", "https://app.cline.bot.evil.test/auth/cli", "https://evil@app.cline.bot/auth/cli", "https://app.cline.bot:444/auth/cli"} {
 		if safeLoginURL("cline", raw) {
 			t.Fatalf("accepted unsafe Cline URL: %s", raw)
+		}
+	}
+	if !safeLoginURL("openhands", "https://app.all-hands.dev/oauth/device?user_code=ABCD-EFGH") {
+		t.Fatal("rejected OpenHands Cloud host")
+	}
+	for _, raw := range []string{"http://app.all-hands.dev/oauth/device", "https://app.all-hands.dev.evil.test/oauth/device", "https://evil@app.all-hands.dev/oauth/device", "https://app.all-hands.dev:444/oauth/device"} {
+		if safeLoginURL("openhands", raw) {
+			t.Fatalf("accepted unsafe OpenHands URL: %s", raw)
 		}
 	}
 }

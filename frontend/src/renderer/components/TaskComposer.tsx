@@ -1,5 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import {
 	TaskComposerView,
 	type TaskComposerAgentControl,
@@ -14,6 +15,7 @@ import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
+import { clipCodeUnits } from "../lib/clip-code-units";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
@@ -24,7 +26,11 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
+import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
+import { spawnAttachmentPaths, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import {
+	type AgentReadiness,
+	agentReadinessQueryKeyForHost,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
@@ -79,6 +85,7 @@ import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
+import { pickStandaloneAgent, settingsDefaultModel } from "../lib/settings-defaults";
 import { startFreeCloudTrialCheckout } from "./FreeCloud";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
@@ -140,6 +147,51 @@ function cancelTaskPreparation(token: string, hostId?: string): void {
 	} catch {
 		// A disconnected host will reclaim this preparation on its own TTL.
 	}
+}
+
+// Long enough that clicking through agents does not start each one.
+const EARLY_AGENT_DELAY_MS = 400;
+
+/** The agent choices a send and an early start both give the host. */
+function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "effort" | "mode" | "approvalMode" | "accountId" | "fastMode" | "autoCompactWindow">) {
+	return {
+		agent: input.agent,
+		...(input.model ? { model: input.model } : {}),
+		...(input.effort !== undefined ? { effort: input.effort } : {}),
+		...(input.mode ? { mode: input.mode } : {}),
+		...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
+		...(input.accountId ? { accountId: input.accountId } : {}),
+		...(input.fastMode ? { fastMode: true } : {}),
+		...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
+	};
+}
+
+// The last early-agent request per host and preparation: each waits for the one
+// before it, so a stop on leaving never reaches the host before a start.
+const earlyAgentRequests = new Map<string, Promise<unknown>>();
+
+/** Starts selection's agent in a prepared worktree before its send, or stops it. */
+function setEarlyAgent(token: string, selection: ReturnType<typeof agentSelectionBody> | undefined, hostId?: string): void {
+	const params = { path: { token } };
+	const key = `${hostId ?? ""}\u0000${token}`;
+	const send = () => {
+		try {
+			const client = hostId ? clientForHost(hostId) : apiClient;
+			return selection
+				? client.PUT("/api/v1/task-preparations/{token}/agent", { params, body: selection })
+				: client.DELETE("/api/v1/task-preparations/{token}/agent", { params });
+		} catch {
+			// A disconnected host stops the agent when the preparation expires.
+			return undefined;
+		}
+	};
+	const request = (earlyAgentRequests.get(key) ?? Promise.resolve())
+		.then(send)
+		.catch(() => { /* The send starts the agent itself. */ });
+	earlyAgentRequests.set(key, request);
+	void request.finally(() => {
+		if (earlyAgentRequests.get(key) === request) earlyAgentRequests.delete(key);
+	});
 }
 
 // A host deletes a preparation five minutes after it was made or last used
@@ -256,17 +308,24 @@ function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		usageRequest?: number;
+	}
+}
+
 export function useTaskLaunch({ projectId, hostId }: {
 	projectId?: string;
 	hostId?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const router = useRouter({ warn: false });
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [model, setModel] = useState("");
 	const [mode, setMode] = useState("");
-	const [effort, setEffort] = useState("");
+	const [effort, setEffort] = useState<string | undefined>(undefined);
 	const [agent, setAgent] = useState("");
 	const [agentTouched, setAgentTouched] = useState(false);
 	const [modelTouched, setModelTouched] = useState(false);
@@ -282,9 +341,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
-	useEffect(() => setAccountPicks({}), [hostId]);
-	const [branchDraft, setBranchDraft] = useState("");
+	const prevHostIdRef = useRef(hostId);
 	useEffect(() => {
+		if (prevHostIdRef.current === hostId) return;
+		prevHostIdRef.current = hostId;
+		setAccountPicks((current) => (Object.keys(current).length === 0 ? current : {}));
+	}, [hostId]);
+	const [branchDraft, setBranchDraft] = useState("");
+	const prevBranchScopeRef = useRef(`${hostId ?? ""}:${projectId ?? ""}`);
+	useEffect(() => {
+		const nextScope = `${hostId ?? ""}:${projectId ?? ""}`;
+		if (prevBranchScopeRef.current === nextScope) return;
+		prevBranchScopeRef.current = nextScope;
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -313,7 +381,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		addFiles,
 		remove: removeAttachment,
 		clear: clearAttachments,
+		getAttachments,
 		toSettledPayload,
+		hasPendingWork,
 	} = useFileAttachments();
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
@@ -346,9 +416,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		() => readTaskComposerPreferences(preferenceContext),
 		[preferenceContext],
 	);
-	const agentDrafts = useRef<Record<string, TaskComposerAgentPreference>>({
+	const [agentDrafts, setAgentDrafts] = useState<Record<string, TaskComposerAgentPreference>>(() => ({
 		...persistedPreferences?.agents,
-	}).current;
+	}));
 	const createCloudTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -395,7 +465,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// predates the field starts it in the terminal (createCloudSession).
 				const body = {
 					harness: input.agent,
-					displayName: input.brief.trim().slice(0, 100) || input.agent,
+					displayName: clipCodeUnits(input.brief.trim(), 100).trimEnd() || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
 					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
@@ -470,6 +540,30 @@ export function useTaskLaunch({ projectId, hostId }: {
 		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
 	);
 
+	const seedCreatedChatConversation = useCallback(
+		(sessionId: string, session: components["schemas"]["ControllersSessionView"] | undefined, input: CreateTaskInput) => {
+			if (session?.mode !== "chat") return;
+			const paths = input.attachments?.length ? spawnAttachmentPaths(input.attachments.map((attachment) => attachment.mimeType)) : [];
+			const seededText = paths.length > 0 ? withSpawnAttachmentReferences(input.brief, paths) : input.brief;
+			seedDelegatedConversation(queryClient, sessionId, {
+				hostId,
+				harness: session.harness || input.agent || "",
+				text: seededText,
+				clientMessageId: input.clientRequestId,
+				createdAt: new Date().toISOString(),
+				settings: {
+					model: input.model || undefined,
+					reasoningEffort: input.effort || undefined,
+					approvalMode: input.approvalMode || undefined,
+					fastMode: input.fastMode || undefined,
+					autoCompactWindow: input.autoCompactWindow || undefined,
+				},
+			});
+			if (!hostId) refreshLocalConversationOnce(queryClient, sessionId);
+		},
+		[hostId, queryClient],
+	);
+
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -482,16 +576,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
-						agent: input.agent,
-						...(input.model ? { model: input.model } : {}),
-						...(input.effort !== undefined ? { effort: input.effort } : {}),
-						...(input.mode ? { mode: input.mode } : {}),
-						...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
-						...(input.accountId ? { accountId: input.accountId } : {}),
+						...agentSelectionBody(input),
 						...(wireAttachments ? { attachments: wireAttachments } : {}),
 						...(input.taskPreparation ? { taskPreparation: input.taskPreparation } : {}),
-						...(input.fastMode ? { fastMode: true } : {}),
-						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
 					},
 				});
 				if (error) {
@@ -503,7 +590,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
-				await publishCreatedSession(queryClient, data.workerId, hostId);
+				seedCreatedChatConversation(data.workerId, data.session, input);
+				await publishCreatedSession(queryClient, data.workerId, hostId, data.session);
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -522,7 +610,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createStandaloneTask = useCallback(
@@ -554,6 +642,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
+			seedCreatedChatConversation(data.session.id, data.session, input);
 			await publishCreatedSession(queryClient, data.session.id, hostId, data.session);
 			return data.session.id;
 			} catch (err) {
@@ -561,7 +650,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient, seedCreatedChatConversation, t],
 	);
 
 	const createTask = useCallback(
@@ -639,6 +728,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// A send in flight claims its preparation; any other is kept for the
 			// next visit to this project rather than thrown away.
 			if (token && token !== launchingPreparationRef.current) {
+				setEarlyAgent(token, undefined, hostId);
 				keepPreparation(key, { token, aliveAt: taskPreparationAliveAtRef.current }, hostId);
 			}
 		};
@@ -700,11 +790,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
 	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	const rememberedAgentIsAvailable = Boolean(
-		availableAgents?.some((candidate) => candidate.id === rememberedAgent && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
+	const agentCanRun = (id: string) => Boolean(
+		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
 	);
-	const defaultWorkerAgent = rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
-	const selectedAgent = agent || defaultWorkerAgent;
+	// A task without a project starts on the Settings default agent when it can
+	// run, else the last agent picked here; a project's own agent is unaffected.
+	const settingsAgent = isStandalone && !isCloudProject ? settings?.standaloneDefault?.agent ?? "" : "";
+	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
+	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
 	// The connection a cloud task with this agent runs on; its catalog follows it.
@@ -799,7 +892,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			previous.some((value, index) => (index === 0 || value !== "") && value !== identity[index]);
 		if (isCloudProject) previousCloudIdentity.current = identity;
 		if (identityChanged) {
-			for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
+			setAgentDrafts({});
 			cloudCredentialScopes.current = {};
 		}
 		let credentialChanged = false;
@@ -808,17 +901,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const previousScope = cloudCredentialScopes.current[selectedAgent];
 			credentialChanged = previousScope !== undefined && previousScope !== scope;
 			cloudCredentialScopes.current[selectedAgent] = scope;
-			if (credentialChanged) delete agentDrafts[selectedAgent];
+			if (credentialChanged) {
+				setAgentDrafts((current) => {
+					if (!Object.prototype.hasOwnProperty.call(current, selectedAgent)) return current;
+					const next = { ...current };
+					delete next[selectedAgent];
+					return next;
+				});
+			}
 		}
 		if (!identityChanged && !credentialChanged) return;
 		setModel("");
 		setMode("");
-		setEffort("");
+		setEffort(undefined);
 		setModelTouched(false);
 		setEffortTouched(false);
 		setFastMode(false);
 		setAutoCompactWindow(undefined);
-	}, [agentDrafts, cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
+	}, [cloudBaseUrl, cloudConnectionsQuery.data, cloudOrg?.id, cloudUserId, isCloudProject, projectId, selectedAgent, selectedCloudConnection?.id, selectedCloudConnection?.updatedAt]);
 	// Local picks name this computer's models, which a Cloud worker may not run,
 	// and Cloud picks name the account's, which this computer may not. Moving
 	// between a local and a Cloud project parks the picks of the project left,
@@ -831,11 +931,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const pickOrigin = useRef({ cloud: isCloudProject, context: preferenceContext, agent: selectedAgent });
 	const parkedPicks = useRef<Record<string, ParkedComposerPicks>>({});
 	const parkedDrafts = useRef<Record<string, Record<string, TaskComposerAgentPreference>>>({});
-	// Set for the update that brings a pick back, so the defaults below (which
-	// still see that update's untouched state) do not replace it. Only what is
-	// brought back is held; everything else follows the project's defaults.
-	const restoringModel = useRef(false);
-	const restoringEffort = useRef(false);
 	useEffect(() => {
 		const origin = pickOrigin.current;
 		if (origin.context === preferenceContext) return;
@@ -843,21 +938,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 			pickOrigin.current = { ...origin, context: preferenceContext };
 			return;
 		}
-		parkedPicks.current[origin.context] = { agent: origin.agent, model, mode, effort, modelTouched, effortTouched };
+		parkedPicks.current[origin.context] = { agent: origin.agent, model, mode, effort: effort ?? "", modelTouched, effortTouched };
 		parkedDrafts.current[origin.context] = { ...agentDrafts };
 		pickOrigin.current = { cloud: isCloudProject, context: preferenceContext, agent: selectedAgent };
 		const entered = parkedPicks.current[preferenceContext];
 		const ownAgent = entered !== undefined && entered.agent === selectedAgent;
 		const keepModel = ownAgent && entered.modelTouched;
 		const keepEffort = ownAgent && entered.effortTouched;
-		restoringModel.current = keepModel;
-		restoringEffort.current = keepEffort;
-		for (const key of Object.keys(agentDrafts)) delete agentDrafts[key];
-		Object.assign(agentDrafts, parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents);
+		setAgentDrafts({ ...(parkedDrafts.current[preferenceContext] ?? readTaskComposerPreferences(preferenceContext)?.agents) });
 		setModel(keepModel ? entered.model : "");
 		setMode(keepModel ? entered.mode : "");
 		setModelTouched(keepModel);
-		setEffort(keepEffort ? entered.effort : "");
+		setEffort(keepEffort ? entered.effort : undefined);
 		setEffortTouched(keepEffort);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- runs on a move only, with the picks as they were
 	}, [isCloudProject, preferenceContext]);
@@ -999,6 +1091,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: selectableModels
 			.filter((item) => item.lastUsedAt)
 			.sort((a, b) => Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? ""))[0]?.id ?? "";
+	// The model Cloud starts a session on when nobody named one. It is left for Cloud to apply.
+	const cloudNewSessionDefault = isCloudProject ? cloudCatalog?.newSessionDefault : undefined;
+	const cloudStartOption = cloudNewSessionDefault && !catalogUsesModes
+		? selectableModels.find((item) => item.id === cloudNewSessionDefault.model)?.id ?? "" : "";
 	// With nothing remembered, run, or configured, Claude Code opens on the newest Opus.
 	// A Cloud task opens on the model Cloud's catalog marks as its default, as its Chat
 	// does, rather than on whichever Opus row sorts first.
@@ -1018,6 +1114,22 @@ export function useTaskLaunch({ projectId, hostId }: {
 				(modelCatalog.allowCustom || catalogModels.some((item) => item.id === rememberedModel)),
 		);
 	const projectModelIsValid = isConcreteModelID(projectModelForSelectedAgent) && !cloudModelUnavailable(projectModelForSelectedAgent);
+	// Settings → Agents: the standalone default or the agent's default model. It
+	// applies only where the project names no model for this agent, and comes
+	// before the last pick. One the picker lists as unavailable, or does not list
+	// at all, falls through to the last pick and the agent's own default.
+	const settingsDefault = isCloudProject ? { model: "", effort: "" } : settingsDefaultModel(settings, selectedAgent, isStandalone);
+	const projectNamesModel = projectModelIsValid || (isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject);
+	// Judged on the agent's own catalog before picker filtering: the catalog must
+	// list it, selectable and still offered (not switched off). Custom entry is a
+	// pick made here, never an automatic default, so an unlisted saved model falls
+	// back to the agent's default as Settings says.
+	const settingsCatalogEntry = localCatalog?.models?.find((item) => item.id === settingsDefault.model);
+	const settingsChoiceListed = isConcreteModelID(settingsDefault.model) && settingsCatalogEntry !== undefined &&
+		isModelSelectable(settingsCatalogEntry) && catalogModels.some((item) => item.id === settingsDefault.model);
+	// A mode catalog (Amp) saves its mode as the default model.
+	const settingsModelIsValid = !projectNamesModel && !catalogUsesModes && settingsChoiceListed;
+	const settingsModeIsValid = !projectNamesModel && catalogUsesModes && settingsChoiceListed;
 	// The orchestrator's model, unless the picker shows it as one that cannot be picked.
 	const orchestratorModelIsValid = orchestratorModelForSelectedAgent !== "" &&
 		!catalogModels.some((item) => item.id === orchestratorModelForSelectedAgent && !isModelSelectable(item));
@@ -1029,15 +1141,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The user's pick for this project and agent, else the project's worker
 	// model, else the model its Cloud orchestrator runs now.
 	const defaultModelForSelectedAgent =
+		(settingsModelIsValid ? settingsDefault.model : "") ||
 		(rememberedModelIsValid ? rememberedModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
+		cloudStartOption ||
 		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		endpointDefaultOption ||
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
 	const defaultModeForSelectedAgent =
+		(settingsModeIsValid ? settingsDefault.model : "") ||
 		(rememberedModeIsValid ? rememberedMode : "") ||
 		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
 		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
@@ -1046,7 +1161,22 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
-	const requestedModel = isCloudProject
+	// An untouched Settings default is left for the daemon to apply, so one the
+	// agent refuses at launch falls back to its own default instead of failing.
+	const settingsModelShown = !modelTouched &&
+		((settingsModelIsValid && selectedModel === settingsDefault.model) || (settingsModeIsValid && selectedMode === settingsDefault.model));
+	// The daemon gives every agent the project's base model, mode and effort, and
+	// the worker role's when the role names no agent or this one (its
+	// effectiveAgentConfig). Where it would, the shown Settings choice is sent.
+	const workerRoleApplies = !projectWorkerAgent || projectWorkerAgent === selectedAgent;
+	const daemonProjectValue = (key: "model" | "mode" | "effort") =>
+		isStandalone || isCloudProject ? "" : (workerRoleApplies ? projectConfig?.worker?.agentConfig?.[key] : "") || projectConfig?.agentConfig?.[key] || "";
+	const daemonSeesProjectModel = daemonProjectValue("model") !== "" || daemonProjectValue("mode") !== "";
+	const daemonSeesProjectEffort = daemonProjectValue("effort") !== "";
+	const modelFromSettings = settingsModelShown && !daemonSeesProjectModel;
+	const cloudStartShown = cloudStartOption !== "" && !modelTouched && selectedModel === cloudStartOption &&
+		!rememberedModelIsValid && !projectModelIsValid && !orchestratorModelIsValid;
+	const requestedModel = modelFromSettings || cloudStartShown ? undefined : isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1091,11 +1221,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortWithSelectedModel = projectModelIsValid && selectedModel === projectModelForSelectedAgent
 		? projectEffortForSelectedAgent || orchestratorEffort
 		: orchestratorEffort || projectEffortForSelectedAgent;
-	const defaultEffortForSelectedAgent = rememberedEffortIsExplicit
+	// The Settings default's effort goes with its model, or with the model shown
+	// when Settings names an effort alone. A project's own effort or model wins.
+	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
+		(settingsDefault.model ? settingsModelShown : !modelTouched);
+	const defaultEffortForSelectedAgent = settingsEffortApplies
+		? settingsDefault.effort
+		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
-	// The effort shown comes from what this project remembers, so a launch sends it as a choice.
-	const effortFromPreference = rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
+	// The effort shown comes from Settings or what this project remembers, so a launch sends it as a choice.
+	const effortFromPreference = settingsEffortApplies || rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
 	// A model Cloud's catalog lists takes only the levels it reports: Claude
 	// refuses a turn whose effort its model does not offer (Haiku offers none).
 	// Any other model that reports no levels, such as one the catalog does not
@@ -1103,17 +1239,30 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudEffortsUnknown = isCloudProject &&
 		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
+	const resetEffortForModel = useCallback(
+		(value: string) => setEffort(effortTouched ? value : undefined),
+		[effortTouched],
+	);
 	const { selected: effortModel } = useModelTuning({
 		models: cloudEffortsUnknown ? undefined : catalogModels,
 		model: selectedModel,
-		effort,
+		effort: effort ?? defaultEffortForSelectedAgent,
 		onEffortChange: setEffort,
-		onEffortReset: setEffort,
+		onEffortReset: resetEffortForModel,
 	});
 	const effortOptions = isCloudProject && !selectedModelOrMode
 		? []
 		: effortModel?.efforts?.filter((option) => option && option.toLowerCase() !== "default") ?? [];
-	const cloudDefaultEffort = isCloudProject && effortOptions.includes("medium") ? "medium" : "";
+	const cloudStartEffort = cloudStartShown || ((modelTouched || rememberedModelIsValid) && cloudStartOption !== "" && selectedModel === cloudStartOption)
+		? cloudNewSessionDefault?.reasoningEffort ?? "" : "";
+	const cloudDefaultEffort = !isCloudProject ? "" : effortOptions.includes(cloudStartEffort) ? cloudStartEffort : effortOptions.includes("medium") ? "medium" : "";
+	const defaultEffortSupported =
+		!effortModel ||
+		effortModel.efforts === undefined ||
+		effortModel.efforts.includes(defaultEffortForSelectedAgent);
+	const resolvedEffort = effort !== undefined
+		? effort
+		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
 	const inheritedEffort = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
 	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
@@ -1150,9 +1299,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// selected, and sends it, so the picker matches what the task runs with.
 	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);
 	const effectiveEffort = isCloudProject
-		? effort && effort !== "default" && (cloudEffortsUnknown || effortOptions.includes(effort)) ? effort : cloudDefaultEffort
-		: effort && effort !== "default"
-		? effort
+		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
+		: resolvedEffort && resolvedEffort !== "default"
+		? resolvedEffort
 		: aoDefaultEffort ?? (isStandalone && effortOptions.includes(implicitEffort) ? implicitEffort : "");
 	// Cursor's effort and thinking are part of its model id; its effort button swaps the id.
 	const cursorFamilies = listsModelVariants(selectedAgent)
@@ -1166,6 +1315,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	const requestedEffort = listsModelVariants(selectedAgent)
 		? undefined
+		// Like the model, an untouched Settings effort is the daemon's to apply, but
+		// only with the model: the daemon applies a saved effort only to a request
+		// that names no model, so beside a sent model it is sent too.
+		: !effortTouched && settingsEffortApplies && modelFromSettings && !daemonSeesProjectEffort
+		? undefined
+		: cloudStartShown && !effortTouched && !defaultEffortForSelectedAgent
+		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
 		: isStandalone
@@ -1174,7 +1330,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// mode, otherwise the native harness may use a different default.
 		? (effectiveEffort || undefined)
 		: effortTouched || effortFromPreference
-			? !effectiveEffort || effectiveEffort === implicitEffort ? undefined : effectiveEffort
+			// With the model left to the daemon, a picked effort is sent even at the
+			// catalog default, or the daemon would put the Settings effort in its place.
+			? !effectiveEffort || (effectiveEffort === implicitEffort && !(effortTouched && modelFromSettings) && !(settingsEffortApplies && daemonSeesProjectEffort)) ? undefined : effectiveEffort
 			: aoDefaultEffort;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"
@@ -1307,15 +1465,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			onRetry={refreshSelectedModels}
 		/>
 	) : modelAuthIssue ? undefined : modelWarningText;
-	useEffect(() => {
-		if (!agentTouched) setAgent(defaultWorkerAgent);
-	}, [agentTouched, defaultWorkerAgent]);
-	useEffect(() => {
-		if (!modelTouched && !restoringModel.current) {
-			setModel(defaultModelForSelectedAgent);
-			setMode(defaultModeForSelectedAgent);
-		}
-	}, [defaultModelForSelectedAgent, defaultModeForSelectedAgent, modelTouched]);
 	// An endpoint that takes over the harness, or replaces its endpoint, runs
 	// only the models it lists: a pick from the list before it starts over on
 	// the endpoint's default.
@@ -1328,14 +1477,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel("");
 		setModelTouched(false);
 	}, [endpointId, pickOffEndpoint]);
-	useEffect(() => {
-		if (!effortTouched && !restoringEffort.current) setEffort(defaultEffortForSelectedAgent || cloudDefaultEffort);
-	}, [cloudDefaultEffort, defaultEffortForSelectedAgent, effortTouched]);
-	// The update that brought a pick back is over; defaults apply again.
-	useEffect(() => {
-		restoringModel.current = false;
-		restoringEffort.current = false;
-	});
 
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
@@ -1357,7 +1498,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		// A level the user picked, as the task sends it; one the task does not
 		// send as picked (its model lacks it, or it is the default) is not kept.
 		const effortChosen = effortTouched
-			? requestedEffort !== undefined && requestedEffort === effort
+			? requestedEffort !== undefined && requestedEffort === (effort ?? "")
 			: rememberedEffortIsExplicit;
 		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		return {
@@ -1384,7 +1525,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchingPreparationRef.current = heldPreparation;
 		let submittedPreparation = heldPreparation;
 		try {
-			if (!isCloudProject && selectedAgent) {
+			const readinessCatalog = queryClient.getQueryData<AgentReadiness>(agentReadinessQueryKeyForHost(hostId)) ?? agentCatalog;
+			const cachedAgent = readinessCatalog?.agents.find((candidate) => candidate.id === selectedAgent);
+			const cachedReady = cachedAgent?.effectiveReadiness === "ready"
+				&& cachedAgent.installation.freshness !== "stale"
+				&& cachedAgent.authentication.freshness !== "stale";
+			if (!isCloudProject && selectedAgent && !cachedReady) {
 				// This check lacks the selected project's cwd and environment, so it
 				// is advisory: the project-aware launch path remains authoritative.
 				// It refreshes the readiness snapshot in the background rather than
@@ -1394,7 +1540,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					.then((readiness) => cacheAgentReadiness(queryClient, readiness, hostId))
 					.catch(() => {});
 			}
-			const attachmentPayloads = files ?? await toSettledPayload();
+			const attachmentPayloads = files ?? (getAttachments().length > 0 || hasPendingWork() ? await toSettledPayload() : []);
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
@@ -1463,14 +1609,25 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
-			// DELETE is intentionally idempotent after a successful claim. It also
-			// reclaims a preparation that resolved after this submission captured its
-			// token, instead of leaving that unused worktree until TTL expiry.
-			cancelTaskPreparation(submittedPreparation, hostId);
-			cancelTaskPreparation(preparationAfterSubmit, hostId);
+			if (submittedPreparation && sessionId !== submittedPreparation) {
+				cancelTaskPreparation(submittedPreparation, hostId);
+			}
+			if (preparationAfterSubmit && preparationAfterSubmit !== submittedPreparation && preparationAfterSubmit !== sessionId) {
+				cancelTaskPreparation(preparationAfterSubmit, hostId);
+			}
 			if (selectedAgent) {
 				const preference = rememberedPreference("launch");
-				agentDrafts[selectedAgent] = preference;
+				setAgentDrafts((current) => {
+					const prev = current[selectedAgent];
+					if (
+						prev &&
+						prev.model === preference.model &&
+						prev.mode === preference.mode &&
+						prev.effort === preference.effort &&
+						prev.effortChosen === preference.effortChosen
+					) return current;
+					return { ...current, [selectedAgent]: preference };
+				});
 				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
 			}
 			return sessionId;
@@ -1548,6 +1705,29 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
 	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
+	// A branch of the user's own does not use the prepared worktree.
+	const earlyAgentSelection = preparedSessionId && canSubmit && !isSubmitting && !branchOverride
+		? JSON.stringify(agentSelectionBody({
+			agent: selectedAgent as CreateTaskInput["agent"],
+			model: requestedModel,
+			effort: requestedEffort,
+			mode: submitMode,
+			approvalMode: launchApproval,
+			accountId,
+			fastMode: requestedFast,
+			autoCompactWindow: requestedAutoCompact,
+		}))
+		: "";
+	useEffect(() => {
+		if (!earlyAgentSelection) return;
+		const timer = window.setTimeout(() => setEarlyAgent(preparedSessionId, JSON.parse(earlyAgentSelection), hostId), EARLY_AGENT_DELAY_MS);
+		return () => window.clearTimeout(timer);
+	}, [earlyAgentSelection, hostId, preparedSessionId]);
+	// A branch override sends without this worktree, so its agent stops.
+	const earlyAgentReleased = Boolean(preparedSessionId && canSubmit && !isSubmitting && branchOverride);
+	useEffect(() => {
+		if (earlyAgentReleased) setEarlyAgent(preparedSessionId, undefined, hostId);
+	}, [earlyAgentReleased, hostId, preparedSessionId]);
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
 		fallbackAction === "bypass-permissions"
 			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
@@ -1558,12 +1738,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setStatus(undefined);
 		setErrorAction(undefined);
 		setBranchOverride("");
-		if (selectedAgent) agentDrafts[selectedAgent] = rememberedPreference("agent-switch");
+		if (selectedAgent) {
+			const preference = rememberedPreference("agent-switch");
+			setAgentDrafts((current) => ({ ...current, [selectedAgent]: preference }));
+		}
 		setAgent(value);
 		setAgentTouched(true);
 		setModel("");
 		setMode("");
-		setEffort("");
+		setEffort(undefined);
 		setModelTouched(false);
 		setEffortTouched(false);
 		setFastMode(false);
@@ -1621,7 +1804,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// A cloud task shows the effort it sends.
-	const shownEffort = isCloudProject ? effectiveEffort : effort;
+	const shownEffort = isCloudProject ? effectiveEffort : resolvedEffort;
 	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
@@ -1657,7 +1840,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (catalogUsesModes) {
 				setMode(next.model ?? "");
 				setModel("");
-				setEffort("");
+				setEffort(effortTouched ? "" : undefined);
 			} else {
 				setModel(next.model ?? "");
 				setMode("");
@@ -1734,9 +1917,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			label: t("compute.openSettings"),
 			onClick: () => openGlobalSettings("compute", { preserveProject: true }),
 		} : errorAction === "top-up" ? {
-			// Not enough credits: Settings > Billing has the balance and Top up.
 			label: t("settings.credits.topUp"),
-			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
+			onClick: () => void router.navigate({ to: "/usage", search: { scope: "cloud", view: "aoCloud" }, state: { usageRequest: Date.now() } }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {
@@ -1796,7 +1978,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// cloud model Cloud's catalog does not list may still take it. The
 				// cloud default shows no effort, so it starts from the project's.
 				if (isCloudProject && value === "") {
-					setEffort(inheritedEffort);
+					setEffort(effortTouched ? inheritedEffort : undefined);
 					return;
 				}
 				const listed = cloudCatalog?.models.find((item) => item.id === value);
@@ -1804,7 +1986,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 					? listed.efforts
 					: modelCatalog?.models?.find((item) => item.id === value)?.efforts;
 				const keepUnknown = isCloudProject && !listed && nextEfforts === undefined;
-				setEffort((current) => (current !== "" && !keepUnknown && !nextEfforts?.includes(current) ? "" : current));
+				setEffort((current) => {
+					const active = current ?? (defaultEffortForSelectedAgent || cloudDefaultEffort);
+					if (active === "" || keepUnknown || nextEfforts?.includes(active)) return current;
+					return effortTouched ? "" : undefined;
+				});
 			},
 			onModeChange: (value: string) => {
 				setMode(value);
@@ -1812,7 +1998,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				setModelTouched(true);
 				// A mode replaces the model entirely, so no model vouches for a
 				// previously chosen level any more.
-				setEffort("");
+				setEffort(effortTouched ? "" : undefined);
 			},
 		},
 		effort: cursorChoice ? {

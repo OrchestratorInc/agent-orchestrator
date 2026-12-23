@@ -183,6 +183,12 @@ export type ActivityDetail = {
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;
 	providerToolName?: string;
+	/** ACP's own category for a built-in tool (read, search, fetch, execute, edit…). */
+	toolKind?: string;
+	/** ACP keeps a tool call's arguments here; Codex and Hermes send `arguments`. */
+	input?: unknown;
+	/** Codex records a web search as a command carrying only its query. */
+	query?: string;
 	providerTitle?: string;
 	subagentType?: string;
 	terminalId?: string;
@@ -229,6 +235,8 @@ export type ActivityDetail = {
 	senderDisplayName?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
+	/** steer: files it brought to an AO Cloud agent. */
+	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	fromModel?: string;

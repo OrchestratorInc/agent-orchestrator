@@ -1,14 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
+import { sessionUiKey } from "../lib/hosts";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
-const { state, navigate } = vi.hoisted(() => ({ state: { mode: "v1" as "v1" | "v2" }, navigate: vi.fn() }));
+const { state, navigate, location } = vi.hoisted(() => ({ state: { mode: "v1" as "v1" | "v2" }, navigate: vi.fn(), location: { pathname: "/", search: {} as object } }));
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
@@ -22,7 +25,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 		useNavigate: () => navigate,
 		useParams: () => ({}),
 		useRouterState: ({ select }: { select: (state: { location: { pathname: string; search: object } }) => unknown }) =>
-			select({ location: { pathname: "/", search: {} } }),
+			select({ location }),
 	};
 });
 vi.mock("../hooks/useSettings", () => ({
@@ -34,6 +37,8 @@ vi.mock("../lib/api-client", async (importOriginal) => {
 });
 
 import { Sidebar } from "./Sidebar";
+import { SidebarV2 } from "./SidebarV2";
+import { ProjectOrchestratorsRail } from "./projectbots/ProjectBotsSidebar";
 
 const worker: WorkspaceSession = {
 	id: "web-2",
@@ -56,16 +61,17 @@ const project: WorkspaceSummary = {
 	identity: { name: "Shipper", color: "amber.singer", nameSet: true, setUp: true },
 };
 
-function renderSidebar(workspaces: WorkspaceSummary[] = [project]) {
+function renderSidebar(workspaces: WorkspaceSummary[] = [project], { open = true, remote = [], Component = Sidebar }: { open?: boolean; remote?: WorkspaceSummary[]; Component?: typeof Sidebar | typeof SidebarV2 } = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(agentReadinessQueryKey, { agents: [agentReadiness("claude-code", "Claude Code")] });
 	const noop = vi.fn().mockResolvedValue(undefined);
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider>
-				<SidebarProvider defaultOpen>
-					<Sidebar
+				<SidebarProvider defaultOpen={open}>
+					<Component
 						workspaces={workspaces}
+						remoteWorkspaces={remote}
 						onCloneProject={noop}
 						onCreateProject={noop}
 						onInitializeProject={noop}
@@ -83,6 +89,8 @@ describe("Sidebar in Orchestrator V2", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		navigate.mockClear();
+		location.pathname = "/";
+		location.search = {};
 	});
 
 	it("lists each project as its orchestrator, with its sessions, and opens the orchestrator view", async () => {
@@ -123,4 +131,78 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(document.querySelector('svg[data-bot-color="amber"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Project actions for web-app" })).toBeInTheDocument();
 	});
+});
+
+describe.each([["Sidebar", Sidebar], ["SidebarV2", SidebarV2]] as const)("%s's collapsed rail", (_name, Component) => {
+	const hosted: WorkspaceSummary = { ...project, id: "api", name: "api", hostId: "box", sessions: [], identity: { name: "Builder", color: "teal.crash", nameSet: true, setUp: true } };
+	const noChat: WorkspaceSummary = { ...project, id: "old", name: "old", sessions: [], identity: { name: "Old", color: "blue", nameSet: true, setUp: true, chatUnsupported: true } };
+	const rail = () => document.querySelector<HTMLElement>("[data-sidebar-orchestrators-rail]");
+
+	beforeEach(() => {
+		window.localStorage.clear();
+		const remoteKey = sessionUiKey(hosted.id, hosted.hostId);
+		useSidebarViewStore.setState({
+			orchestratorProjectIds: [project.id, noChat.id, remoteKey],
+			orchestratorSort: "manual",
+			orchestratorOrder: [remoteKey, project.id],
+		});
+		navigate.mockClear();
+		location.pathname = "/";
+		location.search = {};
+		publishSavedRemoteHosts([{ hostId: "box", label: "Build box", status: "connected" }]);
+	});
+
+	afterEach(() => publishSavedRemoteHosts([]));
+
+	it("keeps each orchestrator reachable as its face in V2, a remote machine's named with it", async () => {
+		state.mode = "v2";
+		renderSidebar([project, noChat], { open: false, remote: [hosted], Component });
+		const faces = within(rail()!).getAllByRole("button");
+		const labels = faces.map((face) => face.getAttribute("aria-label") ?? face.textContent);
+		expect(labels).toEqual(Component === SidebarV2 ? ["Builder · Build box", "Shipper"] : ["Shipper", "Builder · Build box"]);
+		expect(rail()!.closest("[inert]")).toBeNull();
+		expect(rail()!.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
+
+		await userEvent.click(within(rail()!).getByRole("button", { name: "Shipper" }));
+		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "web" }, search: {} });
+		await userEvent.click(within(rail()!).getByRole("button", { name: "Builder · Build box" }));
+		expect(navigate).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "api" }, search: { host: "box" } });
+	});
+
+	it("marks the orchestrator whose view is showing", () => {
+		state.mode = "v2";
+		location.pathname = "/orchestrators/api";
+		location.search = { host: "box" };
+		renderSidebar([project], { open: false, remote: [hosted], Component });
+		const shipper = within(rail()!).getByRole("button", { name: "Shipper" });
+		const builder = within(rail()!).getByRole("button", { name: "Builder · Build box" });
+		expect(builder).toHaveAttribute("aria-current", "page");
+		expect(shipper).not.toHaveAttribute("aria-current");
+	});
+
+	it("shows no faces in V1, or while the sidebar is open", () => {
+		state.mode = "v1";
+		renderSidebar([project], { open: false, Component });
+		expect(within(rail()!).queryAllByRole("button")).toEqual([]);
+		cleanup();
+		state.mode = "v2";
+		renderSidebar([project], { Component });
+		expect(rail()).toBeNull();
+	});
+});
+
+it("tells the rail which orchestrators are working, here and on remote machines", () => {
+	state.mode = "v2";
+	const orchestrator: WorkspaceSession = { ...worker, id: "web-1", kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-12-09T00:00:00Z" } };
+	const remote: WorkspaceSummary = { ...project, hostId: "box", identity: { ...project.identity!, name: "Builder" }, sessions: [orchestrator] };
+	render(
+		<ProjectOrchestratorsRail
+			workspaces={[project]}
+			remoteWorkspaces={[remote]}
+			renderOrchestrator={({ orchestrator: face, working }) => <p key={face.id}>{`${face.name}: ${working ? "working" : "idle"}`}</p>}
+		/>,
+	);
+	// A busy worker is not its orchestrator working.
+	expect(screen.getByText("Shipper: idle")).toBeInTheDocument();
+	expect(screen.getByText("Builder: working")).toBeInTheDocument();
 });

@@ -38,6 +38,23 @@ export function commentBridgeTheme(): { accent: string; tint: string } {
 	};
 }
 
+/** In the dark theme the near-white primary would not read under white pin numbers: keep the comment accent. */
+export function noteBridgeTheme(): { accent: string; tint: string } {
+	if (document.documentElement.dataset.theme !== "light") return commentBridgeTheme();
+	return {
+		accent: resolveColor("var(--primary)"),
+		tint: resolveColor("color-mix(in srgb, var(--primary) 14%, transparent)"),
+	};
+}
+
+/** The colours of `LocalArtifactCommentMarks`' pins: primary at rest, accent while open. */
+export function notePinColors() {
+	return {
+		rest: { background: resolveColor("var(--primary)"), color: resolveColor("var(--primary-foreground)") },
+		open: { background: resolveColor("var(--color-brand-logo)"), color: resolveColor("var(--color-brand-logo-foreground)") },
+	};
+}
+
 /**
  * Talks to the comments bridge inside a published artifact frame. On every
  * load of the frame it hands the bridge a private MessagePort, and from then
