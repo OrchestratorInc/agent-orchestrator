@@ -87,8 +87,9 @@ user's GitHub account can see. `<pr-event>` is:
 - `new_commits`: commits were pushed after you set the watch.
 - `ci_finished`: the checks of the latest commit finished, with the result.
   Fires at once if they already have, unless your last `ci_finished` watch on
-  this PR already reported that result for that commit. On a commit with no checks at all it
-  fires once none has started for about 10 minutes.
+  this PR already reported that result for that commit. A rerun that fails again
+  counts as new. On a commit with no checks at all it fires once none has
+  started for about 10 minutes.
 - `closed`: it was merged or closed.
 
 Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly

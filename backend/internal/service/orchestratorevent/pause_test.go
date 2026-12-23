@@ -435,7 +435,7 @@ func TestACIWatchSetAgainReportsOnlyANewResult(t *testing.T) {
 	f.editConfig(func(c *domain.ProjectConfig) {
 		c.Identity = &domain.OrchestratorIdentity{Objective: "Review PRs", PRWatch: true}
 	})
-	github := &watchedPRs{pr: ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIFailed}}
+	github := &watchedPRs{pr: ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIFailed, CIRun: "1"}}
 	watcher := prwatch.New(prwatch.Deps{Provider: github, Store: f.store, Now: func() time.Time { return f.now }})
 	svc := f.followUps()
 	svc.SetPRWatching(watcher.Baseline)
@@ -465,12 +465,20 @@ func TestACIWatchSetAgainReportsOnlyANewResult(t *testing.T) {
 	look(1, "first result")
 	watch()
 	look(1, "same result again")
-	github.pr.CI = ports.WatchedCIPassed
-	look(2, "a rerun that passed")
+	github.pr.CI, github.pr.CIRun = ports.WatchedCIPending, ""
+	look(1, "a rerun that started")
+	github.pr.CI = ports.WatchedCIFailed
+	look(1, "a rerun with another check still running")
+	github.pr.CIRun = "2"
+	look(2, "a rerun that failed again")
 	watch()
-	look(2, "same pass again")
+	look(2, "same failed rerun again")
+	github.pr.CI, github.pr.CIRun = ports.WatchedCIPassed, ""
+	look(3, "a rerun that passed")
+	watch()
+	look(3, "same pass again")
 	github.pr.HeadSHA = "two"
-	look(3, "a new commit that passed")
+	look(4, "a new commit that passed")
 }
 
 func TestPRWatchConcurrentAdmission(t *testing.T) {

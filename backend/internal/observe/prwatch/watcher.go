@@ -99,7 +99,7 @@ type seen struct {
 	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
 	NoChecks   string    `json:"noChecks,omitempty"`
 	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
-	// ReportedCI is the head and CI result a ci_finished watch last reported.
+	// ReportedCI is the head, CI result and run a ci_finished watch last reported.
 	ReportedCI string `json:"reportedCI,omitempty"`
 }
 
@@ -446,7 +446,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 			f.seen.NoChecksAt = before.NoChecksAt
 		}
 		if f.MatchEvent == domain.PRWatchCIFinished && before.NoChecks == pr.HeadSHA && now.Sub(before.NoChecksAt) >= noChecksGrace {
-			if before.ReportedCI == ciResult(pr) {
+			if ciReported(before, pr) {
 				return false, w.save(ctx, f, before)
 			}
 			f.seen.ReportedCI = ciResult(pr)
@@ -474,7 +474,15 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 }
 
 func ciResult(pr ports.WatchedPR) string {
-	return pr.HeadSHA + ":" + pr.CI
+	return pr.HeadSHA + ":" + pr.CI + ":" + pr.CIRun
+}
+
+// ciReported leaves a rerun unreported while its checks still run.
+func ciReported(before seen, pr ports.WatchedPR) bool {
+	if pr.CIRun == "" {
+		return strings.HasPrefix(before.ReportedCI, ciResult(pr))
+	}
+	return before.ReportedCI == ciResult(pr)
 }
 
 func (w *Watcher) match(ctx context.Context, f watch, outcome string, now time.Time) (bool, error) {
@@ -499,7 +507,7 @@ func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threa
 			return fmt.Sprintf("New commits were pushed; the latest is %s.", pr.HeadSHA[:min(len(pr.HeadSHA), 10)])
 		}
 	case domain.PRWatchCIFinished:
-		if before.ReportedCI == ciResult(pr) {
+		if ciReported(before, pr) {
 			return ""
 		}
 		switch pr.CI {

@@ -2,6 +2,7 @@ package orchestratorevent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -217,7 +218,18 @@ func (s *FollowUps) lastReportedCI(ctx context.Context, projectID domain.Project
 			continue
 		}
 		if watched, ok := domain.ParsePRWatchRef(old.RelatedRef); ok && watched.Key() == ref.Key() {
-			return old.PRSeen, nil
+			var seen struct {
+				Looked     bool   `json:"looked,omitempty"`
+				ReportedCI string `json:"reportedCI,omitempty"`
+			}
+			if old.PRSeen == "" {
+				return "", nil
+			}
+			if err := json.Unmarshal([]byte(old.PRSeen), &seen); err != nil {
+				return "", errors.Errorf("read PR watch %s: %w", old.ID, err)
+			}
+			carried, err := json.Marshal(seen)
+			return string(carried), err
 		}
 	}
 	return "", nil
