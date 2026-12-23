@@ -94,6 +94,11 @@ func TestUnlinkedProjectsLoseTheirCards(t *testing.T) {
 	for name, unlink := range map[string]func(*cloud, *computer){
 		"unlinked in Cloud":   func(c *cloud, _ *computer) { delete(c.projects["P"].computer, "h_a") },
 		"computer signed out": func(_ *cloud, a *computer) { a.cloud.account = "" },
+		"computer removed":    func(_ *cloud, a *computer) { a.cloud.err = ErrNotListed },
+		"computer removed while the app was closed": func(_ *cloud, a *computer) {
+			a.Service = New(a.d)
+			a.cloud.err = ErrNotListed
+		},
 		"project removed here": func(_ *cloud, a *computer) {
 			if ok, err := a.store.ArchiveProject(context.Background(), "web", a.d.Now()); !ok || err != nil {
 				t.Fatal(ok, err)
@@ -146,6 +151,68 @@ func TestAProblemInAOCloudKeepsTheLink(t *testing.T) {
 	a.cloud.status = linkGone
 	a.mustSync()
 	requireEqual(t, "once the link is gone", a.elsewhere("web"), []string{})
+}
+
+func TestANewSignInKeepsTheLinksUntilAOCloudListsIt(t *testing.T) {
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	c.projects["P"].cards = []domain.SessionCard{{ID: "s1", Place: domain.PlaceCloud}}
+	a.mustSync()
+	a.cloud.account, a.cloud.err = "new", ErrNotListed
+	if _, _, err := a.sync(context.Background(), false); !errors.Is(err, ErrNotListed) {
+		t.Fatalf("sync = %v, want an error that is tried again", err)
+	}
+	requireEqual(t, "while the sign-in is on its way", a.elsewhere("web"), []string{"s1 on Cloud"})
+	a.cloud.err = nil
+	a.mustSync()
+	a.cloud.err = ErrNotListed
+	a.mustSync()
+	requireEqual(t, "removed under the new sign-in", a.elsewhere("web"), []string{})
+}
+
+func TestReportsAreLeftToTheParentElsewhereWhileNoOrchestratorRuns(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newCloud(t)
+	a := c.computer("h_a", "web")
+	c.link("P", "h_a", "web")
+	c.link("P", "h_b", "site")
+	a.mustSync()
+	ordinary, moved := a.session("web", nil), a.session("web", nil)
+	if err := a.MovedHere(ctx, moved.ID, &domain.SessionRef{Place: "h_b", SessionID: "site-1"}); err != nil {
+		t.Fatal(err)
+	}
+	want := func(when string, want bool) {
+		t.Helper()
+		if got, err := a.LeftElsewhere(ctx, moved); err != nil || got != want {
+			t.Errorf("%s: left elsewhere = %v, %v, want %v", when, got, err, want)
+		}
+		if got, err := a.LeftElsewhere(ctx, ordinary); err != nil || got {
+			t.Errorf("%s: a worker of this place is left elsewhere: %v, %v", when, got, err)
+		}
+		a.mustSync()
+		for _, card := range c.projects["P"].computer["h_a"].cards {
+			if named := card.Parent != nil && card.Parent.Place == "h_b"; card.ID == string(moved.ID) && named != want {
+				t.Errorf("%s: its card names %+v", when, card.Parent)
+			}
+		}
+	}
+	want("no orchestrator on either side", true)
+	boss := a.session("web", func(rec *domain.SessionRecord) { rec.Kind = domain.KindOrchestrator })
+	want("one here", false)
+	c.projects["P"].computer["h_b"].cards = []domain.SessionCard{{ID: "site-1", Kind: domain.KindOrchestrator, Place: "h_b"}}
+	a.mustSync()
+	want("one on each side", true)
+	boss.IsTerminated = true
+	if err := a.store.UpdateSession(ctx, boss); err != nil {
+		t.Fatal(err)
+	}
+	want("one there", true)
+	delete(c.projects["P"].computer, "h_a")
+	a.mustSync()
+	if got, err := a.LeftElsewhere(ctx, moved); err != nil || got {
+		t.Errorf("unlinked: left elsewhere = %v, %v", got, err)
+	}
 }
 
 func TestANudgeDuringASyncIsNotLost(t *testing.T) {
@@ -799,14 +866,18 @@ func TestCardNamesWhoTheSessionReportsTo(t *testing.T) {
 	requireEqual(t, "parents", got, want)
 	requireEqual(t, "first card", cards[0].ID, orchestrator)
 
-	move := domain.SessionMovedTo{TransferID: "t", HostID: "h_b", ProjectID: "site"}
-	if err := a.store.RecordPendingTransfer(context.Background(), domain.SessionID(arrived), move, a.d.Now()); err != nil {
-		t.Fatal(err)
+	moved := func(id string, as domain.SessionID) {
+		t.Helper()
+		move := domain.SessionMovedTo{TransferID: id, HostID: "h_b", ProjectID: "site"}
+		if err := a.store.RecordPendingTransfer(context.Background(), domain.SessionID(id), move, a.d.Now()); err != nil {
+			t.Fatal(err)
+		}
+		move.SessionID = as
+		if ok, err := a.store.FinishPendingTransfer(context.Background(), domain.SessionID(id), move, a.d.Now()); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
 	}
-	move.SessionID = "site-4"
-	if ok, err := a.store.FinishPendingTransfer(context.Background(), domain.SessionID(arrived), move, a.d.Now()); !ok || err != nil {
-		t.Fatal(ok, err)
-	}
+	moved(arrived, "site-4")
 	a.mustSync()
 	ids := []string{}
 	for _, card := range c.projects["P"].computer["h_a"].cards {
@@ -827,6 +898,15 @@ func TestCardNamesWhoTheSessionReportsTo(t *testing.T) {
 	}
 	slices.Sort(ids)
 	requireEqual(t, "cards after the move", ids, []string{mine, fromCloud, orchestrator, child})
+
+	started := worker(func(rec *domain.SessionRecord) { rec.ParentSessionID = domain.SessionID(orchestrator) })
+	moved(orchestrator, "site-1")
+	a.mustSync()
+	for _, card := range c.projects["P"].computer["h_a"].cards {
+		if card.ID == started && *card.Parent != (domain.SessionRef{Place: "h_b", SessionID: "site-1"}) {
+			t.Fatalf("parent once its orchestrator moved: %+v", card.Parent)
+		}
+	}
 }
 
 func TestAMovedWorkerReportsToTheSessionItLeft(t *testing.T) {

@@ -40,8 +40,13 @@ func (c cloudProjects) Account() (string, bool) {
 func (c cloudProjects) Sync(ctx context.Context, in linkedproject.SyncInput) (linkedproject.SyncAnswer, error) {
 	var out linkedproject.SyncAnswer
 	err := c.post(ctx, "sync", in, &out)
-	if refusal := (*apierr.Error)(nil); errors.As(err, &refusal) && refusal.Kind == apierr.KindNotFound {
-		return out, linkedproject.ErrUnsupported
+	if refusal := (*apierr.Error)(nil); errors.As(err, &refusal) {
+		switch {
+		case refusal.Kind == apierr.KindNotFound:
+			return out, linkedproject.ErrUnsupported
+		case refusal.Code == signInRefused:
+			return out, errors.Join(linkedproject.ErrNotListed, err)
+		}
 	}
 	return out, err
 }
@@ -88,6 +93,9 @@ func (c cloudProjects) post(ctx context.Context, route string, in, out any) erro
 	return cloudRefusal(response.StatusCode, refusal.Code, domain.SanitizeControlChars(refusal.Message))
 }
 
+// signInRefused is AO Cloud's own refusal of this computer, never a proxy's.
+const signInRefused = "COMPUTER_SIGN_IN_REFUSED"
+
 // cloudRefusal is AO Cloud's answer to a request it did not take. Anything but
 // an *apierr.Error may succeed when it is sent again.
 func cloudRefusal(status int, code, message string) error {
@@ -106,8 +114,8 @@ func cloudRefusal(status int, code, message string) error {
 		kind = apierr.KindTooManyRequests
 	}
 	switch {
-	case status == http.StatusUnauthorized:
-		code, message = "COMPUTER_SIGN_IN_REFUSED", "AO Cloud does not accept this computer's sign-in any more. Sign in again with `ao login`."
+	case status == http.StatusUnauthorized && code == "unauthorized":
+		code, message = signInRefused, "AO Cloud does not accept this computer's sign-in any more. Sign in again with `ao login`."
 	case code != "":
 	case status == http.StatusNotFound:
 		code, message = "PROJECT_COMPUTERS_DISABLED", "AO Cloud does not link projects to computers yet."

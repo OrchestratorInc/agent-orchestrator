@@ -19,10 +19,10 @@ type TakeOverStore interface {
 	ReopenReport(ctx context.Context, id string) (bool, error)
 }
 
-// TakeOver gives the orchestrator here the open question or the result of a
-// worker whose orchestrator in another place ended or was unlinked, since nobody
-// there may have heard it. While none runs here the report stays where it is,
-// for whichever orchestrator comes back first.
+// TakeOver gives the orchestrator here the open question or the recent result of
+// a worker whose orchestrator in another place ended or was unlinked, since
+// nobody there may have heard it. While none runs here the report stays where it
+// is, for whichever orchestrator comes back first.
 type TakeOver struct {
 	store     TakeOverStore
 	linked    LinkedProjects
@@ -36,40 +36,45 @@ func NewTakeOver(store TakeOverStore, linked LinkedProjects, exclusive func(cont
 }
 
 // HealthTick implements TickHook.
-func (t *TakeOver) HealthTick(ctx context.Context, _ []domain.ProjectRecord, _ []domain.SessionRecord, _ time.Time) error {
-	reports, err := t.store.ListReportsLeftElsewhere(ctx)
-	if err != nil || len(reports) == 0 {
+func (t *TakeOver) HealthTick(ctx context.Context, _ []domain.ProjectRecord, _ []domain.SessionRecord, now time.Time) error {
+	left, err := t.store.ListReportsLeftElsewhere(ctx)
+	if err != nil || len(left) == 0 {
 		return err
 	}
 	turns, err := t.store.ListWorkerTurns(ctx)
 	if err != nil {
 		return err
 	}
-	orchestrated := map[domain.ProjectID]bool{}
+	open := map[domain.ProjectID][]domain.ReportRecord{}
+	for _, report := range left {
+		// A later turn is the answer, and an old result is no news.
+		if !turns[report.SessionID].StartedAt.After(report.CreatedAt) && (report.State != domain.ReportDone || now.Sub(report.CreatedAt) < RideAlongLimit) {
+			open[report.ProjectID] = append(open[report.ProjectID], report)
+		}
+	}
 	var errs []error
-	for _, report := range reports {
-		// A later turn is the answer.
-		if turns[report.SessionID].StartedAt.After(report.CreatedAt) {
-			continue
-		}
-		here, known := orchestrated[report.ProjectID]
-		if !known {
-			sessions, err := t.store.ListSessions(ctx, report.ProjectID)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			here = slices.ContainsFunc(sessions, func(rec domain.SessionRecord) bool { return rec.Kind == domain.KindOrchestrator && !rec.IsTerminated })
-			orchestrated[report.ProjectID] = here
-		}
-		if here {
-			errs = append(errs, t.take(ctx, report))
-		}
+	for project, reports := range open {
+		errs = append(errs, t.take(ctx, project, reports))
 	}
 	return errors.Join(errs...)
 }
 
-func (t *TakeOver) take(ctx context.Context, report domain.ReportRecord) error {
+// take reopens a project's reports in one step, so that they go out as one wake.
+func (t *TakeOver) take(ctx context.Context, project domain.ProjectID, reports []domain.ReportRecord) error {
+	sessions, err := t.store.ListSessions(ctx, project)
+	if err != nil || !slices.ContainsFunc(sessions, func(rec domain.SessionRecord) bool { return rec.Kind == domain.KindOrchestrator && !rec.IsTerminated }) {
+		return err
+	}
+	var errs []error
+	err = t.exclusive(ctx, func() {
+		for _, report := range reports {
+			errs = append(errs, t.reopen(ctx, report))
+		}
+	})
+	return errors.Join(append(errs, err)...)
+}
+
+func (t *TakeOver) reopen(ctx context.Context, report domain.ReportRecord) error {
 	worker, found, err := t.store.GetSession(ctx, report.SessionID)
 	if err != nil || !found {
 		return err
@@ -77,18 +82,14 @@ func (t *TakeOver) take(ctx context.Context, report domain.ReportRecord) error {
 	if orchestrator, err := t.linked.OrchestratorElsewhere(ctx, worker); err != nil || orchestrator != nil {
 		return err
 	}
-	var failed error
-	err = t.exclusive(ctx, func() {
-		latest, _, err := t.store.GetLatestReportBySession(ctx, worker.ID)
-		if err != nil || latest.ID != report.ID {
-			failed = err
-			return
-		}
-		reopened, err := t.store.ReopenReport(ctx, report.ID)
-		if failed = err; reopened {
-			report.DeliveryState = domain.ReportPending
-			t.created(ctx, report)
-		}
-	})
-	return errors.Join(err, failed)
+	latest, _, err := t.store.GetLatestReportBySession(ctx, worker.ID)
+	if err != nil || latest.ID != report.ID {
+		return err
+	}
+	reopened, err := t.store.ReopenReport(ctx, report.ID)
+	if reopened {
+		report.DeliveryState = domain.ReportPending
+		t.created(ctx, report)
+	}
+	return err
 }

@@ -47,11 +47,16 @@ func (s *Service) sync(ctx context.Context, changesOnly bool) (asked bool, after
 		answer, err := s.d.Cloud.Sync(ctx, request)
 		if err != nil {
 			s.linked.Store(nil)
+			// A new sign-in is refused until AO Cloud lists it, and that takes a moment.
+			if errors.Is(err, ErrNotListed) && (s.listed == "" || s.listed == account) {
+				return true, 0, s.dropLinks(ctx)
+			}
 			if errors.Is(err, ErrUnsupported) && len(links) > 0 {
 				after = unsupportedRetry
 			}
 			return true, after, err
 		}
+		s.listed = account
 		s.handled = s.handled[len(request.Handled):]
 		if missing, err = s.apply(ctx, links, request, lists, answer); err != nil {
 			return true, 0, err

@@ -76,6 +76,7 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 		{http.StatusNotFound, "404 page not found", true, ""},
 		{http.StatusForbidden, `{"code":"COMPUTER_ACCESS_OFF","message":"off"}`, false, "COMPUTER_ACCESS_OFF"},
 		{http.StatusUnauthorized, `{"code":"unauthorized","message":"Invalid host credential."}`, false, "COMPUTER_SIGN_IN_REFUSED"},
+		{http.StatusUnauthorized, "<html>", false, "CLOUD_REFUSED"},
 		{http.StatusRequestEntityTooLarge, `{"code":"request_too_large","message":"too large"}`, false, "request_too_large"},
 		{http.StatusRequestEntityTooLarge, "<html>", false, "REQUEST_TOO_LARGE"},
 		{http.StatusUnprocessableEntity, `{"code":"validation_error","message":"bad card"}`, false, "validation_error"},
@@ -87,7 +88,7 @@ func TestCloudProjectsUsesThisMachinesCredential(t *testing.T) {
 		_, err := sync()
 		refusal := &apierr.Error{}
 		errors.As(err, &refusal)
-		if err == nil || errors.Is(err, linkedproject.ErrUnsupported) != tc.unsupported || refusal.Code != tc.code {
+		if err == nil || errors.Is(err, linkedproject.ErrUnsupported) != tc.unsupported || refusal.Code != tc.code || errors.Is(err, linkedproject.ErrNotListed) != (tc.code == "COMPUTER_SIGN_IN_REFUSED") {
 			t.Errorf("%d %s: %v", tc.status, tc.answer, err)
 		}
 	}

@@ -293,18 +293,18 @@ func TestCreateNamesTheNoteLimitForALongNoteFromAnOrdinaryWorker(t *testing.T) {
 func TestReportForAnOrchestratorElsewhereIsRecordedAndLeftToIt(t *testing.T) {
 	lead := map[domain.SessionID]domain.SessionRecord{"lead": {ID: "lead", ProjectID: "p", Kind: domain.KindWorker}}
 	for _, tt := range []struct {
-		name         string
-		orchestrator *domain.RemoteSession
-		parent       domain.SessionID
-		want         domain.ReportDeliveryState
+		name   string
+		left   bool
+		parent domain.SessionID
+		want   domain.ReportDeliveryState
 	}{
 		{name: "none elsewhere", want: domain.ReportPending},
-		{name: "one elsewhere", orchestrator: &domain.RemoteSession{}, want: domain.ReportAbandoned},
-		{name: "a worker here asked", orchestrator: &domain.RemoteSession{}, parent: "lead", want: domain.ReportPending},
+		{name: "one elsewhere", left: true, want: domain.ReportAbandoned},
+		{name: "a worker here asked", left: true, parent: "lead", want: domain.ReportPending},
 	} {
 		st := &fakeStore{session: domain.SessionRecord{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: tt.parent}, ok: true, others: lead}
-		svc := New(Deps{Store: st, OrchestratorElsewhere: func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error) {
-			return tt.orchestrator, nil
+		svc := New(Deps{Store: st, LeftElsewhere: func(context.Context, domain.SessionRecord) (bool, error) {
+			return tt.left, nil
 		}})
 		if _, err := svc.Create(context.Background(), CreateInput{SessionID: "kid", State: domain.ReportDone, Note: "done"}); err != nil || st.created.DeliveryState != tt.want {
 			t.Errorf("%s: delivery = %q, %v, want %q", tt.name, st.created.DeliveryState, err, tt.want)

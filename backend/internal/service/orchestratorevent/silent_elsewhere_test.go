@@ -18,7 +18,7 @@ func newWorkerForStudio(t *testing.T, mode domain.OrchestratorMode) (*remoteRig,
 	r.mode = mode
 	r.h.AddAnyModeTickHook(NewSilentElsewhere(r.store, rigPlaces{r.places, r}, r.coordinator.Exclusive))
 	r.reports = reportsvc.New(reportsvc.Deps{Store: r.store, Now: func() time.Time { return r.now }, OnCreated: New(Deps{Sink: r.filter.Handle, Mode: r.h.mode}).ReportCreated,
-		Serialize: r.coordinator.Exclusive, OrchestratorElsewhere: r.places.OrchestratorElsewhere})
+		Serialize: r.coordinator.Exclusive, LeftElsewhere: r.places.LeftElsewhere})
 	worker := r.session(domain.KindWorker)
 	if err := r.places.MovedHere(r.ctx, worker, &domain.SessionRef{Place: "h_studio", SessionID: "web-1"}); err != nil {
 		t.Fatal(err)
@@ -239,6 +239,49 @@ func TestTheOrchestratorHereTakesOverAnOpenQuestion(t *testing.T) {
 	}
 }
 
+func TestTheReportsOfSeveralWorkersAreTakenOverInOneWake(t *testing.T) {
+	r, first := newWorkerForStudio(t, domain.OrchestratorModeV2)
+	router := New(Deps{Mode: r.h.mode, Sink: r.filter.Handle})
+	// The delivery loop runs as soon as it is not kept out.
+	deliverAfter := func(ctx context.Context, fn func()) error {
+		err := r.coordinator.Exclusive(ctx, fn)
+		r.runDue()
+		return err
+	}
+	r.h.AddAnyModeTickHook(NewTakeOver(r.store, r.places, deliverAfter, router.ReportCreated))
+	workers := []domain.SessionID{first}
+	for len(workers) < 4 {
+		id := r.session(domain.KindWorker)
+		if err := r.places.MovedHere(r.ctx, id, &domain.SessionRef{Place: "h_studio", SessionID: "web-1"}); err != nil {
+			t.Fatal(err)
+		}
+		workers = append(workers, id)
+	}
+	r.report(workers[0], domain.ReportDone, "merged last week")
+	r.report(workers[1], domain.ReportBlocked, "Need a key since last week")
+	r.now = r.now.Add(7 * 24 * time.Hour)
+	r.report(workers[2], domain.ReportDone, "merged today")
+	r.report(workers[3], domain.ReportBlocked, "Need a region")
+	r.now = r.now.Add(time.Hour)
+	r.wantWakes(0, "they report to Studio")
+	if err := r.store.DeleteProjectLink(r.ctx, "proj"); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(r.h)
+	r.afterGather()
+	wake := r.wantWakes(1, "all at once")
+	for _, text := range []string{"Need a key since last week", "merged today", "Need a region"} {
+		if !strings.Contains(wake, text) {
+			t.Errorf("the wake lacks %q:\n%s", text, wake)
+		}
+	}
+	if strings.Contains(wake, "merged last week") {
+		t.Errorf("an old result is news again:\n%s", wake)
+	}
+	r.pass(5 * time.Minute)
+	r.wantWakes(1, "once")
+}
+
 func TestAReportStaysWithItsOrchestratorWhileNoneRunsHere(t *testing.T) {
 	r, worker := newWorkerForStudio(t, domain.OrchestratorModeV2)
 	router := New(Deps{Mode: r.h.mode, Sink: r.filter.Handle})
@@ -268,6 +311,12 @@ func TestAReportStaysWithItsOrchestratorWhileNoneRunsHere(t *testing.T) {
 	want(domain.ReportAbandoned, "with the one on Studio back first")
 	r.drop("h_studio", "web-1")
 	want(domain.ReportPending, "with only the one here")
+
+	runsHere(false)
+	report = r.report(worker, domain.ReportBlocked, "Need a region")
+	want(domain.ReportAbandoned, "made while no orchestrator runs anywhere")
+	runsHere(true)
+	want(domain.ReportPending, "once the one here is the first to run again")
 }
 
 func TestSleepDoesNotMakeWorkersSilent(t *testing.T) {

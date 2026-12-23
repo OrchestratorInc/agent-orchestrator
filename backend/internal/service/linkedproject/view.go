@@ -308,6 +308,30 @@ func (s *Service) OrchestratorOf(ctx context.Context, project domain.ProjectID, 
 	return nil, nil
 }
 
+// LeftElsewhere says that the reports of a worker here are not for the
+// orchestrator here: one in another place hears them, or none runs on either
+// side and the worker's card still names one there.
+func (s *Service) LeftElsewhere(ctx context.Context, worker domain.SessionRecord) (bool, error) {
+	if orchestrator, err := s.OrchestratorElsewhere(ctx, worker); err != nil || orchestrator != nil {
+		return orchestrator != nil, err
+	}
+	if here, err := s.orchestratorHere(ctx, worker.ProjectID); err != nil || here != "" {
+		return false, err
+	}
+	parent, err := s.ParentForMove(ctx, worker.ID)
+	return parent != nil && parent.Place != s.d.HostID, err
+}
+
+func (s *Service) orchestratorHere(ctx context.Context, project domain.ProjectID) (id domain.SessionID, err error) {
+	sessions, err := s.d.Store.ListSessions(ctx, project)
+	for _, rec := range sessions {
+		if rec.Kind == domain.KindOrchestrator && !rec.IsTerminated {
+			id = rec.ID
+		}
+	}
+	return id, err
+}
+
 // ParentForMove is the session that a worker of a linked project keeps
 // reporting to after it moved to another place, nil when there is none.
 func (s *Service) ParentForMove(ctx context.Context, id domain.SessionID) (*domain.SessionRef, error) {
@@ -319,15 +343,9 @@ func (s *Service) ParentForMove(ctx context.Context, id domain.SessionID) (*doma
 	if err != nil || !slices.ContainsFunc(links, func(link domain.ProjectLink) bool { return link.ProjectID == rec.ProjectID }) {
 		return nil, err
 	}
-	sessions, err := s.d.Store.ListSessions(ctx, rec.ProjectID)
+	orchestrator, err := s.orchestratorHere(ctx, rec.ProjectID)
 	if err != nil {
 		return nil, err
-	}
-	orchestrator := domain.SessionID("")
-	for _, other := range sessions {
-		if other.Kind == domain.KindOrchestrator && !other.IsTerminated {
-			orchestrator = other.ID
-		}
 	}
 	elsewhere, err := s.d.Store.RemoteSessionCards(ctx, rec.ProjectID)
 	if err != nil {

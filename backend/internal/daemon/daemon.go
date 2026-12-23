@@ -1147,7 +1147,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
 			return err == nil && len(orchestrators) > 0
 		},
-		OrchestratorElsewhere: linkedProjects.OrchestratorElsewhere})
+		LeftElsewhere: linkedProjects.LeftElsewhere})
 	followUpSvc := orchestratorevent.NewFollowUps(store, settingsSvc.OrchestratorMode, func(ctx context.Context, id domain.SessionID, message string) error {
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)

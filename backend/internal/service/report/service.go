@@ -66,7 +66,7 @@ type Service struct {
 	routine      RoutineOutputs
 	mode         func(context.Context) domain.OrchestratorMode
 	orchestrated func(context.Context, domain.ProjectID) bool
-	elsewhere    func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)
+	elsewhere    func(context.Context, domain.SessionRecord) (bool, error)
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -85,9 +85,9 @@ type Deps struct {
 	// Orchestrated reports a project with a live orchestrator. V2 report rules cover only the workers
 	// of one, as the worker guard and the worker prompt do; nil means none is.
 	Orchestrated func(context.Context, domain.ProjectID) bool
-	// OrchestratorElsewhere returns the orchestrator in another place that hears of a worker here. Its reports are
-	// kept and shown, and reach nobody here. Nil means none does.
-	OrchestratorElsewhere func(context.Context, domain.SessionRecord) (*domain.RemoteSession, error)
+	// LeftElsewhere says that a worker here reports to an orchestrator in another place. Its reports are kept and
+	// shown, and reach nobody here. Nil means no worker does.
+	LeftElsewhere func(context.Context, domain.SessionRecord) (bool, error)
 }
 
 // New constructs a report Service.
@@ -98,7 +98,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode, orchestrated: d.Orchestrated, elsewhere: d.OrchestratorElsewhere}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, serialize: d.Serialize, routine: d.RoutineOutputs, mode: d.Mode, orchestrated: d.Orchestrated, elsewhere: d.LeftElsewhere}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -207,9 +207,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		SettlementDeadline: settlementDeadline, RepeatCount: 1, FollowUpID: input.FollowUpID,
 	}
 	if target == "" && s.elsewhere != nil {
-		if orchestrator, err := s.elsewhere(ctx, session); err != nil {
+		if left, err := s.elsewhere(ctx, session); err != nil {
 			return domain.ReportRecord{}, err
-		} else if orchestrator != nil {
+		} else if left {
 			rec.DeliveryState = domain.ReportAbandoned
 		}
 	}

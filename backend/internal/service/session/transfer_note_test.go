@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -233,7 +234,13 @@ func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
 	clone, tip := pushedBranch(t)
 	st, links := newFakeStore(), &linkedMoves{}
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: clone, RepoOriginURL: "https://github.com/acme/app"}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	fc := &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+		rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+			ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ClientRequestCommitted: true}
+		st.sessions[rec.ID] = rec
+		return rec
+	}}
+	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
 	svc.SetMoveParents(links)
 	manifest := importManifest(tip)
 	manifest.SourceSessionID = "s1"
@@ -243,5 +250,8 @@ func TestAMoveFromCloudKeepsWhoTheWorkerReportsTo(t *testing.T) {
 		if err != nil || links.from != string(out.Session.ID)+" was s1" {
 			t.Fatalf("%s = %v, kept %q", attempt, err, links.from)
 		}
+	}
+	if fc.spawnCalls != 1 {
+		t.Fatalf("%d sessions made, want one", fc.spawnCalls)
 	}
 }
